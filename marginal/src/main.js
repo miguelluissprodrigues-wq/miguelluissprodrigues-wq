@@ -17,15 +17,16 @@ import {
 import { createTime } from './core/time.js';
 import { createDebug } from './core/debug.js';
 import { JobScheduler } from './core/scheduler.js';
-import { FrameLoop } from './core/loop.js';
+import { FrameCap, FrameLoop } from './core/loop.js';
 import { SystemHost } from './core/systems.js';
 import { Game } from './core/game.js';
 import { Shell, showErrorCard } from './core/shell.js';
-import { checkGesture, checkWasm, createHostCheck } from './core/hostcheck.js';
+import { checkGesture, checkWasm, createHostCheck, missingCard } from './core/hostcheck.js';
 import { Input } from './core/input/index.js';
 import { KeyboardMouse } from './core/input/keyboard.js';
 import { Gamepads } from './core/input/gamepad.js';
 import { Touch } from './core/input/touch.js';
+import { ViewLayout } from './core/input/layout.js';
 import { createGlyphs } from './core/input/glyphs.js';
 import { createEnv } from './core/gfx/env.js';
 import { Gfx } from './core/gfx/index.js';
@@ -58,7 +59,7 @@ export async function boot({ mode }) {
   } catch (error) {
     debug.error('core', error, 'boot');
     const gl = error && error.code === 'no-webgl';
-    showErrorCard(app, i18n.t, 'core.shell.errorTitle', gl ? 'core.shell.noWebgl' : 'core.shell.startFailed');
+    showErrorCard(app, i18n.t, 'core.shell.errorTitle', (error && error.card) || (gl ? 'core.shell.noWebgl' : 'core.shell.startFailed'));
     game.phase = 'failed';
   }
   return ctx;
@@ -113,7 +114,8 @@ function createInput(ctx) {
   input.glyphs = createGlyphs(t);
   input.addProvider(input.pointer);
   input.addProvider(new Gamepads({ settings }));
-  input.addProvider(new Touch({ input, root: uiRoot, t, events, settings }));
+  input.view = new ViewLayout({ app: document.getElementById('app'), input, events });
+  input.addProvider(new Touch({ input, root: uiRoot, t, events, settings, config, view: input.view }));
   return input;
 }
 
@@ -131,7 +133,7 @@ async function start(ctx, { params, local, harness, app }) {
   debug.host.clipControl = gfx.reversedDepth;
   chooseTier(ctx, params.get('quality'));
   gfx.applyTier({ rebuild: true });
-  gfx.resize(app.clientWidth, app.clientHeight);
+  gfx.resize(ctx.canvas.clientWidth, ctx.canvas.clientHeight);
   events.on('quality:change', ({ quality, prev }) => {
     if ((quality === 'low') === (prev === 'low')) gfx.applyTier();
   });
@@ -154,7 +156,7 @@ async function start(ctx, { params, local, harness, app }) {
   };
   report('libraries', 0, 'libraries');
   await Promise.all([
-    checkWasm(debug.host),
+    checkWasm(debug.host).then(() => { if (!debug.host.wasm) throw missingCard(ctx.i18n, ['WebAssembly']); }),
     loadRapier(ctx, !harness || ids.includes('physics')).then(() => report('libraries', 1, 'data')),
     loadData(ctx, params.get('world'), local, (v) => report('data', v, 'data')),
     host.load(ids, (v) => report('systems', v * 0.5, 'systems')),
@@ -182,7 +184,9 @@ async function start(ctx, { params, local, harness, app }) {
   await host.init((v) => report('systems', 0.5 + v * 0.5, 'systems'));
   host.addInternal('core.debugcam', debug.cam);
   host.addInternal('core.shell', game.shell);
-  host.addInternal('core.overlay', createOverlay(ctx, api));
+  const overlay = createOverlay(ctx, api);
+  host.addInternal('core.overlay', overlay);
+  game.shell.overlay = overlay;
   if (save) game.applySave(save);
   if (harness) {
     if (params.has('time')) api.setTime(Number(params.get('time')));
@@ -245,7 +249,9 @@ function chooseTier(ctx, asked) {
   const explicit = TIERS.includes(asked);
   config.fixedPixelRatio = flags.test || explicit;
   config.autoTier = !flags.test && !explicit && !TIERS.includes(chosen);
-  config.applyQuality(explicit ? asked : TIERS.includes(chosen) ? chosen : initialTier({ ...flags, gpu }));
+  config.applyQuality(explicit ? asked : TIERS.includes(chosen) ? chosen : initialTier({
+    ...flags, gpu, cores: navigator.hardwareConcurrency || 0, pixelRatio: window.devicePixelRatio || 1,
+  }));
 }
 
 /** Rapier is only needed by `physics`, but the game always loads it: it is most of the download. */
@@ -335,12 +341,20 @@ function parsePlace({ world, debug }, at) {
   return null;
 }
 
-/** Size, focus, visibility, context loss (DESIGN 4.12). */
+/** Size, focus, visibility, context loss, wake lock, automatic quality (DESIGN 4.12, docs/PHONE.md §4). */
 function frameBehaviour(ctx, app, harness) {
   const { gfx, game, input, canvas, flags, config } = ctx;
+  // The canvas box, not the app box: in the tall touch layout the deck takes a part of it.
   new ResizeObserver(() => {
-    if (app.clientWidth !== gfx.width || app.clientHeight !== gfx.height) gfx.resize(app.clientWidth, app.clientHeight);
-  }).observe(app);
+    if (canvas.clientWidth === gfx.width && canvas.clientHeight === gfx.height) return;
+    gfx.resize(canvas.clientWidth, canvas.clientHeight);
+    // Sizing empties the canvas, and this comes after the frame was drawn: draw again, or it flashes.
+    if (flags.test || game.covered || gfx.lost) return;
+    gfx.beginFrame();
+    gfx.syncCamera();
+    gfx.refresh();
+    gfx.render();
+  }).observe(canvas);
   const watchResolution = () => {
     matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => {
       gfx.resize(gfx.width, gfx.height);
@@ -368,31 +382,35 @@ function frameBehaviour(ctx, app, harness) {
     ctx.systems.audio?.context?.suspend?.();
     save();
   });
-  window.addEventListener('pagehide', () => { if (!flags.test) save(); });
-
-  canvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    gfx.lost = true;
-    game.pause('hidden');
+  window.addEventListener('pagehide', () => {
+    if (flags.test) return;
+    leave('hidden');
     save();
-    showErrorCard(app, ctx.t, 'core.shell.contextTitle', 'core.shell.contextLost');
   });
+  watchContext(ctx, app, save);
+  holdWakeLock(ctx);
 
   // --- automatic quality
   const scaler = new RenderScaler();
   const window5 = { time: 0, frames: 0, tries: 0, last: null };
+  ctx.events.on('config:change', ({ key }) => {
+    if (key === 'core.autoTier') Object.assign(window5, { time: 0, frames: 0, tries: 0, last: null });
+  });
   ctx.events.on('quality:change', () => {
     scaler.scale = 1;
     config.renderScale = 1;
   });
   game.adapt = (raw) => {
+    if (gfx.pace.frame(raw, frameCap(ctx) === 30)) return;       // a phone: docs/PHONE.md §1
     if (config.fixedPixelRatio || game.phase !== 'play' || ctx.time.paused || raw > 0.5) return;
-    const scale = scaler.frame(raw);
+    // With the battery saver a frame lasts twice as long on purpose: judged as if it did not, and the tier stays.
+    const saving = frameCap(ctx) === 30;
+    const scale = scaler.frame(saving ? raw / 2 : raw);
     if (scale !== config.renderScale) {
       config.renderScale = scale;
-      gfx.resize(gfx.width, gfx.height);
+      game.resizeNext = true;                      // before the next frame: sizing empties the canvas
     }
-    if (!config.autoTier) return;
+    if (!config.autoTier || saving) return;
     window5.time += raw;
     window5.frames++;
     if (window5.time < 5) return;
@@ -406,21 +424,113 @@ function frameBehaviour(ctx, app, harness) {
   };
 }
 
+/** Most frames a second that are drawn, 0 for no cap (docs/PHONE.md §4). */
+function frameCap({ config, input }) {
+  if (config.get('frame.cap30', false) === true) return 30;
+  return input.device === 'touch' && config.quality === 'low' ? 60 : 0;
+}
+
 function runLoop(ctx, loop) {
+  const { gfx, game } = ctx;
+  const cap = new FrameCap();
   let last = performance.now();
   const tick = (now) => {
     requestAnimationFrame(tick);
-    if (ctx.gfx.lost) return;
+    if (gfx.lost || !cap.due(now, frameCap(ctx))) return;
     const raw = Math.max(0, now - last) / 1000;
     last = now;
     try {
+      if (game.resizeNext) {
+        game.resizeNext = false;
+        gfx.resize(gfx.width, gfx.height);
+      }
       loop.frame(raw);
     } catch (error) {
       ctx.debug.error('core', error, 'frame');
     }
-    ctx.game.adapt(raw);
+    game.adapt(raw);
   };
   requestAnimationFrame(tick);
+}
+
+/** Seconds of a visible page that a lost context may stay away before the reload card shows. */
+const CONTEXT_PATIENCE = 3;
+
+/**
+ * A lost graphics context (docs/PHONE.md §4): pause and save; when the browser gives it back every system is built again
+ * and the player taps to go on. Phones take it away from pages in the background. `__game.restoring` is the promise of
+ * the rebuild under way, for tests.
+ */
+function watchContext(ctx, app, save) {
+  const { gfx, game, canvas, debug } = ctx;
+  let timer = 0;
+  let done = null;                                 // ends the `restoring` card
+  const giveUp = () => showErrorCard(app, ctx.t, 'core.shell.contextTitle', 'core.shell.contextLost');
+  const wait = () => {
+    clearTimeout(timer);
+    // A hidden page does not get its context back: the clock runs while somebody looks.
+    if (gfx.lost && document.visibilityState !== 'hidden') timer = setTimeout(giveUp, CONTEXT_PATIENCE * 1000);
+  };
+  document.addEventListener('visibilitychange', wait);
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    gfx.lost = true;
+    if (game.phase === 'loading') {                // half-built systems cannot be built again
+      giveUp();
+      return;
+    }
+    save();
+    done ||= game.shell.restoring();
+    game.interrupt('hidden');
+    wait();
+  });
+
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (game.phase === 'loading') return;
+    clearTimeout(timer);
+    app.querySelector('.core-error')?.remove();
+    gfx.contextRestored();
+    gfx.lost = false;
+    window.__game.restoring = game.reinit().then(() => {
+      if (gfx.lost) return;                        // lost again meanwhile: the next return ends the card
+      done?.();
+      done = null;
+    }, (error) => {
+      debug.error('core', error, 'context');
+      giveUp();
+    });
+  });
+}
+
+/** Keep the screen on while playing. Refusal is silent. */
+function holdWakeLock(ctx) {
+  // Inside a frame without the permission Chromium logs an error for every request.
+  if (!navigator.wakeLock || document.featurePolicy?.allowsFeature?.('screen-wake-lock') === false) return;
+  const { events, time, game } = ctx;
+  let lock = null;
+  let asking = false;
+  const update = async () => {
+    const want = game.phase === 'play' && !time.paused && document.visibilityState !== 'hidden';
+    if (!want) {
+      const old = lock;
+      lock = null;
+      old?.release().catch(() => {});
+      return;
+    }
+    if (lock || asking) return;
+    asking = true;
+    try {
+      const got = await navigator.wakeLock.request('screen');
+      got.addEventListener('release', () => { if (lock === got) lock = null; });
+      lock = got;
+    } catch { /* refused: the screen may go dark */ }
+    asking = false;
+    if (lock && (time.paused || document.visibilityState === 'hidden')) update();
+  };
+  events.on('core:play', update);
+  events.on('game:resume', update);
+  events.on('game:pause', ({ reason }) => { if (reason !== 'loading') update(); });
 }
 
 /** After play starts (4.10 step 6): files that the world caches for whoever needs them. */

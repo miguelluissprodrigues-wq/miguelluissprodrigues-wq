@@ -260,8 +260,9 @@ def run(ctx):
                 if shift > 0:
                     M.count[f"{why}: line moved back"] += 1
                 return
-        prev = before(i, d) if back < 3 else None
-        if prev:                                                 # a stub inside the junction: the line is on the street before it
+        # (a control that could move to the street before it has been moved by `graph_roads`)
+        prev = before(i, d) if back < 3 and why != "control" else None
+        if prev:                                                 # a signalled stub inside the junction: the line is on the street before it
             M.count[f"{why}: line on the edge before"] += back == 0
             line(kind, *prev, L[prev[0]] - 0.1 if prev[1] == 0 else 0.1, why, back + 1)
             return

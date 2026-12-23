@@ -698,6 +698,7 @@ def build(ctx, w, net, stats):
         c[0], c[-1] = at[a[i]], at[b[i]]
         lines.append(shapely.LineString(c))
         yy.append(None if y[i] is None else [float(v) for v in y[i]])
+    stats["edges over a slab along the water"] = on_quays(ctx, w, lines, yy, [kind[i] for i in idx])
     records.write(ctx, "path_edges", {
         "a": [f"p{a[i]}" for i in idx], "b": [f"p{b[i]}" for i in idx], "geom": np.array(lines, object), "kind": [kind[i] for i in idx],
         "width": [float(np.clip(width[i], 0.8, 12)) for i in idx], "crossing": [ref[i] for i in idx], "y": yy})
@@ -705,6 +706,30 @@ def build(ctx, w, net, stats):
         "geom": np.array(lines, object), "kind": [kind[i] for i in idx], "width": np.array([width[i] for i in idx]),
         "source": [tag[i] for i in idx], "component": lab[a[idx]].astype(np.int64), "a": a[idx].astype(np.int64), "b": b[idx].astype(np.int64)})
     report(w, stats, lines, [kind[i] for i in idx], [tag[i] for i in idx], lab[a[idx]], length[idx], wall, ctx)
+
+
+def on_quays(ctx, w, lines, yy, kind):
+    """Walks along a quay road that `grade` has put on a slab: the ground under the slab falls to the water,
+    so they get heights of their own, those of the slab. Changes the lists; returns how many."""
+    d = table.load(ctx.dep("grade") / "decks.parquet")
+    pick = np.flatnonzero((d["kind"] == "road") & (np.asarray(d["row"]) < 0))
+    slabs = shapely.buffer(d["geom"][pick], np.asarray(d["width"], float)[pick] / 2 + 0.3, cap_style="flat")
+    count = 0
+    for i in np.unique(shapely.STRtree(slabs).query(np.array(lines, object), predicate="intersects")[0]):
+        if yy[i] is not None or kind[i] == "crossing":
+            continue
+        c = np.asarray(shapely.segmentize(lines[i], 1.5).coords)
+        ground = raster.height_at(w.height, c[:, 0], c[:, 1]) + (0.12 if kind[i] == "pavement" else 0.0)
+        top = ground.copy()
+        for k, slab in zip(pick, slabs):
+            on = np.flatnonzero(shapely.intersects(slab, shapely.points(c)))
+            line = d["geom"][k]
+            along = geom.cumlen(np.asarray(line.coords))
+            top[on] = np.maximum(top[on], np.interp(shapely.line_locate_point(line, shapely.points(c[on])), along, np.asarray(d["y"][k], float)))
+        if (top - ground).max(initial=0.0) > 0.3:
+            lines[i], yy[i] = shapely.LineString(c), top.tolist()
+            count += 1
+    return count
 
 
 def _loops(xy, y, kind, width, ref, tag, a, b, n, keep):

@@ -9,7 +9,7 @@ from common.stage import check
 from stages import _furniture as fu
 
 NAME = "parking"
-DEPS = ["fetch", "terrain_base", "roads", "streets", "grade", "buildings"]
+DEPS = ["fetch", "terrain_base", "roads", "streets", "grade", "buildings", "surfaces"]
 OPTIONAL = ["graph_roads", "graph_paths", "places"]
 OVERRIDES = []
 
@@ -463,6 +463,11 @@ def run(ctx):
         F_lot = fu.Field(polys)
         isl = table.load(ctx.dep("streets") / "islands.parquet")
         F_isl = fu.Field(isl["geom"])
+        # the rows between the aisles of a car park are holes in the carriageway too, but for bays
+        ring = isl["kind"].astype(str) == "roundabout"
+        rest = shapely.difference(isl["geom"][~ring], shapely.union_all(polys))
+        F_isl_street = fu.Field(np.concatenate([isl["geom"][ring], geom.polygons(rest)]))
+        beds = table.load(ctx.dep("surfaces") / "beds.parquet")["geom"]
 
     with ctx.timer("frontages"):
         fr = frontages(ctx, net, masses, drive, pave, [
@@ -534,7 +539,7 @@ def run(ctx):
         prv = np.concatenate([fu.rects(pr["xz"], pr["heading"], BAY[0] + 0.4, BAY[1] + 0.4), end_pad])
         b_xz, b_h, b_src = bays(ctx, net, polys, ptags, [
             (F_drive, 0.0), (F_solid, 0.1), (F_pave, 0.0), (F_water, 0.3), (F_sea, 1.0), (F_fence, 0.0), (F_walk, 0.6),
-            (F_rail, 3.0), (F_deck, 0.3), (F_keep, 0.0), (F_isl, 0.0), (fu.Field(prv, cut=False), 0.0), (F_tree, 0.35)], height)
+            (F_rail, 3.0), (F_deck, 0.3), (F_keep, 0.0), (F_isl_street, 0.0), (fu.Field(beds), 0.0), (fu.Field(prv, cut=False), 0.0), (F_tree, 0.35)], height)
 
     # taxi ranks: the slots nearest to every rank of `places` and every station
     st = fu.raw(ctx, "base_infrastructure", ["railway_station", "railway_halt"])

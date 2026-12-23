@@ -23,7 +23,8 @@ The pedestrian graph, `paths.json`: DESIGN §5.6, DATA_FORMAT §9. Depends on `f
   crossing is where its record is. Mapped sidewalks beside a derived pavement are left out.
 - `promenade`: footways named Paredão, inside the mapped promenade area, or over 40 m long within 30 m
   of the sea.
-- `y` is present on bridges, flights, piers and the links up to them.
+- `y` is present on bridges, flights, piers and the links up to them, and on walks that lie on the slab of a quay road
+  (`grade`: the ground under it falls to the water).
 - Links may cross a quiet street at a corner without a crossing record, never a primary or secondary
   one, the motorway, the circuit or the railway.
 - Crossing records on bridges have no path edge.

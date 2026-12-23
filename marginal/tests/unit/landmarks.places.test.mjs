@@ -1,0 +1,96 @@
+/** Named points of the venues: in place without any tile, reachable, on the right side of the walls. */
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { VENUES } from '../../src/world/landmarks/registry.js';
+import { inside, outlineDistance, ringsOf } from '../../src/world/landmarks/shape.js';
+import { venueOf } from '../../src/world/landmarks/site.js';
+import { loadFromDisk } from '../lib/node-world.mjs';
+
+const DATA = fileURLToPath(new URL('../../data/', import.meta.url));
+const real = existsSync(DATA + 'manifest.json') ? await loadFromDisk(DATA) : null;
+const fixture = await loadFromDisk();
+
+/** Points inside the structure; all others stand in the open. */
+const INDOORS = new Set(['server', 'loft', 'lift', 'desk', 'bay']);
+/** Points that belong to the plot and not to the walls: metres they may be away. */
+const PLOT = new Set(['gate', 'parking', 'terrace', 'pool', 'load', 'counter', 'garage', 'entrance', 'exit', 'slip']);
+
+async function tilesAt(world, x, z) {
+  const { ix, iz } = world.tileAt(x, z);
+  const out = [];
+  for (let a = ix - 1; a <= ix + 1; a++) for (let b = iz - 1; b <= iz + 1; b++) if (a >= 0 && b >= 0 && a < world.tilesX && b < world.tilesZ) out.push(await world.loadTile(a, b));
+  return out;
+}
+
+for (const [name, world] of [['fixture', fixture], ['data', real]]) {
+  test(`${name}: points of the venues stand inside or before their venue and in no other building`, { skip: !world }, async () => {
+    const ids = world.places.anchors.id.filter((id) => id.startsWith('venue.'));
+    assert.ok(ids.length);
+    for (const id of ids) {
+      assert.ok(VENUES[id], id + ' has a builder');
+      const v = venueOf(world, id);
+      const a = world.anchor(id);
+      assert.deepEqual(v.position, { x: a.x, y: a.y, z: a.z });
+      assert.ok(v.entrance && Number.isFinite(v.entrance.x), id + ' has an entrance');
+      const tiles = await tilesAt(world, a.x, a.z);
+      if (id === 'venue.nigel_boat') continue;
+      const index = world.places.anchors.index.get(id);
+      let own = null;
+      const others = [];
+      for (const t of tiles) {
+        for (let i = 0; i < t.bld.count; i++) {
+          const ring = ringsOf(t.bld, i).rings[0];
+          if ((t.bld.flags[i] & (1 << world.ids.bldFlag.venue)) && t.bld.ref[i] === index) own = ring;
+          else others.push(ring);
+        }
+      }
+      assert.ok(own, id + ' has a record');
+      for (const [x, z] of own) assert.ok(x > v.bounds.min.x - 0.3 && x < v.bounds.max.x + 0.3 && z > v.bounds.min.z - 0.3 && z < v.bounds.max.z + 0.3, id + ' lies in its bounds');
+      for (const [point, p] of Object.entries(v.points)) {
+        const label = `${id} ${point}`;
+        const within = inside(own, p.x, p.z);
+        assert.equal(within, INDOORS.has(point), label + (within ? ' is inside' : ' is outside'));
+        const far = within ? 0 : outlineDistance(own, p.x, p.z);
+        assert.ok(far <= (PLOT.has(point) ? 36 : 2), `${label} is ${far.toFixed(1)} m away`);
+        assert.ok(!within ? far >= 0.45 : true, `${label} has ${far.toFixed(2)} m to the wall`);
+        assert.ok(Math.abs(p.y - world.heightAt(p.x, p.z)) <= 4, label + ' height');
+        assert.ok(p.heading >= -Math.PI && p.heading <= Math.PI);
+        for (const ring of others) assert.ok(!inside(ring, p.x, p.z), label + ' is in another building');
+        assert.ok(world.heightAt(p.x, p.z) > 0 , label + ' is on land');
+      }
+    }
+  });
+}
+
+test('data: gates of the yards are where their fences have the gap', { skip: !real }, async () => {
+  for (const id of ['venue.bia_yard', 'venue.quintela', 'venue.site_cabin']) {
+    const v = venueOf(real, id);
+    const g = v.points.gate;
+    let near = Infinity;
+    const ends = [];
+    for (const t of await tilesAt(real, v.position.x, v.position.z)) {
+      const b = t.barriers;
+      for (let i = 0; i < b.count; i++) {
+        for (let k = b.vertStart[i]; k + 1 < b.vertStart[i + 1]; k++) {
+          near = Math.min(near, outlineDistance([[b.xz[2 * k], b.xz[2 * k + 1]], [b.xz[2 * k + 2], b.xz[2 * k + 3]]], g.x, g.z));
+        }
+        for (const k of [b.vertStart[i], b.vertStart[i + 1] - 1]) ends.push(Math.hypot(b.xz[2 * k] - g.x, b.xz[2 * k + 1] - g.z));
+      }
+    }
+    ends.sort((a, b) => a - b);
+    assert.ok(near > 1.8, `${id}: fence ${near.toFixed(2)} m from the middle of the gate`);
+    assert.ok(ends[1] < 3.6, `${id}: both ends of the fence are beside the gate`);
+  }
+});
+
+test('data: the boat lies at its berth', { skip: !real }, async () => {
+  const v = venueOf(real, 'venue.nigel_boat');
+  const { berth } = v.points;
+  const { ix, iz } = real.tileAt(berth.x, berth.z);
+  const { props } = await real.loadTile(ix, iz);
+  const i = Array.from(props.type).indexOf(real.ids.propType.venueBoat);
+  assert.ok(Math.hypot(props.xz[2 * i] - berth.x, props.xz[2 * i + 1] - berth.z) < 0.3);
+  assert.ok(Math.abs(Math.sin(props.heading[i] - berth.heading)) < 0.05);
+});

@@ -1,0 +1,129 @@
+# Publishing the page (`tools/publish`)
+
+The repository is a plain-module static site and runs from `index.html` without a build. The
+published page is a **package** made from the same files: the code in one file, the map data
+copied. One version of the hosted page may hold at most **512 files**; the package may hold
+at most 440 (DESIGN A.9).
+
+## Build
+
+```
+npm install          # once: esbuild, the only development dependency
+npm run dist         # = node tools/publish/build.mjs [--out <directory>]
+```
+
+It takes about two seconds and writes `dist/` (git-ignored), replacing an earlier package.
+It refuses to replace a directory without a `publish.json`. When anything is wrong it exits
+with 1, says what, and leaves no package. Same input, same bytes: the list holds no dates and no local paths.
+
+| in `dist/` | from |
+|---|---|
+| `index.html` | the repository's, unchanged |
+| `src/boot/importmap.js` | unchanged: three.js and Rapier come from the CDN, never from the package |
+| `src/boot/start.js` | the repository's; the one string `'src/main.js'` becomes `'src/app.js'` (it, not `index.html`, names the entry module) |
+| `src/app.js` | `src/main.js`, the systems of the manifest and all they import |
+| `data/**` | byte for byte |
+| `publish.json` | the list `{ files: [{ as, size, sha256 }] }`, sorted; **not uploaded**, not in itself |
+
+## The bundle
+
+`bundle.mjs`, esbuild, ES module output, target `esnext`: nothing is translated. It is **not
+minified**: names stay as written (a name used in two files gets a number: `clamp2`) and each module
+starts with a `// src/…` line, so a stack trace from a player can be read.
+
+**Systems.** The registry imports systems by computed path, which a bundler cannot follow. The
+generated entry fills `bundled.systems` of `src/core/systems.js`: `{ [registry path]: () => import(…) }`,
+exactly the ids of `src/systems.manifest.js`. `SystemHost.load` takes a system from that table when it is
+there and otherwise imports as always. That is the only difference in the engine. A system still
+evaluates when it is loaded, so one that throws is recorded under its id and the rest go on. Systems outside the manifest are not shipped. The
+harness is not in the package.
+
+**Rapier.** A static `import RAPIER from '@dimforge/rapier3d-compat'` would be lifted to the top of
+the bundle and hold back everything, the progress bar included, until 4 MB have arrived. The build turns it into
+an awaited import inside the module that has it: the physics system waits for it, as in the plain form.
+`three` and `three/addons/…` stay static imports.
+
+**One file.** Everything in the manifest is needed before first play, so chunks cannot postpone anything.
+Measured with `measure.mjs` on 23 December 2026 (real map, `low`, 150 ms round trips, 8 Mbit/s, HTTP/2 and gzip,
+software rendering, least of 4 runs), up to the title menu:
+
+| | plain modules | package | split at every import |
+|---|---|---|---|
+| own code: requests | 177 | 4 | 20 |
+| own code: bytes raw / gzipped | 1 782 227 / 616 705 | 1 637 713 / 469 276 | 1 550 279 / 462 811 |
+| all requests (15–16 data, 21 libraries) | 213–214 | 40–41 | 56–57 |
+| all bytes, gzipped | 8.8 MB | 8.7 MB | 8.7 MB |
+| title card painted | 0.38 s | 0.39 s | 0.41 s |
+| progress bar starts to move | 1.6 s | 2.4 s | 1.5 s |
+| title menu | 17.8 s | 18.4 s | 18.0 s |
+
+The bundle saves requests and a quarter of the code's transfer. It does **not** make the menu appear sooner here:
+building the world in software rendering takes most of that time, and it varied by more than the differences (an
+earlier set of 2 runs gave 20.2, 16.7 and 19.5 s). The bar starts 0.8 s later, because the code runs only when
+all of it has arrived. Splitting brings that back but not an earlier menu, and gives far more than the six chunks
+allowed, so the package keeps one file. A phone on a mobile network was not measured. Data are two thirds of the
+transfer: that is where a faster start has to come from.
+
+## Audit
+
+`audit.mjs`, part of every build, over the finished directory:
+
+- at most 440 files, `publish.json` included; none over 32 MiB; no symbolic links;
+- only the file types of DESIGN 1.5;
+- no host in any `.html .js .json .css .svg`, comments included, except `https://cdn.jsdelivr.net`,
+  `https://fonts.googleapis.com`, `https://fonts.gstatic.com` and `http://www.w3.org/<year>/…` namespaces. A
+  URL put together from parts (`` `https://${x}` ``) fails too. A bare host name without `//` is not recognised;
+- no `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`, `EventSource`, `Worker` or relatives in shipped code,
+  also as a string (`window['fetch']`), except two exact statements, once each: the fetch of `ctx.assets` and the
+  question of `src/main.js` whether `data/manifest.json` exists, which only a local page asks. If one of them is
+  rewritten the build fails; then change `OWN_FETCH` knowingly. A name assembled at run time is not recognised;
+- no `data-cdn` in the page.
+
+## Republish
+
+1. `npm run dist`, then `node tests/e2e/run.mjs dist.smoke`. The test builds a package of its own from
+   the same sources.
+2. `node tools/publish/diff.mjs .cache/publish/live.json > /tmp/plan.json`. `live.json` describes the version
+   that is live now: any object with `files: [{ as, sha256 }]`. The answer is
+
+   ```json
+   { "batches": [{ "files": [{ "as": "src/app.js", "path": "/…/dist/src/app.js" }], "remove": ["src/main.js"] }] }
+   ```
+
+   One upload call per batch, in order: `files` is what to send (new and changed), `remove` what to
+   delete. A batch holds at most 250 files and 60 MiB, and at most 250 removals. Give each call the version that the call before returned.
+   `--dist <directory>` names another package. The tool first checks that the package is still what was built.
+3. After the last batch, put the `files` of `dist/publish.json` in place of those in
+   `.cache/publish/live.json`, and the new version id beside them.
+
+Each batch goes live by itself. Data go first; the code goes last, in one batch, with the removals, so until then
+the old version finds all its files. In between, the old code runs on whatever new data were sent: when
+the data format changed, do not pause between batches. If old and new files together would pass 512, the removals go first and the
+tool says so; the page is then broken until the last batch.
+
+## API
+
+| function | |
+|---|---|
+| `build({ root, out })` (`build.mjs`) | → `{ out, files, bytes, modules }`; throws with every problem of the audit |
+| `bundle({ root, split })` (`bundle.mjs`) | → `{ files: [{ as, bytes }], modules }`; `split`: esbuild's chunks, for measuring only |
+| `systemPaths(manifest, registry)`, `entrySource(paths)` | the static table |
+| `auditPackage(dir)`, `auditHosts(path, text)`, `auditNetwork(path, text)` (`audit.mjs`) | → problems as text; empty is a pass |
+| `plan(live, next)` (`diff.mjs`) | → `{ batches: [{ files, remove }], peak, removeFirst }`, paths only |
+| `stage()` (`stage.mjs`) | for tests: a frozen copy of the game and its package in temporary directories, each served by its own copy of `tools/serve.mjs`; `launcher(dir)` gives `launch`, `run`, `runPhone`, `PHONES` for it |
+
+`node tools/publish/measure.mjs [--runs 2] [--latency 150] [--mbit 8]` compares the plain modules, the package
+and a split bundle on the real map: requests, bytes and times up to the title menu.
+
+Tests: `tests/unit/dist.package.test.mjs`, `tests/e2e/dist.smoke.mjs`.
+
+## Known limits
+
+- `bundled.systems` is read by the system registry only. Another computed `import()` in `src/` would not
+  be bundled; the package would ask for a file that is not there. Use literal paths, as `vehicles` does for its models.
+- The game asks for two things that a sandboxed frame may refuse, and Chromium logs each refusal: the pointer lock and
+  the screen wake lock. The smoke test ignores those two messages only.
+- Two runs of the *same* form differ by a few hundred triangles of houses when files arrive in another order (the
+  picture was the same). The smoke test therefore lets files arrive one at a time, in both forms; then triangles,
+  draw calls and pictures are equal to the last one.
+- The phone run of the smoke test is the `low` tier on the reference phone held wide; the desktop run is `high`.

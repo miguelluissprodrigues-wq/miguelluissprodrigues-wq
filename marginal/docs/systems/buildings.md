@@ -51,7 +51,7 @@ Reads `ctx.world` (`heightAt`, `roads.nearestEdge` for the street a house faces,
 - **Batches.** `nearWall`, `nearSolid` (LOD0), `midWall`, `midSolid` (LOD1): one `BatchedMesh`, one draw call
   each. LOD1 is one piece per quadrant, hidden while that quadrant shows LOD0. A removed piece leaves its range
   to the next that fits; when nothing fits the buffers are compacted, a few pieces per slice, then grown (one
-  slice). Both happen inside a build job; between two slices the batch is whole and can be drawn and changed. First capacities are `KNOBS.room`, vertices per footprint vertex of the fullest quadrant or tile (`manifest.max`), 15 % above the
+  slice). Both happen inside a build job; between two slices the batch is whole and can be drawn and changed. First capacities are `KNOBS.room` (on a phone `ultra` has nearly those of `high`, because it has its rings), vertices per footprint vertex of the fullest quadrant or tile (`manifest.max`), 15 % above the
 most that any place of the real world needs: buffers grow only if that data changes.
 - **Shadows.** `nearShadow` is a batch of bare positions that draws in the shadow pass only (it empties its draw
   list in `onBeforeRender`): walls, roof planes with soffits, balcony slabs. It takes the place of the proxy index

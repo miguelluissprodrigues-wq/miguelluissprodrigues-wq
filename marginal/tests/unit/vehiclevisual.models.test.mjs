@@ -6,18 +6,19 @@ import { MAX_DENT, applyDent, hangBumper } from '../../src/vehicles/visual/damag
 import { CLEAR, LAMP, MAT, TAG, openEdges, weld } from '../../src/vehicles/visual/mesh.js';
 import { BOUNDS } from '../../src/vehicles/visual/bounds.js';
 import { packPair, packSteer } from '../../src/vehicles/visual/material.js';
+import { FRAGMENT_COLOR, FRAGMENT_HEAD } from '../../src/vehicles/visual/surfaces.js';
 import { buildModel, buildModelSteps, buildShell, entryOf } from '../../src/vehicles/visual/models.js';
 
 const IDS = Object.keys(VEHICLES);
-/** Triangles per class, a little above what the models need. The brief: about 12 000, 3 000 and 600 for a car. */
-const CAR = { near: 13500, mid: 4000, far: 700, box: 90 };
+/** Triangles per class, a little above what the models need. The brief: 40 000 for the followed car, about 15 000, 3 000 and 600 for others. */
+const CAR = { hero: 40800, near: 15700, mid: 4060, far: 700, box: 90 };
 const BUDGETS = {
-  bus: { near: 15200, mid: 4500, far: 780, box: 90 }, minibus: { near: 15200, mid: 4500, far: 700, box: 90 },
-  pickup: { near: 13800, mid: 4000, far: 750, box: 90 },
-  scooter: { near: 5000, mid: 1500, far: 500, box: 40 }, moto: { near: 5000, mid: 1500, far: 500, box: 40 },
+  bus: { hero: 47700, near: 15700, mid: 4500, far: 780, box: 90 }, minibus: { hero: 41400, near: 16500, mid: 4500, far: 700, box: 90 },
+  pickup: { hero: 40800, near: 15700, mid: 4000, far: 760, box: 90 },
+  scooter: { hero: 9000, near: 5800, mid: 1500, far: 500, box: 40 }, moto: { hero: 9000, near: 5800, mid: 1580, far: 500, box: 40 },
 };
 /** Light bar, stripes and lettering. */
-const SERVICE = { near: 900, mid: 400, far: 60, box: 0 };
+const SERVICE = { hero: 6500, near: 900, mid: 400, far: 60, box: 0 };
 const near = new Map(IDS.map((id) => [id, buildModel(id, 'near')]));
 
 /** Bounds of the vertices that `keep(i)` accepts, used by the visible triangles. */
@@ -61,7 +62,7 @@ for (const id of IDS) {
 
   test(`${id}: whole model within the catalogue's dimensions`, () => {
     const m = near.get(id);
-    const { lo, hi } = extent(m, (i) => m.mat[4 * i] !== MAT.blob && !m.mat[4 * i + 3]);
+    const { lo, hi } = extent(m, (i) => m.mat[4 * i] !== MAT.blob && m.mat[4 * i] !== MAT.beam && !m.mat[4 * i + 3]);
     assert.ok(lo[1] > -0.005 && lo[1] < 0.01, `stands on the ground: ${lo[1]}`);
     assert.ok(Math.abs(hi[2] - lo[2] - dims.length) < 0.16, `length ${hi[2] - lo[2]}`);
     assert.ok(Math.abs(hi[1] - dims.height) < (VEHICLES[id].service ? 0.2 : 0.06), `height ${hi[1]}`);
@@ -100,7 +101,7 @@ for (const id of IDS) {
   test(`${id}: levels of detail, lamps, seats`, () => {
     let last = Infinity;
     const budget = BUDGETS[VEHICLES[id].class] ?? CAR;
-    for (const level of ['near', 'mid', 'far', 'box']) {
+    for (const level of ['hero', 'near', 'mid', 'far', 'box']) {
       const m = level === 'near' ? near.get(id) : buildModel(id, level);
       const tris = m.main / 3;
       assert.ok(tris <= budget[level] + (VEHICLES[id].service ? SERVICE[level] : 0) && tris < last, `${level}: ${tris} triangles`);
@@ -139,15 +140,25 @@ test('lamps: indicators are on their own side', () => {
   }
 });
 
-test('glass is drawn last, lettering and panel gaps before it', () => {
-  const order = (mat) => (mat === MAT.glass ? 2 : mat === MAT.text || mat === MAT.seam ? 1 : 0);
+test('drawing order: lettering and gaps on what they lie on, glass last; near models: all that is blended after all that is solid', () => {
+  const { text, seam, blur, blob, beam } = MAT;
+  const orders = {
+    near: (mat, clear) => (clear ? 4 : mat === beam ? 3 : [text, seam, blur].includes(mat) ? 2 : mat === blob ? 1 : 0),
+    mid: (mat, clear) => (clear ? 5 : mat === beam ? 4 : mat === MAT.glass ? 3 : [text, seam, blur].includes(mat) ? 2 : mat === blob ? 0 : 1),
+  };
   for (const id of IDS) {
-    const m = near.get(id);
-    let now = 0;
-    for (let k = 0; k < m.main; k += 3) {
-      const o = order(m.mat[4 * m.index[k]]);
-      assert.ok(o >= now, id);
-      now = o;
+    for (const level of ['near', 'mid']) {
+      const m = level === 'near' ? near.get(id) : buildModel(id, level);
+      let now = 0;
+      for (let k = 0; k < m.main; k += 3) {
+        const i = 4 * m.index[k];
+        const o = orders[level](m.mat[i], m.mat[i] === MAT.glass && m.col[i + 3] > CLEAR);
+        assert.ok(o >= now, `${id} ${level}`);
+        now = o;
+        if (level === 'near') assert.equal(k >= m.split, o > 0, `${id}: the second draw call begins at \`split\``);
+      }
+      assert.equal(m.layered, level === 'near');
+      if (level === 'mid') assert.equal(m.split, m.main - m.beam - m.glass);
     }
   }
 });
@@ -160,6 +171,16 @@ test('see-through glass is the end of the index, and all of it is there', () => 
     }
     assert.equal(near.get(id).glass > 0, VEHICLES[id].wheels > 2, id);
   }
+});
+
+test('the shader of solid near models never discards: a phone skips what it hides', () => {
+  let open = 0; let off = 0;                                  // `#ifndef VEH_SOLID` blocks, with what nests in them
+  for (const line of (FRAGMENT_HEAD + FRAGMENT_COLOR).split('\n')) {
+    if (/^\s*#if/.test(line)) { open++; if (!off && /#ifndef VEH_SOLID/.test(line)) off = open; }
+    if (!off) assert.ok(!/\bdiscard\b/.test(line), line);
+    if (/^\s*#endif/.test(line)) { if (off === open) off = 0; open--; }
+  }
+  assert.equal(open, 0);
 });
 
 test('unknown types throw a RangeError, names of Object.prototype too', () => {

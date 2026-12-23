@@ -213,6 +213,16 @@ export class Game {
   // --- quality ---------------------------------------------------------------------------
 
   /**
+   * Give the choice of the tier back to core: it goes on from the present one by the measured frame time.
+   */
+  autoQuality() {
+    const { config } = this.ctx;
+    config.set('core.quality', undefined);
+    config.autoTier = !config.fixedPixelRatio;
+    this.ctx.events.emit('config:change', { key: 'core.autoTier', value: true, prev: false });
+  }
+
+  /**
    * Change the quality tier. A change across the Low boundary re-initialises every system.
    * @param {'low'|'medium'|'high'|'ultra'} tier
    * @param {{ auto?: boolean }} [o] auto: core's own choice; otherwise the player's, which is

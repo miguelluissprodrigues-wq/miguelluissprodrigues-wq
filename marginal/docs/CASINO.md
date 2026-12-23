@@ -55,7 +55,7 @@ bank of 24 slot machines; on the floor two roulette tables, two blackjack tables
 one banca francesa table; a cashier's cage; a bar with stools; the doors to the
 gardens. Dealers behind the tables and 20 to 40 patrons, fewer on Low: standing,
 sitting, playing, talking. It must look like a place worth walking into at the top
-quality tier on the owner's phone, and hold 60 frames a second there.
+quality tier on the reference phone, and hold 60 frames a second there.
 
 ### 2.3 `casino`: the games
 

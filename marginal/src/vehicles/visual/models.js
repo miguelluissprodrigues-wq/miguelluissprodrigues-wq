@@ -9,8 +9,8 @@ import { MACHINE_COCKPITS, TUK, buildMoto, buildScooter, buildTuk } from './mach
 import { Builder, LAMP, MAT, box, style } from './mesh.js';
 import { Shell } from './shell.js';
 
-/** Levels of detail, nearest first. */
-export const LEVELS = ['near', 'mid', 'far', 'box'];
+/** Levels of detail, nearest first. `hero` is a finer `near` for the one vehicle the camera is closest to. */
+export const LEVELS = ['near', 'mid', 'far', 'box', 'hero'];
 
 /** Catalogue entry of `id`; throws a RangeError for anything the catalogue does not have. */
 export function entryOf(id) {
@@ -39,7 +39,9 @@ const MACHINES = { scooter_a: buildScooter, moto_a: buildMoto, tuk_a: buildTuk }
 function* build(id, level) {
   const entry = entryOf(id);
   const b = new Builder();
+  b.layered = level === 'near' || level === 'hero';
   if (level !== 'proxy') contactShadow(b, entry.dims);
+  if (level !== 'proxy' && level !== 'box') roadLight(b, entry.dims);
   if (level === 'box') boxes(b, id, entry);
   else if (MACHINES[id]) yield* MACHINES[id](b, entry, TUK, level === 'proxy' && id !== 'tuk_a' ? 'mid' : level);
   else yield* buildCar(b, entry, DESIGNS[id], level);
@@ -50,9 +52,21 @@ function* build(id, level) {
 function contactShadow(b, d) {
   const k = b.chunk();
   const s = style({ mat: MAT.blob, color: 0 });
-  const w = d.trackR ? d.width / 2 + 0.22 : 0.34;
-  const z0 = -(d.wheelbase / 2 + d.overhangF) - 0.22; const z1 = z0 + d.length + 0.44;
+  const w = d.trackR ? d.width / 2 + 0.3 : 0.4;
+  const z0 = -(d.wheelbase / 2 + d.overhangF) - 0.3; const z1 = z0 + d.length + 0.6;
   k.quad(k.v(-w, 0.012, z1, 0, 0), k.v(w, 0.012, z1, 1, 0), k.v(w, 0.012, z0, 1, 1), k.v(-w, 0.012, z0, 0, 1), s);
+}
+
+/**
+ * What the head lamps throw on the road, for vehicles without a light of the pool: a strip that rises with the distance, so
+ * that a road which is not quite even does not swallow it. The shader draws the cones; they add light and cover nothing.
+ */
+function roadLight(b, d) {
+  const k = b.chunk(80);
+  const s = style({ mat: MAT.beam, color: 0 });
+  const z = -(d.wheelbase / 2 + d.overhangF) - 0.15;
+  const n = 4;
+  k.grid(1, n, (i, j) => { const t = j / n; const w = 1.5 + 2.6 * t; return [(i * 2 - 1) * w, 0.03 + 0.1 * t, z - 17 * t, i, t]; }, s);
 }
 
 /** Two or three boxes: what is left of a car beyond a few hundred metres. */
@@ -91,10 +105,11 @@ function boxes(b, id, entry) {
  * Geometry of one level of one vehicle. For `near` and `mid` a simplified caster for the shadow
  * pass follows the visible triangles in the index.
  * @param {string} id catalogue id
- * @param {'near'|'mid'|'far'|'box'} level
+ * @param {'hero'|'near'|'mid'|'far'|'box'} level
  * @returns {{ position: Float32Array, normal: Int16Array, mat: Uint8Array, col: Uint8Array, extra: Float32Array, tags: Uint8Array,
  *   index: Uint16Array|Uint32Array, bounds: number[][], main: number, glass: number, proxy: number }} index counts: `main` all visible triangles,
- *   `glass` the see-through ones at their end, `proxy` the shadow caster behind them
+ *   `glass` the see-through ones at their end, `beam` the light on the road before those, `split` where the second draw call
+ *   begins, `layered` whether that one holds all that is blended, `proxy` the shadow caster behind the visible ones
  */
 export function buildModel(id, level) {
   const steps = buildModelSteps(id, level);
@@ -106,7 +121,8 @@ export function* buildModelSteps(id, level) {
   const m = yield* build(id, level);
   m.main = m.index.length;
   m.proxy = 0;
-  if (level !== 'near' && level !== 'mid') return m;
+  m.layered = false;
+  if (level === 'far' || level === 'box') return m;
   const p = yield* build(id, 'proxy');
   const n = m.position.length / 3;
   const total = n + p.position.length / 3;
@@ -124,7 +140,7 @@ export function* buildModelSteps(id, level) {
   return {
     position: join('position', Float32Array), normal: join('normal', Int16Array), mat: join('mat', Uint8Array),
     col: join('col', Uint8Array), extra: join('extra', Float32Array), tags: join('tags', Uint8Array),
-    index, bounds: m.bounds, main: m.index.length, glass: m.glass, proxy: p.index.length,
+    index, bounds: m.bounds, main: m.index.length, glass: m.glass, beam: m.beam, split: m.split, layered: level !== 'mid', proxy: p.index.length,
   };
 }
 

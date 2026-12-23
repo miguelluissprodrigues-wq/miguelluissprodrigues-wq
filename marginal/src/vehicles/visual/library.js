@@ -4,22 +4,29 @@
  */
 import { BufferAttribute, BufferGeometry, Box3, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Sphere, Vector3 } from 'three';
 import { createAtlas } from './atlas.js';
-import { SLOT, STRIDE, createMaterial } from './material.js';
-import { buildModel, buildModelSteps } from './models.js';
+import { BOUNDS } from './bounds.js';
+import { Followed, followRange, followScore } from './followed.js';
+import { SLOT, STRIDE, createMaterial, packThree } from './material.js';
+import { LEVELS, buildModel, buildModelSteps } from './models.js';
+import { StreetCube } from './street.js';
 
 /**
  * Tier knobs. Distances in metres from the camera up to which a level is drawn; beyond `box`
- * nothing is. `spot`: a vehicle asks for a real headlamp within this distance; `blob`: strength
- * of the contact shadow; `shadow`: vehicles cast within this distance.
+ * nothing is. `hero`: the single vehicle that the camera follows, one at a time, gets a finer `near` within so many times the
+ * distance of the game's chase camera for its length (`followed.js`); 0: none does. `spot`: a vehicle
+ * asks for a real headlamp within this distance; `beam`: lamps without one lighten the road as far as this; `blob`: strength
+ * of the contact shadow in sunshine; `shadow`: vehicles cast within this distance; `cube`: pixels per face of the reflection
+ * cube round the vehicle drawn at `hero`.
  */
 export const VEHICLE_KNOBS = {
-  low: { near: 0, mid: 15, far: 70, box: 320, spot: 0, blob: 0.75, shadow: 0 },
-  medium: { near: 14, mid: 50, far: 220, box: 550, spot: 35, blob: 0.45, shadow: 60 },
-  high: { near: 22, mid: 75, far: 320, box: 800, spot: 45, blob: 0.45, shadow: 60 },
-  ultra: { near: 35, mid: 110, far: 450, box: 1100, spot: 45, blob: 0.45, shadow: 60 },
+  low: { hero: 0, near: 0, mid: 15, far: 70, box: 320, spot: 0, beam: 60, blob: 0.75, shadow: 0, cube: 0 },
+  medium: { hero: 0, near: 14, mid: 50, far: 220, box: 550, spot: 35, beam: 90, blob: 0.45, shadow: 60, cube: 0 },
+  high: { hero: 2.2, near: 27, mid: 75, far: 320, box: 800, spot: 45, beam: 120, blob: 0.45, shadow: 60, cube: 256 },
+  ultra: { hero: 2.6, near: 35, mid: 110, far: 450, box: 1100, spot: 45, beam: 150, blob: 0.45, shadow: 60, cube: 256 },
 };
 
-const LEVEL_NAMES = ['near', 'mid', 'far', 'box'];
+/** Index of the finer `near` in `LEVELS`. */
+export const HERO = 4;
 const libraries = new WeakMap();
 
 /** The library of `ctx`, made anew when the tier has crossed the Low boundary. */
@@ -39,26 +46,74 @@ export function disposeLibrary(ctx) {
 
 class Library {
   constructor(ctx, low) {
+    this.ctx = ctx;
     this.gfx = ctx.gfx;
     this.low = low;
     this.models = new Map();
-    this.atlas = createAtlas();
-    ctx.gfx.track('vehicles.lettering', Math.round(1024 * 512 * 4 / 3));
+    const sharp = low ? 1 : 2;
+    this.atlas = createAtlas(sharp);
+    ctx.gfx.track('vehicles.lettering', Math.round(1024 * 512 * sharp * sharp * 4 / 3));
+    /** What the followed car mirrors; null on Low. */
+    this.street = low ? null : new StreetCube(ctx, VEHICLE_KNOBS.high.cube);
     this.material = createMaterial(ctx, this.atlas);
-    this.glass = createMaterial(ctx, this.atlas, true);
+    this.glass = createMaterial(ctx, this.atlas, 'glass');
+    // By kind of model: coarse, near, followed. Low has no near models.
+    this.dress = low ? [[this.material, this.glass]] : [
+      [this.material, this.glass], [createMaterial(ctx, this.atlas, 'solid'), this.glass],
+      [createMaterial(ctx, this.atlas, 'solid', this.street.uniforms), createMaterial(ctx, this.atlas, 'glass', this.street.uniforms)],
+    ];
+    this.scheduler = ctx.scheduler;
+    /** The one vehicle that is drawn at `hero`. */
+    this.followed = new Followed();
   }
 
-  /** @param {string} id @param {number} level 0 near … 3 box */
+  /**
+   * Ask for the `hero` level, once a frame. The vehicle the camera follows has it (`followed.js`).
+   * @param {object} visual @param {number} distance metres @param {number} reach the knob `hero`
+   * @returns {boolean} whether the vehicle may be drawn with it now; the model is built in slices the first time
+   */
+  claimHero(visual, distance, reach) {
+    const range = followRange(reach, visual._dims.length);
+    if (distance >= range * 1.2) { this.releaseHero(visual); return false; }
+    const { time, camera } = this.ctx;
+    const score = visual.followed ? -1 : followScore(camera, visual._matrix, BOUNDS[visual.type], distance);
+    const had = this.followed.owner;
+    const has = this.followed.ask(visual, score, distance, range, time.frame, time.now);
+    if (had && had !== this.followed.owner) this.street?.leave(had);
+    if (!has) return false;
+    const key = visual.type + HERO;
+    if (this.models.has(key)) return true;
+    this.building ??= new Set();
+    if (!this.building.has(key)) {
+      this.building.add(key);
+      const lib = this; const { type } = visual;
+      this.scheduler.add(function* () { yield* lib.modelSteps(type, HERO); }, { priority: 3, label: 'vehicles.hero' });
+    }
+    return false;
+  }
+
+  /** Metres at which near models give way to coarser ones: their windows darken towards it. */
+  handover(near) {
+    this.glass.userData.vehNear.value = near || 1e6;
+  }
+
+  /** A vehicle is gone or far away. */
+  releaseHero(visual) {
+    this.followed.leave(visual);
+    this.street?.leave(visual);
+  }
+
+  /** @param {string} id @param {number} level index into `LEVELS`: 0 near … 3 box, 4 hero */
   model(id, level) {
     const key = id + level;
-    return this.models.get(key) ?? this._keep(key, buildModel(id, LEVEL_NAMES[level]));
+    return this.models.get(key) ?? this._keep(key, buildModel(id, LEVELS[level]));
   }
 
   /** The same, in steps for a scheduler job. */
   * modelSteps(id, level) {
     const key = id + level;
     if (this.models.has(key)) return;
-    const m = yield* buildModelSteps(id, LEVEL_NAMES[level]);
+    const m = yield* buildModelSteps(id, LEVELS[level]);
     if (!this.models.has(key) && !this.disposed) this._keep(key, m);
   }
 
@@ -83,8 +138,8 @@ class Library {
       g.dispose();
     }
     this.models.clear();
-    this.material.dispose();
-    this.glass.dispose();
+    for (const pair of this.dress) for (const material of pair) material.dispose();
+    this.street?.dispose();
     this.atlas.dispose();
     this.gfx.untrack('vehicles.lettering');
   }
@@ -104,10 +159,10 @@ export function wrapGeometry(model, instances) {
   for (const name in model.attributes) g.setAttribute(name, model.attributes[name]);
   for (const name in instances.attributes) g.setAttribute(name, instances.attributes[name]);
   g.setIndex(model.indexAttribute);
-  g.setDrawRange(0, model.main - model.glass);
+  g.setDrawRange(0, model.split);
   g.boundingBox = model.box;
   g.boundingSphere = model.sphere;
-  g.userData = { main: model.main, glass: model.glass, proxy: model.proxy };
+  g.userData = { main: model.main, glass: model.glass, beam: model.beam, split: model.split, layered: model.layered, proxy: model.proxy, lit: false };
   return g;
 }
 
@@ -117,6 +172,53 @@ export function releaseGeometry(g, model, keep = null) {
   for (const name in model.attributes) if (g.attributes[name] === model.attributes[name]) g.deleteAttribute(name);
   g.setIndex(null);
   g.dispose();
+}
+
+/**
+ * What only the lapse of time shows of a vehicle that is posed frame by frame: how fast its wheels turn, and that it is in use
+ * (its daytime lamps are lit until 20 s after the last move).
+ */
+export class Motion {
+  constructor() {
+    this.spin = 0;                                            // latest rolling angle given, radians
+    this._last = 0;
+    this._at = -1;
+    this._until = -1;
+    /** 0 the spokes are seen … 1 a disc. */
+    this.blur = 0;
+    this.day = 0;
+  }
+
+  /** @param {number} now seconds, once a frame */
+  update(now) {
+    const dt = now - this._at;
+    if (dt <= 0) return;
+    let d = this.spin - this._last;
+    if (this._at < 0) d = 0;
+    if (Math.abs(d) > 1e-4) this._until = now + 20;
+    d = Math.abs(d) / dt;
+    if (d < 400) this.blur = smooth((d - 9) / 14);            // a jump: the angle was wound back
+    this.day = now < this._until ? 1 : 0;
+    this._last = this.spin;
+    this._at = now;
+  }
+}
+const smooth = (t) => { const x = Math.min(Math.max(t, 0), 1); return x * x * (3 - 2 * x); };
+
+/** How much of the light of a lamp shows on the road: all of it at night, a hint of it at dusk. */
+export const gloomOf = (ctx) => Math.max(ctx.gfx.uniforms.uNight.value, 0.35 * ctx.env.dusk);
+
+/**
+ * What a vehicle does to the ground, and the blur of its wheels, for `iMisc.z`.
+ * @param {object} ctx @param {object} k tier knobs @param {number} level @param {number} distance
+ * @param {number} air 1 on the ground … 0 well above it @param {number} blur @param {number} head its head lamps
+ */
+export function groundOf(ctx, k, level, distance, air, blur, head) {
+  const sun = Math.min(ctx.env.key.intensity / 1.5, 1);
+  const casts = distance < k.shadow && level !== 2 && level !== 3;
+  const blob = casts ? k.blob + (0.85 - k.blob) * (1 - sun) : Math.max(k.blob, 0.8);   // its real shadow does the rest
+  const beam = distance < k.beam ? head * gloomOf(ctx) * Math.min((1 - distance / k.beam) * 3, 1) : 0;
+  return packThree(blob * air, blur, beam);
 }
 
 /**
@@ -131,9 +233,10 @@ export function chooseLevel(k, distance, now, low) {
 }
 
 /**
- * The two meshes of `count` vehicles, sharing geometry and instances. The body is drawn after the
- * road markings and before the sea, so that a car standing in shallow water shows below the surface;
- * the see-through glass after the sea and without writing depth, so that the sea shows in the windows.
+ * The two meshes of `count` vehicles, sharing geometry and instances. The body is drawn before the sea, so that a car standing
+ * in shallow water shows below the surface; the see-through glass after the sea and without writing depth, so that the sea
+ * shows in the windows. The light that lamps throw on the road goes with the glass, while `userData.lit` of the geometry is
+ * set, and on near models all else that is blended.
  * @returns {{ mesh: InstancedMesh, glass: InstancedMesh }}
  */
 export function makeMeshes(lib, geometry, count, name) {
@@ -146,6 +249,7 @@ export function makeMeshes(lib, geometry, count, name) {
   mesh.customDepthMaterial = lib.material.userData.depthMaterial;
   mesh.raycast = nothing;
   useShadowProxy(mesh);
+  mesh.onBeforeRender = drawBody;
   const glass = new InstancedMesh(geometry, lib.glass, 0);
   glass.name = name + '.glass';
   glass.instanceMatrix = mesh.instanceMatrix;
@@ -153,21 +257,34 @@ export function makeMeshes(lib, geometry, count, name) {
   glass.renderOrder = layers.TRANSPARENT;
   glass.receiveShadow = !lib.low;
   glass.raycast = nothing;
+  dress(lib, mesh, glass);
   glass.onBeforeRender = drawGlass;
-  glass.onAfterRender = drawBody;
   return { mesh, glass };
 }
 
 const nothing = () => {};
-const drawGlass = (_r, _s, _c, geometry) => geometry.setDrawRange(geometry.userData.main - geometry.userData.glass, geometry.userData.glass);
-const drawBody = (_r, _s, _c, geometry) => geometry.setDrawRange(0, geometry.userData.main - geometry.userData.glass);
+const drawGlass = (_r, _s, _c, geometry) => {
+  const { main, glass, split, lit, layered } = geometry.userData;
+  const start = lit || layered ? split : main - glass;
+  geometry.setDrawRange(start, main - start);
+};
+const drawBody = (_r, _s, _c, geometry) => geometry.setDrawRange(0, geometry.userData.split);
+
+/** Whether the second mesh has anything to draw. */
+export const hasOverlay = ({ layered, glass, beam, lit }) => layered || glass > 0 || (lit && beam > 0);
+
+/** Give the two meshes the materials for their geometry. @param {boolean} [followed] the one vehicle that mirrors its street */
+export function dress(lib, mesh, glass, followed = false) {
+  const { layered } = mesh.geometry.userData;
+  [mesh.material, glass.material] = lib.dress[layered ? (followed ? 2 : 1) : 0];
+}
 
 /** Shadow pass: draw the simplified caster behind the visible triangles instead of them. */
 function useShadowProxy(mesh) {
   mesh.onBeforeShadow = (_r, _o, _c, _sc, geometry) => {
     const { main, proxy } = geometry.userData;
     if (proxy) geometry.setDrawRange(main, proxy);
-    else geometry.setDrawRange(0, main);
+    else drawBody(_r, _o, _c, geometry);
   };
   mesh.onAfterShadow = (_r, _o, _c, _sc, geometry) => drawBody(_r, _o, _c, geometry);
 }

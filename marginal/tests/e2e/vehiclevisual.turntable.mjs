@@ -36,8 +36,7 @@ await run({ task: 'vehiclevisual.turntable', sys: 'fx', at: '445,-296', quality:
     await game.render();
     await shot('day-' + name);
     const s = await game.stats();
-    const glass = types.filter((t) => VEHICLES[t].wheels > 2).length;
-    assert.equal(s.calls.main, 1 + (types.length + glass) * 3, 'the floor, one call per vehicle and one for its glass');
+    assert.equal(s.calls.main, 1 + types.length * 2 * 3, 'the floor, and per vehicle one call for what is solid and one for what is blended');
   }
   // The coarser levels, in white: a patch that sinks into the shell shows as a notch in the black trim.
   const ids = Object.values(SHEETS).flat();                   // the bus last

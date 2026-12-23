@@ -145,10 +145,13 @@ The upper way is the one with the higher `level + ½ bridge − ½ tunnel`.
 | `end_a`, `end_b` | `deckEnd` name: `cut` = goes on in another deck at that node; else `abutment`, or `stairs` for foot decks |
 | `shortfall` | metres by which a junction kept an end short of the wanted 8 m past the lower corridor |
 
-A road or rail deck covers the mapped bridge span and at least the lower corridor plus 8 m
-on each side, measured along the deck and corrected for the crossing angle. It runs on
-through plain segment joins and stops at junctions. Where the junction itself lies over the
-lower way, each arm carries a short deck. `geom` has no 5 m abutment extension yet: that
+A road or rail deck covers the mapped bridge span and at least the lower corridor (for a street with 4 m for its
+pavements) plus 11 m on each side, measured along the deck, or more where it takes that to be 8 m clear at right
+angles. The reason is the wall that the game builds: it stands at the foot of the bank, up to 10 m in from the end of
+the span, and a 5 m grid needs 7 to 8 m between the height of the deck and a level street. The deck runs on
+into the next segment at a plain join. At a junction it ends, and every other arm of the junction starts with a short
+deck of its own (the length that was missing, at least 6 m). A footbridge within 9 m of a road deck is as
+long as that deck. `geom` has no 5 m abutment extension yet: that
 belongs to the deck records of `grade`.
 
 - `garages.parquet` (case 1): dropped service parts below ground: `seg`, `s0`, `s1`,

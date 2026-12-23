@@ -10,10 +10,15 @@ import shapely
 
 from . import geom, network
 
-ABUTMENT = 8.0                   # m added on each side of the lower corridor (case 6)
+ABUTMENT, ROOM = 11.0, 8.0       # m added along the deck on each side of the lower corridor (case 6), and at least at right
+                                 # angles to it: the abutment wall of the game stands up to 10 m in from the end of the
+                                 # span, and the 5 m grid needs 7 to 8 m from the height of the deck to a level street
 CLEAR_ROAD, CLEAR_FOOT, CLEAR_FOOTBRIDGE = 6.5, 3.5, 5.0
 RAIL_WIDTH, WALK_WIDTH = 4.0, 2.5
-ARM_EXTRA = 2.0                  # m past the lower corridor for side arms of a junction on a deck
+PAVEMENTS = 4.0                  # m on top of the carriageway of a street below: a raised pavement on both sides
+STREETS = ("primary", "secondary", "tertiary", "unclassified", "residential", "living_street")
+ARM_FROM, ARM_LEAST = 0.4, 6.0     # m: length that has to be missing for decks on the arms of a junction, and their least length
+BESIDE, BESIDE_MOST = 9.0, 25.0    # m from a footway on a bridge to the middle of the road deck it goes with; m it is lengthened by
 MERGE_GAP = 10.0                 # m: decks of one way closer than this become one
 
 
@@ -109,9 +114,10 @@ def build_decks(crossings, segments, kept, width_of, junctions):
 
     junctions: {connector id: [(segment, s), ...]} of the kept drivable segments.
     A deck is the bridge stretch of the upper way joined with the lower corridor plus
-    ABUTMENT on both sides; it may run on into the next segment at a plain segment join
-    and stops at real junctions, whose level it would otherwise lift. Where a junction
-    itself lies over the lower corridor, each of its arms gets a short deck of its own.
+    ABUTMENT on both sides; it may run on into the next segment at a plain segment join.
+    At a real junction the deck ends, and every other arm of the junction starts with a
+    deck of its own over what is left of that length: an abutment at the junction would
+    put its wall, or the foot of its bank, on the lower way.
     """
     spans = {}                   # segment id -> [[s0, s1, {crossings}, shortfall, anchor]]
     by_id = {s.id: s for s in segments}
@@ -131,9 +137,11 @@ def build_decks(crossings, segments, kept, width_of, junctions):
             add(seg, *bridge, k)
             continue
         sin, cos = max(np.sin(np.radians(c.angle)), 0.35), np.cos(np.radians(c.angle))
-        core = (c.lower_width + width_of(seg, s) * cos) / sin / 2
+        lower = c.lower_width + (PAVEMENTS if c.lower.kind == "road" and c.lower.cls in STREETS else 0.0)
+        core = (lower + width_of(seg, s) * cos) / sin / 2
         lo, hi = min(bridge[0], s - core), max(bridge[1], s + core)
-        want_lo, want_hi = min(bridge[0], s - core - ABUTMENT), max(bridge[1], s + core + ABUTMENT)
+        beyond = core + max(ABUTMENT, ROOM / sin)
+        want_lo, want_hi = min(bridge[0], s - beyond), max(bridge[1], s + beyond)
         for sign, inner, outer in ((-1, lo, want_lo), (1, hi, want_hi)):
             _extend(seg, s, inner, outer, sign, k, junctions, kept, add)
 
@@ -150,6 +158,7 @@ def build_decks(crossings, segments, kept, width_of, junctions):
                 out.append([it[0], it[1], set(it[2]), it[3], it[4]])
         merged[sid] = out
     _join_bridges(merged, by_id, kept)
+    _beside_roads(merged, by_id, kept)
     return _chain(merged, by_id, junctions)
 
 
@@ -163,8 +172,8 @@ def _junction_between(seg, s0, s1, junctions):
     return any(s0 <= s <= s1 and _is_junction(cid, junctions) for s, cid in seg.connectors)
 
 
-def _extend(seg, s, inner, outer, sign, k, junctions, kept, add):
-    """Add the stretch from s to `outer`, stopping at junctions beyond `inner`."""
+def _extend(seg, s, inner, outer, sign, k, junctions, kept, add, arm=False):
+    """Add the stretch from s to `outer`. At a junction beyond `inner` it goes on into every arm."""
     a, reach, walls = s, abs(outer - s), abs(inner - s)
     travelled = 0.0
     seen = set()
@@ -174,30 +183,32 @@ def _extend(seg, s, inner, outer, sign, k, junctions, kept, add):
         target = a + sign * (reach - travelled)
         stop = target if (target > 0 if sign < 0 else target < seg.length) else end
         # junctions strictly beyond the part that has to be on the deck
-        blocked = sorted(abs(c - a) for c, cid in seg.connectors
+        blocked = sorted((abs(c - a), cid) for c, cid in seg.connectors
                          if (c - a) * sign > 0.01 and (stop - c) * sign >= -0.01
                          and travelled + abs(c - a) >= walls - 0.5 and _is_junction(cid, junctions))
         if blocked:
-            stop = a + sign * blocked[0]
+            stop = a + sign * blocked[0][0]
         travelled += abs(stop - a)
         short = max(0.0, reach - travelled)
-        add(seg, min(a, stop), max(a, stop), k, short if blocked else 0.0)
-        if blocked or short < 0.05:
-            return
-        # the segment ended first: go on into the only other way there, if there is one
-        cid = next((cid for c, cid in seg.connectors if abs(c - end) < 0.01), None)
+        cid = blocked[0][1] if blocked else next((cid for c, cid in seg.connectors if abs(c - end) < 0.01), None)
         others = [(o, so) for o, so in junctions.get(cid, []) if o.id != seg.id]
-        if len(others) != 1 or not (others[0][1] < 0.01 or others[0][1] > others[0][0].length - 0.01) \
-                or others[0][0].id in seen or not kept(others[0][0], min(max(others[0][1], 0.1), others[0][0].length - 0.1)):
-            add(seg, min(a, stop), max(a, stop), k, short)
-            # a junction that lies over the lower way: every arm starts on the deck
-            for other, so in others if travelled < walls - 0.3 else []:
-                rest = walls - travelled + ARM_EXTRA
-                for d in (-1, 1):
-                    far = min(max(so + d * rest, 0.0), other.length)
-                    if abs(far - so) > 1.0 and kept(other, (so + far) / 2):
-                        add(other, min(so, far), max(so, far), k, arm=True)
+        plain = not blocked and len(others) == 1 and (others[0][1] < 0.01 or others[0][1] > others[0][0].length - 0.01) \
+            and others[0][0].id not in seen and kept(others[0][0], min(max(others[0][1], 0.1), others[0][0].length - 0.1))
+        add(seg, min(a, stop), max(a, stop), k, 0.0 if plain else short, arm)
+        if short < (0.05 if plain else ARM_FROM):
             return
+        if not plain:
+            # a junction: every arm starts on a deck
+            if arm and short < ARM_LEAST / 2:
+                return
+            short = max(short, 0.0 if arm else ARM_LEAST)
+            arms = [(o, so, d) for o, so in others for d in (-1, 1)] + ([(seg, stop, sign)] if blocked else [])
+            for other, so, d in arms:
+                room = so if d < 0 else other.length - so
+                if room > 0.5 and kept(other, so + d * min(room, short) / 2):
+                    _extend(other, so, so, so + d * short, d, k, junctions, kept, add, arm=True)
+            return
+        # the segment ended first: go on into the only other way there
         seg, a = others[0]
         sign = 1 if a < 0.01 else -1
 
@@ -236,6 +247,30 @@ def _join_bridges(merged, by_id, kept):
                        set().union(*[i[2] for i in overlapping]), max([0.0, *[i[3] for i in overlapping]]), anchor]
                 merged[other.id] = sorted([it for it in items if it not in overlapping] + [new], key=lambda x: x[0])
                 todo.append((other.id, merged[other.id].index(new)))
+
+
+def _beside_roads(merged, by_id, kept):
+    """A footbridge right beside a road deck is the pavement of that bridge: it is as long, or it would end
+    in the air over the bank of the abutment."""
+    roads = [shapely.linestrings(by_id[sid].part(it[0], it[1])) for sid in sorted(merged) if by_id[sid].kind == "road" for it in merged[sid]]
+    tree = shapely.STRtree(roads)
+    for sid in sorted(merged):
+        seg = by_id[sid]
+        if seg.kind != "walk":
+            continue
+        line = shapely.linestrings(seg.coords)
+        for it in merged[sid]:
+            mine = shapely.linestrings(seg.part(it[0], it[1]))
+            for r in sorted(tree.query(mine, predicate="dwithin", distance=BESIDE)):
+                for c in shapely.get_coordinates(roads[r])[[0, -1]]:
+                    p = shapely.Point(c)
+                    s = float(shapely.line_locate_point(line, p))
+                    if line.distance(p) > BESIDE or not kept(seg, s):
+                        continue
+                    if it[0] - BESIDE_MOST < s < it[0]:
+                        it[0] = s
+                    elif it[1] < s < it[1] + BESIDE_MOST:
+                        it[1] = s
 
 
 def _chain(merged, by_id, junctions):

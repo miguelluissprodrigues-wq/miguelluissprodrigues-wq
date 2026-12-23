@@ -6,6 +6,28 @@ import { FIXED_STEP, MAX_FIXED_STEPS } from './time.js';
 
 const EPS = 1e-9;
 
+/**
+ * Frame cap of docs/PHONE.md §4: tells which animation frames to draw so that at most `fps` a second are drawn. A display
+ * whose rate is no multiple of the cap gets the cap on average.
+ */
+export class FrameCap {
+  constructor() {
+    this._next = -Infinity;
+  }
+
+  /** @param {number} now ms @param {number} fps 0: no cap @returns {boolean} draw this frame */
+  due(now, fps) {
+    if (!(fps > 0)) {
+      this._next = now;
+      return true;
+    }
+    const step = 1000 / fps;
+    if (now < this._next - step * 0.25) return false;
+    this._next = now - this._next > step ? now + step : this._next + step;
+    return true;
+  }
+}
+
 export class FrameLoop {
   /**
    * @param {object} o

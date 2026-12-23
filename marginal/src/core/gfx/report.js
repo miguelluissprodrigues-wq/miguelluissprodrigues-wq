@@ -1,0 +1,186 @@
+/**
+ * The device report (docs/PHONE.md §1): what this phone does with the game, on one screen that fits one screenshot. Nobody
+ * can run a phone where the game is made; this page is how the phone tier is tuned.
+ *
+ * `ctx.game.deviceReport()` returns the lines, `ctx.game.showDeviceReport()` puts them on the screen, over the pause menu.
+ */
+const STRINGS = {
+  en: {
+    title: 'Device report', close: 'Close', send: 'Take one screenshot of this page and send it.', yes: 'yes', no: 'no',
+    quality: 'Quality', screen: 'Screen', canvas: 'Drawn', rate: 'Callbacks', first: 'Minute 1', tenth: 'Minute 10', now: 'Played',
+    work: 'Work', memory: 'Memory', limits: 'Limits', has: 'Has', lacks: 'Lacks', depth: 'Reversed depth', tests: 'Drawing tests',
+    webgpu: 'WebGPU adapter', gpu: 'Graphics', cores: 'Processor', errors: 'Errors', browser: 'Browser', data: 'Map',
+    passed: 'all passed', notRun: 'not run on this quality', failed: 'failed: {names}', asking: 'asking…', measuring: 'measuring…', notYet: 'not reached yet',
+    automatic: 'automatic', capped: 'system caps at 30 a second', none: 'none',
+    why: {
+      fixed: 'fixed by the address', player: 'the player’s choice', start: 'chosen at the start', raised: 'raised, frames were fast',
+      lowered: 'lowered, frames were slow', device: 'highest this device can draw', crash: 'lowered after a stop',
+    },
+  },
+  pt: {
+    title: 'Relatório do dispositivo', close: 'Fechar', send: 'Tira uma captura de ecrã desta página e envia-a.', yes: 'sim', no: 'não',
+    quality: 'Qualidade', screen: 'Ecrã', canvas: 'Desenhado', rate: 'Chamadas', first: 'Minuto 1', tenth: 'Minuto 10', now: 'Jogado',
+    work: 'Trabalho', memory: 'Memória', limits: 'Limites', has: 'Tem', lacks: 'Falta', depth: 'Profundidade invertida', tests: 'Testes de desenho',
+    webgpu: 'Adaptador WebGPU', gpu: 'Gráficos', cores: 'Processador', errors: 'Erros', browser: 'Navegador', data: 'Mapa',
+    passed: 'todos passaram', notRun: 'não feitos nesta qualidade', failed: 'falharam: {names}', asking: 'a perguntar…', measuring: 'a medir…', notYet: 'ainda não chegou',
+    automatic: 'automática', capped: 'o sistema limita a 30 por segundo', none: 'nenhum',
+    why: {
+      fixed: 'fixada pelo endereço', player: 'escolha do jogador', start: 'escolhida no arranque', raised: 'subiu, as imagens eram rápidas',
+      lowered: 'desceu, as imagens eram lentas', device: 'a mais alta que o dispositivo desenha', crash: 'desceu depois de uma paragem',
+    },
+  },
+};
+
+const CSS = `
+.device-report{position:absolute;inset:0;z-index:12;box-sizing:border-box;overflow:auto;pointer-events:auto;touch-action:pan-y;background:#F3EBD2;color:#1B1B1D;
+  padding:calc(10px + var(--safe-top,0px)) calc(14px + var(--safe-right,0px)) calc(10px + var(--safe-bottom,0px)) calc(14px + var(--safe-left,0px));
+  font:400 12px/1.35 var(--body)}
+.device-report *{touch-action:pan-y}
+.device-report header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.device-report h2{margin:0;font:700 22px/1.1 var(--sign);color:#1F4E8C}
+.device-report p{margin:0 0 4px}
+.device-report dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:1px 10px}
+.device-report dt{font-weight:600;color:#1F4E8C;white-space:nowrap}
+.device-report dd{margin:0;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+#shell .device-report button{border:0;min-height:48px;min-width:48px;padding:0 18px;background:#1F4E8C;color:#fff;font:600 18px/1 var(--sign);cursor:pointer}
+#app[data-layout=wide] .device-report{font-size:11px;line-height:1.25}
+#app[data-layout=wide] .device-report dl{grid-template-columns:auto 1fr auto 1fr}
+`;
+
+const NAMES = {
+  multiDraw: 'multi-draw', clipControl: 'clip control', colorBufferFloat: 'float targets', colorBufferHalfFloat: 'half-float targets',
+  floatLinear: 'float filtering', floatBlend: 'float blending', provokingVertex: 'provoking vertex', anisotropy: 'anisotropy', parallelCompile: 'parallel compile',
+};
+const num = (v, digits = 0) => v.toFixed(digits);
+const total = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+
+/** Adds `deviceReport` and `showDeviceReport` to `ctx.game`. @param {object} ctx after `ctx.gfx` exists */
+export class DeviceReport {
+  constructor(ctx) {
+    this.ctx = ctx;
+    ctx.i18n.register('report', STRINGS);
+    this._rate = 0;                                // callbacks a second
+    this._webgpu = null;                           // null: not asked, 'asking', true, false
+    this._panel = null;
+    ctx.game.deviceReport = () => this.rows().map(([name, value]) => `${name}: ${value}`);
+    ctx.game.showDeviceReport = () => this.show();
+    ctx.events.on('game:resume', () => this.close());
+    ctx.events.on('i18n:change', () => this._fill());
+  }
+
+  /** @returns {[string, string][]} names and values in the language of the game */
+  rows() {
+    const { ctx } = this;
+    const { config, gfx, world, debug } = ctx;
+    const t = (key, vars) => ctx.t('report.' + key, vars);
+    const yes = (v) => t(v ? 'yes' : 'no');
+    const s = gfx.stats();
+    const { limits, extensions } = gfx.capabilities;
+    const { log, pacer } = gfx.pace;
+    const { drawingBufferWidth: w, drawingBufferHeight: h } = gfx.renderer.getContext();
+    const minute = (i) => {
+      const m = log.minute(i);
+      return m ? `${num(m.ms, 1)} ms (${num(1000 / m.ms)}/s), 1 %: ${num(1000 / m.low)}/s, ${m.frames} × in ${num(m.seconds)} s` : t('notYet');
+    };
+    const failed = gfx.probe && Object.keys(gfx.probe).filter((k) => !gfx.probe[k]);
+    const names = (on) => Object.keys(extensions).filter((k) => extensions[k] === on).map((k) => NAMES[k]).join(', ') || t('none');
+    const heap = globalThis.performance && performance.memory ? `, JS ${num(performance.memory.usedJSHeapSize / 1048576)} MB` : '';
+    const { errors } = debug;
+    return [
+      [t('quality'), [ctx.t('gfx.' + config.quality), t('why.' + config.reason), ...(config.autoTier ? [t('automatic')] : []), ...(pacer.capped ? [t('capped')] : [])].join(', ')],
+      [t('screen'), `${gfx.width} × ${gfx.height} px, × ${num(window.devicePixelRatio || 1, 2)}`],
+      [t('canvas'), `${w} × ${h} = ${num((w * h) / 1e6, 2)} Mpx, × ${num(gfx.pixelRatio, 2)}, scale ${num(config.renderScale, 2)}`],
+      [t('rate'), this._rate ? `${num(this._rate)}/s` : t('measuring')],
+      [t('first'), minute(0)],
+      [t('tenth'), minute(9)],
+      [t('now'), `${Math.floor(log.seconds / 60)}:${String(Math.floor(log.seconds % 60)).padStart(2, '0')}`],
+      [t('work'), `${total(s.calls)} calls (${s.calls.main} + ${s.calls.shadow} + ${s.calls.post}), ${num(total(s.triangles) / 1000)} k triangles`],
+      [t('memory'), `${num(s.gpuMB)} MB tracked, canvas ${num(s.canvasMB)} MB${heap}; ${s.textures} textures, ${s.geometries} geometries, ${s.programs} programs`],
+      [t('limits'), `texture ${limits.textureSize}, layers ${limits.arrayLayers}, samples ${limits.samples}, units ${limits.fragmentTextures}, uniforms ${limits.vertexUniforms}/${limits.fragmentUniforms}, varyings ${limits.varyings}`],
+      [t('has'), names(true)],
+      [t('lacks'), names(false)],
+      [t('depth'), yes(gfx.reversedDepth)],
+      [t('tests'), !failed ? t('notRun') : failed.length ? t('failed', { names: failed.join(', ') }) : t('passed')],
+      [t('webgpu'), typeof this._webgpu === 'boolean' ? yes(this._webgpu) : t('asking')],
+      [t('gpu'), this._gpu()],
+      [t('cores'), `${navigator.hardwareConcurrency || '?'}, WebAssembly ${yes(debug.host.wasm)}`],
+      [t('data'), `${world ? world.manifest.build : '–'}, png ${world ? world.heightDecoder : '–'}`],
+      [t('errors'), errors.length ? `${errors.length}: ${errors[0].id} ${errors[0].where}: ${errors[0].message}`.slice(0, 200) : t('none')],
+      [t('browser'), navigator.userAgent],
+    ];
+  }
+
+  _gpu() {
+    const gl = this.ctx.gfx.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  }
+
+  /** Put the report over everything; it goes with its button or when the game goes on. */
+  show() {
+    const { shell } = this.ctx.game;
+    if (this._panel || !shell) return;
+    const make = (tag, parent) => parent.appendChild(document.createElement(tag));
+    const panel = document.createElement('section');
+    panel.className = 'device-report';
+    make('style', panel).textContent = CSS;
+    const head = make('header', panel);
+    this._title = make('h2', head);
+    this._button = make('button', head);
+    this._button.type = 'button';
+    this._button.addEventListener('click', () => this.close());
+    this._note = make('p', panel);
+    this._list = make('dl', panel);
+    this._panel = panel;
+    this._fill();
+    (shell.root.isConnected ? shell.root : this.ctx.uiRoot).append(panel);
+    this._measure();
+    this._askWebGpu();
+  }
+
+  close() {
+    this._panel?.remove();
+    this._panel = null;
+  }
+
+  _fill() {
+    if (!this._panel) return;
+    const { t } = this.ctx;
+    this._title.textContent = t('report.title');
+    this._button.textContent = t('report.close');
+    this._note.textContent = t('report.send');
+    this._list.textContent = '';
+    for (const [name, value] of this.rows()) {
+      this._list.appendChild(document.createElement('dt')).textContent = name;
+      this._list.appendChild(document.createElement('dd')).textContent = value;
+    }
+  }
+
+  /** Counts callbacks of the browser for a second. */
+  _measure() {
+    let n = 0;
+    let from = 0;
+    const tick = (now) => {
+      if (!this._panel) return;
+      if (n++ === 0) from = now;
+      if (now - from < 1000) {
+        requestAnimationFrame(tick);
+        return;
+      }
+      this._rate = ((n - 1) * 1000) / (now - from);
+      this._fill();
+    };
+    requestAnimationFrame(tick);
+  }
+
+  async _askWebGpu() {
+    if (this._webgpu !== null) return;
+    this._webgpu = 'asking';
+    let offered = false;
+    try {
+      offered = !!(navigator.gpu && await navigator.gpu.requestAdapter());
+    } catch { /* refused: none */ }
+    this._webgpu = offered;
+    this._fill();
+  }
+}

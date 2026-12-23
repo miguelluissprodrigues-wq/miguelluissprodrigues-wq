@@ -17,10 +17,11 @@ import { hash32 } from '../../core/hash.js';
 import { encodePlate } from './atlas.js';
 import { BOUNDS } from './bounds.js';
 import { applyDent, hangBumper } from './damage.js';
-import { VEHICLE_KNOBS, chooseLevel, disposeLibrary, instanceBuffer, libraryOf, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
+import { HERO, Motion, VEHICLE_KNOBS, chooseLevel, disposeLibrary, dress, gloomOf, groundOf, hasOverlay, instanceBuffer, libraryOf, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
 import { packPair, packSteer } from './material.js';
 import { TAG } from './mesh.js';
 import { entryOf } from './models.js';
+import { packPaint, paintOf } from './paint.js';
 import { VehicleBatch } from './batch.js';
 
 export { VEHICLE_KNOBS } from './library.js';
@@ -43,15 +44,14 @@ export function plateFor(seed) {
 }
 
 /** Write paint, plate and seed of one vehicle into an instance buffer. Shared with the batch. */
-export function writeLook(array, o, typeId, { color, plate, seed = 0, dirt }, blob) {
+export function writeLook(array, o, typeId, { color, plate, seed = 0, dirt }) {
   const entry = entryOf(typeId);
   const hex = color ?? entry.colors[hash32(seed | 0, 7002) % entry.colors.length];
   scratch.c.set(hex);
   array[o] = scratch.c.r; array[o + 1] = scratch.c.g; array[o + 2] = scratch.c.b;
-  array[o + 3] = dirt ?? 0.08 + 0.5 * ((hash32(seed | 0, 7003) % 1000) / 1000) ** 3;
+  array[o + 3] = packPaint(paintOf(typeId, entry, hex, seed | 0), dirt ?? 0.06 + 0.5 * ((hash32(seed | 0, 7003) % 1000) / 1000) ** 3);
   array[o + 20] = encodePlate(plate ?? '') ?? encodePlate(plateFor(seed));
   array[o + 21] = (hash32(seed | 0, 7004) % 1000) / 1000;
-  array[o + 22] = blob;
 }
 
 class VehicleVisual {
@@ -63,10 +63,14 @@ class VehicleVisual {
     this._knobs = VEHICLE_KNOBS[ctx.config.quality];
     this._dims = entry.dims;
     this._seed = seed | 0;
+    /** Set it on the vehicle that is driven: it then has the finest model and the reflections of its street whatever else is near. */
+    this.followed = false;
     this._data = instanceBuffer(1);
     this._a = this._data.buffer.array;
-    writeLook(this._a, 0, typeId, { color, plate, seed, dirt }, this._knobs.blob);
+    writeLook(this._a, 0, typeId, { color, plate, seed, dirt });
     this._geometries = [];
+    this._motion = new Motion();
+    this._air = 1;                                            // 1 on the ground, 0 well above it
     this._own = [];                                           // per level: the deformed copy, once it was shown
     this._dents = [];
     this._dentCount = 0;
@@ -83,7 +87,9 @@ class VehicleVisual {
     // Without a distance the far model stands in until the first `lod`: a vehicle that appears far away
     // never has its near model built.
     this.level = distance === undefined ? FAR : chooseLevel(this._knobs, distance, 0, this._lib.low);
-    const { mesh, glass } = makeMeshes(this._lib, this._geometry(this.level), 1, 'body');
+    this._drawn = this.level;                                 // the same, or `HERO` instead of 0
+    this._ground(distance ?? Infinity);
+    const { mesh, glass } = makeMeshes(this._lib, this._geometry(this._drawn), 1, 'body');
     mesh.setMatrixAt(0, IDENTITY);
     this._mesh = mesh;
     this._glass = glass;
@@ -113,6 +119,12 @@ class VehicleVisual {
     this._front = entry.wheels === 4 ? 2 : 1;
   }
 
+  /** Where it stands: `matrixWorld.elements`, up to date. */
+  get _matrix() {
+    this.object3D.updateWorldMatrix(true, false);
+    return this.object3D.matrixWorld.elements;
+  }
+
   _geometry(level) {
     this._geometries[level] ??= wrapGeometry(this._lib.model(this.type, level), this._data);
     this._sync(level);
@@ -121,9 +133,28 @@ class VehicleVisual {
 
   /** Draw the current level. */
   _show() {
-    const g = this._geometry(this.level);
-    this._mesh.geometry = this._glass.geometry = g;
-    this._glass.visible = this._mesh.visible && g.userData.glass > 0;
+    this._mesh.geometry = this._glass.geometry = this._geometry(this._drawn);
+    dress(this._lib, this._mesh, this._glass, this._drawn === HERO);
+    this._showGlass();
+  }
+
+  _showGlass() {
+    const { userData } = this._mesh.geometry;
+    userData.lit = this._beam;
+    this._glass.visible = this._mesh.visible && hasOverlay(userData);
+  }
+
+  /** Contact shadow, blur of the wheels and light on the road; the lamps that burn by day. */
+  _ground(distance) {
+    const a = this._a;
+    const { blur, day } = this._motion;
+    const head = this._spot?.lit ? 0 : this._lights.head;
+    const v = groundOf(this.ctx, this._knobs, this._drawn, distance, this._air, blur, head);
+    const lamps = packPair(this._lights.head, day);
+    this._beam = v >= 65536;
+    if (a[22] === v && a[4] === lamps) return;
+    a[22] = v; a[4] = lamps;
+    this._data.buffer.needsUpdate = true;
   }
 
   /**
@@ -144,6 +175,7 @@ class VehicleVisual {
     if (spin !== undefined) {
       const turn = spin % (Math.PI * 2);
       a[i < 3 ? 13 + i : 23] = turn;
+      if (i === this.wheels.length - 1) this._motion.spin = spin;
       w.rotation.x = -turn;
     }
     if (travel !== undefined) {
@@ -152,7 +184,7 @@ class VehicleVisual {
       if (i === this.wheels.length - 1) {                     // in the air: no contact shadow
         let sum = 0;
         for (let k = 0; k <= i; k++) sum += a[16 + k];
-        a[22] = this._knobs.blob * Math.min(Math.max(1 + (sum / (i + 1) + 0.04) * 14, 0), 1);
+        this._air = Math.min(Math.max(1 + (sum / (i + 1) + 0.04) * 14, 0), 1);   // applied by `lod`
       }
     }
     this._data.buffer.needsUpdate = true;
@@ -173,7 +205,7 @@ class VehicleVisual {
     }
     if (!changed) return;
     const a = this._a;
-    a[4] = l.head; a[5] = l.head; a[6] = l.brake; a[7] = l.reverse;
+    a[4] = packPair(l.head, this._motion.day); a[5] = l.head; a[6] = l.brake; a[7] = l.reverse;
     a[8] = packPair(l.indL, l.indR); a[10] = l.siren;
     this._data.buffer.needsUpdate = true;
   }
@@ -273,19 +305,24 @@ class VehicleVisual {
    */
   lod(distance) {
     const k = this._knobs = VEHICLE_KNOBS[this.ctx.config.quality] ?? this._knobs;
-    const level = chooseLevel(k, distance, this.level, this._lib.low);
+    this._lib.handover(k.near);
     this._mesh.visible = distance < k.box;
-    if (level !== this.level) {
-      this.level = level;
-      this._show();
-    } else this._glass.visible = this._mesh.visible && this._mesh.geometry.userData.glass > 0;
+    this._motion.update(this.ctx.time.now);
+    const drawn = k.hero && this._lib.claimHero(this, distance, k.hero) ? HERO : chooseLevel(k, distance, this.level, this._lib.low);
+    if (drawn === HERO && k.cube && this.object3D.parent) this._lib.street.follow(this, this.object3D);
+    const level = this.level = drawn === HERO ? 0 : drawn;
+    const changed = drawn !== this._drawn;
+    this._drawn = drawn;
+    this._ground(distance);
+    if (changed) this._show();
+    else this._showGlass();
     this._mesh.castShadow = !this._lib.low && level < 2 && distance < k.shadow;
     this._lamps(distance, k);
   }
 
   _lamps(distance, k) {
     const l = this._lights;
-    const night = this.ctx.gfx.uniforms.uNight.value;
+    const night = gloomOf(this.ctx);
     const spot = l.head > 0 && night > 0.05 && distance < k.spot;
     const point = l.siren > 0 && distance < k.spot * 1.3;
     if (!spot && this._spot) { this._spot.release(); this._spot = null; }
@@ -314,6 +351,7 @@ class VehicleVisual {
 
   /** Free the vehicle's own buffers and lamps. Remove `object3D` from the scene yourself. */
   dispose() {
+    this._lib.releaseHero(this);
     this._spot?.release();
     this._point?.release();
     this._spot = this._point = null;

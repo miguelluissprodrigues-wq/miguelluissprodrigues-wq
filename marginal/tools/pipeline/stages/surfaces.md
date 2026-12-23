@@ -7,6 +7,7 @@ simplified (`exact`, vertices on the 0.1 m grid).
 | file | content |
 |---|---|
 | `areas.parquet` | `cls`, `area`, `geom`: the polygons of the records, one row per polygon |
+| `beds.parquet` | `cls`, `geom`: mapped beds inside car parks (below) |
 | `classes.npy` | uint8 `(3800, 5000)`: class id of the topmost surface in every 2.5 m cell, streets and rail included, sampled at the cell centre; 255 = no polygon. Row 0 = north. In the sea only where beach, rock or quay runs on below the water |
 | `land.npy` | bool, same cells: centre on land |
 | `stats.json` | areas by class (as written, and visible), uncovered area, `wrong_class_area`, vertices |
@@ -35,6 +36,7 @@ The class tables stand at the top of the file.
 - `plaza` aprons of 1.5–6 m round blocks, hotels, churches and civic buildings, 1.6 m round pools.
   Industrial sites and schools: `concrete` within 18 / 9 m of a building, else `bare` / `ground`.
 - **Verges** of main roads in built-up places: `plaza` where nothing is mapped.
+- **Moles**: a pier mapped as an area is `concrete` where it is land.
 - **Seafront**: unmapped land within 12 m of the sea is `rock`; in the town centre `plaza` behind it, to 80 m.
 - **Dunes**: large mapped sand 120–900 m behind the coast (Guincho–Cresmina). Other sand is `sand`.
 - **Ways**: widths by class (footway 2.0, path 1.4, track 2.8, cycleway 2.4 m; the promenade 6 m;
@@ -45,7 +47,9 @@ The class tables stand at the top of the file.
   are not `water`, because the game builds that class as a level basin and a stream bed falls. Culverts are left out.
 - **Pools and ponds** (`water`, `pool`) lie on ground that `grade` has levelled. One whose rim still falls more than
   0.5 m (`MAX_TILT`) is left out; the log lists them.
-- **Islands**: `parking` where most of the island lies in a mapped car park (the rows between aisles); else lawn, or `plaza` / `concrete` where narrow; `meadow` outside towns.
+- **Car parks**: the ground of a mapped car park is `parking` (or its mapped surface: gravel, dirt, grass). It goes before
+  every other mapped area, but for beds: areas wholly inside it and smaller than a quarter of it.
+- **Islands**: the part inside a mapped car park has its surface (the rows between aisles); the rest is lawn, or `plaza` / `concrete` where narrow; `meadow` outside towns.
 - **Grass sports fields** are `lawn`, riding grounds `bare`, all other pitches `pitch`.
 - **Aerodrome**: runway and taxiways `asphalt`, the rest `meadow`. They are not streets.
 - What is still left takes the generalised land cover (`FALLBACK`, also used by `cover`).

@@ -56,6 +56,7 @@ INFRASTRUCTURE = {
     "charging_station": ("parking", DETAIL), "helipad": ("concrete", DETAIL), "apron": ("concrete", DETAIL),
     "municipal_airport": ("meadow", SITE), "breakwater": ("rock", SHORE), "substation": ("gravel", DETAIL),
     "storage_tank": ("concrete", DETAIL), "silo": ("concrete", DETAIL), "reservoir_covered": ("concrete", DETAIL),
+    "pier": ("concrete", SHORE),                     # its land: a mole; over water it is a deck
     "city_wall": ("plaza", SITE), "fountain": ("water", WATER), "viewpoint": ("gravel", DETAIL),
 }
 # generalised land cover, the last resort (stage `cover` uses the same table)
@@ -83,6 +84,7 @@ APRON_KINDS = {"apartments": 2.5, "commercial": 4.0, "hotel": 4.0, "civic": 3.0,
 SITE_YARDS = {"industrial": 18.0, "retail": 0.0, "school": 9.0, "kindergarten": 5.0, "commercial": 8.0, "farmyard": 0.0}
 SHORE_ROCK = 12.0                  # m: unmapped ground this near the sea is rock
 MAX_TILT = 0.5                     # m between the lowest and the highest point of the rim of a pool or pond
+PLANTING = 0.25                    # share of a car park up to which a mapped green inside it is a bed between the rows
 UNDER_WATER = 6.0                  # m by which sand and rock run on below the waterline
 
 
@@ -350,6 +352,24 @@ def ways(ctx, src, built, masses, beach):
     return length, len(idx)
 
 
+def car_parks(ctx, src):
+    """The ground of a mapped car park is parking surface: it goes before every other mapped area but the
+    small ones inside it (beds, a kiosk's terrace), which `parking` keeps free of bays."""
+    g, cls, tier, what, _ = src.arrays()
+    lots = np.flatnonzero(what == "parking")
+    for k in lots:
+        src.tier[k] = DETAIL + 1
+    rest = np.flatnonzero((tier == DETAIL) & ~np.isin(what.astype(str), ("parking", "parking_space", "bus_station", "charging_station")))
+    a, b = shapely.STRtree(g[lots]).query(g[rest], predicate="intersects")
+    share = shapely.area(shapely.intersection(g[rest[a]], g[lots[b]])) / shapely.area(g[rest[a]])
+    small = shapely.area(g[rest[a]]) < PLANTING * shapely.area(g[lots[b]])
+    beds = np.unique(rest[a[(share > 0.9) & small]])
+    for k in beds:
+        src.tier[k] = DETAIL + 2
+    table.save(ctx.out / "beds.parquet", {"cls": cls[beds].tolist(), "geom": g[beds]})
+    ctx.log(f"{len(lots)} car parks, {len(beds)} mapped beds inside them")
+
+
 def islands(ctx, src, built):
     """Centres of roundabouts, medians and splitter islands."""
     t = table.load(ctx.dep("streets") / "islands.parquet")
@@ -357,24 +377,24 @@ def islands(ctx, src, built):
     broad = 2 * area / shapely.length(g)
     dense = value_at(built, g)
     # the ground between the aisles of a mapped car park is its rows of bays, not a lawn
-    lots, cls, *_ = src.arrays()
-    lots = lots[cls == "parking"]
-    shapely.prepare(lots)
+    lots, cls, _, what, _ = src.arrays()
+    lots, lot_cls = lots[what == "parking"], cls[what == "parking"]
     a, b = shapely.STRtree(lots).query(g, predicate="intersects")
-    share = np.zeros(len(g))
-    np.add.at(share, a, shapely.area(shapely.intersection(g[a], lots[b])) / np.maximum(area[a], 1e-9))
+    inside = {}
+    for i, j in sorted(zip(a.tolist(), b.tolist())):
+        inside.setdefault(i, []).append(j)
     for k in range(len(g)):
-        if t["kind"][k] != "roundabout" and share[k] > 0.6 and broad[k] >= 1.6:
-            cls = "parking"
-        elif t["kind"][k] == "roundabout":
+        rest = g[k]
+        if t["kind"][k] == "roundabout":
             cls = "lawn" if area[k] > 40 else "plaza"
         elif broad[k] < 1.6:
             cls = "concrete"
-        elif dense[k] >= URBAN / 4:
-            cls = "lawn" if broad[k] > 2.4 else "plaza"
         else:
-            cls = "meadow"
-        src.add(g[k], cls, ISLAND, t["kind"][k])
+            cls = "meadow" if dense[k] < URBAN / 4 else "lawn" if broad[k] > 2.4 else "plaza"
+            for j in inside.get(k, ()):
+                src.add(shapely.intersection(rest, lots[j]), lot_cls[j], ISLAND, "rows of a car park")
+                rest = shapely.difference(rest, lots[j])
+        src.add(rest, cls, ISLAND, t["kind"][k])
 
 
 # ---- resolving
@@ -485,6 +505,7 @@ def run(ctx):
     with ctx.timer("ways and islands"):
         beach = shapely.union_all([g for g, c, w in zip(src.geom, src.cls, src.what) if w == "beach"])
         way_length, way_count = ways(ctx, src, built, masses, beach)
+        car_parks(ctx, src)
         islands(ctx, src, built)
     unpaved = streets["geom"][np.isin(streets["cls"].astype(str), ("dirt", "gravel"))]
     src.add(unpaved, "dirt", STREET, "street")                       # only cuts; written by `streets`

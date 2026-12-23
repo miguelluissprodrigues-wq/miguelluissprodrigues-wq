@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Marginal Costa do Sol</title>
 <meta name="claude:search" content="Marginal Costa do Sol is an original open-world driving and action game on a 3D recreation of the Cascais and Estoril coast in Portugal. You walk and drive through real streets, beaches and landmarks, take missions, and deal with traffic, police, weather and a day and night cycle. A browser 3D game in the open-world sandbox genre.">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1F4E8C">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23F3EBD2'/%3E%3Ccircle cx='22' cy='11' r='6' fill='%23C4683F'/%3E%3Cpath d='M0 17h32v15H0z' fill='%231F4E8C'/%3E%3Cpath d='M0 32C8 24 20 26 32 19v5c-9 5-16 3-22 8z' fill='%23F3EBD2'/%3E%3C/svg%3E">
 <script src="src/boot/importmap.js"></script>
@@ -13,28 +13,44 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#1F4E8C;overscroll-behavior:none;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-#app{position:fixed;inset:0;overflow:hidden;background:#1F4E8C;
+#app{position:fixed;inset:0;height:100%;height:100dvh;overflow:hidden;background:#1F4E8C;container-type:size;touch-action:none;
+  --safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);
+  --safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px);
   --sign:"Barlow Condensed","Arial Narrow","Roboto Condensed",system-ui,sans-serif;
   --body:"Barlow","Arial Narrow","Roboto Condensed",system-ui,sans-serif}
 #game{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
-#ui{position:absolute;inset:0;pointer-events:none}
-/* Design space 1280 x 720: inside #card 1em is 10 design pixels. */
+#ui{position:absolute;inset:0;pointer-events:none;container-type:size}
+/* Design space 1280 x 720 (upright 720 wide): inside #card 1em is 10 design pixels. */
 #card{position:absolute;inset:0;z-index:5;overflow:hidden;color:#fff;font:400 10px/1.3 var(--body);
-  font-size:clamp(4px,min(100vw/128,100vh/72),20px)}
+  font-size:clamp(4px,min(100cqw/128,100cqh/72),20px)}
 #card>svg{position:absolute;inset:0;width:100%;height:100%}
-#card .title{position:absolute;left:6.4em;top:7.6em;color:#1F4E8C;font-family:var(--sign)}
+#card .title{position:absolute;left:calc(6.4em + var(--safe-left));top:calc(7.6em + var(--safe-top));color:#1F4E8C;font-family:var(--sign)}
 #card h1{margin:0;font-size:9.6em;line-height:.9;font-weight:700;letter-spacing:.09em}
 #card .title p{margin:.12em 0 0 .08em;font-size:3.4em;line-height:1;font-weight:600;color:#C4683F;letter-spacing:.02em}
-#card-menu{position:absolute;left:6.4em;top:28em}
-#card .foot{position:absolute;left:0;bottom:0;box-sizing:border-box;width:66em;max-width:100%;min-height:13.6em;
-  padding:2.2em 3.6em calc(2em + env(safe-area-inset-bottom)) 6.4em;background:#163B6C;border-top-right-radius:4em}
-#card .strip svg{display:block;width:100%;height:.9em}
+#card-menu{position:absolute;left:calc(6.4em + var(--safe-left));top:calc(28em + var(--safe-top))}
+#card .foot{position:absolute;left:0;bottom:0;box-sizing:border-box;width:calc(66em + var(--safe-left));max-width:100%;min-height:13.6em;
+  padding:2.2em 3.6em calc(2em + var(--safe-bottom)) calc(6.4em + var(--safe-left));background:#163B6C;border-top-right-radius:4em}
+#card .strip svg{display:block;width:100%;height:max(.9em,6px)}
 #card .strip div{display:flex;justify-content:space-between;margin-bottom:.8em}
-#card-status,#card-percent{font-size:max(1.9em,11px);font-weight:500;white-space:nowrap}
+#card-status,#card-percent{font-size:max(1.9em,13px);font-weight:500;white-space:nowrap}
 #card-percent{font-family:var(--sign);font-weight:700}
-#card .credit{margin:1.25em 0 0;font-size:max(1.2em,8px);line-height:1.35;opacity:.92;user-select:text;-webkit-user-select:text}
+#card .credit{margin:1.25em 0 0;font-size:max(1.2em,11px);line-height:1.35;opacity:.92}
 #card.gone{transform:translateX(-102%);transition:transform .4s ease-in}
-@media (orientation:portrait){#card{font-size:clamp(4px,min(100vw/72,100vh/128),20px)}}
+@container (orientation:portrait){
+  /* sun and lighthouse in the middle of the narrow picture */
+  #card>svg{left:-58.3cqh;width:calc(100% + 58.3cqh)}
+  #card{font-size:clamp(4.5px,min(100cqw/72,100cqh/118),20px)}
+  #card h1{font-size:9em}
+  #card .title p{font-size:4em}
+  #card-menu{top:calc(27em + var(--safe-top))}
+  #card .foot{width:100%;border-radius:0;padding-right:6.4em}
+}
+@container (max-height:460px){
+  #card-menu{top:calc(24em + var(--safe-top))}
+  #card .foot{width:min(calc(108em + var(--safe-left)),100%);padding-top:1.4em;padding-bottom:calc(1.2em + var(--safe-bottom));min-height:0}
+  #card .credit{margin-top:.5em}
+  #card .sail{display:none}
+}
 @media (prefers-reduced-motion:reduce){#card.gone{transform:none;opacity:0;transition:opacity .3s}}
 </style>
 </head>
@@ -55,8 +71,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#1F4E8C;overscroll-beh
       <path fill="#1F4E8C" d="M0 470c150-16 300 12 470 0s260-10 420 8 260 12 390 2v240H0z"/>
       <path fill="#2BA6A0" d="M60 512h170v5H60zm210 26h120v5H270zM420 500h130v5H420zM90 560h90v5H90zm420 0h110v5H510z"/>
       <!-- sails -->
-      <path fill="#F3EBD2" d="M420 408l0-58 34 54zm-6 0v-44l-22 41z"/>
-      <path fill="#1B1B1D" d="M384 411h78l-10 9h-58z"/>
+      <g class="sail"><path fill="#F3EBD2" d="M420 408l0-58 34 54zm-6 0v-44l-22 41z"/>
+      <path fill="#1B1B1D" d="M384 411h78l-10 9h-58z"/></g>
       <!-- far hills and headland -->
       <path fill="#8FB3E8" d="M880 400c50-46 96-50 150-78 60-30 130-48 250-62v150H880z"/>
       <path fill="#B98A4E" d="M812 424c20-20 50-16 66-34 30-10 48-34 92-34h310v90H812z"/>

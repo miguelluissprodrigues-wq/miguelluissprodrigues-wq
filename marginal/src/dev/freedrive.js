@@ -25,27 +25,39 @@ const PEOPLE_FROM = 6; const PEOPLE_TO = 24;   // m
 const MOVE_SCENE = 150;                // m; a teleport further than this takes parked cars and people along
 
 const STRINGS = {
-  en: { speed: '{speed} km/h', gear: '{speed} km/h · {gear}', keys: '{reset}: back to the road · {next}: next vehicle ({name})' },
-  pt: { speed: '{speed} km/h', gear: '{speed} km/h · {gear}', keys: '{reset}: voltar à estrada · {next}: outro veículo ({name})' },
+  en: {
+    speed: '{speed} km/h', gear: '{speed} km/h · {gear}', keys: '{reset}: back to the road · {next}: next vehicle ({name})',
+    title: 'Free drive', vehicle: 'Vehicle', next: 'Next vehicle', time: 'Time of day', weather: 'Weather', reset: 'Back to the road',
+    clear: 'Clear', cloudy: 'Cloudy', overcast: 'Overcast', fog: 'Fog', rain: 'Rain',
+    camera: 'Camera', near: 'Near', normal: 'Normal', far: 'Far',
+  },
+  pt: {
+    speed: '{speed} km/h', gear: '{speed} km/h · {gear}', keys: '{reset}: voltar à estrada · {next}: outro veículo ({name})',
+    title: 'Passeio livre', vehicle: 'Veículo', next: 'Outro veículo', time: 'Hora do dia', weather: 'Tempo', reset: 'Voltar à estrada',
+    clear: 'Limpo', cloudy: 'Nuvens', overcast: 'Encoberto', fog: 'Nevoeiro', rain: 'Chuva',
+    camera: 'Câmara', near: 'Perto', normal: 'Normal', far: 'Longe',
+  },
 };
 const CAMERAS = [{ far: 1, pitch: -0.2 }, { far: 1.5, pitch: -0.3 }, { far: 0.7, pitch: -0.12 }];
 const EDGE_MARGIN = 3;                 // m inside the world border where the car is brought back
 const FAR_RESET = 80;                  // m; a road further off needs a teleport, which loads the place
 const SAME_LEVEL = 30;                 // m; within this the height of the car chooses between deck and street
 const ABOVE_SEA = 30;                  // m; pier decks are looked for from here
+const WEATHER_HOLD = 12;               // game hours that the weather of the menu lasts
 const WHEEL_TURN = 4;                  // steering wheel ÷ front wheels, for the hands
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 
 /**
  * The one mapping from driving actions to vehicle input (DESIGN 4.5, 6.1): the brake becomes
- * reverse once the car stands, and throttle brakes a car that rolls backwards.
+ * reverse once the car stands, and throttle brakes a car that rolls backwards. Tells the input the speed, for the touch buttons.
  * @param {{ axis(name: string): number, down(name: string): boolean }} input `ctx.input`
  * @param {number} speed m/s, signed
  * @param {object} [out] result to reuse
  * @returns {{ throttle: number, brake: number, steer: number, handbrake: number }} as `vehicle.setInput`
  */
 export function driveInput(input, speed, out = {}) {
+  input.setVehicleSpeed?.(speed);
   const gas = input.axis('throttle');
   const brake = input.axis('brake');
   out.throttle = gas;
@@ -146,6 +158,7 @@ export default function create(ctx) {
   let sincePlace = Infinity;           // s since street and zone were looked up
   let returning = false;
   let cockpitOf = null;
+  let page = null;                     // of the pause menu
   let streets = null;                  // StreetSketch, until the system of that name exists
 
   const headingOf = () => {
@@ -159,7 +172,14 @@ export default function create(ctx) {
     car.body.translation(at);
     return { x: at.x, y: at.y, z: at.z, heading: headingOf() };
   };
-  const chase = () => ctx.debug.cam.follow(car.object3D, framing(car.spec.dims, view));
+  /** For the camera: speed and the turn that the front wheels ask for. */
+  const moving = { speed: 0, turn: 0 };
+  const motion = () => {
+    moving.speed = car ? car.state.speed : 0;
+    moving.turn = car ? (moving.speed * Math.tan(car.state.steerAngle)) / car.spec.dims.wheelbase : 0;
+    return moving;
+  };
+  const chase = () => ctx.debug.cam.follow(car.object3D, { ...framing(car.spec.dims, view), motion });
   const following = () => !!car && ctx.debug.cam.following === car.object3D;
   const standOn = (x, z, y) => standHeight(physics, ctx.world, x, z, y) + 0.02;
 
@@ -336,10 +356,45 @@ export default function create(ctx) {
     dressScene(pose.x, pose.z);
   }
 
+  /** What the menu can do here (docs/PHONE.md §3): everything that has no button on the screen, and quality and language. */
+  function menuRows() {
+    const { environment } = ctx.systems;
+    const { quality, language, saver } = ctx.game.shell.rows();
+    const kinds = environment ? environment.kinds : [];
+    return [
+      {
+        type: 'list', key: 'freedrive.vehicle', close: true,
+        options: () => TYPES.map((value) => ({ value, text: VEHICLE_NAMES[value] })),
+        get: () => (next ? next.type : car && car.type),
+        set: (type) => { if (car && !next && type !== car.type) change(type); },
+      },
+      { type: 'action', key: 'freedrive.reset', close: true, run: () => reset() },
+      ...(environment ? [
+        {
+          type: 'range', key: 'freedrive.time', min: 0, max: 23.75, step: 0.25, big: 0.5, get: () => ctx.time.clock % 24,
+          set: (h) => environment.setTime(h),
+          format: (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`,
+        },
+        {
+          type: 'choice', key: 'freedrive.weather', options: () => kinds.map((value) => ({ value, key: 'freedrive.' + value })),
+          get: () => ctx.env.weather.kind, set: (kind) => environment.setWeather(kind, { instant: true, hold: WEATHER_HOLD }),
+        },
+      ] : []),
+      {
+        type: 'choice', key: 'freedrive.camera',
+        options: () => [{ value: 2, key: 'freedrive.near' }, { value: 0, key: 'freedrive.normal' }, { value: 1, key: 'freedrive.far' }],
+        get: () => view, set: (v) => { view = v; if (following()) chase(); },
+      },
+      quality, language, saver,
+    ];
+  }
+
   function showPlace() {
     const { x, z } = car.body.translation(at);
     placeLine.set([ctx.world.streetAt(x, z), ctx.world.zoneAt(x, z)].filter(Boolean).join(' · '));
-    hintLine.set(ctx.t('freedrive.keys', {
+    // On touch the buttons speak for themselves.
+    if (ctx.input.device === 'touch') hintLine.set(VEHICLE_NAMES[car.type]);
+    else hintLine.set(ctx.t('freedrive.keys', {
       reset: ctx.input.glyph('interact'), next: ctx.input.glyph('enterExit'), name: VEHICLE_NAMES[car.type],
     }));
   }
@@ -361,8 +416,10 @@ export default function create(ctx) {
       if (!physics) throw new Error('freedrive needs the physics system');
       ctx.i18n.register('freedrive', STRINGS);
       ctx.input.setBase('vehicle');
-      ctx.input.setPrompt('interact', true);         // gives touch players the reset button
-      ctx.input.setPrompt('enterExit', true);
+      ctx.input.setPrompt('interact', true, { icon: 'road', label: 'freedrive.reset' });     // gives touch players the button
+      ctx.input.setPrompt('enterExit', true, { icon: 'car', label: 'freedrive.next' });
+      ctx.input.offer('map', false);                 // nothing answers it yet
+      page = ctx.game.shell.page('freedrive', { title: 'freedrive.title', rows: menuRows });
       ctx.game.setSubject(where);
       speedLine = ctx.game.shell.line('freedrive');
       placeLine = ctx.game.shell.line('freedrive.place');
@@ -375,6 +432,7 @@ export default function create(ctx) {
         if (car && Math.hypot(x - centre.x, z - centre.z) > MOVE_SCENE) dressScene(x, z);
       });
       ctx.events.on('i18n:change', () => { sincePlace = Infinity; shown = ''; });
+      ctx.events.on('input:device', () => { sincePlace = Infinity; });
       ctx.debug.register('freedrive.reset', () => reset());
       ctx.debug.register('freedrive.vehicle', (type) => change(type));
       ctx.debug.register('freedrive.follow', () => { ctx.game.setCameraOwner('debugcam'); chase(); });
@@ -444,6 +502,9 @@ export default function create(ctx) {
     /** Gives everything taken in `init` back and removes what it made. */
     dispose() {
       ctx.game.setSubject(null);
+      if (page) page.remove();
+      ctx.input.offer('map', true);
+      ctx.input.setVehicleSpeed(0);
       ctx.input.setPrompt('interact', false);
       ctx.input.setPrompt('enterExit', false);
       ctx.input.setBase('foot');

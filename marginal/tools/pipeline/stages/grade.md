@@ -24,8 +24,8 @@ Tables, in world metres; `edge` is the row number of `roads/edges.parquet`:
   service roads (the fishing quay, the mole of the bay, the marina) get a slab along that stretch. Nothing passes
   under it, so it is drawn to the height that the road on the ground would have, and a free end is held there:
   a mole ends 1.2 to 2.5 m above the sea. The stage fails when such a slab stands 4 m over its quay.
-- **Past a junction**: the bridge at (1398, −4286) ends at a junction 2.3 m from the road below,
-  where a 5 m grid cannot hold both heights. The slab runs on 8 m into both arms.
+- **Past a junction**: where a bridge ends at a junction less than 4 m from the road below, the slab runs on into the
+  arms. `roads` makes these decks itself now, so this is a safeguard that finds nothing in this release.
 
 These edges have no `bridge` flag in `edges.parquet`; `edge_heights.bridge` says so.
 Ends: `cut` where all arms of the node are on decks, `abutment` where the ground takes over, and
@@ -63,7 +63,7 @@ clearance over the ways below and 0.2 m over the ground, at most 8 % steep.
 2. The nodes under carriageways are then fitted by least squares so that the triangles of the
    terrain carry the carriageway level across its whole width: samples every 2.5 m at five
    offsets. Within a better-ranked carriageway that one alone counts. The metres shared with a
-   deck count most.
+   deck count most, then the way below a deck within 20 m of its abutment.
 3. Under a deck only the lower way and the approaches count.
 4. No terrain above the surface of a deck, over its whole width and length and in the metres of its abutments: the
    least change of step 2 that achieves it, solved on the nodes round the decks (ADMM, `_keep_under_slabs`). The
@@ -85,7 +85,7 @@ Road slabs are 1 m wider than the carriageway unless another deck is next to the
 The stage fails when: a land node is ≤ 0 or a sea node ≥ 0; a deck misses its clearance; a deck
 is more than 3.5 cm off the terrain at an abutment, off its edge, or differs from the edge's
 heights; a cut end has no matching piece; terrain stands more than 0.15 m above a deck; a road deck
-ends in the air; a deck is steeper than its class allows by more than 1.5 points (short slabs whose ends settled).
+ends in the air; a deck is steeper than its class allows by more than 2 points (5 points for decks under 15 m).
 
 Known limits: the elevation source has no finer relief than about 30 m, so retaining walls between
 streets are slopes. Side streets that leave a steep street are tilted at the mouth, because the

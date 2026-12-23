@@ -53,7 +53,7 @@ export class Input {
     this._inFixed = false;
     this._axes = Object.fromEntries(AXES.map((a) => [a, 0]));
     this._look = { dx: 0, dy: 0 };
-    this._prompts = new Set();
+    this._prompts = new Map();             // action → look of its button, or null
     this._tick = 0;                         // number of the current poll
     this._now = new Map(this._down);        // action → last poll in which it was down
     this._again = new Map(this._down);      // action → last poll in which it was pressed anew
@@ -71,6 +71,13 @@ export class Input {
     this.pointer = null;
     /** Set by core: key labels for `glyph`. */
     this.glyphs = null;
+    /** Speed of the driven vehicle in m/s, told by whoever drives it (`setVehicleSpeed`); 0 on foot. */
+    this.vehicleSpeed = 0;
+    /** `performance.now()` of the last touch, for the pointer provider. */
+    this.lastTouch = -Infinity;
+    this._off = new Set();                  // actions without a touch button
+    /** Counts the changes made by `offer`. */
+    this.offerVersion = 0;
   }
 
   // --- for systems -------------------------------------------------------------------
@@ -126,6 +133,7 @@ export class Input {
     if (!BASE_CONTEXTS.includes(base)) throw new RangeError('unknown base context: ' + base);
     const prev = this.context;
     this._base = base;
+    if (base === 'foot') this.vehicleSpeed = 0;
     this._changed(prev);
   }
 
@@ -180,10 +188,36 @@ export class Input {
   /**
    * Announce that a prompt for `interact` or `enterExit` is on screen: touch shows the
    * button only then.
+   * @param {{ icon?: string, label?: string }} [look] of that button while the prompt lasts: `icon` 'road' or 'car',
+   *   `label` an i18n key
    */
-  setPrompt(action, active) {
-    if (active) this._prompts.add(action);
+  setPrompt(action, active, look = null) {
+    if (active) this._prompts.set(action, look);
     else this._prompts.delete(action);
+  }
+
+  /** What the prompt for the action asked its button to look like, or null. */
+  promptLook(action) {
+    return this._prompts.get(action) || null;
+  }
+
+  /** Take the touch button of an action away while nothing answers it (`offer('map', false)`), or give it back. */
+  offer(action, on = true) {
+    this._checkButton(action);
+    if (on === !this._off.has(action)) return;
+    if (on) this._off.delete(action);
+    else this._off.add(action);
+    this.offerVersion++;
+  }
+
+  /** False while `offer` has taken the button away. */
+  offered(action) {
+    return !this._off.has(action);
+  }
+
+  /** Whoever drives a vehicle says how fast it goes, m/s: steering by touch buttons is calmer at speed. */
+  setVehicleSpeed(speed) {
+    this.vehicleSpeed = Number.isFinite(speed) ? speed : 0;
   }
 
   /** True while a prompt for the action is on screen. */

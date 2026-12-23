@@ -66,6 +66,13 @@ export default function create(ctx) {
     t.needsUpdate = true;
     textures.push(t);
     if (options.bytes) ctx.gfx.track(t.name, options.bytes);
+    if (options.release) {
+      // Only the GPU reads it: 9 MB less on the heap. After a lost context core builds the system anew.
+      t.onUpdate = () => {
+        t.onUpdate = null;
+        t.image.data = null;
+      };
+    }
     return t;
   }
 
@@ -142,7 +149,7 @@ export default function create(ctx) {
         uWaves: { value: state.waves }, uSurf: { value: state.surf },
         uCentre: { value: new Vector2() }, uFade: { value: new Vector2() },
         uDrift: { value: drift }, uDriftSlow: { value: driftSlow }, uSea: { value: new Vector4() }, uCaustic: { value: 1 },
-        uDepth: { value: texture('depth', made.depth, world.gridW, world.gridH, { format: RedFormat, type: HalfFloatType, ...linear, unpackAlignment: 1, bytes: made.depth.byteLength }) },
+        uDepth: { value: texture('depth', made.depth, world.gridW, world.gridH, { format: RedFormat, type: HalfFloatType, ...linear, unpackAlignment: 1, bytes: made.depth.byteLength, release: true }) },
         uShore: { value: texture('shore', shore.data, shore.w, shore.h, { format: RGBAFormat, ...linear, bytes: shore.data.byteLength }) },
         uRipple: { value: texture('ripple', made.ripple, TILE, TILE, tiled) },
         uFoam: { value: texture('foam', made.foam, TILE, TILE, tiled) },

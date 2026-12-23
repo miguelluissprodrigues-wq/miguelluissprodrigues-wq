@@ -9,6 +9,13 @@ const HOOKS = ['fixedUpdate', 'postPhysics', 'update', 'lateUpdate', 'frame', 'p
 const MAX_FAILURES = 3;
 const now = () => performance.now();
 
+/**
+ * Filled by the entry of the published bundle only (tools/publish): `systems` maps a registry
+ * path to a function that imports that system. Null when the game runs from its own modules.
+ * @type {{ systems: Record<string, () => Promise<object>>|null }}
+ */
+export const bundled = { systems: null };
+
 /** Smooth the time an entry took in this frame. */
 function closeFrame(e) {
   e.ms = e.ms ? e.ms * 0.9 + e.cost * 0.1 : e.cost;
@@ -42,7 +49,8 @@ export class SystemHost {
     let done = 0;
     const loaded = await Promise.all(wanted.map(async ({ id, path }) => {
       try {
-        const module = await this.importer(path);
+        const packed = bundled.systems && bundled.systems[path];
+        const module = await (packed ? packed() : this.importer(path));
         if (typeof module.default !== 'function') throw new Error(path + ' has no default export create(ctx)');
         return { id, create: module.default };
       } catch (error) {

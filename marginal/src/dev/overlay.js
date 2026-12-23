@@ -3,9 +3,9 @@
 export function createOverlay(ctx, api) {
   const box = document.createElement('pre');
   box.id = 'debug-overlay';
-  box.style.cssText = 'position:absolute;right:0;top:0;z-index:30;margin:0;padding:8px 12px;max-width:min(560px,96vw);'
-    + 'max-height:100vh;overflow:auto;box-sizing:border-box;background:rgba(16,18,22,.82);color:#e8ecf2;'
-    + 'font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;pointer-events:auto;display:none';
+  box.style.cssText = 'position:absolute;right:0;top:0;z-index:30;margin:0;padding:8px 12px;max-width:min(560px,96cqw);'
+    + 'max-height:100cqh;overflow:auto;box-sizing:border-box;background:rgba(16,18,22,.82);color:#e8ecf2;'
+    + 'font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;display:none';
   ctx.uiRoot.append(box);
   let visible = false;
   let since = 1;
@@ -16,6 +16,8 @@ export function createOverlay(ctx, api) {
     visible = on;
     since = 1;
     box.style.display = on ? 'block' : 'none';
+    // Under a thumb it must not swallow the controls; with a mouse it scrolls.
+    box.style.pointerEvents = ctx.input.device === 'touch' ? 'none' : 'auto';
   };
 
   const list = (o) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join('  ');
@@ -43,6 +45,8 @@ export function createOverlay(ctx, api) {
     id: 'core.overlay',
     /** Show or hide. */
     show,
+    /** True while it is on screen. */
+    get visible() { return visible; },
     frame(rdt) {
       // On a developer's machine a new error opens the overlay by itself.
       if (ctx.flags.dev && !ctx.flags.test && ctx.debug.errors.length > errorsSeen) show(true);

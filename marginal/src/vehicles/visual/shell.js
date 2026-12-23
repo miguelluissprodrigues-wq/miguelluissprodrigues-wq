@@ -19,6 +19,9 @@
  *   crown    how much the top is lower at its edges than in the middle
  *   corner   radius between side windows and roof
  *   cavities [{ from, to, floor, inset }] open spaces: load bed, cockpit
+ *   crease   share of the side's height where a line runs along it (`side` has the step there); rows of points follow it.
+ *            `crease2`: a second, softer one above the sill
+ *   dome     how much the middle of the bonnet stands above its edges: two lines run from the screen to the nose
  *   arch     gap between tyre and wheel arch; `arches: [front, rear]` switches them off
  */
 
@@ -53,9 +56,13 @@ export function curve(points, length = 1) {
  * `max` where it is straight to within `tol`.
  */
 export const SHELL_DETAIL = {
-  near: { step: 0.17, max: 0.4, tol: 0.0012, ends: 7, arch: 10, side: [0, 0.1, 0.3, 0.52, 0.72, 0.86, 0.93, 0.97, 1], glass: 2, corner: 3, top: 5, wells: true },
-  mid: { step: 0.36, max: 0.9, tol: 0.005, ends: 4, arch: 7, side: [0, 0.25, 0.6, 0.9, 1], glass: 1, corner: 1, top: 2, wells: true },
-  far: { step: 1.2, ends: 2, arch: 0, side: null, glass: 1, corner: 0, top: 1, wells: false },
+  hero: {
+    step: 0.075, max: 0.18, tol: 0.0003, ends: 12, arch: 22, side: [0, 0.05, 0.1, 0.18, 0.28, 0.4, 0.52, 0.62, 0.71, 0.78, 0.84, 0.89, 0.93, 0.965, 0.985, 1],
+    glass: 4, corner: 6, top: [1, 0.92, 0.84, 0.8, 0.76, 0.72, 0.68, 0.64, 0.5, 0.33, 0.16, 0], wells: true, lines: true,
+  },
+  near: { step: 0.18, max: 0.45, tol: 0.0018, ends: 6, arch: 10, side: [0, 0.1, 0.3, 0.52, 0.72, 0.86, 0.95, 1], glass: 2, corner: 3, top: [1, 0.81, 0.74, 0.67, 0.34, 0], wells: true, lines: true },
+  mid: { step: 0.36, max: 0.9, tol: 0.005, ends: 4, arch: 7, side: [0, 0.25, 0.6, 0.9, 1], glass: 1, corner: 1, top: [1, 0.5, 0], wells: true },
+  far: { step: 1.2, ends: 2, arch: 0, side: null, glass: 1, corner: 0, top: [1, 0], wells: false },
 };
 
 const round = (d, depth, p) => {
@@ -76,7 +83,7 @@ export class Shell {
       side: curve(body.side), ledge: curve(body.ledge ?? 0.05), crown: curve(body.crown ?? 0.04),
     };
     this.roofY = body.roofY ?? dims.height;
-    this.archR = dims.wheelRadius + (body.arch ?? 0.055);
+    this.archR = dims.wheelRadius + (body.arch ?? 0.046);
     const on = body.arches ?? [true, true];
     this.arches = [dims.overhangF, dims.overhangF + dims.wheelbase].filter((_, i) => on[i]);
     this._cache = new Map();
@@ -116,6 +123,7 @@ export class Shell {
     } else {
       s.crown = Math.min(c.crown(n), 0.65 * Math.max(yt - ys, 0));
       s.yr = Math.max(yt - s.crown, s.yB + 0.003);
+      if (s.crown >= 0 && s.yr > s.yt - s.crown) { s.yt = Math.max(yt, s.yr); s.crown = s.yt - s.yr; }   // no fold where top and shoulder meet
       s.xr = this.greenhouse(s, s.yr);
     }
     this._cache.set(key, s);
@@ -139,11 +147,29 @@ export class Shell {
     return y <= s.ys ? this.side(s, y) : this.greenhouse(s, Math.min(y, s.yr));
   }
 
+  /** Height of the bonnet's middle above its edges at `n`. */
+  dome(n) {
+    const { screen, dome = 0 } = this.body;
+    if (!dome || !screen || n < 0.12 || n > screen[0] - 0.02) return 0;
+    const ease = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
+    return dome * ease((n - 0.12) / 0.5) * ease((screen[0] - 0.02 - n) / 0.16);
+  }
+
+  /** Height of the upper surface of section `s` at half width `a`, up to its edge. */
+  crownY(s, a) {
+    const t = a / s.xr;
+    const y = s.yt - s.crown * t * t;
+    if (t > 0.7) return y;
+    const h = s.cav ? 0 : (s.dome ??= this.dome(s.n));
+    const u = clamp((0.7 - t) / 0.08, 0, 1);
+    return h ? y + h * u * u * (3 - 2 * u) : y;
+  }
+
   /** Height of the upper surface at (x, n). */
   topY(x, n) {
     const s = this.section(n);
     const a = Math.abs(x);
-    return a <= s.xr ? s.yt - s.crown * (a / s.xr) ** 2 : lerp(s.yr, s.ys, clamp((a - s.xr) / Math.max(s.xs - s.xr, 1e-3), 0, 1));
+    return a <= s.xr ? this.crownY(s, a) : lerp(s.yr, s.ys, clamp((a - s.xr) / Math.max(s.xs - s.xr, 1e-3), 0, 1));
   }
 
   inside(x, y, n) {
@@ -152,7 +178,7 @@ export class Shell {
     const a = Math.abs(x);
     if (y < s.yb) return false;
     if (y <= s.ys) return a <= this.side(s, y);
-    return y <= s.yr ? a <= this.greenhouse(s, y) : a <= s.xr && y <= s.yt - s.crown * (a / s.xr) ** 2;
+    return y <= s.yr ? a <= this.greenhouse(s, y) : a <= s.xr && y <= this.crownY(s, a);
   }
 
   /** From an inside point along a unit direction in (x, y, n) to the surface. */
@@ -306,6 +332,27 @@ export class Shell {
     return cn === undefined ? 0 : this.dims.wheelRadius + Math.sqrt(this.archR ** 2 - (n - cn) ** 2);
   }
 
+  /** Heights 0…1 of the rows of the side: those of the level, and two close ones along the crease. */
+  _sideRows(detail) {
+    const { crease: c, crease2: d } = this.body;
+    if (!c) return detail.side;
+    const key = c + 10 * (d ?? 0);
+    const known = (detail.rows ??= new Map()).get(key);
+    if (known) return known;
+    let rows;
+    if (detail.lines) {
+      rows = [...detail.side.filter((h) => Math.abs(h - c) > 0.045), c - 0.02, c + 0.02];
+      if (d) rows = [...rows.filter((h) => Math.abs(h - d) > 0.09), ...(detail.step < 0.1 ? [d - 0.045, d, d + 0.045] : [d, d + 0.045])];
+    } else {                                                  // a coarse side still reaches its widest line
+      const wide = c + 0.02;
+      const near = detail.side.slice(1, -1).reduce((a, h) => (Math.abs(h - wide) < Math.abs(a - wide) ? h : a));
+      rows = detail.side.map((h) => (h === near ? wide : h));
+    }
+    rows.sort((a, b) => a - b);
+    detail.rows.set(key, rows);
+    return rows;
+  }
+
   /** Points [x, y] of the half ring, with the row names in `this.rows`. */
   ring(st, detail) {
     const s = this.section(st.n, st.cav);
@@ -324,7 +371,7 @@ export class Shell {
       put(Math.max(xl - 0.02, xin), yl, 'lip');
     }
     if (!detail.wells) this.widest ??= Math.max(0.2, [...Array(20).keys()].reduce((a, i) => (this.c.side(i / 20) > this.c.side(a) + 1e-9 ? i / 20 : a), 0));
-    const sides = detail.wells ? detail.side : [0, this.widest, 1];
+    const sides = detail.wells ? this._sideRows(detail) : [0, this.widest, 1];
     const edge = detail.wells ? this.body.clad ?? 0 : 0;                         // the second row follows the edge of the cladding
     for (const h of sides) {
       const even = h === sides[1] && edge > s.yb ? edge : lerp(s.yb, s.ys, h);
@@ -347,7 +394,7 @@ export class Shell {
       put(gx(y), y, i < cells ? 'glass' : 'frame');
     }
     const x2 = Math.max(s.xr - rc * 1.15, s.xr * 0.5);
-    const topAt = (x) => s.yt - s.crown * (x / s.xr) ** 2;
+    const topAt = (x) => this.crownY(s, x);
     if (detail.corner) {
       const a = [gx(y1), y1]; const m = [s.xr, s.yr]; const b = [x2, topAt(x2)];
       for (let i = 0; i <= detail.corner; i++) {
@@ -356,10 +403,7 @@ export class Shell {
       }
     } else put(x2, topAt(x2), 'edge');
     const x3 = Math.max(x2 - 0.02, x2 * 0.9);
-    for (let i = 0; i <= detail.top; i++) {
-      const x = x3 * (1 - i / detail.top);
-      put(x, topAt(x), 'top');
-    }
+    for (const t of detail.top) put(x3 * t, topAt(x3 * t), 'top');
     this.rows = rows;
     return pts;
   }
@@ -373,14 +417,24 @@ export class Shell {
   * buildSteps(b, level, pick) {
     const detail = SHELL_DETAIL[level];
     const st = this.stations(detail);
-    const chunk = b.chunk(level === 'far' ? 50 : 46);
+    const chunk = b.chunk(level === 'far' ? 50 : detail.lines ? 66 : 46);   // close by, the creases have rows of their own: smoothed over them
+    chunk.skin = true;
     const rings = [];
     for (const s of st) { rings.push(this.ring(s, detail)); if (rings.length % 12 === 0) yield; }
     const rows = this.rows;
     const m = rows.length;
+    // Place on a pane, for the shader: across and up a screen, or up a side window.
+    const panes = [this.body.screen, this.body.backlight].filter(Boolean);
+    const first = rows.indexOf('top');
     for (const side of [1, -1]) {
       yield;
-      const ids = rings.map((r, j) => r.map(([x, y]) => chunk.v(side * x, y, st[j].n + this.z0)));
+      const ids = rings.map((r, j) => {
+        const { n } = st[j]; const { yB, yr } = this.section(n, st[j].cav);
+        const pane = panes.find((p) => n > p[0] - 1e-6 && n < p[1] + 1e-6);
+        const t = pane && (n - pane[0]) / (pane[1] - pane[0]);
+        const lower = pane === this.body.backlight ? 1 - t : t;
+        return r.map(([x, y]) => (pane ? chunk.v(side * x, y, n + this.z0, x / r[first][0], lower, 1) : chunk.v(side * x, y, n + this.z0, 0, clamp((y - yB) / Math.max(yr - yB, 0.01), 0, 1), 0)));
+      });
       const quad = (p, q, r, t, s) => (side > 0 ? chunk.quad(p, q, r, t, s) : chunk.quad(p, t, r, q, s));
       for (let j = 0; j + 1 < st.length; j++) {
         const cav = Boolean(st[j].cav && st[j + 1].cav) || (st[j].n === st[j + 1].n && Boolean(st[j].cav || st[j + 1].cav));
@@ -390,11 +444,15 @@ export class Shell {
         }
       }
       for (const j of [0, st.length - 1]) {             // flat ends, bridged to the centreline
-        const first = j === 0;
+        const front = j === 0;
+        const flat = rows.findIndex((r) => r === 'corner' || r === 'edge');
         const mid = rings[j].map(([, y]) => chunk.v(0, y, st[j].n + this.z0));
         for (let i = 0; i + 1 < m; i++) {
           const s = pick('cap', st[j].n, st[j].n, (rings[j][i][1] + rings[j][i + 1][1]) / 2, false);
-          if (first) quad(mid[i], mid[i + 1], ids[j][i + 1], ids[j][i], s);
+          if (i >= flat) {                              // the last strips below the edge would be slivers: a fan instead
+            const [p, q] = front ? [ids[j][i + 1], ids[j][i]] : [ids[j][i], ids[j][i + 1]];
+            if (side > 0) chunk.tri(mid[flat], p, q, s); else chunk.tri(mid[flat], q, p, s);
+          } else if (front) quad(mid[i], mid[i + 1], ids[j][i + 1], ids[j][i], s);
           else quad(ids[j][i], ids[j][i + 1], mid[i + 1], mid[i], s);
         }
       }

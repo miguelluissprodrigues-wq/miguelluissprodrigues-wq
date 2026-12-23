@@ -44,7 +44,7 @@ const BASE_VEHICLES = {
       { x: -0.3, y: 0.58, z: 0.76, door: 'L' }, { x: 0.3, y: 0.58, z: 0.76, door: 'R' },
     ],
     spawnWeight: 7, value: 6200,
-    colors: [WHITE, WHITE, WHITE, SILVER, SILVER, GREY, BLACK, 0xC23A2B, 0x7FB4C4, 0xE3C64A],
+    colors: [WHITE, WHITE, WHITE, SILVER, GREY, BLACK, 0xC23A2B, 0x7FB4C4, 0xE3C64A, 0x9DBFA9],
   },
   hatch_a: {
     class: 'hatch', service: null, base: null, wheels: 4,
@@ -61,7 +61,7 @@ const BASE_VEHICLES = {
       { x: -0.38, y: 0.56, z: 0.92, door: 'L' }, { x: 0, y: 0.58, z: 0.92, door: 'R' }, { x: 0.38, y: 0.56, z: 0.92, door: 'R' },
     ],
     spawnWeight: 10, value: 9500,
-    colors: [WHITE, WHITE, WHITE, SILVER, SILVER, SILVER, GREY, GREY, BLACK, BLACK, 0x8E2F2A, 0x27456E, 0x7F9A8C],
+    colors: [WHITE, WHITE, WHITE, SILVER, SILVER, SILVER, GREY, GREY, BLACK, BLACK, 0x8E2F2A, 0x1F4C86, 0x7F9A8C, 0xB5552B],
   },
   sedan_a: {
     class: 'sedan', service: null, base: null, wheels: 4,
@@ -78,7 +78,7 @@ const BASE_VEHICLES = {
       { x: -0.4, y: 0.53, z: 0.94, door: 'L' }, { x: 0, y: 0.55, z: 0.94, door: 'R' }, { x: 0.4, y: 0.53, z: 0.94, door: 'R' },
     ],
     spawnWeight: 5, value: 17500,
-    colors: [BLACK, BLACK, BLACK, GREY, GREY, GREY, SILVER, SILVER, WHITE, WHITE, 0x1E3252, 0x5A2430],
+    colors: [BLACK, BLACK, BLACK, GREY, GREY, GREY, SILVER, SILVER, WHITE, WHITE, 0x1E3252, 0x5A2430, 0x2C4238],
   },
   estate_a: {
     class: 'estate', service: null, base: null, wheels: 4,
@@ -95,7 +95,7 @@ const BASE_VEHICLES = {
       { x: -0.4, y: 0.53, z: 0.94, door: 'L' }, { x: 0, y: 0.55, z: 0.94, door: 'R' }, { x: 0.4, y: 0.53, z: 0.94, door: 'R' },
     ],
     spawnWeight: 4, value: 18500,
-    colors: [GREY, GREY, GREY, SILVER, SILVER, SILVER, BLACK, BLACK, WHITE, WHITE, 0x2B4A63, 0x4F5B4A],
+    colors: [GREY, GREY, GREY, SILVER, SILVER, SILVER, BLACK, BLACK, WHITE, WHITE, 0x2B4A63, 0x4F6048, 0x6E3B2A],
   },
   suv_a: {
     class: 'suv', service: null, base: null, wheels: 4,
@@ -112,7 +112,7 @@ const BASE_VEHICLES = {
       { x: -0.4, y: 0.75, z: 0.88, door: 'L' }, { x: 0, y: 0.77, z: 0.88, door: 'R' }, { x: 0.4, y: 0.75, z: 0.88, door: 'R' },
     ],
     spawnWeight: 5, value: 24500,
-    colors: [WHITE, WHITE, WHITE, GREY, GREY, GREY, BLACK, BLACK, SILVER, SILVER, 0x6B4A33, 0x3C5560],
+    colors: [WHITE, WHITE, WHITE, GREY, GREY, GREY, BLACK, BLACK, SILVER, SILVER, 0x7A5233, 0x34566A, 0x2F4B3A, 0xA8946E],
   },
   coupe_a: {
     class: 'coupe', service: null, base: null, wheels: 4,
@@ -126,7 +126,7 @@ const BASE_VEHICLES = {
     gears: [3.6, 2.2, 1.55, 1.2, 0.98, 0.82], reverse: 3.4, finalDrive: 3.9, topSpeed: 250,
     seats: [{ x: -0.38, y: 0.42, z: 0.26, door: 'L' }, { x: 0.38, y: 0.42, z: 0.26, door: 'R' }],
     spawnWeight: 1.2, value: 38000,
-    colors: [BLACK, BLACK, GREY, GREY, WHITE, WHITE, SILVER, SILVER, 0xA32622, 0x1F4F8C, 0xC4632B],
+    colors: [BLACK, BLACK, GREY, GREY, WHITE, WHITE, SILVER, SILVER, 0xA32622, 0x1F4F8C, 0xC4632B, 0xD9AE22],
   },
   super_a: {
     class: 'super', service: null, base: null, wheels: 4,
@@ -140,7 +140,7 @@ const BASE_VEHICLES = {
     gears: [3.4, 2.25, 1.66, 1.3, 1.07, 0.92, 0.8], reverse: 3.0, finalDrive: 3.9, topSpeed: 320,
     seats: [{ x: -0.37, y: 0.33, z: -0.14, door: 'L' }, { x: 0.37, y: 0.33, z: -0.14, door: 'R' }],
     spawnWeight: 0.15, value: 185000,
-    colors: [GREY, GREY, BLACK, BLACK, WHITE, WHITE, SILVER, SILVER, 0xB5471F, 0x0F6F73, 0x5C1F33],
+    colors: [GREY, GREY, BLACK, BLACK, WHITE, WHITE, SILVER, SILVER, 0xC24A18, 0x0F6F73, 0x5C1F33, 0xD6C32A],
   },
   classic_a: {
     class: 'classic', service: null, base: null, wheels: 4,

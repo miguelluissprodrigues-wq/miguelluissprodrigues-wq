@@ -1,7 +1,7 @@
 # Stage `parking`
 
 Where parked cars stand (DESIGN §5.4 `parking`), and the street frontages of houses. Depends on
-`fetch`, `terrain_base`, `roads`, `streets`, `grade`, `buildings`; reads crossings and bus stops of
+`fetch`, `terrain_base`, `roads`, `streets`, `grade`, `buildings`, `surfaces` (the beds inside car parks); reads crossings and bus stops of
 `graph_roads`, walking lines of `graph_paths` and anchors of `places` when they have output (else the
 crossings of `roads`, the raw bus stops, the pavement middles). Runs first of the four furniture stages:
 `parking` → `props` → `barriers` → `trees`; each keeps clear of what the earlier ones placed.
@@ -28,7 +28,8 @@ mapped car park. No slot stands on a deck, so none has a `y`.
 - **`bay`**, 5.0 × 2.4 m, marked. In this order: mapped parking spaces; both sides of parking aisles (and of
   service roads inside a car park), also outside mapped car parks where three in a row are free; strips beside
   streets (`street_side`, `lane`), across them from 4.2 m depth, else along; car parks without aisles
-  filled with rows and 5.5 m lanes. One in five is parked nose out.
+  filled with rows and 5.5 m lanes. Holes in the carriageway count as medians only outside car parks: inside, they are
+  the rows between the aisles. No bay on a mapped bed. One in five is parked nose out.
 - **`taxi`**: the three or four slots in a row nearest to each `activity.taxi_…` anchor of `places` and to each railway station
   further than 250 m from one (within 260 m).
 - **`private`**: behind the frontage of 80 % of the villas and 45 % of the detached houses that no mapped

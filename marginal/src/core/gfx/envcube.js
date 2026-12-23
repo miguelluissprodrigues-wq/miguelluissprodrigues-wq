@@ -5,16 +5,17 @@
  */
 import {
   BackSide, Color, CubeCamera, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, PMREMGenerator,
-  Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLCubeRenderTarget,
+  Scene, ShaderMaterial, SphereGeometry, SRGBColorSpace, UnsignedByteType, Vector3, WebGLCubeRenderTarget,
 } from 'three';
 import { plainSkyLight } from './env.js';
 
 const SIZE = 64;
 const ZENITH = new Color(0.78, 0.83, 0.9);          // of the default sky, relative to its horizon
 
-function cube(name) {
+/** On Low 8 bits with the sRGB curve: phones may lack float targets (docs/PHONE.md §6). Light above 1 is cut off there. */
+function cube(name, low) {
   const target = new WebGLCubeRenderTarget(SIZE, {
-    type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
+    ...(low ? { type: UnsignedByteType, colorSpace: SRGBColorSpace } : { type: HalfFloatType }), generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
   });
   target.texture.name = name;
   return target;
@@ -24,7 +25,8 @@ function cube(name) {
 export class EnvironmentCube {
   constructor(renderer) {
     this.renderer = renderer;
-    this.target = cube('core.envCube');
+    this.low = false;
+    this.target = cube('core.envCube', false);
     this.camera = new CubeCamera(0.1, 60000, this.target);
     this.stage = new Scene();
     this.pmrem = null;
@@ -34,13 +36,29 @@ export class EnvironmentCube {
     this._run = null;                  // { object, prefilter, face }
   }
 
+  /** Before the first capture of a session or of a new tier: targets of the format of the tier. */
+  setLow(low) {
+    if (low === this.low) return;
+    this.low = low;
+    this._run = null;
+    this.target.dispose();
+    this.target = cube('core.envCube', low);
+    if (this._back) this._back.target.dispose();
+    if (this._back && this._back.prefiltered) this._back.prefiltered.dispose();
+    this._back = null;
+    if (low && this.prefiltered) {
+      this.prefiltered.dispose();
+      this.prefiltered = null;
+    }
+  }
+
   /** Start a capture that `step` carries out, one cube face or the prefilter a frame. The object stays borrowable. */
   begin(object, prefilter) {
     if (!this.camera.coordinateSystem) {               // the cameras are set up by a first capture
       this.capture(object, prefilter);
       return;
     }
-    if (!this._back) this._back = { target: cube('core.envCube'), prefiltered: null };
+    if (!this._back) this._back = { target: cube('core.envCube', this.low), prefiltered: null };
     this._run = { object, prefilter, face: 0 };
   }
 

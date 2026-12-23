@@ -548,6 +548,21 @@ export default function create(ctx) {
     }
   }
 
+  /** A bitmap scaled on a canvas; closes the one it is given. */
+  async function shrink(bitmap, w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const pen = canvas.getContext('2d', { alpha: false });
+    pen.imageSmoothingQuality = 'medium';
+    pen.drawImage(bitmap, 0, 0, w, h);
+    bitmap.close();
+    const small = await createImageBitmap(canvas);
+    canvas.width = 0;
+    canvas.height = 0;
+    return small;
+  }
+
   /** The overview picture and the backdrop; `settle()` waits for them. */
   async function loadFar() {
     const { world, assets } = ctx;
@@ -555,9 +570,10 @@ export default function create(ctx) {
       let bitmap = await assets.bitmap(world.manifest.terrain.overview.file);
       if (knobs.overview !== 1 && bitmap.width > 1024) {
         const full = bitmap;
-        bitmap = await createImageBitmap(full, {
-          resizeWidth: Math.round(full.width * knobs.overview), resizeHeight: Math.round(full.height * knobs.overview), resizeQuality: 'medium',
-        });
+        const w = Math.round(full.width * knobs.overview);
+        const h = Math.round(full.height * knobs.overview);
+        bitmap = await createImageBitmap(full, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' }).catch(() => null);
+        if (!bitmap || bitmap.width !== w) bitmap = await shrink(bitmap || full, w, h);     // Safari before 17 ignores the options
         full.close();
       }
       if (disposed) bitmap.close();

@@ -2,7 +2,11 @@
  * The one PNG decoder for data rasters: 8-bit RGB (colour type 2) or RGBA (6),
  * non-interlaced, row filters 0–4. Byte-exact; the browser's image decoder is never used
  * for data, because colour management may change bytes. Runs in Node 22 and browsers.
+ *
+ * Self-check (docs/PHONE.md §6): the inflated bytes must match the checksum at the end of the zlib stream. When they do not,
+ * or the browser cannot inflate, `inflateSlow` does it again; when that fails too, `decodePng` throws.
  */
+import { adler32, inflateSlow, zlibChecksum } from './inflate.js';
 
 const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -21,7 +25,9 @@ export async function inflate(bytes) {
 /**
  * Decode a data PNG.
  * @param {ArrayBuffer|Uint8Array} input
- * @param {{ inflate?: (bytes: Uint8Array) => Promise<Uint8Array>|Uint8Array }} [opts]
+ * @param {{ inflate?: (bytes: Uint8Array) => Promise<Uint8Array>|Uint8Array, fallback?: boolean, onFallback?: (error: Error) => void }} [opts]
+ *   `inflate`: another first way; then there is no second one unless `fallback` is true.
+ *   `onFallback`: is told why the first way to inflate was given up
  * @returns {Promise<{ width: number, height: number, channels: 3|4, data: Uint8Array }>}
  *   `data` holds rows top to bottom, `width·channels` bytes each
  */
@@ -67,15 +73,37 @@ export async function decodePng(input, opts = {}) {
       o += a.length;
     }
   }
-  const raw = await (opts.inflate || inflate)(packed);
   const stride = width * channels;
-  if (raw.length !== height * (stride + 1)) throw new Error('png: wrong inflated size');
-  return { width, height, channels, data: unfilter(raw, stride, height, channels) };
+  const raw = await checkedInflate(packed, height * (stride + 1), opts);
+  // In place: every byte is written before the place it is read from. Saves a second copy of the largest file.
+  unfilter(raw, stride, height, channels, raw);
+  return { width, height, channels, data: new Uint8Array(raw.buffer, raw.byteOffset, stride * height) };
 }
 
-/** Undo the row filters of `h` rows of `stride` bytes; `bpp` = bytes per pixel. */
-export function unfilter(raw, stride, h, bpp) {
-  const out = new Uint8Array(stride * h);
+/** The bytes of a zlib stream, verified. Tries the fast way first. */
+async function checkedInflate(packed, size, { inflate: first = inflate, fallback = first === inflate, onFallback = () => {} }) {
+  const verify = (raw) => {
+    if (raw.length !== size) throw new Error('png: wrong inflated size');
+    if (adler32(raw) !== zlibChecksum(packed)) throw new Error('png: checksum mismatch');
+    return raw;
+  };
+  let reason;
+  try {
+    return verify(await first(packed));
+  } catch (error) {
+    reason = error;
+  }
+  if (!fallback) throw reason;
+  onFallback(reason);
+  try {
+    return verify(inflateSlow(packed, size));
+  } catch (error) {
+    throw new Error(`${error.message.startsWith('png:') ? error.message : 'png: ' + error.message} (first: ${reason.message})`, { cause: error });
+  }
+}
+
+/** Undo the row filters of `h` rows of `stride` bytes; `bpp` = bytes per pixel. `out` may be `raw` itself. */
+export function unfilter(raw, stride, h, bpp, out = new Uint8Array(stride * h)) {
   for (let y = 0, s = 0; y < h; y++) {
     const filter = raw[s++];
     const o = y * stride;

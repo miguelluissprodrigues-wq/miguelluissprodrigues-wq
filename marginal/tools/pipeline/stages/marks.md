@@ -8,8 +8,8 @@ covered or shared streets (living street, service, driveway, parking aisle, alle
 | mark | rule |
 |---|---|
 | `zebra` | every crossing record flagged `marked`: `s` ± 2 m over the whole carriageway, moved up to 6 m out of a junction area |
-| `stopLine`, `giveWayLine` | every control record. The edge nearer to the junction is at the record's `s`; 0.5 / 0.6 m deep over the lanes of `dir` (the whole width on one-way and narrow streets). Without room it moves up to 8 m back, then onto the street that leads straight into this edge |
-| `stopLine` at signals | junction: 1 m before the junction area, or before the zebra there. Pedestrian signal: 2 m before the zebra, each permitted direction |
+| `stopLine`, `giveWayLine` | every control record. The edge nearer to the junction is at the record's `s`; 0.5 / 0.6 m deep over the lanes of `dir` (the whole width on one-way and narrow streets). Without room it moves up to 8 m back; `graph_roads` has put the record on a street with room where there is one |
+| `stopLine` at signals | junction: 1 m before the junction area, or before the zebra there. Pedestrian signal: 2 m before the zebra, each permitted direction. Without room on the edge the line goes onto the street that leads straight into it |
 | `centreDashed`, `centreSolid` | two-way, class motorway … unclassified. Solid within 20 m of a stop or give-way line, 12 m of a zebra, and where the street turns more than 28° in 40 m. Residential: only a solid stretch of 10 m before a line |
 | `doubleSolid` | two-way with four or more lanes |
 | `laneDashed` | between lanes of one direction, not on roundabouts |

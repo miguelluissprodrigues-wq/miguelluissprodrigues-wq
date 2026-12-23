@@ -10,27 +10,32 @@
  *   aCol u8×4 (normalised, sRGB colour and a shade) · aExtra f32×3 (uv and aspect ratio, or the
  *   wheel centre for moving parts)
  *
- * The index is sorted: solid parts first, then lettering and panel gaps, opaque glass, and at the end the
- * see-through glass (`glass` indices), which is drawn on its own after the sea.
+ * The index is sorted in groups. Coarse levels: solid parts, lettering and panel gaps, opaque glass, and at the end what is
+ * drawn on its own after the sea: the light on the road (`beam` indices) and see-through glass (`glass`). Levels with
+ * `builder.layered` (`near`, `hero`): first everything solid, opaque glass included, then from `split` on all that is blended:
+ * contact shadow, lettering, panel gaps, discs of fast wheels, light on the road, see-through glass.
  */
+
+import { Skin, drapeChunk } from './drape.js';
 
 /** Material ids: rows of the table in the shader. */
 export const MAT = {
   paint: 0, fixed: 1, trim: 2, glass: 3, chrome: 4, rubber: 5, rim: 6, interior: 7, lens: 8, text: 9, grille: 10,
-  under: 11, cloth: 12, blob: 13, seam: 14, plate: 15,
+  under: 11, cloth: 12, blob: 13, seam: 14, plate: 15, blur: 16, beam: 17,
 };
 
 /** Glass with a shade (0..255) above this is see-through; the shader fades it in from there. */
 export const CLEAR = 76;
 
 /** Lamp ids. `none` never lights up. */
-export const LAMP = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, indR: 6, sirenL: 7, sirenR: 8, sign: 9, drl: 10 };
+export const LAMP = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, indR: 6, sirenL: 7, sirenR: 8, sign: 9, drl: 10, dash: 11 };
 
 /**
  * Moving parts: 1…4 are the wheels in the wheel order of the catalogue; `steer` turns with the
- * handlebar; `forkWheel` is the front wheel of a machine with a raked fork.
+ * handlebar; `forkWheel` is the front wheel of a machine with a raked fork; `hub` + 1…4 steers and springs with a
+ * wheel but does not roll; `helm` is the steering wheel.
  */
-export const MOVE = { body: 0, wheel: 1, steer: 7, forkWheel: 8 };
+export const MOVE = { body: 0, wheel: 1, steer: 7, forkWheel: 8, helm: 9, hub: 10 };
 
 /** Tags for the parts that damage can loosen. */
 export const TAG = { none: 0, bumperF: 1, bumperR: 2, shell: 3 };
@@ -50,6 +55,11 @@ class Chunk {
     this.uv = [];
     this.tris = [];
     this.styles = [];
+    /** Draped chunks lie on this one. */
+    this.skin = false;
+    /** Metres above the skin, for a chunk that is laid on it (`drape.js`); set before any face is added. 0: it stays where it is. */
+    this.drape = 0;
+    this.faces = [];                                          // of a draped chunk, which has quads only
   }
 
   /** Add a vertex, get its index. `u, v, w` end up in `aExtra`. */
@@ -67,6 +77,7 @@ class Chunk {
 
   /** Counter-clockwise as seen from outside. */
   quad(a, b, c, d, s) {
+    if (this.drape) { this.faces.push({ ids: this.mirror ? [a, d, c, b] : [a, b, c, d], s }); return; }
     this.tri(a, b, c, s);
     this.tri(a, c, d, s);
   }
@@ -96,6 +107,10 @@ export class Builder {
   constructor() {
     this.chunks = [];
     this.flip = false;
+    /** Largest cell of a patch on a shell, metres; 0: as asked for. */
+    this.cell = 0;
+    /** Sort all that is blended behind all that is solid, so that the two can have materials of their own. */
+    this.layered = false;
   }
 
   /** @param {number} [crease] degrees above which an edge is sharp */
@@ -122,14 +137,30 @@ export class Builder {
   /** `finish` as a generator that yields between chunks. */
   * finishSteps() {
     const out = { position: [], normal: [], mat: [], col: [], extra: [], index: [], tags: [] };
-    const groups = [[], [], [], []];
-    for (const c of this.chunks) { yield* finishChunk(c, out, groups); yield; }
-    for (const g of groups) for (const i of g) out.index.push(i);
+    const groups = [[], [], [], [], [], []];                 // solid, contact shadow, lettering, opaque glass, beam, clear glass
+    const draped = this.chunks.filter((c) => c.drape);
+    const skin = draped.length ? new Skin(out) : null;
+    for (const c of this.chunks) {
+      if (c.drape) continue;
+      const from = groups.map((g) => g.length);
+      yield* finishChunk(c, out, groups);
+      yield;
+      if (!skin || !c.skin) continue;
+      let n = 0;
+      for (const [g, list] of groups.entries()) for (let i = from[g]; i < list.length; i += 3) {
+        skin.add(list[i], list[i + 1], list[i + 2]);
+        if (++n % 600 === 0) yield;
+      }
+    }
+    for (const c of draped) { yield* drapeChunk(c, skin, writer(out), (s) => groups[groupOf(s)]); yield; }
+    for (const k of this.layered ? [0, 3, 1, 2, 4, 5] : [1, 0, 2, 3, 4, 5]) for (const i of groups[k]) out.index.push(i);
+    const [solid, , , pane, beam, clear] = groups.map((g) => g.length);
     const n = out.position.length / 3;
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < n * 3; i++) {
-      if (out.mat[4 * ((i / 3) | 0)] === MAT.blob) continue;
+      const m = out.mat[4 * ((i / 3) | 0)];
+      if (m === MAT.blob || m === MAT.beam) continue;
       const a = i % 3;
       if (out.position[i] < min[a]) min[a] = out.position[i];
       if (out.position[i] > max[a]) max[a] = out.position[i];
@@ -140,7 +171,7 @@ export class Builder {
       packed[key] = new Type(out[key]);
     }
     return {
-      ...packed, index: n > 65535 ? new Uint32Array(out.index) : new Uint16Array(out.index), glass: groups[3].length, bounds: [min, max],
+      ...packed, index: n > 65535 ? new Uint32Array(out.index) : new Uint16Array(out.index), beam, glass: clear, split: this.layered ? solid + pane : out.index.length - beam - clear, bounds: [min, max],
     };
   }
 }
@@ -167,6 +198,30 @@ export function weld(pos, eps = 1e-4) {
     }
   }
   return { id, count };
+}
+
+/** Index group of a style: solid, contact shadow, lettering, opaque glass, beam, clear glass. */
+const groupOf = (s) => (s.mat === MAT.glass ? (s.shade > CLEAR ? 5 : 3) : s.mat === MAT.beam ? 4 : s.mat === MAT.text || s.mat === MAT.seam || s.mat === MAT.blur ? 2 : s.mat === MAT.blob ? 1 : 0);
+
+/** Adds vertices [position ×3, normal ×3, uv ×3] to `out`, each once per style. */
+function writer(out) {
+  const known = new Map();
+  let last = null; let prefix = '';
+  return (s, v) => {
+    if (s !== last) { last = s; prefix = styleKey(s); }
+    let name = prefix;
+    for (let i = 0; i < 9; i++) name += ',' + Math.round(v[i] * (i < 3 ? 1e5 : i < 6 ? 400 : 1e4));
+    let i = known.get(name);
+    if (i !== undefined) return i;
+    known.set(name, (i = out.position.length / 3));
+    out.position.push(v[0], v[1], v[2]);
+    out.normal.push(Math.round(v[3] * 32767), Math.round(v[4] * 32767), Math.round(v[5] * 32767), 0);
+    out.mat.push(s.mat, s.lamp, s.move, s.seat);
+    out.col.push(s.rgb[0], s.rgb[1], s.rgb[2], s.shade);
+    out.extra.push(v[6], v[7], v[8]);
+    out.tags.push(s.tag);
+    return i;
+  };
 }
 
 const styleKey = (s) => `${s.mat},${s.lamp},${s.move},${s.seat},${s.rgb},${s.shade},${s.tag}`;
@@ -225,7 +280,7 @@ function* finishChunk(c, out, groups) {
         ids.set(s, lastId);
       }
     }
-    const target = groups[s.mat === MAT.glass ? (s.shade > CLEAR ? 3 : 2) : s.mat === MAT.text || s.mat === MAT.seam ? 1 : 0];
+    const target = groups[groupOf(s)];
     const fx = fn[3 * t]; const fy = fn[3 * t + 1]; const fz = fn[3 * t + 2];
     for (let k = 0; k < 3; k++) {
       const i = tris[3 * t + k]; const w = id[i];
@@ -361,6 +416,23 @@ export function tube(b, points, radii, sides, s, { up = [0, 1, 0], caps = true, 
     k.tri(rings[0][0], rings[0][j], rings[0][j + 1], s);
     k.tri(last[0], last[j + 1], last[j], s);
   }
+}
+
+/**
+ * Rounded body between an ellipsoid (`k` = 1) and a box (`k` towards 0): mirror housings, handles, lamps on stalks.
+ * `cut` flattens it at that share of its depth, on the side of +Z.
+ */
+export function pod(b, at, r, nu, nv, s, { k = 0.5, cut = 1, map = same, taper = 0, extra = [0, 0, 0] } = {}) {
+  const c = b.chunk(cut < 1 ? 50 : 80);
+  const e = (v) => Math.sign(v) * Math.abs(v) ** k;
+  c.grid(nu, nv, (i, j) => {
+    const a = (i / nu) * Math.PI * 2; const l = -Math.PI / 2 + Math.PI * (j / nv);
+    const w = Math.abs(Math.cos(l)) ** k;
+    const y = e(Math.sin(l));
+    const t = 1 + taper * y;
+    const p = map([w * e(Math.sin(a)) * r[0] * t, y * r[1], Math.min(w * e(Math.cos(a)) * t, cut) * r[2]]);
+    return [p[0] + at[0], p[1] + at[1], p[2] + at[2], ...extra];
+  }, s);
 }
 
 /** Ellipsoid. `from`, `to` in radians of latitude cut it (open). `pick(latitude, longitude)` may vary the style. */

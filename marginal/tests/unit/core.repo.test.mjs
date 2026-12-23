@@ -6,6 +6,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REGISTRY } from '../../src/systems.registry.js';
 import { MANIFEST } from '../../src/systems.manifest.js';
+import { MAX_FILES } from '../../tools/publish/audit.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -23,8 +24,9 @@ const code = await Promise.all(src.filter((f) => f.endsWith('.js')).map(async (p
 /** Source without comments; good enough for these greps. */
 const bare = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1');
 
-test('src has at most 220 files of allowed types', () => {
-  assert.ok(src.length <= 220, src.length + ' files');
+test('src has only files of allowed types; the published package has the limit on their number', () => {
+  // DESIGN A.9: `src/` has no limit of its own. The package holds the bundle and data/; its build counts.
+  assert.ok(MAX_FILES <= 440, 'the limit of the build is the one of DESIGN A.9');
   const allowed = new Set(['.js', '.json', '.css', '.png', '.jpg', '.webp', '.svg', '.mp3', '.wav', '.html']);
   assert.deepEqual(src.filter((f) => !allowed.has(extname(f))), []);
 });
@@ -71,7 +73,7 @@ test('index.html: import map first, no data-cdn, title and search description, c
   assert.ok(!html.includes('data-cdn'));
   assert.match(html, /<title>Marginal Costa do Sol<\/title>\s*<meta name="claude:search" content="Marginal Costa do Sol is an original/);
   assert.match(html, /Map data © OpenStreetMap contributors \(ODbL\), via Overture Maps Foundation\. Elevation:\s+Mapzen Terrain Tiles on AWS \(EU-DEM, SRTM, GMTED, ETOPO1\)\./);
-  assert.ok(!html.includes('viewport-fit'));
+  assert.ok(html.includes('viewport-fit=cover'));
   for (const page of [html, await readFile(join(ROOT, 'tests/harness/index.html'), 'utf8')]) {
     const [first] = page.match(/<script[^>]*>/);
     assert.match(first, /src="[./]*src\/boot\/importmap\.js"/);

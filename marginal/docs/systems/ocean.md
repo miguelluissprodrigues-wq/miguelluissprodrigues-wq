@@ -67,7 +67,7 @@ so basins stay hidden under its ground; `terrain` cuts them out.
 
 Low also leaves out caustics on the sea bed and the fine bubbles in the foam. Cost: **3 draw calls** at most
 (sea, basins, pool water), 1 with no pool near; no shadow casters. Textures on the real world: depth 9.1 MB, shore
-map 4.5 MB, two tiles of 256². CPU per frame under 0.1 ms.
+map 4.5 MB, two tiles of 256². The depth texels leave the heap after their upload. CPU per frame under 0.1 ms.
 
 ## How it works
 

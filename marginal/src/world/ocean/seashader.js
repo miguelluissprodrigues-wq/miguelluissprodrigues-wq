@@ -30,7 +30,7 @@ vec3 waterGlint(vec3 n, vec3 v, float variance) {
   float c = max(dot(n, h), 0.02);
   float c2 = c * c;
   float d = exp((c2 - 1.0) / (c2 * 2.0 * variance)) / (6.2831853 * variance * c2 * c2);
-  float f = 0.02 + 0.98 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+  float f = 0.02 + 0.98 * pow(1.0 - clamp(dot(h, v), 0.0, 1.0), 5.0);
   float up = smoothstep(-0.02, 0.04, uKeyDir.y);
   return uKeyColor * min(d * f * up / (4.0 * max(dot(n, v), 0.12)), 24.0);
 }

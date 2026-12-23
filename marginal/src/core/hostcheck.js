@@ -36,6 +36,21 @@ export async function checkWasm(host) {
   }
 }
 
+const LACKS = {
+  en: (what) => `This browser or phone lacks something the game cannot do without (${what}). A newer version of the system or of the browser may have it.`,
+  pt: (what) => `Falta a este navegador ou telemóvel algo de que o jogo não prescinde (${what}). Uma versão mais recente do sistema ou do navegador pode tê-lo.`,
+};
+
+/**
+ * What to throw during boot when something required is missing: `boot` shows the text under `error.card` on the error card.
+ * @param {object} i18n @param {string[]} missing in words
+ */
+export function missingCard(i18n, missing) {
+  const what = missing.join('; ');
+  i18n.register('host', { en: { lacks: LACKS.en(what) }, pt: { lacks: LACKS.pt(what) } });
+  return Object.assign(new Error('missing: ' + what), { card: 'host.lacks' });
+}
+
 /**
  * Checks that need a user gesture; call synchronously inside the Play handler.
  * @param {object} host

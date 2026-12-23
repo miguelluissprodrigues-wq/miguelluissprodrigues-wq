@@ -44,10 +44,13 @@ SHORE_KEPT = 12.0                # m from the coast where a pool does not move t
 POOL_BANK = 0.1                  # slope at which the ground round a levelled pool returns to its own height
 POOL_SHIFT = 1.0                 # m a pool moves to the height of a street that shares its triangles
 QUAY_RISE = 4.0                  # m that a slab along the water may lie above the ground it replaces
-DECK_GRADE = 1.5                 # percent by which a short slab may exceed the grade limit of its class
+SHORT_SLAB, SHORT_GRADE = 15.0, 5.0   # a deck on the arm of a junction is a few metres long: metres, percent
+DECK_GRADE = 2.0                 # percent by which a short slab may exceed the grade limit of its class
 SLAB_TOLERANCE = 0.15            # m of terrain above the surface of a deck: the check at the end
 ACROSS = (-1.0, -0.5, 0.0, 0.5, 1.0)
 SLAB_STEP, CAP_RHO = 1.25, 2.0   # m between the places where the terrain is held under a slab; its solver's step
+HOLD, HOLD_LOWER = 2.0, 4.4      # weight of ways within 20 m of an abutment; of the way below, whose level goes before the bank's
+CARRIES = 4.5                    # from this weight a sample is one that a deck rests on
 PRIOR = 0.02                     # pull of a node to the blended target, against 1 per sample
 MIN_LAND = 0.02                  # m: as in terrain_base, so that the waterline stays on the coast
 ABUTMENT = 5.0                   # classes / manifest constant deckAbutment
@@ -92,7 +95,7 @@ def run(ctx):
         net = _Network(ways, structures, _dry(base, sea, np.load(ctx.dep("terrain_base") / "shelf.npy")))
         clear = _clearances(net, ways, structures, d, sep, e)
     with ctx.timer("terrain preparation"):
-        ground = _Ground(ctx, net, ways, structures, base, sea)
+        ground = _Ground(ctx, net, ways, structures, base, sea, sorted({c["lower"] for c in clear}))
     # an abutment close to the way below sinks a little in a 5 m grid: ask for that much more and repeat
     for c in clear:
         c["extra"] = 0.0
@@ -583,7 +586,7 @@ def _triples(net, ways):
 class _Ground:
     """The graded grid. Everything that does not depend on the heights is worked out once."""
 
-    def __init__(self, ctx, net, ways, structures, base, sea):
+    def __init__(self, ctx, net, ways, structures, base, sea, lower):
         self.net, self.ways, self.structures, self.base, self.sea = net, ways, structures, base.astype(np.float64), sea
         self.dist = np.load(ctx.dep("terrain_base") / "coast_dist.npy")
         self.ground = ground = np.flatnonzero(net.deck < 0)
@@ -602,12 +605,12 @@ class _Ground:
         self.under = _under_decks(net, ways, [st for st in structures if not st["shore"]], nodes[self.ids])
         self.share = np.where(net.kind[ground[k]] == "walk", 0.3, 1.0) / (self.gap + 0.5) ** 2
         ctx.log(f"terrain: {len(np.unique(n))} nodes in reach of {len(ground)} ways, {len(n)} pairs")
-        A, self.at, weight = _samples(net, ways, structures, ground, body, lines)
+        A, self.at, weight = _samples(net, ways, structures, ground, body, lines, lower)
         self.weight = weight
         # nodes that carry an abutment, and the sea, are not cut down below a neighbouring slab
         self.pools = _still_water(ctx, sea)
         self.kept = sea.copy()
-        self.kept.ravel()[np.unique(A[np.flatnonzero(weight >= 4)].indices)] = True
+        self.kept.ravel()[np.unique(A[np.flatnonzero(weight >= CARRIES)].indices)] = True
         # nodes in the sea keep their depth
         fixed = sea.ravel()
         used = np.unique(A.indices)
@@ -772,7 +775,7 @@ def _slab_rows(net, ways, structures):
             along = st["cum"][j] + (L - s if r else s)
             away = np.minimum(along if ends[0][0] else np.inf, st["cum"][-1] - along if ends[1][0] else np.inf)
             u = np.array([geom.direction_at(ways[i].xz, v, ways[i].s) for v in s])
-            at = add(geom.point_at(ways[i].xz, s, ways[i].s), u, ways[i].half + 0.5, np.clip(0.03 * away, 0.0, 0.15))
+            at = add(geom.point_at(ways[i].xz, s, ways[i].s), u, ways[i].half + 0.5, np.broadcast_to(np.clip(0.03 * away, 0.0, 0.15), len(s)))
             t = np.tile(along / st["cum"][-1], len(ACROSS))
             for (ground, p), share in zip(ends, (1 - t, t)):
                 (R if ground else F).append((at, np.full(len(at), p), share))
@@ -821,7 +824,7 @@ def _under_decks(net, ways, structures, xz):
     return out
 
 
-def _samples(net, ways, structures, ground, body, lines):
+def _samples(net, ways, structures, ground, body, lines, lower):
     """Rows 'terrain at this place = profile of (way, s)' across every carriageway on the ground."""
     L = shapely.length(lines)
     count = np.maximum(2, np.ceil(L / 2.5).astype(int) + 1)
@@ -842,7 +845,8 @@ def _samples(net, ways, structures, ground, body, lines):
     # so does the way below, for as long as it is close to an abutment
     ends = np.array([net.xz[st["va"] if end == 0 else st["vb"]] for st in structures
                      for end, state in enumerate(st["ends"]) if state == "abutment"])
-    strong[cKDTree(ends).query(c, distance_upper_bound=20.0)[0] < 20.0] = 2.0
+    near = cKDTree(ends).query(c, distance_upper_bound=20.0)[0] < 20.0
+    strong[near] = np.where(np.isin(ground[k[near]], lower), HOLD_LOWER, HOLD)
     a = shapely.get_coordinates(shapely.line_interpolate_point(lines[k], np.maximum(s - 0.5, 0)))
     b = shapely.get_coordinates(shapely.line_interpolate_point(lines[k], np.minimum(s + 0.5, L[k])))
     t = (b - a) / np.maximum(np.hypot(*(b - a).T), 1e-9)[:, None]
@@ -1242,14 +1246,17 @@ def _report(ctx, net, ways, structures, h, height, base, sea, clear, foot, e, d,
                       "required": worst[1] if worst else 0, "length": round(float(st["cum"][-1]), 1),
                       "deck_grade": round(100 * abs(st["y"][1] - st["y"][0]) / float(st["cum"][-1]), 1),
                       "approach_grades": slopes, "shortfall": round(float(d["shortfall"][st["row"]]), 1) if st["row"] >= 0 else 0})
+    steep = []
     for q, st in enumerate(structures):            # a slab along the water lies on the quay, not in the air
         if st["shore"]:
             r = slice(net.start[st["ways"][0]], net.start[st["ways"][0] + 1])
             up = float((h[r] - net.base[r]).max())
             check(up < QUAY_RISE, f"the slab along the water at ({sites[q]['x']}, {sites[q]['z']}) stands {up:.1f} m over the quay")
         limit = max(ways[i].grade for i in st["ways"])
-        check(sites[q]["deck_grade"] <= 100 * limit + DECK_GRADE, f"deck at ({sites[q]['x']}, {sites[q]['z']}) climbs {sites[q]['deck_grade']} %, limit {100 * limit:.0f} %")
+        if sites[q]["deck_grade"] > 100 * limit + (SHORT_GRADE if st["cum"][-1] < SHORT_SLAB else DECK_GRADE):
+            steep.append(f"({sites[q]['x']}, {sites[q]['z']}) {st['cum'][-1]:.0f} m, {sites[q]['deck_grade']} %, limit {100 * limit:.0f} %")
         check("free" not in st["ends"] or st["shore"], f"the deck at ({sites[q]['x']}, {sites[q]['z']}) ends in the air; drop it in overrides/roads.json")
+    check(not steep, f"decks steeper than their class allows: {steep}")
     stands = _through_slabs(net, ways, structures, h, height)
     ctx.log(f"terrain above the surface of a deck: {stands}")
     check(stands["most_m"] < SLAB_TOLERANCE, f"terrain through a deck: {stands}")

@@ -114,12 +114,20 @@ A pause taken during a frame takes effect in the next one.
 - `buildSave()`, `applySave(save)`, `loadSave() → save | null`, `autosave() → boolean`.
 - `play()` — leaves the title; call inside a click or key handler. `hideCard()` wipes the poster,
   `showCard()` brings it back. `covered` — while true the scene is not drawn.
+- `autoQuality()` — gives the choice of the tier back to core.
 - `resumeInterrupted()` — releases the pauses of `core:interrupted`; call it from the click.
 - `toggleFullscreen() → Promise<boolean>`, `focusCanvas()`.
 - `shell` — core's screens until `ui` exists:
   - **`shell.line(id) → { set(text), remove() }`**: a line of text at the top left of the game, for
     a readout; hidden under the title and while a menu or overlay is open. `const speed = ctx.game.shell.line('freedrive'); speed.set('83 km/h');`
-  - `shell.release()`: call in `ui.init`. The title, pause and resume screens and their input
+  - **`shell.page(id, { title, rows }) → { refresh(), remove() }`**: a page of the pause menu, with an entry of its own. `title` is an i18n
+    key, `rows()` is asked each time the page opens. A row is `{ type, key, note?, id?, … }`, driven by tap, mouse, keys and gamepad alike:
+    `action` (`run`, `close`), `choice` and `list` (`options() → [{ value, key | text }]`, `get`, `set`, a list also `close`), `toggle` (`get`, `set`),
+    `range` (`min max step big? get set format`). Labels and targets keep to docs/PHONE.md §2. Remove it in `dispose`.
+  - `shell.rows() → { quality, language, saver }`: core's own rows, to put into such a page. `shell.busy(key) → release()`: a line at the bottom while something works.
+  - Core's pages are "Controls" (`core.controls`: steering scheme and sensitivity, control size, pedals on the left, camera sensitivity, invert) and "Picture"
+    (`core.picture`: quality, battery saver, readout); "Device report" opens `showDeviceReport()`.
+  - `shell.release()`: call in `ui.init`. The pages registered with `shell.page` go with it; `ui` must offer the same settings. The title, pause and resume screens and their input
     handling are gone from then on. `ui` must then, itself: show the title menu when
     `game.phase === 'title'` (push the `'menu'` context) and call `game.play()` + `hideCard()`;
     open its pause menu on the `pause` action and on `input:lock { locked: false, expected: false }`;
@@ -179,11 +187,36 @@ while `'loading'` is held.
 The LOD0 terrain step is no knob: it is the 5 m grid (`world.gridStep`) on every tier. Both steps
 divide the 500 m tile.
 
-Core settings keys: `core.quality`, `core.language`, `core.sensitivity` (1), `core.invertY` (false).
+Core settings keys: `core.quality`, `core.language`, `core.sensitivity` (1), `core.invertY` (false), `touch.scheme` (`'buttons'` | `'stick'`),
+`touch.steer` (1; 0.5…2), `touch.size` (1; 0, 1, 2), `touch.left` (false), `frame.cap30` (false), `hint.landscape` (true once shown).
 
 Auto-tiering looks at 5 s windows of play: mean frame above 28 ms steps down, below 17.6 ms at
-full render scale steps up (never to ultra), at most three windows. Dynamic render scale looks at
+full render scale steps up (never to ultra), at most three windows. That is the rule of computers; phones: next section. Dynamic render scale looks at
 2 s windows: above 19.5 ms −0.1, two calm windows +0.1, with a doubling wait after a failed step up.
+
+### Phones: tier, pixels, report
+
+`flags.mobile` outside tests sets `config.phone` (`docs/PHONE.md` §1). Files: `src/core/tierguard.js`, `src/core/gfx/{probe,pace,report}.js`.
+
+- **Start.** `strongPhone`: a pixel ratio of 3 and six logical cores → `high`, else `low`. WebKit on iOS answers 2 cores on every device; there the
+  screen decides: an iPhone at least 390 CSS px wide with ratio 3, but not 414 (models before 2020) → `high`.
+- **Pixels.** On a phone `config.knobs` has `maxPixelRatio` 3, so `maxPixels` rules: low 0.9 M, medium 1.5 M, high 2.3 M, ultra 2.8 M with `samples` 0
+  and the streaming rings of `high` (memory).
+  430 × 932 at `high`: ratio 2.40.
+- **Pace** (`gfx.pace`, logic in `Pacer`, unit-tested against simulated GPUs). Windows of 2 s; frames over 250 ms and the first seconds after a pause or a
+  change of tier do not count. Two windows above 19.5 ms: the scale goes down 0.05 a window; calm windows below 17.6 ms bring it back, with a doubling wait after a
+  failed step. Floors (`phoneScaleFloor`): low and medium 0.65, high 0.8 (1.47 Mpx), ultra 0.85 (2.02 Mpx); a tier the player chose: 0.65. At the floor and still slow
+  (high 21 ms, ultra 19.5, medium 28): one tier down, not back up in this session. Eight calm windows at full scale: one tier up, to ultra at most.
+  A steady 33 ms: the scale goes down to 0.65 to see; when 33 ms stay it is a cap of the system (`pacer.capped`), the scale comes back, the tier stays.
+- **Device ceiling.** Before a tier above Low is used, `gfx.probe` draws a few pixels into the formats of the chain and looks at them
+  (`{ half, halfTwo, blend, depth, compare, samples }`). A wrong pixel: Low, or no multisampling and `high`. `host.targets` tells whether all passed.
+- **Crash guard.** `marginal.tierguard` in the storage holds the tier on probation, from its choice until 10 s of play; it goes when the page is hidden or left.
+  Found at boot: one tier lower, a line says so, and core does not choose the failed tier for 7 days (`marginal.tierfailed`). The player's choice lifts that.
+- **Something missing** (a limit of `probe.js`, or WebAssembly): boot ends with a card that names it.
+- **Device report.** `ctx.game.deviceReport() → string[]`, `'Name: value'` in the language of the game; `ctx.game.showDeviceReport()` shows them as a page over the
+  pause menu, with a Close button; it goes by itself on `game:resume`. While it is open it counts callbacks for a second and asks for a WebGPU adapter.
+  `config.reason`: `'fixed' | 'player' | 'start' | 'raised' | 'lowered' | 'device' | 'crash'`.
+- With `flags.test` or an explicit `quality` in the address none of this changes tier, pixels or scale.
 
 ### `ctx.input`
 
@@ -200,16 +233,39 @@ full render scale steps up (never to ultra), at most three windows. Dynamic rend
   (pops may come in any order), `releaseAll()`.
 - `requestLock() → Promise<boolean>` (inside a click handler, never throws), `releaseLock()` (an
   unlock you ask for: `expected: true`).
-- `setPrompt('interact' | 'enterExit', active)` — tell core that a prompt is on screen; on foot the
-  touch button appears only then.
+- `setPrompt('interact' | 'enterExit', active, { icon?: 'road' | 'car', label?: i18nKey }?)` — tell core that a prompt is on screen; on foot the
+  touch button appears only then (`interact` in a vehicle too). The third argument dresses the button while the prompt lasts.
+- `offer(action, on)` — `offer('map', false)` takes a touch button away while nothing answers it; the others close up. `offered(action)`.
+- `setVehicleSpeed(mps)` — whoever drives a vehicle says how fast it goes, every fixed step (`driveInput` of `freedrive` does). The touch steering depends on
+  it: without it the buttons steer as if parking, at any speed.
+- `view` — the layout: `{ w, h, layout: 'wide' | 'tall', deck, inset: { top, right, bottom, left }, version }`, CSS px. See "Phones: view, deck, touch".
 - An overlay closes on `pressed('back')` and on its own key: `map` in the map, `phone` in the
   phone, `pause` in the menu. These actions exist in those contexts.
 - `photo` context (not specified in DESIGN): move, look, `jump`/`crouch` = up/down (LB/RB on a
   pad), `confirm` Enter, `back`.
 - While the pointer is free and has not been refused, the first canvas click only takes the
   pointer: it is not an `attack`.
-- Touch button corner: `--touch-pause-right` and `--touch-map-right` on `#ui` move the pause and
-  map buttons (default 88 px and 24 px from the right) when `ui` places its tile map there.
+- Touch button corner (wide layout): `--touch-pause-right` and `--touch-map-right` on `#ui` move the pause and map buttons when `ui` places its tile map there;
+  the other buttons of the row follow pause. Default: map 24 px from the edge or the notch, pause 64 px further in, or in its place while there is no map button.
+
+### Phones: view, deck, touch
+
+`src/core/input/{layout,touch,steering}.js`; the contract is docs/PHONE.md §2 and §3.
+
+- `#app` carries `data-layout="wide" | "tall"`, `data-touch` while the device is touch, `--deck-h` (with the inset of the home indicator; `0px` without a deck) and
+  `--safe-top`, `-right`, `-bottom`, `-left`, which are `env(safe-area-inset-*)`: use these variables, tests and hosts set them. `#game` and `#ui` end above the deck.
+  `#ui` is a size container: `cqw` and `cqh`, never `vw` or `vh`.
+- `#deck` is the ground, `#touch` (inside `#ui`, reaching down over the deck) holds the controls: elements `[data-touch=<id>]` with the ids `throttle brake handbrake
+  steerL steerR slider horn cameraNext interact enterExit pause map jump attack`. `controlRects(o)` in `layout.js` is the one place that says where they are; pure and
+  tested for every size, scheme and hand on 16 screen shapes.
+- **Steering** (`STEER`). `easeSteer`: a button runs the wheel to full lock in 0.25 s up to 2 m/s, and 0.013 s longer for each m/s beyond; back to the centre in 0.6
+  of that. `steerCurve`: exponent 1 when parking to 1.5 at 25 m/s; from 12 to 35 m/s full lock falls to 80 %. The vehicle's own lock by speed comes after that.
+- **Pedals** (`PEDAL`). They have travel, though a thumb only knows down and up: throttle 40 % at once and all after 0.8 s from standing, all at once from 7 m/s;
+  brake all in 0.1 s; as reverse 45 % at once and all after 1.6 s, for parking.
+- A thumb slides from one steer button or pedal to the next; one that lands beside a driving control takes the nearest (26 px in the wide layout, anywhere below the
+  small buttons in the deck); the handbrake only when it is hit. Any other touch is look, `stick` on foot is the floating stick. Leaving the context, a rotation, or a
+  change of size drops all fingers.
+- Wide layout: 55 % opacity after 3 s without a finger. Tall: the hint about the wider view, once.
 
 ### `ctx.stream`
 
@@ -305,13 +361,18 @@ new ShaderMaterial({
   around the origin) into `uEnvMap` and, except on Low, refreshes `scene.environment`. `stepped`: one cube face a frame,
   then the prefilter, into a second pair of targets; `uEnvMap.value` and `scene.environment` change in the frame in which the
   new picture is complete. So share the uniform OBJECT `uniforms.uEnvMap`, never keep its value. An unstepped capture
-  ends one under way.
+  ends one under way. On Low the cube has 8 bits with the sRGB curve, not half floats: light above 1 is cut off, and a test that reads it needs a `Uint8Array`.
+- Flat varyings take the FIRST corner of a triangle where `WEBGL_provoking_vertex` exists (Metal is slow otherwise): give all three corners the same value.
+  `phoneperf.compat.mjs`, part `corner`, checks it.
 - `tileMask.set('terrain' | 'buildings' | 'flora', ix, iz, on)`, `get(channel, ix, iz) → boolean` (false
   outside the world), `texture`. Unknown channels throw.
-- `stats() → { calls, triangles, programs, textures, geometries, gpuMB }` of the last drawn frame; `calls`
+- `stats() → { calls, triangles, programs, textures, geometries, gpuMB, canvasMB, extensions }` of the last drawn frame; `calls`
   and `triangles` are `{ shadow, main, post, aux }`. `__game.stats()` adds `bodies` and `ms`. It walks the
   scene: for tests and the overlay, not for every frame. Stage `aux` = `requestSceneRender` and
-  `captureEnvironment`, draws that belong to no other stage.
+  `captureEnvironment`, draws that belong to no other stage. `canvasMB` is an estimate for the canvas, not in `gpuMB`;
+  `extensions` is `{ multiDraw, clipControl, colorBufferFloat, … }`, each boolean; limits are in `gfx.capabilities.limits`.
+- **`fovFor(verticalDegrees) → degrees`**: the vertical angle for the present view: as given from an aspect of 1.5 up; below, the one that keeps the width of a
+  16:9 picture, at most 80°. Every camera owner passes its angle through it, and again on `gfx:resize`. `lost`: the context is away.
 - `track(label, bytes)`, `untrack(label)`, `layers`, `width`, `height`, `pixelRatio`,
   `reversedDepth`.
 - `scene.background` is core's sky colour. An environment system with a sky dome sets
@@ -328,6 +389,8 @@ captured sky is the system's.
 `errors` (`{ id, where, message, stack, count }`), `error(id, error, where)`,
 `register('<id>.<name>', fn)`, `host`, and `cam`: `follow(object3D | null, { distance, height,
 pitch })`, `following`, `place(x, z, heading)`, `set({ x, y, z, yaw, pitch })`, `pose`.
+`follow` also takes `motion: () => { speed, turn }` (m/s, negative backwards; rad/s, + right): the camera then draws back up to 28 % and opens 7° with speed (6 to 38 m/s), looks
+into the bend (at most 0.34 rad), and rises to show the ground behind a vehicle that reverses. A look-drag holds for 2 s, then it swings back. In a view higher than wide it stands closer.
 The chase camera stays 0.45 m in front of buildings, decks and terrain (one `physics.raycast` a frame) and goes back out
 slowly; poles, trees, walls and fences do not stop it. Free flight: move, look, Shift × 6, Space up, C down; foot context. Chase mode: look orbits, and
 `lookBack` works in the vehicle context.
@@ -338,6 +401,15 @@ slowly; poles, trees, walls and fences do not stop it. Free flight: move, look, 
 versions and throws on one it does not know; the part is then skipped with one `ui:notify`. Core's
 own part is the start position `{ v, x, z, heading, y? }`. Core autosaves on page hide until a system `save` exists. The
 harness never reads or writes saves or settings.
+
+## Life of the page
+
+- Hidden, `pagehide`, blur: pause, release of all input, autosave; `core:interrupted`; it goes on only by the player's tap.
+- `webglcontextlost`: pause, save, a card that cannot be tapped. `webglcontextrestored`: `gfx.contextRestored()`, `game.reinit()`, then "Tap to continue".
+  Three seconds of a visible page without a context: the reload card (it goes again if the context comes later). A loss while loading gives the reload card at once.
+  `__game.restoring` is the promise of the rebuild. For systems: make every GPU object in `init` and free it in `dispose`; nothing else is needed.
+- Wake lock while playing, released on pause; refusal is silent.
+- `FrameCap` (`src/core/loop.js`): on touch Low draws at most 60 frames a second, with `frame.cap30` every tier 30. Automatic quality rests under the saver.
 
 ## Pages and parameters
 
@@ -390,6 +462,13 @@ Session: `page` (Playwright), `frame` (the game's frame), `game` (`step render s
 setTime setWeather setQuality stats errors host cmd(name, …args) eval(fn, arg)`, all async),
 `shot(name)` → `tests/out/<id>/<name>.png`, `problems`, `origin`, `close()` (throws on any page
 error, console error or `__game.errors` entry), `abort()` (closes without checking).
+
+`lib/phone.mjs`: `PHONES.{iphone,android,pro,browser}.{tall,wide}` (`pro` is the owner's 430 × 932, `browser` 390 × 664 and 750 × 342), `runPhone(phone, options, fn)`,
+`launchPhone`. The session has also `touch` and `rotate(phone)`. `touch`: `down(place) → { move(place, steps), by(dx, dy, steps), up() }`, `tap(place)`,
+`drag(from, to, steps)`, `reach(selector)` (scrolls a list by finger; `tap` does it by itself), `cancel()`; real touches of the browser, any number at once; a place is
+`[x, y]` or a selector. The insets are the variables `--safe-*`.
+`lib/thumbs.mjs`: `new Thumbs(session)` drives the free-drive vehicle with two thumbs: `hold(ids)`, `state()`, `route(from, to)`,
+`follow(points, { speed, seconds, metres, each }) → { worst, mean, metres, seconds, presses, top, done }`, `stop()`.
 
 `lib/recorder.mjs`: `recorderSource(id, extra)` — a system that logs hooks and events to
 `window.__log`; inject it with `files`. Run tests with `node tests/e2e/run.mjs [prefix…]`.

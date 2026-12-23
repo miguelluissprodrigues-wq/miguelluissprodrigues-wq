@@ -93,15 +93,15 @@ for (const quality of ['low', 'high']) {
         const { gfx } = g.ctx;
         g.setTime(21.5);
         g.render();
-        const data = new Uint16Array(64 * 64 * 4);
+        const data = new (gfx._cube.low ? Uint8Array : Uint16Array)(64 * 64 * 4);     // 8 bits on Low (PHONE.md 6)
         gfx.renderer.readRenderTargetPixels(gfx._cube.target, 0, 0, 64, 64, data, 0);
         return Array.from(data);
       }));
       assert.ok(faces[0].some((v) => v > 0));
     }
-    // Half floats as integers: 10 units are 1 %. The high clouds drift on by one frame between the two.
+    // Half floats as integers: 10 units are 1 %; on Low one step of 8 bits is about as much. The high clouds drift on by one frame between the two.
     const apart = faces[0].reduce((worst, v, i) => Math.max(worst, Math.abs(v - faces[1][i])), 0);
-    assert.ok(apart <= 10, `the captured sky depends on the camera: ${apart}`);
+    assert.ok(apart <= (quality === 'low' ? 1 : 10), `the captured sky depends on the camera: ${apart}`);
     await game.view(null);
 
     // Cost, by day and at night with stars: against the same view without this system's meshes.

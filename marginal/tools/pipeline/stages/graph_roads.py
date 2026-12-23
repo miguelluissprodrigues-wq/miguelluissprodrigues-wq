@@ -24,6 +24,8 @@ CONTROL_AHEAD = 60.0      # m: a control point further than this from the juncti
 CONTROL_GAP = 1.0         # m: a stop or give-way line stays this far outside the junction area
 CROSS_GAP = 3.8           # m: centre of a crossing from the junction area: a line of 0.6 m, then a zebra 4 m deep
 ZEBRA, LINE = 2.0, 0.6    # m: half depth of a zebra; depth of a give-way line
+LINE_BACK = 20.0          # m from the end of an edge within which its line must find a place
+THROUGH = 0.7             # cosine: a street that goes on this straight, past the mouth of a branch, does not stop for it
 CROSS_MERGE = 4.0         # m: crossings of one edge closer than this are one
 CROSS_SHIFT = 9.0         # m: an unmarked crossing is not moved further than this out of a junction
 SIGNAL_CLUSTER = 45.0     # DESIGN 5.6
@@ -532,20 +534,15 @@ def controls(ctx, net, infra, signal_nodes, cross, stats):
     for x in cross:
         if "marked" in x["flags"]:
             zebras[x["edge"]].append(x["s"])
+    found = out_of_junctions(ctx, net, found, signal_nodes, zebras, count, stats)
     rows = []
     for (i, d), (kind, s, source) in sorted(found.items()):
-        L, c = net.length[i], net.clear[i][1 if d == 0 else 0]
-        if d == 0:
-            s = max(min(s, L - c - CONTROL_GAP), min(net.clear[i][0], L / 2))
-        else:
-            s = min(max(s, c + CONTROL_GAP), max(L - net.clear[i][1], L / 2))
-        for x in zebras[i]:                                 # the line lies clear of a zebra, before or behind it
-            f, z = (L - s, L - x) if d == 0 else (s, x)     # distances from the junction
-            if f + LINE > z - ZEBRA and f < z + ZEBRA:
-                front = z - ZEBRA - LINE - 0.05
-                f = front if front >= c else z + ZEBRA + 0.5
-                s = L - f if d == 0 else f
-                count["moved off a zebra"] += 1
+        L, mapped = net.length[i], s
+        at = line_place(net, i, d, zebras, L - s if d == 0 else s)
+        if at is None:                                      # no line; the driver stops where the edge begins
+            at = L / 2
+        s = L - at if d == 0 else at
+        count["moved out of a junction or off a zebra"] += source == "mapped" and abs(s - mapped) > 0.05
         rows.append((i, d, float(np.clip(s, 0, L)), kind, source))
     records.write(ctx, "road_controls", {"edge": [e["key"][r[0]] for r in rows], "dir": [r[1] for r in rows],
                                          "s": [r[2] for r in rows], "kind": [r[3] for r in rows]})
@@ -557,6 +554,113 @@ def controls(ctx, net, infra, signal_nodes, cross, stats):
         count[f"{r[3]}, {r[4]}"] += 1
     stats["controls"] = {k: int(v) for k, v in sorted(count.items())}
     return {(r[0], r[1]): r[3] for r in rows}
+
+
+def junction_spans(ctx, net):
+    """Intervals of every edge that lie in a junction area: its own two, and those of nodes it passes by."""
+    L = net.length
+    core = [[(0.0, c0)] * (c0 > 0) + [(L[i] - c1, L[i])] * (c1 > 0) for i, (c0, c1) in enumerate(net.clear.tolist())]
+    t = table.load(ctx.dep("streets") / "junctions.parquet")
+    a, b = shapely.STRtree(t["geom"]).query(net.geom, predicate="intersects")
+    for i, k in sorted(zip(a.tolist(), b.tolist())):
+        if net.e["level"][i] == 0 and int(t["node"][k]) not in (int(net.e["ai"][i]), int(net.e["bi"][i])):
+            for part in shapely.get_parts(shapely.intersection(net.geom[i], t["geom"][k])):
+                if part.length > 0.1:
+                    at = shapely.line_locate_point(net.geom[i], shapely.points(shapely.get_coordinates(part)))
+                    core[i].append((float(at.min()), float(at.max())))
+    return core
+
+
+def line_place(net, i, d, zebras, least=0.0):
+    """Distance from the head of (i, d) to the near edge of its line: free of junction areas and zebras,
+    1 m clear of the junction where there is room, not nearer than a mapped point; None without a place."""
+    L = net.length[i]
+    back = (lambda a, b: (L - b, L - a)) if d == 0 else (lambda a, b: (a, b))
+    core = [back(*v) for v in net.core[i]]
+    cross = [back(x - ZEBRA - 0.05, x + ZEBRA + 0.05) for x in zebras.get(i, ())]
+
+    def first(gap, start):
+        t = start
+        for _ in range(20):
+            hit = [b + gap for a, b in core if t < b + gap - 1e-9 and t + LINE > a + 1e-9] + \
+                  [b for a, b in cross if t < b - 1e-9 and t + LINE > a + 1e-9]
+            if not hit:
+                return t if t + LINE <= L - 0.02 and t <= max(LINE_BACK, start) else None
+            t = max(hit)
+        return None
+    own = net.clear[i][1 if d == 0 else 0]
+    for start in ([least] if 0 < least - own < CONTROL_AHEAD else []) + [0.0]:
+        wide, tight = first(CONTROL_GAP, start), first(0.0, start)
+        if tight is not None:
+            return wide if wide is not None and wide - tight < 1.5 else tight
+    return None
+
+
+def out_of_junctions(ctx, net, found, signal_nodes, zebras, count, stats):
+    """A control whose edge has no place for a line outside junction areas goes to the street before it, so
+    that sign, line and rule are in one place. Only onto a street that leads into this edge: one that runs on
+    past it, or whose other branches are not controlled, keeps its right of way."""
+    e, net.core = net.e, junction_spans(ctx, net)
+    paved = np.array(["unpaved" not in f for f in net.flags])
+    forbidden = set(zip(*(records.read(ctx.out, "road_turns")[k] for k in ("from_edge", "from_dir", "to_edge", "to_dir"))))
+    key, left, cache = e["key"], [], {}
+
+    def heading(i, d, arriving):
+        return net.inward(i, d) if arriving else -net.inward(i, 1 - d)
+
+    def before(i, d):
+        node = net.tail(i, d)
+        if node in signal_nodes or net.node_flags[node] & {"garage", "worldEdge", "ring"}:
+            return None, "the edge before it ends at a roundabout, a signal or the border"
+        best, why = None, "no street leads into it"
+        for f in net.arriving(node):
+            if f[0] == i or e["ring"][f[0]] >= 0 or (key[f[0]], f[1], key[i], d) in forbidden or not paved[f[0]]:
+                continue
+            into = heading(*f, True)
+            dot = float(into @ heading(i, d, False))
+            if dot <= 0.0:
+                continue
+            on = [(j, end) for j, end in net.arms[node] if net.permitted(j, end) and j not in (i, f[0]) and (j, end) not in found]
+            if any(float(into @ heading(*o, False)) > THROUGH and e["cls"][o[0]] not in MINOR for o in on):
+                why = "it branches off a street that runs on"
+                continue
+            if best is None or (dot, f) > best:
+                best = (dot, f)
+        return (best[1], None) if best else (None, why)
+
+    def target(i, d, depth=0):
+        """(edge, dir) that can hold the line, or (None, reason)."""
+        if (i, d) not in cache:
+            if not paved[i]:
+                cache[i, d] = (None, "the street is not paved")
+            elif line_place(net, i, d, zebras) is not None:
+                cache[i, d] = ((i, d), None)
+            elif depth == 3:
+                cache[i, d] = (None, "three edges in a row inside junction areas")
+            else:
+                f, why = before(i, d)
+                cache[i, d] = target(*f, depth + 1) if f else (None, why)
+        return cache[i, d]
+    out = {}
+    order = sorted(found, key=lambda k: (target(*k)[0] != k, k))        # those that stay come first
+    for k in order:
+        kind, s, source = found[k]
+        to, why = target(*k)
+        if to is None:
+            p = net.at(k[0], net.length[k[0]] / 2)
+            left.append({"x": round(float(p[0])), "z": round(float(p[1])), "kind": kind, "source": source, "why": why})
+            to = k
+        elif to != k:
+            count["moved to the street before the junction area"] += 1
+            s = net.length[to[0]] if to[1] == 0 else 0.0
+        if to in out:                                       # one line serves both; stop wins
+            count["moved onto a street that has a control"] += 1
+            if out[to][0] == "stop" or kind != "stop":
+                continue
+            s = out[to][1]
+        out[to] = (kind, s, source)
+    stats["controls without a place for a line"] = left
+    return out
 
 
 # ---- bus stops
@@ -633,4 +737,6 @@ def verify(ctx, net, signal_nodes, ctl, stats):
     # a junction where everybody must give way or stop would deadlock
     stuck = [n for n, arms in enumerate(net.arms) if len(arms) >= 3 and net.arriving(n)
              and len(net.arriving(n)) > 1 and all(out[i, d] in ("giveWay", "stop") for i, d in net.arriving(n))]
-    stats["junctions where every approach has a sign"] = len(stuck)
+    stats["junctions where every approach has a sign"] = [
+        {"x": round(float(net.n["x"][n])), "z": round(float(net.n["z"][n])), "signs": sum(a in ctl for a in net.arriving(n)),
+         "approaches": len(net.arriving(n))} for n in stuck]

@@ -63,7 +63,8 @@ export class KeyboardMouse {
   }
 
   mousedown(e) {
-    if (e.pointerType === 'touch') return;
+    // Browsers send mouse events after a tap: those are not a mouse.
+    if (e.pointerType === 'touch' || performance.now() - this.input.lastTouch < 1000) return;
     this.input.setDevice('kbm');
     if (GAMEPLAY.has(this.input.context) && !this.locked) {
       if (e.button === 2) this._dragging = true;

@@ -6,16 +6,21 @@
  * `shadowMapSize`, `shadowDistance`, `spotLights`, `pointLights`.
  */
 import {
-  ACESFilmicToneMapping, Color, DepthTexture, FloatType, FogExp2, HalfFloatType, PCFShadowMap, PerspectiveCamera,
-  Scene, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
+  ACESFilmicToneMapping, Color, DepthFormat, DepthTexture, FloatType, FogExp2, GreaterEqualCompare, HalfFloatType, LessEqualCompare,
+  LinearFilter, NearestFilter, PCFShadowMap, PerspectiveCamera, RedFormat, Scene, UnsignedByteType, UnsignedIntType, Vector2, Vector3,
+  WebGLRenderTarget, WebGLRenderer,
 } from 'three';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { pixelRatio } from '../config.js';
+import { initialTier, pixelRatio } from '../config.js';
 import { glsl, patchFogChunks } from './glsl.js';
 import { cloneMaterial, extendMaterial, extensionKeys, litMaterial, wetnessExtension } from './materials.js';
 import { plainSkyLight } from './env.js';
 import { EnvironmentCube } from './envcube.js';
 import { Lights } from './lights.js';
+import { Pace } from './pace.js';
+import { DeviceReport } from './report.js';
+import { missingCard } from '../hostcheck.js';
+import { capabilities, missingFor, probeTargets, tierFor } from './probe.js';
 import { TileMask } from './tilemask.js';
 
 const curve = (v) => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
@@ -36,6 +41,20 @@ export function acesToneMap(c, exposure, out) {
   return out;
 }
 
+/** See `Gfx.fovFor`. Pure. */
+export function fovForAspect(vertical, aspect) {
+  if (aspect >= 1.5) return vertical;
+  const wide = Math.tan((vertical * Math.PI) / 360) * (16 / 9);
+  return Math.max(vertical, Math.min((Math.atan(wide / aspect) * 360) / Math.PI, 80));
+}
+
+const STRINGS = {
+  en: { fellBack: 'The game stopped on quality “{failed}” last time. It now runs on “{now}”.', low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' },
+  pt: { fellBack: 'O jogo parou na qualidade “{failed}” da última vez. Agora corre em “{now}”.', low: 'Baixa', medium: 'Média', high: 'Alta', ultra: 'Ultra' },
+};
+/** Seconds the line about a lowered tier stays. */
+const NOTICE = 8;
+
 export class Gfx {
   /**
    * @param {object} ctx needs `canvas`, `flags`, `config`, `events`, `env`, `time`, `debug`
@@ -45,7 +64,7 @@ export class Gfx {
     patchFogChunks();
     const { canvas, flags } = ctx;
     const renderer = new WebGLRenderer({
-      canvas, antialias: flags.mobile, alpha: false, stencil: false,
+      canvas, antialias: flags.mobile && startsLow(ctx), alpha: false, stencil: false,
       powerPreference: 'high-performance', reversedDepthBuffer: true,
     });
     renderer.toneMapping = ACESFilmicToneMapping;
@@ -54,6 +73,13 @@ export class Gfx {
     renderer.shadowMap.autoUpdate = false;
     renderer.info.autoReset = false;
     this.renderer = renderer;
+    /** Extensions and limits of the device; see `probe.js`. */
+    this.capabilities = capabilities(renderer.getContext());
+    const missing = missingFor(this.capabilities);
+    if (missing.length) throw missingCard(ctx.i18n, missing);
+    /** Results of the test drawings, null until a tier above Low is asked for. */
+    this.probe = null;
+    this._firstVertex();
     /** True when the depth buffer is reversed (needs EXT_clip_control). */
     this.reversedDepth = renderer.capabilities.reversedDepthBuffer === true;
 
@@ -80,6 +106,10 @@ export class Gfx {
     this.lights = new Lights();
     this.scene.add(this.lights.group);
     this._cube = new EnvironmentCube(renderer);
+    this._guardTiers();
+    /** Render scale and tier by frame time on a phone, frame times for the report. */
+    this.pace = new Pace(ctx);
+    this.report = new DeviceReport(ctx);
     /** Set by `attachWorld`. */
     this.tileMask = null;
     /** Scene render target on medium and above, null on Low. */
@@ -110,6 +140,52 @@ export class Gfx {
     this.track('core.envCube', 2 * 64 * 64 * 6 * 8 * 4 / 3);
   }
 
+  /**
+   * Flat varyings take their value from the first corner of a triangle, not the last. In our meshes all three corners agree,
+   * so the picture is the same; but Metal knows only the first, and ANGLE otherwise rewrites the index buffer of every such
+   * draw. On iOS that is slow (WebKit bug 246335) and has lost whole contexts while buffers were uploaded (bugs 286297,
+   * 289601, where this call was the cure). The state is the context's: set again when a lost one is back.
+   */
+  _firstVertex() {
+    const ext = this.renderer.getContext().getExtension('WEBGL_provoking_vertex');
+    if (ext) ext.provokingVertexWEBGL(ext.FIRST_VERTEX_CONVENTION_WEBGL);
+  }
+
+  /** Tiers the device cannot draw, or has just crashed on, are not entered (docs/PHONE.md §1). */
+  _guardTiers() {
+    const { config, canvas, events, i18n, flags, debug } = this.ctx;
+    config.phone = flags.mobile && !flags.test;
+    config.admit = (tier) => {
+      if (tier === 'low') return tier;
+      if (!this.probe) {
+        this.probe = probeTargets(this.renderer);
+        if (debug && debug.host) debug.host.targets = Object.values(this.probe).every(Boolean);
+      }
+      return tierFor(tier, this.probe);
+    };
+    canvas.addEventListener('webglcontextlost', () => {
+      this.probe = null;
+      if (config.guard && document.visibilityState !== 'hidden') config.guard.contextLost();
+    });
+    i18n.register('gfx', STRINGS);
+    if (!config.guard) return;
+    const tell = () => {
+      const { guard } = config;
+      const { fallen } = guard;
+      guard.fallen = null;
+      if (!fallen || fallen === config.quality) return;
+      const text = i18n.t('gfx.fellBack', { failed: i18n.t('gfx.' + fallen), now: i18n.t('gfx.' + config.quality) });
+      events.emit('ui:notify', { text, kind: 'warning' });
+      const { shell } = this.ctx.game;
+      if (!shell || shell.released) return;
+      const line = shell.line('gfx');
+      line.set(text);
+      setTimeout(() => line.remove(), NOTICE * 1000);
+    };
+    events.on('core:play', tell);
+    events.on('game:ready', () => { if (this.ctx.game.phase === 'play') tell(); });
+  }
+
   // --- for systems -------------------------------------------------------------------
 
   /** Lit material of the current tier. See `materials.js`. */
@@ -131,6 +207,15 @@ export class Gfx {
   registerMaterial(material) {
     if (extensionKeys(material).includes(this._wet.key)) return material;
     return extendMaterial(material, this._wet);
+  }
+
+  /**
+   * The vertical angle a camera should use in the present view (docs/PHONE.md §2): the given one down to an aspect of 1.5; in
+   * a narrower view the one that keeps the width of a 16:9 picture, at most 80°. Ask again on `gfx:resize`.
+   * @param {number} vertical degrees, as meant for a wide view @returns {number} degrees
+   */
+  fovFor(vertical) {
+    return this.height >= 2 ? fovForAspect(vertical, this.width / this.height) : vertical;
   }
 
   /** Install the post pipeline: called after the scene is in `sceneRT`; draws to the canvas. Null removes it. */
@@ -175,7 +260,10 @@ export class Gfx {
     if (texture) this.scene.environment = texture;
   }
 
-  /** `calls`, `triangles` by stage of the last drawn frame, counts and memory. */
+  /**
+   * `calls`, `triangles` by stage of the last drawn frame, counts and memory. `canvasMB`: estimate of what the browser
+   * holds for the canvas itself (two pictures, depth, samples); it is not part of `gpuMB`. `extensions`: see `probe.js`.
+   */
   stats() {
     const { memory, programs } = this.renderer.info;
     const seen = new Set();
@@ -199,7 +287,15 @@ export class Gfx {
       calls: { ...this._counts.calls }, triangles: { ...this._counts.triangles },
       programs: programs.length, textures: memory.textures, geometries: memory.geometries,
       gpuMB: Math.round(bytes / 1048576 * 100) / 100,
+      canvasMB: this._canvasMB(), extensions: { ...this.capabilities.extensions },
     };
+  }
+
+  _canvasMB() {
+    const gl = this.renderer.getContext();
+    const samples = gl.getContextAttributes()?.antialias ? 4 : 0;
+    const pixel = 2 * 4 + (samples ? samples * 8 : 4);
+    return Math.round(gl.drawingBufferWidth * gl.drawingBufferHeight * pixel / 1048576 * 100) / 100;
   }
 
   // --- for core ----------------------------------------------------------------------
@@ -221,6 +317,12 @@ export class Gfx {
    * every lit program: light pool, shadow casting, presence of `scene.environment`.
    */
   applyTier({ rebuild = false } = {}) {
+    if (rebuild) {
+      this._firstVertex();
+      const { config } = this.ctx;
+      // A tier that has just lost the context: down before the systems are built again.
+      if (config.guard && config.guard.fallen) config.applyQuality(config.quality);
+    }
     const knobs = this.ctx.config.knobs;
     const { sun } = this.lights;
     this.camera.near = this._low || !this.reversedDepth ? 0.5 : 0.3;
@@ -234,7 +336,8 @@ export class Gfx {
         sun.shadow.normalBias = 0.06;
         sun.shadow.radius = 2;
       }
-      this.track('core.shadow', knobs.shadowMapSize * knobs.shadowMapSize * 2 * 8);
+      if (!sun.shadow.map) sun.shadow.map = shadowTarget(sun.shadow, this.reversedDepth);
+      this.track('core.shadow', knobs.shadowMapSize * knobs.shadowMapSize * 2 * 5);
     } else {
       this.untrack('core.shadow');
     }
@@ -245,6 +348,7 @@ export class Gfx {
         sun.shadow.map = null;
       }
       this.lights.setPool(knobs.spotLights, knobs.pointLights);
+      this._cube.setLow(this._low);
       const texture = this._cube.captureGradient(this.ctx.env, !this._low);
       this._useEnvironment(texture);
       this.scene.environment = texture;
@@ -290,6 +394,32 @@ export class Gfx {
       this.sceneRT.setSize(w, h);
     }
     this.track('core.sceneRT', w * h * 12 * (1 + samples));
+  }
+
+  /**
+   * The browser has given a lost context back and three has started over with it. Core's own hooks and targets are made again
+   * here, those of the systems by the `reinit()` that follows.
+   */
+  contextRestored() {
+    this.renderer.info.autoReset = false;
+    this._countShadowPass();
+    this._cube.dispose();
+    this._cube = new EnvironmentCube(this.renderer);
+    if (this._output) {
+      this._output.dispose();
+      this._output = null;
+    }
+    if (this.sceneRT) {
+      this.sceneRT.depthTexture.dispose();
+      this.sceneRT.dispose();
+      this.sceneRT = null;
+    }
+    const { sun } = this.lights;
+    if (sun.shadow.map) {
+      sun.shadow.map.dispose();
+      sun.shadow.map = null;
+    }
+    if (this.tileMask) this.tileMask.texture.needsUpdate = true;
   }
 
   /** Start of a frame. */
@@ -419,4 +549,29 @@ export class Gfx {
       this._shadow.triangles += info.render.triangles - t;
     };
   }
+}
+
+/**
+ * The target three would make itself for `PCFShadowMap`, but with one byte of colour a texel instead of four: nothing reads
+ * the colour, and WebGL wants an attachment. 25 MB less at 2048. three resizes it with `mapSize`.
+ */
+function shadowTarget(shadow, reversed) {
+  const size = shadow.mapSize.clone().multiply(shadow.getFrameExtents());
+  const map = new WebGLRenderTarget(size.x, size.y, { format: RedFormat, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter });
+  const depth = new DepthTexture(size.x, size.y, UnsignedIntType);
+  depth.name = 'core.shadowMap';
+  depth.format = DepthFormat;
+  depth.compareFunction = reversed ? GreaterEqualCompare : LessEqualCompare;
+  depth.minFilter = LinearFilter;
+  depth.magFilter = LinearFilter;
+  map.depthTexture = depth;
+  return map;
+}
+
+/** Will the session begin on Low? Only there the canvas smooths edges itself; above, the picture arrives finished. */
+function startsLow({ config, flags }) {
+  if (flags.test) return true;
+  const chosen = config.get('core.quality');
+  const tier = chosen || initialTier({ ...flags, cores: navigator.hardwareConcurrency || 0, pixelRatio: window.devicePixelRatio || 1 });
+  return (config.guard ? config.guard.cap(tier) : tier) === 'low';
 }

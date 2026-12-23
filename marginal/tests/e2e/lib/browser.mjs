@@ -33,6 +33,7 @@ const TIMEOUT = 180000;
  * @param {'en'|'pt'} [o.lang] default 'en'
  * @param {boolean} [o.test] default true: no animation loop, drive frames with `game.step`
  * @param {boolean} [o.touch] emulate a touch phone
+ * @param {object} [o.context] more options of Playwright's `newContext`; phones: see `phone.mjs`
  * @param {boolean} [o.hosted] serve as the host does; `page: 'index'` inside the sandboxed frame
  * @param {Record<string, string>} [o.params] more query parameters
  * @param {string[]|null} [o.manifest] the systems `index.html` starts, instead of those of
@@ -46,7 +47,7 @@ export async function launch(o) {
   const {
     task, sys = '', at, time, weather, quality = 'low', viewport = { width: 640, height: 360 }, page: which = 'harness',
     world = 'fixture', lang = 'en', test = true, touch = false, hosted = false, params = {}, init, files: given = {}, wait = true,
-    manifest = null,
+    manifest = null, context: more = {},
   } = o;
   const files = manifest ? { 'src/systems.manifest.js': `export const MANIFEST = ${JSON.stringify(manifest)};`, ...given } : given;
   if (!/^[\w-]+\.[\w.-]+$/.test(task || '')) throw new Error("launch needs task: '<system-id>.<topic>'");
@@ -67,6 +68,7 @@ export async function launch(o) {
     const context = await browser.newContext({
       viewport, locale: lang === 'pt' ? 'pt-PT' : 'en-GB',
       ...(touch ? { hasTouch: true, isMobile: true } : {}),
+      ...more,
     });
     context.setDefaultTimeout(TIMEOUT);
     context.setDefaultNavigationTimeout(TIMEOUT);

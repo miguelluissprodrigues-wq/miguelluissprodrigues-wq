@@ -99,7 +99,7 @@ for (const quality of ['medium', 'high']) {
     await game.render();
     await shot('sea-wading-' + quality);
     // Its wheels below the surface are there: they vanish when the body is drawn after the water.
-    const below = await differs('() => {}, () => { const b = S.visual.object3D.children[0]; const o = b.renderOrder; b.renderOrder = ctx.gfx.layers.TRANSPARENT; b.onAfterRender = () => { b.renderOrder = o; }; }', [0.2, 0.5, 0.8, 0.72], 12);
+    const below = await differs('() => {}, () => { const b = S.visual.object3D.children[0]; const o = b.renderOrder; const m = b.material; b.renderOrder = ctx.gfx.layers.TRANSPARENT; m.transparent = true; b.onAfterRender = () => { b.renderOrder = o; m.transparent = false; }; }', [0.2, 0.5, 0.8, 0.72], 12);
 
     // A road marking reaches under the car and its contact shadow.
     await game.eval((p) => {

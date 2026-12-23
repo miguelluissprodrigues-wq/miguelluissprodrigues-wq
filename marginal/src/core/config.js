@@ -2,7 +2,10 @@
  * `ctx.config`: quality tiers with the core-owned numbers of DESIGN Appendix A, player
  * settings, and the pure logic of auto-tiering, pixel ratio and dynamic render scale.
  */
-export const TIERS = ['low', 'medium', 'high', 'ultra'];
+import { TierGuard } from './tierguard.js';
+import { TIERS } from './tiers.js';
+
+export { TIERS };
 
 /**
  * Core-owned knobs per tier. Distances in metres. Appendix A.1, A.2, A.3, A.4. The LOD0 terrain
@@ -31,6 +34,31 @@ export const TIER_KNOBS = {
   },
 };
 
+/**
+ * Phones (docs/PHONE.md §1): the pixel budget of the tier decides alone. The caps of A.3 on the ratio are meant for the
+ * large, coarse screens of computers; on a phone they leave most of the budget unused and the picture soft. `ultra` gives its
+ * multisampling up for pixels, and keeps the streaming rings of `high`: with its own, heap, WebAssembly and GPU memory come to
+ * 920 MB, more than the 850 a phone may hold.
+ */
+const PHONE_KNOBS = {
+  low: { ...TIER_KNOBS.low, maxPixelRatio: 3 },
+  medium: { ...TIER_KNOBS.medium, maxPixelRatio: 3 },
+  high: { ...TIER_KNOBS.high, maxPixelRatio: 3 },
+  ultra: {
+    ...TIER_KNOBS.ultra, maxPixelRatio: 3, maxPixels: 2.8e6, samples: 0,
+    lod0Radius: TIER_KNOBS.high.lod0Radius, lod1Radius: TIER_KNOBS.high.lod1Radius,
+  },
+};
+
+/** Fewest pixels a phone draws on the upper tiers; with fewer the next tier down, on all its pixels, looks better. */
+const PHONE_MIN_PIXELS = { high: 1.3e6, ultra: 2e6 };
+
+/** Lowest render scale of a tier on a phone: 0.65, or what keeps `PHONE_MIN_PIXELS`. */
+export function phoneScaleFloor(tier) {
+  if (!PHONE_MIN_PIXELS[tier]) return 0.65;
+  return Math.max(0.65, Math.ceil(Math.sqrt(PHONE_MIN_PIXELS[tier] / PHONE_KNOBS[tier].maxPixels) * 20 - 1e-9) / 20);
+}
+
 /** Hysteresis of both streaming rings, metres (A.1). */
 export const RING_HYSTERESIS = 40;
 /** Scheduler budget in ms per frame (A.8). */
@@ -52,12 +80,25 @@ export class Config {
     const saved = persist ? storage.get(SETTINGS_KEY) : null;
     this._settings = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
     this._quality = 'medium';
+    this._began = false;
+    /** Why the tier is what it is, for the device report: 'fixed' | 'player' | 'start' | 'raised' | 'lowered' | 'device' | 'crash'. */
+    this.reason = 'start';
     /** True while core may change the tier by itself. */
     this.autoTier = false;
-    /** Dynamic render scale, 0.6…1. */
+    /** Dynamic render scale: 0.6…1, on a phone 0.65…1. */
     this.renderScale = 1;
     /** Pixel ratio 1 and render scale 1 (tests and explicit quality). */
     this.fixedPixelRatio = false;
+    /** True on a phone or tablet: the pixel ratio follows docs/PHONE.md §1. Set by `Gfx`, never in tests. */
+    this.phone = false;
+    /** `(tier) => tier`: what the graphics device can do; set by `Gfx`. */
+    this.admit = null;
+    /** Crash guard (docs/PHONE.md §1), null where nothing is stored. */
+    this.guard = persist ? new TierGuard({ storage, events }) : null;
+    if (this.guard && this.guard.fallen && TIERS.includes(this._settings['core.quality'])) {
+      this._settings['core.quality'] = this.guard.cap(this._settings['core.quality']);
+      storage.set(SETTINGS_KEY, this._settings);
+    }
   }
 
   /** Current tier: 'low' | 'medium' | 'high' | 'ultra'. */
@@ -67,7 +108,7 @@ export class Config {
 
   /** Core-owned knobs of the current tier (see TIER_KNOBS). */
   get knobs() {
-    return TIER_KNOBS[this._quality];
+    return (this.phone ? PHONE_KNOBS : TIER_KNOBS)[this._quality];
   }
 
   /** @returns {any} player setting, or `fallback` */
@@ -82,25 +123,66 @@ export class Config {
     if (value === undefined) delete this._settings[key];
     else this._settings[key] = value;
     if (this._persist) this._storage.set(SETTINGS_KEY, this._settings);
+    if (this.guard && key === 'core.quality' && value !== undefined) this.guard.forgive();
     this._events.emit('config:change', { key, value, prev });
   }
 
   /**
    * Set the tier value and emit `quality:change`. Systems and menus use
-   * `ctx.game.setQuality(tier)`, which also handles the Low boundary.
+   * `ctx.game.setQuality(tier)`, which also handles the Low boundary. The tier in effect can be lower than the one asked
+   * for: the device may not be able to draw it (`admit`), or it has just crashed (`guard`).
    */
   applyQuality(tier) {
     if (!TIERS.includes(tier)) throw new RangeError('unknown quality tier: ' + tier);
     const prev = this._quality;
+    const step = TIERS.indexOf(tier) - TIERS.indexOf(prev);
+    let reason = this.fixedPixelRatio ? 'fixed' : this.get('core.quality') === tier ? 'player' : !this._began ? 'start'
+      : step > 0 ? 'raised' : step < 0 ? 'lowered' : this.reason;
+    const lower = (to, why) => {
+      if (to !== tier) reason = why;
+      tier = to;
+    };
+    if (this.admit) lower(this.admit(tier), 'device');
+    const guard = this.fixedPixelRatio ? null : this.guard;
+    if (guard) {
+      lower(guard.cap(tier), 'crash');
+      guard.arm(tier, (tier === 'low') !== (prev === 'low'));
+    }
+    this._began = true;
+    this.reason = reason;
     if (prev === tier) return;
     this._quality = tier;
     this._events.emit('quality:change', { quality: tier, prev });
   }
 }
 
-/** Initial tier (DESIGN 4.7). `gpu` is the unmasked renderer string. */
-export function initialTier({ touch, mobile, gpu }) {
-  return touch || mobile || /SwiftShader|llvmpipe|Software/i.test(gpu || '') ? 'low' : 'medium';
+/** Shorter side of the screen, CSS px, of the iPhones with three device pixels per CSS pixel that are older than 2020. */
+const OLD_IPHONES = [375, 414];
+
+/**
+ * Is this phone strong enough to start on `high` (docs/PHONE.md §1)? Six logical cores and a pixel ratio of 3. WebKit on
+ * iOS never tells the number of cores: it answers 2 on every device, against fingerprinting (WebKit bug 132588,
+ * `NavigatorBase.cpp`). There the size of the screen tells the generation: from 2020 on (4 GB of memory and more)
+ * all but the smallest models are at least 390 px wide, and none is 414.
+ * @param {{ cores: number, ratio: number, ua: string, width: number }} o `width`: shorter side of the screen, CSS px
+ */
+export function strongPhone({ cores, ratio, ua, width }) {
+  if (ratio < 3) return false;
+  if (/iPhone/.test(ua)) return cores >= 6 || (width >= 390 && !OLD_IPHONES.includes(width));
+  return cores >= 6;
+}
+
+const screenWidth = () => (globalThis.screen ? Math.min(screen.width, screen.height) : 0);
+const userAgent = () => (globalThis.navigator && navigator.userAgent) || '';
+
+/**
+ * Initial tier (DESIGN 4.7, docs/PHONE.md §1). `gpu` is the unmasked renderer string, `cores` the logical processors,
+ * `pixelRatio` that of the screen (0 when unknown); `ua` and `width` are those of this browser unless given.
+ */
+export function initialTier({ touch, mobile, gpu, cores = 0, pixelRatio: ratio = 0, ua = userAgent(), width = screenWidth() }) {
+  if (/SwiftShader|llvmpipe|Software/i.test(gpu || '')) return 'low';
+  if (touch || mobile) return strongPhone({ cores, ratio, ua, width }) ? 'high' : 'low';
+  return 'medium';
 }
 
 /** Device pixels per CSS pixel to render at (DESIGN 4.12). `w`, `h` in CSS px. */
@@ -123,7 +205,7 @@ export function autoTier(tier, meanMs, renderScale) {
   return tier;
 }
 
-/** Chooses the dynamic render scale: 0.6…1.0 in steps of 0.1, one change per 2 s at most. */
+/** Chooses the dynamic render scale: 0.6…1.0 in steps of 0.1, one change per 2 s at most. For phones see `gfx/pace.js`. */
 export class RenderScaler {
   constructor() {
     this.scale = 1;

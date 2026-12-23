@@ -402,7 +402,7 @@ ${HASH}`,
   if (dot(bBend, bBend) > 0.0) normal = normalize((viewMatrix * vec4(normalize(bN3 + bBend), 0.0)).xyz);
   if (bShine > 0.0) {
     vec3 v = normalize(vGfxWorldPos - cameraPosition);
-    float f = bShine * (0.12 + 0.88 * pow(1.0 - abs(dot(v, bN3)), 3.0));
+    float f = bShine * (0.12 + 0.88 * pow(max(1.0 - abs(dot(v, bN3)), 0.0), 3.0));
     diffuseColor.rgb *= 1.0 - f;
     totalEmissiveRadiance += textureCube(uEnvMap, abs(reflect(v, bN3)) * vec3(0.0, 1.0, 0.0) + reflect(v, bN3) * vec3(1.0, 0.0, 1.0)).rgb * f * 0.8;
   }`,

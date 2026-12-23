@@ -5,7 +5,7 @@
  */
 import { Frustum, Matrix4, Object3D, Quaternion, Sphere, Vector3 } from 'three';
 import { STRIDE, packPair, packSteer } from './material.js';
-import { VEHICLE_KNOBS, chooseLevel, instanceBuffer, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
+import { Motion, VEHICLE_KNOBS, chooseLevel, groundOf, hasOverlay, instanceBuffer, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
 
 const UP = new Vector3(0, 1, 0);
 const ONE = new Vector3(1, 1, 1);
@@ -59,8 +59,8 @@ export class VehicleBatch {
    */
   add(o) {
     checkPose(o);
-    const item = { id: this._next++, type: o.type, matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3 };
-    this._writeLook(item.data, 0, o.type, o, VEHICLE_KNOBS[this.ctx.config.quality].blob);
+    const item = { id: this._next++, type: o.type, matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, head: 0, motion: new Motion() };
+    this._writeLook(item.data, 0, o.type, o);
     this._items.set(item.id, item);
     this.setPose(item.id, o);
     return item.id;
@@ -82,6 +82,7 @@ export class VehicleBatch {
     const a = item.data;
     a[12] = packSteer(steer, steer);
     a[13] = a[14] = a[15] = a[23] = spin % (Math.PI * 2);
+    item.motion.spin = spin;
   }
 
   /** Lamps, values 0..1; all fields are set: `{ head, brake, reverse, indL, indR, siren }`. */
@@ -89,7 +90,7 @@ export class VehicleBatch {
     const item = this._items.get(id);
     if (!item) return;
     const a = item.data;
-    a[4] = a[5] = +head; a[6] = +brake; a[7] = +reverse;
+    a[5] = item.head = +head; a[6] = +brake; a[7] = +reverse;
     a[8] = packPair(+indL, +indR); a[10] = +siren;
   }
 
@@ -142,10 +143,12 @@ export class VehicleBatch {
   update(camera = this.ctx.camera) {
     const k = VEHICLE_KNOBS[this.ctx.config.quality];
     const lib = this._libraryOf(this.ctx);
+    lib.handover(k.near);
     const eye = camera.position;
+    const { now } = this.ctx.time;
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-    for (const pool of this._all) { pool.count = 0; pool.casters = 0; pool.want = 0; }
+    for (const pool of this._all) { pool.count = 0; pool.casters = 0; pool.want = 0; pool.lit = false; }
     const order = this._order;
     order.length = 0;
     for (const item of this._items.values()) {
@@ -159,6 +162,9 @@ export class VehicleBatch {
         sphere.radius = lib.model(item.type, level).sphere.radius + 0.5;
         if (!frustum.intersectsSphere(sphere)) continue;
       }
+      item.motion.update(now);
+      item.data[4] = packPair(item.head, item.motion.day);
+      item.data[22] = groundOf(this.ctx, k, level, d, 1, item.motion.blur, item.head);
       order.push(item);
     }
     for (const item of order) this._want(item);
@@ -171,13 +177,16 @@ export class VehicleBatch {
         pool.data.buffer.array.set(item.data, pool.count * STRIDE);
         pool.count++;
         if (casts) pool.casters++;
+        if (item.data[22] >= 65536) pool.lit = true;
       }
     }
     for (const pool of this._all) {
       const { mesh, glass, count } = pool;
       mesh.count = glass.count = count;
       mesh.visible = count > 0;
-      glass.visible = count > 0 && pool.model.glass > 0;
+      const { userData } = mesh.geometry;
+      userData.lit = pool.lit;
+      glass.visible = count > 0 && hasOverlay(userData);
       if (!count) continue;
       upload(mesh.instanceMatrix, pool.ranges[0], count * 16);
       upload(pool.data.buffer, pool.ranges[1], count * STRIDE);

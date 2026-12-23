@@ -7,10 +7,14 @@
   "scripts": {
     "serve": "node tools/serve.mjs",
     "test": "node --test \"tests/unit/*.test.mjs\"",
-    "e2e": "node tests/e2e/run.mjs"
+    "e2e": "node tests/e2e/run.mjs",
+    "dist": "node tools/publish/build.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",
     "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

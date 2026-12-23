@@ -84,7 +84,10 @@ class Sheet {
 
   dispose() {
     for (const t of this.textures) t.dispose();
-    for (const pen of this.pens) pen.canvas.width = 0;
+    for (const { canvas } of this.pens) {            // iOS counts canvases until they are empty
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     this.ctx.gfx.untrack(this.label);
   }
 }
@@ -336,5 +339,6 @@ export class Painter {
     this.quad.geometry.dispose();
     this.material.dispose();
     this.patch.width = 0;
+    this.patch.height = 0;
   }
 }

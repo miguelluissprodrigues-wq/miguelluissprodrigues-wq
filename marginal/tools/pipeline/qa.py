@@ -27,6 +27,10 @@ DRIVEN = ("asphalt", "cobble", "track")                    # of these, the ones 
 THROUGH = 0.15                   # m of terrain above the surface of a deck: heights are stored in 0.1 m
 IN_AIR = 3.0                     # m between a road that ends on a deck and what lies below
 STEEPER = 0.02                   # grade by which a deck may exceed the limit of its class
+WALL = 0.5                       # m that an abutment wall may rise above a way it touches: a kerb, no more
+BANK = 0.30                      # slope along a way under a deck, over 2 m, from which it is a bank across the way
+CLEAR = {"road": 6.5, "rail": 6.5, "walk": 3.5}, 5.0       # DESIGN 5.8: under a road or rail deck by the way below; under a footbridge
+ROUNDING = 0.1                   # m: both heights are stored in decimetres
 RIM = 0.6                        # m between the lowest and highest point of the rim of still water
 HOLD = 0.15                      # m that something may reach into a carriageway: rounding and simplification
 
@@ -236,6 +240,7 @@ def run(root, stage, everything=False):
     out.add("rail points at or below the sea, off decks", len(low), 0, low)
 
     decks_and_terrain(w, out)
+    passages(w, out)
     still_water(w, out)
 
     # ---- kerbs on the edge of the carriageway
@@ -314,6 +319,184 @@ def decks_and_terrain(w, out):
     print(f"       {metres} m of road and rail deck looked at, the terrain stands {most:.2f} m above the surface at most")
     out.add(f"road or rail decks that end more than {IN_AIR:g} m above the ground or the sea", len(air), 0, air)
     out.add("road or rail decks steeper than their class allows", len(steep), 0, steep)
+
+
+def abutment_walls(w):
+    """The abutment and wing walls the game builds (`buildDeckMesh`, DESIGN 5.9) as rows (deck row, line, top
+    of the wall at both ends): the wall stands at the foot of the bank, at most 15 m in from the end of the deck."""
+    v, K = w.v, w.K
+    kinds, ends = [e["name"] for e in K["deckKind"]], [e["name"] for e in K["deckEnd"]]
+    inner = v.m["constants"]["deckAbutment"]
+    reach = inner + 2 * v.m["grid"]["step"]
+    by_tile = {}
+    for k, d in enumerate(v.D):
+        by_tile.setdefault(d[0].split(".json")[0], []).append(k)
+    out = []
+    for ks in by_tile.values():
+        for k in ks:
+            kind = kinds[v.D[k][2]]
+            for end in (0, 1):
+                if kind == "pier" or ends[v.D[k][4] >> 2 * end & 3] != "abutment":
+                    continue
+                P, Y, seen, piece, open_ = [], [], set(), (k, end), True      # the deck inwards, over cuts in the tile
+                while piece and open_ and (not P or _run(P)[-1] < 2 * reach):
+                    q, side = piece
+                    seen.add(q)
+                    pts, ys = v.D[q][6] / 10, np.asarray(v.D[q][7], float) / 10
+                    for p, y in zip(*((pts[::-1], ys[::-1]) if side else (pts, ys))):
+                        if not P or np.hypot(*(p - P[-1])) >= 0.02:
+                            P.append(p), Y.append(y)
+                    open_ = ends[v.D[q][4] >> (0 if side else 2) & 3] == "cut"
+                    piece = next(((j, e) for j in ks if j not in seen and v.D[j][2] == v.D[k][2] for e in (0, 1)
+                                  if ends[v.D[j][4] >> 2 * e & 3] == "cut"
+                                  and np.abs(v.D[j][6][-e] / 10 - P[-1]).max() < 0.02), None) if open_ else None
+                S, P, Y = _run(P), np.array(P), np.array(Y)
+                limit = reach if open_ else min(reach, S[-1] / 2)
+                if limit <= inner:
+                    continue
+
+                def at(s):
+                    i = np.clip(np.searchsorted(S, s, side="right") - 1, 0, len(S) - 2)
+                    t = (s - S[i]) / (S[i + 1] - S[i])
+                    d = (P[i + 1] - P[i]) / (S[i + 1] - S[i])[..., None]
+                    return P[i] + (P[i + 1] - P[i]) * t[..., None], Y[i] + (Y[i + 1] - Y[i]) * t, np.stack([-d[..., 1], d[..., 0]], -1)
+                s = np.append(np.arange(inner, limit, 0.5), limit)
+                c, y, _ = at(s)
+                depth = y - w.h(c)
+                thick = K["deckKind"][v.D[k][2]]["thickness"]
+                if depth.max() <= thick + 0.3:
+                    continue
+                foot = s[np.argmax(depth >= 0.98 * max(depth.max(), 0))]
+                half = v.D[k][3] / 20
+                n = int(np.ceil(foot / 2))
+                c, y, r = at(np.append(np.linspace(0, foot, n + 1), foot))
+                out.append((k, shapely.LineString([c[-1] - half * r[-1], c[-1] + half * r[-1]]), y[-1] - thick, y[-1] - thick))
+                for side in (-1, 1):
+                    q = c + side * half * r
+                    out += [(k, shapely.LineString(q[i:i + 2]), y[i] - thick, y[i + 1] - thick) for i in range(n)]
+    return out
+
+
+def rail_heights(v):
+    """Formation level at every vertex of each track, in metres."""
+    t = json.loads(v.files["roads.json"])["rail"]
+    n = np.r_[0, np.cumsum(t["n"])]
+    return [np.cumsum(t["y"][a:b]) / 10 for a, b in zip(n[:-1], n[1:])]
+
+
+def _run(P):
+    return np.r_[0, np.cumsum(np.hypot(*np.diff(np.array(P), axis=0).T))] if len(P) > 1 else np.zeros(1)
+
+
+def passages(w, out):
+    """Every road, railway and path that passes under a deck: nothing of the bridge stands across it, and the
+    clearance of DESIGN 5.8 holds along the whole of the way under the slab."""
+    v, K, G = w.v, w.K, w.v.G
+    kinds = [e["name"] for e in K["deckKind"]]
+    rows = [k for k, d in enumerate(v.D) if kinds[d[2]] != "pier"]
+    slab = [shapely.LineString(v.D[k][6] / 10) for k in rows]
+    area = shapely.buffer(slab, [v.D[k][3] / 20 for k in rows], cap_style="flat")
+    cum = [_run(v.D[k][6] / 10) for k in rows]
+    top = lambda i, q: np.interp(shapely.line_locate_point(slab[i], shapely.points(q)), cum[i], np.asarray(v.D[rows[i]][7], float) / 10)
+
+    class Way:                                             # one line below or beside decks: positions, half width, surface height
+        def __init__(self, sort, name, P, half, y=None):
+            self.sort, self.name, self.line, self.half = sort, name, shapely.LineString(P), half
+            self.P, self.cum, self.y = P, _run(P), y
+
+        def points(self, s, o=0.0):
+            at = lambda s: np.column_stack([np.interp(s, self.cum, self.P[:, k]) for k in (0, 1)])
+            d = at(np.minimum(s + 0.5, self.cum[-1])) - at(np.maximum(s - 0.5, 0))
+            return at(s) + o * np.column_stack([-d[:, 1], d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+
+        def height(self, q):
+            if self.y is None:
+                return w.h(q)
+            return np.interp(shapely.line_locate_point(self.line, shapely.points(q)), self.cum, self.y)
+    ways, near = [], shapely.STRtree(shapely.buffer(area, 20.0))
+    steps = {v.id["pathKind"][n] for n in ("steps",)}
+    for sort, g, width in (("road", v.R, w.width), ("walk", G, G.e["width"] / 10)):
+        lines = np.array([shapely.LineString(g.P[a:b] / 10) for a, b in zip(g.vs[:-1], g.vs[1:])], dtype=object)
+        for i in np.unique(near.query(lines, predicate="intersects")[0]):
+            y = np.asarray(g.y[i], float) / 10 if int(i) in g.y else None
+            if sort == "walk" and (y is not None or g.e["kind"][i] in steps):
+                continue                                   # on a deck, or a flight of stairs
+            ways.append(Way(sort, int(i), g.P[g.vs[i]:g.vs[i + 1]] / 10, width[i] / 2, y))
+    track_y = rail_heights(v)
+    ways += [Way("rail", i, np.asarray(P, float), 1.6, track_y[i]) for i, (P, c) in enumerate(v.R.tracks)]
+
+    # ---- clearance, middle of the way and half way to its edges, every half metre under the slab
+    tree = shapely.STRtree(area)
+    low, under, measured, least = [], [], 0.0, {}
+    for way in ways:
+        s = np.arange(0.25, way.cum[-1], 0.5)
+        if not len(s):
+            continue
+        q = way.points(s)
+        p, i = tree.query(shapely.points(q), predicate="intersects")
+        for k in np.unique(i):
+            m = p[i == k]
+            gap = top(k, q[m]) - way.height(q[m])
+            for run in np.split(np.arange(len(m)), np.flatnonzero(np.diff(m) > 1) + 1):
+                if gap[run].max() < 2.0:
+                    continue                               # on the deck, or beside its end
+                kind = kinds[v.D[rows[k]][2]]
+                if kind == "foot" and way.sort == "walk":
+                    continue                               # paths meet under the stairs of a footbridge
+                need = CLEAR[1] if kind == "foot" else CLEAR[0][way.sort]
+                under.append((way, k)), least.setdefault((kind == "foot", way.sort), []).append(gap[run].min())
+                measured += 0.5 * len(run)
+                low += q[m[run]][gap[run] < need - ROUNDING].tolist()
+    out.add("half metres of a way under a deck with less than the clearance of DESIGN 5.8", len(low), 0, low)
+    print(f"       {len(under)} passages, {measured:.0f} m; least clearance " + ", ".join(
+        f"{'footbridge' if foot else 'bridge'} over {sort} {min(g):.2f}" for (foot, sort), g in sorted(least.items())))
+
+    # ---- walls: against the whole width of a road, the middle of a path
+    walls = abutment_walls(w)
+    lines = np.array([x[1] for x in walls], dtype=object)
+    wall_tree = shapely.STRtree(lines)
+    across = {"road": [], "rail": [], "walk": []}
+    for way in {id(x): x for x, _ in under}.values():
+        body = way.line.buffer(max(way.half - HOLD, 0.3) if way.sort != "walk" else 0.3, cap_style="flat")
+        for i in wall_tree.query(body, predicate="intersects"):
+            part = shapely.intersection(lines[i], body)
+            q = shapely.get_coordinates(shapely.line_interpolate_point(part, [0, 0.5, 1], normalized=True) if part.geom_type == "LineString" else part)
+            foot = shapely.get_coordinates(shapely.line_interpolate_point(way.line, shapely.line_locate_point(way.line, shapely.points(q))))
+            if (min(walls[i][2:]) - way.height(foot)).max() > WALL and part.length > 0.05:
+                across[way.sort].append(q[len(q) // 2])
+    for sort, name in (("road", "roads"), ("rail", "tracks"), ("walk", "paths")):
+        out.add(f"abutment walls across {name} that pass under the deck", len(across[sort]), 0, across[sort])
+    print(f"       {len({(x[0]) for x in walls})} decks with walls, {len(walls)} pieces of wall")
+
+    # ---- banks: the ground along the way, up to 15 m beside the slab
+    bank, tilt = [], 0.0
+    for way in {id(x): x for x, _ in under}.values():
+        if way.y is not None:
+            continue
+        s = np.arange(1.0, way.cum[-1] - 1.0, 0.5)
+        if not len(s):
+            continue
+        mine = np.unique([k for x, k in under if x is way])
+        q = way.points(s)
+        m = shapely.dwithin(shapely.points(q), shapely.union_all(area[mine]), 15.0)
+        s, q = s[m], q[m]
+        if way.sort == "road" and len(s):
+            e = np.max([way.height(way.points(s, f * way.half)) for f in (-1, 1)], axis=0) - way.height(q)
+            tilt += 0.5 * float((e > 0.4).sum())
+        for f in (-0.5, 0, 0.5) if way.sort == "road" else (0,):
+            rise = np.abs(way.height(way.points(s + 1.0, f * way.half)) - way.height(way.points(s - 1.0, f * way.half))) / 2.0
+            bank += way.points(s, f * way.half)[rise > BANK].tolist()
+    out.add(f"half metres of a way with a bank of more than {BANK:.0%} across it, under a deck or within 15 m", len(bank), 0, bank)
+    print(f"       {tilt:.0f} m of street there have an edge more than 0.4 m above their middle")
+
+    # ---- mapped and synthesised barriers against the paths (the roads are looked at above)
+    fences = np.concatenate([x[0] for x in w.lines])
+    t, hit = shapely.STRtree(fences), []
+    for way, k in under:
+        part = shapely.intersection(way.line, shapely.buffer(area[k], 3.0))
+        if way.sort != "road" and not part.is_empty:
+            hit += [shapely.get_coordinates(shapely.intersection(part, fences[i]))[0] for i in t.query(part, predicate="intersects")]
+    out.add("barriers across a path or track under a deck", len(hit), 0, hit)
 
 
 def still_water(w, out):

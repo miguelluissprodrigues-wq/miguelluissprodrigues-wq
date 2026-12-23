@@ -34,9 +34,11 @@ export default function create(ctx, id = 'vehiclevisual') {
       root.position.set(o.x, 0, o.z);
       floor = new Mesh(new PlaneGeometry(700, 700).rotateX(-Math.PI / 2), ctx.gfx.registerMaterial(ctx.gfx.litMaterial({ color: 0x8c8a85, roughness: 0.95 })));
       floor.position.y = Y;
+      floor.name = 'ground';
       floor.receiveShadow = true;
-      root.add(floor);
-      ctx.scene.add(root);
+      floor.position.x = o.x;
+      floor.position.z = o.z;
+      ctx.scene.add(floor, root);
       ctx.game.setCameraOwner(id);
 
       /**
@@ -75,15 +77,15 @@ export default function create(ctx, id = 'vehiclevisual') {
         ctx.camera.fov = fov;
         ctx.camera.lookAt(target.set(to[0], to[1] + Y, to[2]).add(root.position));
       }
-      for (const v of visuals) v.lod(v.distance ?? v.object3D.getWorldPosition(target).distanceTo(ctx.camera.position));
     },
     preRender() {
+      for (const v of visuals) v.lod(v.distance ?? v.object3D.getWorldPosition(target).distanceTo(ctx.camera.position));
       if (batch) batch.update();
     },
     dispose() {
       clear();
       disposeVehicleVisuals(ctx);
-      ctx.scene.remove(root);
+      ctx.scene.remove(root, floor);
       floor.geometry.dispose();
       floor.material.dispose();
     },

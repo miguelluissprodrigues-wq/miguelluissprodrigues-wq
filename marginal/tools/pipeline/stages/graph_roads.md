@@ -17,7 +17,7 @@ Tables for other stages (`common.table.load`; `edge`, `node` = row numbers of `r
 | `controls.parquet` | the `road_controls` records: `edge`, `dir`, `s`, `x`, `z`, `kind` (`giveWay`, `stop`), `source` (`mapped`, `roundabout`) |
 | `signal_junctions.parquet` | one row per junction signal: `node`, `signal` (record key), `junction` (number: nodes of one junction share it), `x`, `z` |
 | `control.parquet` | the resolved control of every edge: `f` at node b for a→b traffic, `r` at node a for b→a traffic, by the rule `assemble` uses |
-| `stats.json` | counts, and `signal list`: every signal junction with the approaches of its two phase groups, every pedestrian signal, every mapped point that was left out and why |
+| `stats.json` | counts, controls without a line, junctions where every approach gives way, and `signal list`: every signal junction with the approaches of its two phase groups, every pedestrian signal, every mapped point that was left out and why |
 
 Street names are corrected, or left out, by the table `streets` of `overrides/names.json`.
 
@@ -28,9 +28,15 @@ junction area the order is: line of a control record 1.0 m outside it, zebra (4 
 least 3.8 m outside it).
 
 - **Control records.** `s` is the edge of the line nearer to the junction; the band lies behind it,
-  away from the junction, 0.5 m (stop) or 0.6 m (give way) deep. A mapped point keeps its place if
-  it is further out. A line that would touch a marked crossing moves to the junction side of it,
-  or behind it when there is no room.
+  away from the junction, 0.5 m (stop) or 0.6 m (give way) deep. It is the first place, seen from the junction, that is
+  free of every junction area (also those of other nodes) and of marked crossings, 1 m clear where there is room, and
+  not nearer than the mapped point.
+- **Controls inside junction areas.** Where an edge has no such place within 20 m of its end, the record belongs to
+  the street before it: the straightest permitted one that leads into this edge (up to three edges back). Then the
+  record, the resolved control, the line and the sign are all on that street. Not moved: a branch off a
+  street that runs on past it (that street keeps its right of way), one that starts at a roundabout or a signal, an unpaved
+  street. `stats.json` lists these under `controls without a place for a line`; a driver stops where the junction
+  area begins. An entry of a ring keeps the control `roundabout` when its record has moved.
 - **Crossings.** `s` is the centre. A crossing mapped inside a junction area is moved out of it; an
   unmarked one that would move more than 9 m is dropped. Crossings of one edge closer than 4 m are
   one. On an edge too short for all this a marked crossing stays in the middle.

@@ -16,18 +16,22 @@ The `vehicle` context of DESIGN 4.5, on keyboard, gamepad and touch.
 | action | effect |
 |---|---|
 | `throttle`, `brake`, `steer`, `handbrake`, `horn` | to `vehicle.setInput`; the brake reverses once the vehicle stands, the throttle brakes one that rolls back |
-| `interact` (E, X, the "!" button) | back to the nearest public road, upright, repaired, in the right-hand lane |
-| `enterExit` (F, Y, the door button) | the next vehicle of the catalogue in place of this one, at the same pose |
+| `interact` (E, X, the road button) | back to the nearest public road, upright, repaired, in the right-hand lane |
+| `enterExit` (F, Y, the car button) | the next vehicle of the catalogue in place of this one, at the same pose |
 | `headlights` | head lamps on or off; until it is pressed they follow the night |
 | `cameraNext` | next of three chase distances |
-| look, `lookBack` | orbit (swings back after 1.5 s); view from the front |
+| look, `lookBack` | orbit (swings back after 2 s); view from the front |
 
 The vehicle is also brought back by itself when it sinks (origin below −0.5 m in the sea), within 3 m of the world border or
 beyond, or, with three wheels or more, after 1.5 s on its side or roof. A road more than 80 m away is reached with
 `ctx.game.teleport`, so that its surroundings are loaded.
 
+**The "Free drive" page** of the pause menu (`ctx.game.shell.page`) has everything by touch: vehicle (a list of all; choosing one goes back to the game), back to the
+road, time of day (quarter hours), weather (instantly, held for 12 game hours), camera (near, normal, far), quality, language, battery saver. The map button is taken away
+(`ctx.input.offer('map', false)`): nothing answers it yet.
+
 Readout: three lines at the top left through `ctx.game.shell.line`: speed and gear (`R`, `N`, `1`…), street and zone (looked up every
-0.25 s), the two keys and the name of the vehicle. Strings: namespace `freedrive`, both languages.
+0.25 s), the two keys and the name of the vehicle (on touch the name alone). Strings: namespace `freedrive`, both languages.
 
 The very first start (anchor `spawn.default`, no save) is moved to the lane beside the forecourt, at most 40 m away; a saved place is
 taken as it is.
@@ -57,7 +61,7 @@ a uniform in police cars and ambulances. On Low closed cars have the built-in fi
 Exports of the module:
 
 - **`driveInput(input, speed, out?) → { throttle −1…1, brake, steer, handbrake }`** — the one mapping from actions to
-  `vehicle.setInput` (DESIGN 6.1); `input` is `ctx.input`, `speed` signed m/s. Reverse starts below 0.5 m/s. Use it unchanged in `player`.
+  `vehicle.setInput` (DESIGN 6.1); `input` is `ctx.input`, `speed` signed m/s. Reverse starts below 0.5 m/s. It also calls `input.setVehicleSpeed(speed)`, which the touch steering needs. Use it unchanged in `player`.
 - **`roadSpot(world, x, z, heading, y?) → { x, y, z, heading } | null`** — a place in the right-hand lane of the nearest public road, in the
   permitted direction closest to `heading`, at least 6 m from the ends of the edge. Edges flagged `private` or `garage`, driveways,
   parking aisles, alleys and roads without a way back (`connected`) count only when there is nothing else. `y` chooses between a deck and
@@ -78,9 +82,11 @@ Save part `{ v: 1, type, color }`; place and heading are core's part, clock and 
 - A teleport puts the vehicle exactly where it is asked to, even into a tree or a building, and so does a change to a longer vehicle in a
   narrow place. Anchors meant for people (`respawn.*`) may be too narrow for a car.
 - People do not react: a car drives through them. Parked cars are not brought along on a drive.
-- Radio, map and phone have no effect yet; their touch buttons are shown.
+- Radio, map and phone have no effect yet; head lamps, radio and phone have no touch control (lamps follow the night).
+- Two-wheelers are pushed backwards at walking pace: a three-point turn with one is slow.
 
 ## Tests
 
 `tests/unit/game.freedrive.test.mjs` (mapping, `roadSpot`, `standHeight`, `framing`), `tests/e2e/game.skeleton.mjs` (controls, touch, gamepad, pause,
 rescue), `tests/e2e/game.freedrive.mjs` (the build on the real world: lap, day, tiers, every vehicle, reload, budgets). Pictures: `tests/out/game/`.
+By touch: `tests/e2e/phone.drive.mjs` (300 m of street on four profiles, the slider, and slalom, roundabout, lane change, three-point turn and parking bay with four vehicles).

@@ -34,10 +34,11 @@ const STREET_RADIUS = 30;                           // metres, world.streetAt
  * @param {string} o.baseUrl data root, with a trailing slash; prefixed to every path
  * @param {(path: string) => Promise<object>} o.fetchJson
  * @param {(path: string) => Promise<ArrayBuffer|Uint8Array>} o.fetchBytes
- * @param {number} [o.tileCacheSize] decoded tiles kept besides retained ones (default 96)
+ * @param {number} [o.tileCacheSize] decoded tiles kept besides retained ones (default 48, about 25 MB)
+ * @param {(message: string) => void} [o.onWarning] told when `height.png` needed the second way to decode
  * @returns {Promise<object>} the `world` object
  */
-export async function loadWorld({ baseUrl, fetchJson, fetchBytes, tileCacheSize = 96 }) {
+export async function loadWorld({ baseUrl, fetchJson, fetchBytes, tileCacheSize = 48, onWarning = () => {} }) {
   if (typeof fetchJson !== 'function' || typeof fetchBytes !== 'function') {
     throw new Error('loadWorld needs fetchJson and fetchBytes');
   }
@@ -46,14 +47,21 @@ export async function loadWorld({ baseUrl, fetchJson, fetchBytes, tileCacheSize 
   const [heightBytes, roadsJson, placesJson] = await Promise.all([
     fetchBytes(baseUrl + m.terrain.height.file), fetchJson(baseUrl + 'roads.json'), fetchJson(baseUrl + 'places.json'),
   ]);
-  const { heightGrid, coverGrid } = splitHeightPng(await decodePng(heightBytes), m.grid);
+  let heightDecoder = 'browser';
+  const { heightGrid, coverGrid } = splitHeightPng(await decodePng(heightBytes, {
+    onFallback(error) {
+      heightDecoder = 'own';
+      onWarning('height.png: second decoder in use: ' + error.message);
+    },
+  }), m.grid);
+  checkProbes(m, heightGrid);
   const { xMin, zMin } = m.world;
   const field = createHeightField({ xMin, zMin, ...m.grid }, heightGrid, coverGrid);
 
   const world = {
     manifest: m, classes: m.classes, ids: classIds(m.classes), bounds: m.world,
     tileSize: m.tileSize, tilesX: m.tilesX, tilesZ: m.tilesZ,
-    heightGrid, coverGrid, gridW: m.grid.w, gridH: m.grid.h, gridStep: m.grid.step,
+    heightGrid, coverGrid, heightDecoder, gridW: m.grid.w, gridH: m.grid.h, gridStep: m.grid.step,
     ...field,
     roads: null, paths: null, places: null,
   };
@@ -98,6 +106,16 @@ function splitHeightPng(png, g) {
     coverGrid[p] = d[q + 2];
   }
   return { heightGrid, coverGrid };
+}
+
+/** Heights the pipeline wrote down for this check, if it did: `terrain.height.probes = [i, j, value, …]` (docs/PHONE.md §6). */
+function checkProbes({ terrain, grid }, heightGrid) {
+  const { probes } = terrain.height;
+  if (!Array.isArray(probes)) return;
+  for (let k = 0; k + 2 < probes.length; k += 3) {
+    const v = heightGrid[probes[k] + probes[k + 1] * grid.w];
+    if (v !== probes[k + 2]) throw new Error(`height.png: node ${probes[k]}, ${probes[k + 1]} reads ${v}, not ${probes[k + 2]}`);
+  }
 }
 
 function addGeometry(world) {

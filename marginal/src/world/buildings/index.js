@@ -45,6 +45,9 @@ const KNOBS = {
     shader: 2, farArea: 20, farBoxes: false, farRange: Infinity, room: { nearWall: 77, nearSolid: 354, nearShadow: 206, midWall: 100, midSolid: 110 },
   },
 };
+/** A phone has the rings of `high` on `ultra` (core.md): room for those, or 47 MB lie idle, twice. */
+const PHONE_ULTRA = { ...KNOBS.ultra, room: { ...KNOBS.high.room, midSolid: 62 } };
+const knobsOf = ({ quality, phone }) => (phone && quality === 'ultra' ? PHONE_ULTRA : KNOBS[quality]);
 const PIECE = 8000;                                  // vertices after which a new piece of a batch begins
 const CELL = 125;                                   // metres: pieces are cut along this grid, for culling
 const CAST_BEYOND = 100;                            // casters stand within the shadow distance plus this (4.4)
@@ -456,7 +459,7 @@ export default function create(ctx) {
 
     init() {
       const { world, events, debug, config } = ctx;
-      knobs = KNOBS[config.quality];
+      knobs = knobsOf(config);
       const tab = tables(world);
       const pal = palettes(world);
       const flag = world.ids.bldFlag;
@@ -479,7 +482,7 @@ export default function create(ctx) {
       events.on('game:ready', () => { far.load({ minArea: knobs.farArea, boxes: knobs.farBoxes, range: knobs.farRange }); });
       events.on('quality:change', ({ quality, prev }) => {
         if ((quality === 'low') !== (prev === 'low')) return;                      // core re-creates us then
-        knobs = KNOBS[quality];
+        knobs = knobsOf(config);
         rebuild();
       });
 

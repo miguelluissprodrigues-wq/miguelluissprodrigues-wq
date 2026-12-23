@@ -1,5 +1,5 @@
 /** Assembles a car, van, pickup or bus from its design (`designs.js`): shell, parts, wheels, interior, livery. */
-import { LAMP, MAT, TAG, box, style, tiltX, tube } from './mesh.js';
+import { LAMP, MAT, TAG, box, pod, style, tiltX, tube } from './mesh.js';
 import { Shell } from './shell.js';
 import { end, flank, occupant, patch, rect, ribbon, roof, seat, steeringWheel, wheel } from './details.js';
 
@@ -10,27 +10,34 @@ const AMBER = 0xd98324;
 
 /** Styles that depend on the level of detail: glass is see-through near by only. */
 function styles(level, design) {
-  const clear = level === 'near' && design.livery !== 'none';
+  const clear = (level === 'near' || level === 'hero') && design.livery !== 'none';
+  /** A lamp with the number of its light signature (`vehDaylight`, `vehTail` in `surfaces.js`). */
+  const signed = (o, n = 0) => ({ ...style(o), shade: n });
   return {
     paint: style({ mat: MAT.paint }),
+    roof: style({ mat: MAT.paint, shade: 0.5 }),               // painted in the second colour, where there is one
+    lip: style({ mat: MAT.paint, shade: 0.85 }),               // paint in the shade of a gap
     trim: style({ mat: MAT.trim, color: 0x1b1c1e }),
     gloss: style({ mat: MAT.fixed, color: 0x0e0f11 }),
     glass: style({ mat: MAT.glass, color: 0x11181a, shade: clear ? 1 : 0 }),
+    screen: style({ mat: MAT.glass, color: 0x11181a, shade: clear ? 0.85 : 0 }),   // less tinted
     dark: style({ mat: MAT.glass, color: 0x11181a, shade: 0 }),
     under: style({ mat: MAT.under, color: 0x141415 }),
-    inner: style({ mat: MAT.interior, color: 0x252628 }),
-    dash: style({ mat: MAT.interior, color: 0x2b2c2f }),
+    inner: style({ mat: MAT.interior, color: 0x3a3b3e }),
+    dash: style({ mat: MAT.interior, color: 0x3c3d41 }),
     seam: style({ mat: MAT.seam, color: 0x0c0c0d }),
     chrome: style({ mat: MAT.chrome, color: 0xd5d8da }),
     grille: style({ mat: MAT.grille, color: 0x141517 }),
     plate: style({ mat: MAT.plate, color: 0xf2f2ee }),
-    head: style({ mat: MAT.lens, lamp: LAMP.head, color: 0xdde4e8 }),
-    tail: style({ mat: MAT.lens, lamp: LAMP.tail, color: RED_LENS }),
+    head: signed({ mat: MAT.lens, lamp: LAMP.head, color: 0xdde4e8 }, design.headSign),
+    tail: signed({ mat: MAT.lens, lamp: LAMP.tail, color: RED_LENS }, design.tailSign),
     brake: style({ mat: MAT.lens, lamp: LAMP.brake, color: 0x6e1010 }),
     reverse: style({ mat: MAT.lens, lamp: LAMP.reverse, color: 0xd8d8d6 }),
     drl: style({ mat: MAT.lens, lamp: LAMP.drl, color: 0xf0f3f5 }),
   };
 }
+/** Unlit, a lamp cluster hides its indicator behind clear plastic; older ones have amber glass. */
+const smoked = (b, s) => (s ? { ...indicator(b), rgb: style({ color: 0x8f857a }).rgb } : indicator(b));
 const indicator = (b) => style({ mat: MAT.lens, lamp: b.flip ? LAMP.indL : LAMP.indR, color: AMBER });
 const tagged = (s, tag) => ({ ...s, tag });
 
@@ -90,14 +97,16 @@ function clearArch(shell, [n, y]) {
  */
 export function* buildCar(b, entry, design, level) {
   const { dims } = entry;
+  b.cell = level === 'hero' ? 0.034 : 0;
   const shell = new Shell(dims, design);
   const S = styles(level, design);
-  const near = level === 'near';
+  const hero = level === 'hero';
+  const near = hero || level === 'near';
   const within = (n, r) => r && n > r[0] - 1e-4 && n < r[1] + 1e-4;
   const windows = design.windows ?? [];
   const dlo = windows.length ? [windows[0][0], windows[windows.length - 1][1]] : null;
   const taxi = design.livery === 'taxi';
-  const roofPaint = taxi || design.roofBlack ? style({ mat: MAT.fixed, color: taxi ? 0x1d2023 : 0x101113 }) : S.paint;
+  const roofPaint = taxi || design.roofBlack ? style({ mat: MAT.fixed, color: taxi ? 0x1d2023 : 0x101113 }) : S.roof;
   const cabin = design.roofBlack ? [design.screen[0], design.engineCover[1]] : design.screen ? [design.screen[1] - 0.02, (design.backlight ?? design.engineCover ?? [shell.length])[0] + 0.02] : null;
   const pillar = design.pillar === 'black' ? S.gloss : S.paint;
   const bedStyle = design.bed ? style({ mat: MAT.trim, color: 0x202123 }) : style({ mat: MAT.interior, color: design.interior ?? 0x2a2a2c });
@@ -120,7 +129,7 @@ export function* buildCar(b, entry, design, level) {
       case 'edge': return within(n, design.screen) || within(n, design.backlight) ? S.gloss : within(n, cabin) ? roofPaint : S.paint;
       case 'corner': return within(n, cabin) ? roofPaint : S.paint;
       case 'top':
-        if (within(n, design.screen) || within(n, design.backlight)) return S.glass;
+        if (within(n, design.screen) || within(n, design.backlight)) return within(n, design.screen) ? S.screen : S.glass;
         if (within(n, design.engineCover)) return S.gloss;
         return within(n, cabin) ? roofPaint : S.paint;
       default: return S.paint;
@@ -137,15 +146,15 @@ export function* buildCar(b, entry, design, level) {
   const side = flank(shell);
   const top = roof(shell);
   yield;
-  yield* bumpers(b, shell, design, S, F, R, near);
+  yield* bumpers(b, shell, design, S, F, R, near, hero);
   yield;
-  arches(b, shell, design, S, near);
+  arches(b, shell, design, S, near, hero);
   yield;
-  gaps(b, shell, design, S, { side, top, R }, near);
+  gaps(b, shell, design, S, { side, top, F, R }, near, hero);
   yield;
-  extras(b, shell, design, S, { side, top, F, R }, near);
+  extras(b, shell, design, S, { side, top, F, R }, near, hero);
   yield;
-  mirrors(b, shell, design, S, near);
+  mirrors(b, shell, design, S, near, hero);
   yield;
   if (near || design.open) interior(b, shell, entry, design, S, level);
   yield;
@@ -168,7 +177,7 @@ function* wheels(b, entry, design, level) {
 
 /** Lamp clusters; yields between the front and the rear, whose outlines take a while. */
 function* lamps(b, shell, design, S, level) {
-  const near = level === 'near';
+  const near = level === 'near' || level === 'hero';
   const far = level === 'far';
   const yF = (design.head[0][1] + design.head[2][1]) / 2;
   const yR = (design.tail[0][1] + design.tail[2][1]) / 2;
@@ -183,6 +192,7 @@ function* lamps(b, shell, design, S, level) {
     return [m(0, 1, t0), m(0, 1, t1), m(3, 2, t1), m(3, 2, t0)];
   };
   const round = design.headRound ?? 0.1;
+  const rise = near ? design.headRise ?? 0.006 : 0;                              // near the shoulder the surface leans back, and a small distance is even smaller
   const rr = design.tailRound ?? 0;
   if (far) {
     b.both(() => {
@@ -199,17 +209,17 @@ function* lamps(b, shell, design, S, level) {
       patch(b, F, design.head, S.head, { ...cells, off: off + 0.018, round: 1, bulge: design.headBulge });
       patch(b, F, rect(design.head[0][0] + 0.02, 0.5, design.head[1][0] - 0.06, 0.56), indicator(b), { nu: 3, nv: 2, off: off + 0.004, bulge: 0.015, round: 0.6 });
     } else {
-      patch(b, F, grow(design.head, 0.012), S.gloss, { ...cells, off, round });
+      patch(b, F, grow(design.head, 0.012), S.gloss, { ...cells, off: off + rise, round, skirt: rise });
       const split = round > 0.8 ? 1 : 0.84;
-      patch(b, F, cut(design.head, 0, split), S.head, { ...cells, off: off + 0.004, round: round > 0.8 ? round : 0, bulge: round > 0.8 ? 0.02 : 0.004 });
-      if (split < 1) patch(b, F, cut(design.head, 0.87, 1), indicator(b), { nu: 2, nv: 2, off: off + 0.004 });
+      patch(b, F, cut(design.head, 0, split), S.head, { ...cells, off: off + rise + (near ? 0.004 + rise * 0.6 : 0.004), round: round > 0.8 ? round : 0, bulge: round > 0.8 ? 0.02 : 0.004 });
+      if (split < 1) patch(b, F, cut(design.head, 0.87, 1), smoked(b, design.skirt), { nu: 2, nv: 2, off: off + rise + (near ? 0.004 + rise * 0.6 : 0.004) });
       else {
         const [p, q] = [design.head[1][0] + 0.03, design.head[0][1] + 0.03];
         patch(b, F, rect(p, q, p + 0.09, q + 0.08), indicator(b), { nu: 2, nv: 2, off: off + 0.004, round: 0.7 });
       }
       if (design.drl && near) {
         const c = design.head;
-        patch(b, F, [c[0], c[1], [c[1][0], c[1][1] + 0.014], [c[0][0], c[0][1] + 0.014]], S.drl, { nu: 8, nv: 1, off: off + 0.01 });
+        if (!design.headSign) patch(b, F, [c[0], c[1], [c[1][0], c[1][1] + 0.014], [c[0][0], c[0][1] + 0.014]], S.drl, { nu: 8, nv: 1, off: off + rise + 0.02 });
       }
     }
   });
@@ -236,8 +246,8 @@ function* lamps(b, shell, design, S, level) {
   });
 }
 
-function* bumpers(b, shell, design, S, F, R, near) {
-  const cells = near ? { nu: 22, nv: 4 } : { nu: 8, nv: 1 };
+function* bumpers(b, shell, design, S, F, R, near, hero) {
+  const cells = near ? { nu: 20, nv: 3 } : { nu: 8, nv: 1 };
   const lift = near ? 0 : 0.012;                              // clear of the coarser shell
   if (design.bumper) {
     for (const [i, which, surf, tag] of [[0, 'front', F, TAG.bumperF], [1, 'rear', R, TAG.bumperR]]) {
@@ -245,10 +255,10 @@ function* bumpers(b, shell, design, S, F, R, near) {
       const y0 = design[which].botTip + 0.005; const y1 = design.bumper[i];
       const a = Math.min(arcTo(shell, which, (y0 + y1) / 2, cn), 1.7);
       const fine = cells.nu * (design[which].depth < 0.25 && !design.bus ? 2 : 1);   // tight corners need more cells
-      const cols = near ? null : cornered(shell, which, (y0 + y1) / 2, a, fine);
+      const cols = hero ? null : cornered(shell, which, (y0 + y1) / 2, a, fine);
       const black = design.bumperBlack === 1;
-      patch(b, surf, rect(-a, y0, a, y1), tagged(black ? S.trim : S.paint, tag), { ...cells, nu: fine, cols, off: 0.014 + lift, skirt: 0.028 });
-      if (design.bumperBlack && !black) patch(b, surf, rect(-a, y0, a, Math.min(y1, design.bumperBlack)), tagged(S.trim, tag), { ...cells, nu: fine, nv: near ? 2 : 1, cols, off: 0.02 + lift, skirt: 0.02 });
+      patch(b, surf, rect(-a, y0, a, y1), tagged(black ? S.trim : S.paint, tag), { ...cells, nu: fine, cols, off: 0.014 + lift, skirt: 0.028, skin: true, edge: tagged(black ? S.trim : S.lip, tag) });
+      if (design.bumperBlack && !black) patch(b, surf, rect(-a, y0, a, Math.min(y1, design.bumperBlack)), tagged(S.trim, tag), { ...cells, nu: fine, nv: near ? 2 : 1, cols, off: 0.02 + lift, skirt: 0.02, skin: true });
     }
   }
   yield;
@@ -263,26 +273,27 @@ function* bumpers(b, shell, design, S, F, R, near) {
   // Openings lie on the bumper, and on its black lower half where it has one (that is 0.02 out).
   const onBumper = (y, i) => (design.bumper && y < design.bumper[i] ? (y < (design.bumperBlack ?? 0) && design.bumperBlack < 1 ? 0.027 : 0.02) + lift : 0.005 + lift);
   const open = (g, s, extra) => patch(b, F, [[-g.a * g.taper, g.y0], [g.a * g.taper, g.y0], [g.a, g.y1], [-g.a, g.y1]], s, { nu: near ? 12 : 4, nv: near ? 3 : 1, round: g.round ?? 0.06, ...extra });
+  const laid = (off) => (near ? { drape: 0.004, off: Math.max(off - 0.006, 0) } : { off });    // no corner of the bumper comes through
   const g = design.grille;
   if (g) {
     const s = g.bars === 'slats' ? { ...S.grille, shade: 0 } : g.bars === 'wide' ? { ...S.grille, shade: 128 } : S.grille;
     if (g.chrome) open({ ...g, a: g.a + 0.02, y0: g.y0 - 0.018, y1: g.y1 + 0.018 }, S.chrome, { off: 0.006, skirt: 0.01 });
-    open(g, s, { off: onBumper(g.y0, 0) + (g.chrome ? 0.008 : 0) });
+    open(g, s, g.chrome ? { off: onBumper(g.y0, 0) + 0.008 } : { ...laid(onBumper(g.y0, 0)), nu: near ? 6 : 4, nv: near ? 2 : 1 });
   }
   if (design.intake) {
-    open(design.intake, fTag(S.grille), { off: onBumper(design.intake.y0, 0) });
+    open(design.intake, fTag(S.grille), { ...laid(onBumper(design.intake.y0, 0)), nu: near ? 6 : 4, nv: near ? 2 : 1 });
     if (design.intake.skid) patch(b, F, rect(-design.intake.a, design.front.botTip + 0.01, design.intake.a, design.intake.y0 - 0.01), fTag(style({ mat: MAT.rim, color: 0x9ea2a5 })), { nu: near ? 8 : 3, nv: 1, off: 0.031 + lift, skirt: 0.014 });
   }
   if (design.sideIntake) {
     const i = design.sideIntake;
-    b.both(() => patch(b, F, [[i.a0, i.y0], [i.a1, i.y0], [i.a1 - 0.03, i.y1], [i.a0 + 0.05, i.y1]], fTag(S.grille), { nu: 4, nv: 2, off: 0.02 + lift }));
+    b.both(() => patch(b, F, [[i.a0, i.y0], [i.a1, i.y0], [i.a1 - 0.03, i.y1], [i.a0 + 0.05, i.y1]], fTag(S.grille), { nu: 4, nv: 2, ...laid(0.02 + lift) }));
   }
   yield;
-  const plate = (surf, y, i, tag, w = 0.26) => patch(b, surf, rect(-w, y - 0.056, w, y + 0.056), tagged(S.plate, tag), { nu: near ? 6 : 2, nv: 1, off: onBumper(y, i) + (design.chromeBumpers ? 0.03 : 0.012), skirt: near ? 0.012 : 0 });
+  const plate = (surf, y, i, tag, w = 0.26) => patch(b, surf, rect(-w, y - 0.056, w, y + 0.056), tagged(S.plate, tag), { nu: near ? 6 : 2, nv: 1, off: onBumper(y, i) + (design.chromeBumpers ? 0.03 : 0.012), skirt: near ? 0.012 : 0, edge: tagged(style({ mat: MAT.fixed, color: 0x86888a }), tag) });
   plate(F, design.plateF, 0, TAG.bumperF);
   plate(R, design.plateR, 1, design.bumper && design.plateR < design.bumper[1] ? TAG.bumperR : 0);
   if (design.diffuser) patch(b, R, rect(-0.6, design.rear.botTip + 0.01, 0.6, design.rear.botTip + 0.11), tagged(S.trim, TAG.bumperR), { nu: near ? 10 : 4, nv: 1, off: 0.024 + lift, skirt: 0.01 });
-  if (design.rearMesh) patch(b, R, rect(-0.72, 0.6, 0.72, 0.71), S.grille, { nu: 8, nv: 1, off: 0.006 + lift });
+  if (design.rearMesh) patch(b, R, rect(-0.72, 0.6, 0.72, 0.71), S.grille, { nu: 8, nv: 1, ...laid(0.006 + lift) });
   if (near && design.bumper) {
     b.both(() => {                                            // rear reflectors, fog lamps
       patch(b, R, rect(0.6, design.rear.botTip + 0.12, 0.72, design.rear.botTip + 0.145), tagged(style({ mat: MAT.lens, color: RED_LENS }), TAG.bumperR), { nu: 2, nv: 1, off: 0.022 });
@@ -292,14 +303,15 @@ function* bumpers(b, shell, design, S, F, R, near) {
 }
 
 /** Lips round the wheel openings: they give the edge of the arch its thickness. */
-function arches(b, shell, design, S, near) {
+function arches(b, shell, design, S, near, hero) {
   const f = design.flare;
-  const seg = near ? 18 : 8;
+  const seg = hero ? 36 : near ? 18 : 8;
   const cy = shell.dims.wheelRadius;
   const s = f.black ? S.trim : S.paint;
   b.both(() => {
     for (const cn of shell.arches) {
       const k = b.chunk(55);
+      k.skin = true;
       const sill = shell.section(cn - shell.archR).yb;
       const rows = [];
       const lift = near ? 0 : 0.008;
@@ -319,15 +331,15 @@ function arches(b, shell, design, S, near) {
   });
 }
 
-function gaps(b, shell, design, S, { side, top, R }, near) {
+function gaps(b, shell, design, S, { side, top, F, R }, near, hero) {
   const w = near ? 0.0075 : 0.011;
-  const o = { off: near ? 0.0025 : 0.014, step: near ? 0.07 : 0.3 };
+  const o = { off: near ? 0 : 0.014, step: hero ? 0.06 : near ? 0.11 : 0.3, drape: near ? 0.004 : 0 };
   // The shader draws the line inside a wider band, so that it stays smooth when it is thinner than a pixel.
-  const line = (surface, pts, width = w) => ribbon(b, surface, pts, width * 3, { ...S.seam, shade: Math.round(width * 10000) }, o);
+  const line = (surface, pts, width = w, more = 0) => ribbon(b, surface, pts, width * 3, { ...S.seam, shade: Math.round(width * 10000) }, { ...o, off: near ? 0 : o.off + more });
   const fine = (pts) => {                                     // resample, then keep clear of the arches
     const out = [];
     for (let i = 0; i + 1 < pts.length; i++) {
-      const m = near ? 10 : 3;
+      const m = hero ? 10 : near ? 7 : 3;
       for (let j = 0; j < m; j++) out.push(clearArch(shell, [pts[i][0] + ((pts[i + 1][0] - pts[i][0]) * j) / m, pts[i][1] + ((pts[i + 1][1] - pts[i][1]) * j) / m]));
     }
     out.push(clearArch(shell, pts[pts.length - 1]));
@@ -340,7 +352,14 @@ function gaps(b, shell, design, S, { side, top, R }, near) {
     for (const d of design.doors) {
       line(side, fine([[d.n0, belt(d.n0)], [d.n0, low(d.n0)], [d.n1, low(d.n1)], [d.n1, belt(d.n1)]]));
       const [y0, y1] = [shell.section(d.n1).ys - 0.13, 0.032];
-      patch(b, side, rect(d.n1 - 0.24, y0, d.n1 - 0.05, y0 + y1), design.chromeLine ? S.chrome : design.clad ? S.trim : S.paint, { nu: near ? 4 : 1, nv: 1, off: 0.03, skirt: 0.032, crease: 50 });
+      const s = design.chromeLine ? S.chrome : design.clad ? S.trim : S.paint;
+      if (near) {                                             // a bow in front of its dark recess, and the lock
+        const m = d.n1 - 0.145; const y = y0 + y1 / 2;
+        patch(b, side, rect(m - 0.075, y - 0.03, m + 0.06, y + 0.026), S.gloss, { nu: hero ? 8 : 5, nv: hero ? 4 : 2, off: 0.0022, round: 0.7 });
+        const [x, , z] = side.at(m, y, 0.03);
+        pod(b, [x, y, z], [0.013, 0.015, 0.108], hero ? 14 : 8, hero ? 10 : 4, s, { k: 0.55, map: ([px, py, pz]) => [px - (pz / 0.108) ** 2 * 0.016, py, pz] });
+        for (const e of [-0.1, 0.1]) { const [ex, , ez] = side.at(m + e, y, 0.006); box(b, [ex, y, ez], [0.03, 0.022, 0.026], hero ? 0.005 : 0, s); }
+      } else patch(b, side, rect(d.n1 - 0.24, y0, d.n1 - 0.05, y0 + y1), s, { nu: 1, nv: 1, off: 0.03, skirt: 0.032, crease: 50 });
       if (near && d.frame && d.n1 < (design.backlight ?? [9])[0]) line(side, [[d.n1, belt(d.n1) + 0.03], [d.n1, roofLine(d.n1)]], 0.006);
     }
     if (design.slide && !b.flip) {                            // sliding door on the kerb side, with its rail
@@ -376,6 +395,13 @@ function gaps(b, shell, design, S, { side, top, R }, near) {
     line(top, [[-x, 0.3], [-x * 0.5, 0.24], [x * 0.5, 0.24], [x, 0.3]]);
   }
   if (design.deck) line(top, [[-shell.section(design.deck).xr * 0.9, design.deck], [shell.section(design.deck).xr * 0.9, design.deck]]);
+  if (near && design.bumper) {                                // where the bumpers meet the body
+    for (const [i, which, surf] of [[0, 'front', F], [1, 'rear', R]]) {
+      const y = design.bumper[i] + 0.004; const o1 = shell.dims.overhangF;
+      const a = Math.min(arcTo(shell, which, y, which === 'front' ? o1 - shell.archR - 0.03 : o1 + shell.dims.wheelbase + shell.archR + 0.03), 1.7);
+      line(surf, cornered(shell, which, y, a, 28).map((c) => [(c * 2 - 1) * a, y]), 0.006, hero ? 0.008 : 0.012);
+    }
+  }
   if (design.rearDoors) {
     line(R, [[0, 0.6], [0, 2.1]], 0.01);
     patch(b, R, rect(0.05, 1.0, 0.11, 1.2), S.trim, { nu: 1, nv: 1, off: 0.03, skirt: 0.03 });
@@ -392,11 +418,11 @@ function gaps(b, shell, design, S, { side, top, R }, near) {
   }
 }
 
-function extras(b, shell, design, S, { side, top, F, R }, near) {
+function extras(b, shell, design, S, { side, top, F, R }, near, hero) {
   const L = shell.length;
   if (design.chromeLine && design.windows?.length) {
     const [a, c] = [design.windows[0][0], design.windows[design.windows.length - 1][1]];
-    b.both(() => ribbon(b, side, [[a, shell.section(a).ys + 0.012], [(a + c) / 2, shell.section((a + c) / 2).ys + 0.012], [c, shell.section(c).ys + 0.012]], 0.012, S.chrome, { off: near ? 0.006 : 0.014, step: near ? 0.1 : 0.4 }));
+    b.both(() => ribbon(b, side, [[a, shell.section(a).ys + 0.012], [(a + c) / 2, shell.section((a + c) / 2).ys + 0.012], [c, shell.section(c).ys + 0.012]], 0.012, S.chrome, { off: near ? 0 : 0.014, step: near ? 0.25 : 0.4, drape: near ? 0.003 : 0 }));
   }
   if (design.rails) {
     const { n0, n1, h } = design.rails;
@@ -407,17 +433,32 @@ function extras(b, shell, design, S, { side, top, F, R }, near) {
         const n = n0 + ((n1 - n0) * i) / m; const s = shell.section(n);
         pts.push([s.xr - 0.05, shell.topY(s.xr - 0.05, n) + (i === 0 || i === m ? 0.004 : h), n + shell.z0]);
       }
-      tube(b, pts, 0.014, near ? 6 : 3, S.trim);
+      tube(b, pts, 0.014, hero ? 6 : near ? 5 : 3, S.trim);
     });
   }
   if (design.spoiler) {
     const { n, w, len } = design.spoiler;
     const y = shell.topY(0, n);
-    box(b, [0, y - 0.012, n + shell.z0 + len / 2 - 0.02], [w * 2, 0.035, len], near ? 0.014 : 0, S.paint, { map: tiltX(0.16) });
+    // It carries on the line of the roof and bends with it.
+    const z = n + len / 2 - 0.03; const slope = Math.atan2(y - shell.topY(0, n - 0.12), 0.12);
+    const tilt = tiltX(-slope - 0.02);
+    const parts = near ? 10 : 2;
+    const k = b.chunk(50);
+    const rows = [[-len / 2, 0.004], [len * 0.3, 0.004], [len / 2, -0.004], [len / 2, -0.02], [len * 0.2, -0.036], [-len / 2, -0.03]].map(([dz, dy]) => Array.from({ length: parts + 1 }, (_, i) => {
+      const x = w * ((i / parts) * 2 - 1); const p = tilt([x * (1 - 0.06 * (dz > 0 ? 1 : 0)), dy, dz]);
+      return k.v(p[0], y + p[1] + Math.sin(slope) * (z - n) - (shell.topY(0, n) - shell.topY(x, n)), z + shell.z0 + p[2]);
+    }));
+    for (let j = 0; j < rows.length; j++) for (let i = 0; i < parts; i++) { const [p, q] = [rows[j], rows[(j + 1) % rows.length]]; k.quad(p[i], q[i], q[i + 1], p[i + 1], S.paint); }
+    for (const [e, flip] of [[0, false], [parts, true]]) for (let j = 1; j + 1 < rows.length; j++) { if (flip) k.tri(rows[0][e], rows[j][e], rows[j + 1][e], S.paint); else k.tri(rows[0][e], rows[j + 1][e], rows[j][e], S.paint); }
   }
   if (design.screen && !design.bus && near) {                 // wipers
     const n = design.screen[0] + 0.02;
-    for (const x of [-0.42, 0.12]) ribbon(b, top, [[x, n + 0.02], [x + 0.46, n + 0.055]], 0.018, S.trim, { off: 0.016, step: 0.12 });
+    const w = Math.min(shell.section(n + 0.1).xr * 0.72, 0.6);
+    for (const x of [-w, w * 0.12]) {                         // parked at the foot of the screen: arm, joint and blade
+      const p = (dx, dn, off) => top.at(x + dx * w, n + dn, off);
+      tube(b, [p(0.06, -0.03, 0.012), p(0.1, 0.012, 0.028), p(0.5, 0.05, 0.03)], [0.012, 0.009, 0.006], hero ? 8 : 4, S.trim);
+      tube(b, [p(0, 0.035, 0.014), p(0.45, 0.06, 0.014), p(0.92, 0.072, 0.014)], [[0.006, 0.011], [0.007, 0.013], [0.006, 0.011]], hero ? 6 : 4, S.trim);
+    }
   }
   // Third brake lamp.
   if (design.backlight && !design.bed) {
@@ -430,8 +471,10 @@ function extras(b, shell, design, S, { side, top, F, R }, near) {
     b.both(() => {
       if (x > 0.3 && !b.flip && design.exhaust.length === 1) return;
       const e = L + 0.012 + shell.z0;
-      tube(b, [[x, y, e - 0.2], [x, y, e]], 0.036, near ? 10 : 5, S.chrome, { caps: false });
-      tube(b, [[x, y, e - 0.02], [x, y, e - 0.018]], 0.034, near ? 10 : 5, S.under);
+      const seg = hero ? 22 : near ? 12 : 5;
+      tube(b, [[x, y, e - 0.2], [x, y, e - 0.004], [x, y, e]], [0.036, 0.038, 0.036], seg, S.chrome, { caps: false });
+      if (near) tube(b, [[x, y, e], [x, y, e - 0.1]], 0.032, seg, S.under, { caps: false });   // its inside
+      tube(b, [[x, y, e - 0.06], [x, y, e - 0.058]], 0.034, seg, S.under);
     });
   }
   if (design.engineCover && near) {                           // slats over the engine
@@ -443,9 +486,16 @@ function extras(b, shell, design, S, { side, top, F, R }, near) {
   }
   if (design.sideScoop) {
     const i = design.sideScoop;
-    b.both(() => patch(b, side, [[i.n0 + 0.1, i.y0], [i.n1, i.y0 + 0.03], [i.n1 + 0.02, i.y1], [i.n0, i.y1 - 0.02]], S.grille, { nu: near ? 5 : 2, nv: near ? 4 : 1, off: near ? 0.004 : 0.014, round: i.round ?? 0.15 }));
+    b.both(() => patch(b, side, [[i.n0 + 0.1, i.y0], [i.n1, i.y0 + 0.03], [i.n1 + 0.02, i.y1], [i.n0, i.y1 - 0.02]], S.grille, { nu: near ? 8 : 2, nv: near ? 6 : 1, off: 0.014, drape: near ? 0.004 : 0, round: i.round ?? 0.15 }));
   }
-  if (design.clad && !design.slide && near) b.both(() => patch(b, side, rect(shell.dims.overhangF + shell.archR + 0.08, design.clad - 0.02, shell.dims.overhangF + shell.dims.wheelbase - shell.archR - 0.08, design.clad + 0.06), S.trim, { nu: 10, nv: 1, off: 0.014, skirt: 0.018 }));
+  if (design.skirt && near) {
+    const n0 = shell.dims.overhangF + shell.archR + 0.05; const n1 = shell.dims.overhangF + shell.dims.wheelbase - shell.archR - 0.05;
+    const y = shell.section((n0 + n1) / 2).yb;
+    b.both(() => patch(b, side, rect(n0, y + 0.004, n1, y + 0.05), S.trim, { nu: 10, nv: 1, off: 0.016, skirt: 0.024 }));
+    const f = design.front.botTip;
+    patch(b, F, rect(-0.66, f + 0.004, 0.66, f + 0.028), tagged(S.trim, TAG.bumperF), { nu: 14, nv: 1, off: 0.034, skirt: 0.024 });
+  }
+  if (design.clad && !design.slide && near) b.both(() => patch(b, side, rect(shell.dims.overhangF + shell.archR + 0.08, design.clad - 0.02, shell.dims.overhangF + shell.dims.wheelbase - shell.archR - 0.08, design.clad + 0.06), S.trim, { nu: 10, nv: 1, off: 0.014, skirt: 0.018, skin: true }));
   if (near && !design.open && !design.bus && !design.engineCover) {   // aerial
     const n = (design.backlight ?? [L])[0] - 0.22;
     box(b, [0, shell.topY(0, n) + 0.025, n + shell.z0], [0.035, 0.05, 0.13], 0.012, S.gloss, { taper: [0.4, 0.45] });
@@ -476,7 +526,7 @@ function bus(b, shell, design, S, { side, F, R }, near) {
   for (const [n0, n1] of design.roofBox) box(b, [0, 3.0, (n0 + n1) / 2 + shell.z0], [1.5, 0.05, n1 - n0], near ? 0.02 : 0, S.paint, { taper: [0.94, 0.97] });
   if (near) {
     b.both(() => { for (const n of [3.4, 6.5, 9.4]) patch(b, side, rect(n, 0.72, n + 0.1, 0.76), style({ mat: MAT.lens, color: AMBER }), { nu: 1, nv: 1, off: 0.006 }); });
-    b.both(() => { for (const n of [2.6 + 0.72, 8.1 + 0.72]) ribbon(b, side, [[n, 0.95], [n, 0.36]], 0.024, { ...S.seam, shade: 80 }); });
+    b.both(() => { for (const n of [2.6 + 0.72, 8.1 + 0.72]) ribbon(b, side, [[n, 0.95], [n, 0.36]], 0.024, { ...S.seam, shade: 80 }, { drape: 0.003 }); });
   }
 }
 
@@ -490,14 +540,14 @@ function cockpit(b, shell, design, S, near) {
   const m = near ? 8 : 3;
   const k = b.chunk(60);
   const rows = [0, 1].map((t) => Array.from({ length: m + 1 }, (_, i) => k.v(...at((i / m) * 2 - 1, t))));
-  for (let i = 0; i < m; i++) k.quad(rows[0][i + 1], rows[0][i], rows[1][i], rows[1][i + 1], { ...S.glass, shade: near ? 255 : 200 });
+  for (let i = 0; i < m; i++) k.quad(rows[0][i + 1], rows[0][i], rows[1][i], rows[1][i + 1], { ...S.glass, shade: near ? 250 : 200 });
   const frame = [at(-1, 0), at(-1, 0.5), ...Array.from({ length: m + 1 }, (_, i) => at((i / m) * 2 - 1, 1)), at(1, 0.5), at(1, 0)];
   tube(b, frame, 0.014, near ? 6 : 3, S.chrome, { up: [0.3, 0.5, 1] });
   const hood = style({ mat: MAT.cloth, color: 0x2a2522 });
   tube(b, [[-0.6, 0.93, 3.0 + shell.z0], [-0.35, 0.97, 3.1 + shell.z0], [0.35, 0.97, 3.1 + shell.z0], [0.6, 0.93, 3.0 + shell.z0]], near ? [[0.1, 0.06], [0.13, 0.075], [0.13, 0.075], [0.1, 0.06]] : 0.08, near ? 10 : 5, hood);
 }
 
-function mirrors(b, shell, design, S, near) {
+function mirrors(b, shell, design, S, near, hero) {
   const m = design.mirror;
   const s = m.color === 'paint' ? S.paint : m.color === 'chrome' ? S.chrome : S.trim;
   const y = m.y ?? shell.section(m.n).ys + m.size[1] * 0.55 + 0.02;
@@ -505,8 +555,23 @@ function mirrors(b, shell, design, S, near) {
   const z = m.n + shell.z0;
   b.both(() => {
     const x = x0 + (m.out ?? 0.05) + m.size[0] / 2;
-    box(b, [x, y, z], m.size, near ? Math.min(m.size[1], m.size[2]) * 0.3 : 0, s, { taper: [0.92, 0.9] });
-    box(b, [x, y, z + m.size[2] / 2 + 0.001], [m.size[0] * 0.84, m.size[1] * 0.78, 0.006], 0, style({ mat: MAT.chrome, color: 0x9aa7b0 }));
+    const face = style({ mat: MAT.chrome, color: 0x9aa7b0 });
+    const [w, h, l] = m.size;
+    if (near) {                                               // a rounded shell, cut open at the back, with the glass inside a dark edge
+      const flat = 0.5;
+      const r = [w / 2, h / 2, l * 0.72];
+      const at = [x, y, z + l * 0.14];
+      pod(b, at, r, hero ? 24 : 10, hero ? 14 : 6, s, { k: 0.62, cut: flat, taper: 0.04 });
+      for (const [f, dz, st, q] of [[0.93, 0.0015, S.gloss, 0.62], [0.84, 0.003, face, 0.62]]) {
+        const k = b.chunk(80); const n = hero ? 24 : 10;
+        const c = k.v(at[0], at[1], at[2] + r[2] * flat + dz);
+        const ring = Array.from({ length: n }, (_, i) => { const t = (i / n) * Math.PI * 2; const e = (v) => Math.sign(v) * Math.abs(v) ** q; return k.v(at[0] + e(Math.cos(t)) * r[0] * f, at[1] + e(Math.sin(t)) * r[1] * f, at[2] + r[2] * flat + dz); });
+        for (let i = 0; i < n; i++) k.tri(c, ring[i], ring[(i + 1) % n], st);
+      }
+    } else {
+      box(b, [x, y, z], m.size, 0, s, { taper: [0.92, 0.9] });
+      box(b, [x, y, z + l / 2 + 0.001], [w * 0.84, h * 0.78, 0.006], 0, face);
+    }
     if (m.stalk) tube(b, [[x0 - 0.03, y - 0.13, z], [x, y - 0.04, z]], 0.009, near ? 6 : 3, S.chrome);
     else box(b, [x0 + (m.out ?? 0.05) / 2, y - m.size[1] * 0.3, z - 0.01], [(m.out ?? 0.05) + 0.08, 0.035, 0.06], 0, S.trim);
   });
@@ -530,7 +595,7 @@ export function carCockpit(shell, entry, design) {
 }
 
 function interior(b, shell, entry, design, S, level) {
-  const near = level === 'near';
+  const near = level === 'near' || level === 'hero';
   const { seats } = entry;
   const d = seats[0];
   const color = design.interior ?? 0x3a3b3e;
@@ -552,6 +617,19 @@ function interior(b, shell, entry, design, S, level) {
   if (near) {
     box(b, [d.x, dashY + 0.01, wheelZ - 0.17], [0.34, 0.07, 0.12], 0.025, S.dash);
     if (!van) box(b, [0, d.y - 0.12, d.z - 0.25], [0.2, 0.22, 0.75], 0.03, S.dash);
+    // Instruments under their hood, a screen in the middle, air vents.
+    const pane = (x, y, z, w, h, lean, st, asp) => {
+      const k = b.chunk(80); const c = Math.cos(lean) * h; const e = Math.sin(lean) * h;
+      const v = (i, j) => k.v(x + i * w, y + j * c, z - j * e, (i + 1) / 2, (j + 1) / 2, asp);
+      k.quad(v(-1, -1), v(1, -1), v(1, 1), v(-1, 1), st);
+    };
+    const dials = style({ mat: MAT.lens, lamp: LAMP.dash, color: 0x101214 });
+    pane(d.x, dashY + 0.012, wheelZ - 0.106, 0.15, 0.05, 0.2, dials, 3);
+    if (!design.open && !design.bus) {
+      box(b, [(d.x + 0) * 0.02, dashY - 0.03, wheelZ - 0.13], [0.26, 0.15, 0.03], 0.01, S.gloss);
+      pane(0, dashY - 0.03, wheelZ - 0.112, 0.115, 0.055, 0, style({ mat: MAT.lens, lamp: LAMP.dash, color: 0x101214 }), 2);
+    }
+    for (const x of [-half * 0.86, half * 0.86]) box(b, [x, dashY - 0.06, wheelZ - 0.1], [0.12, 0.06, 0.02], 0, S.gloss);
   }
   steeringWheel(b, [wheel.x, wheel.y, wheel.z], wheel.tilt, level, wheel.radius);
   // Seats: front ones apart, rear bench as one.
@@ -586,9 +664,10 @@ function livery(b, shell, design, S, { side, top, F, R }, near) {
   if (!design.livery) return;
   const step = near ? {} : { nu: 4, nv: 1 };
   const off = near ? 0.004 : 0.014;
+  const on = (height, out = 0) => (near ? { drape: height, off: out } : {});   // laid on the body: bands, and lettering above them
   const mid = (shell.dims.overhangF * 2 + shell.dims.wheelbase) / 2;
   const y = shell.section(mid).ys;
-  const band = (n0, n1, y0, y1, s, o = off) => patch(b, side, rect(n0, y0, n1, y1), s, { nu: near ? Math.ceil((n1 - n0) / 0.16) : 6, nv: near ? 3 : 1, off: o });
+  const band = (n0, n1, y0, y1, s, o = off) => patch(b, side, rect(n0, y0, n1, y1), s, { nu: near ? Math.ceil((n1 - n0) / 0.4) : 6, nv: 1, off: o, ...on(0.002) });
   if (design.livery === 'taxi') {
     const n = shell.dims.overhangF + shell.dims.wheelbase * 0.46;
     const white = style({ mat: MAT.text, lamp: LAMP.sign, color: 0xf6f2e2 });
@@ -600,7 +679,7 @@ function livery(b, shell, design, S, { side, top, F, R }, near) {
       const p = (x, h) => k.v(x * 0.2 * f, t + 0.095 + h * 0.055, z + f * (0.0675 - 0.0098 * h), (x + 1) / 2, (h + 1) / 2);
       k.quad(p(-1, -1), p(1, -1), p(1, 1), p(-1, 1), word(0, 0x16181a));
     }
-    b.both(() => patch(b, side, rect(mid - 0.02, y - 0.36, mid + 0.44, y - 0.2), word(0, 0x1d2023), { nu: 4, nv: 2, off: off + 0.002, ...step }));
+    b.both(() => patch(b, side, rect(mid - 0.02, y - 0.36, mid + 0.44, y - 0.2), word(0, 0x1d2023), { nu: 4, nv: 2, off: off + 0.002, ...step, ...on(0.006) }));
     b.both(() => { for (let i = 0; i < 12; i++) band(1.42 + i * 0.18, 1.51 + i * 0.18, y - 0.09, y - 0.045, S.gloss); });
     return;
   }
@@ -611,12 +690,12 @@ function livery(b, shell, design, S, { side, top, F, R }, near) {
     b.both(() => {
       band(a, c, h, h + 0.25, blue);
       band(a, c, h - 0.05, h - 0.025, style({ mat: MAT.fixed, color: YELLOW }));
-      patch(b, side, rect(mid - 0.52, h + 0.035, mid + 0.52, h + 0.215), word(1, 0xffffff), { nu: near ? 8 : 4, nv: near ? 2 : 1, off: off + 0.004 });
+      patch(b, side, rect(mid - 0.52, h + 0.035, mid + 0.52, h + 0.215), word(1, 0xffffff), { nu: near ? 8 : 4, nv: near ? 2 : 1, off: off + 0.004, ...on(0.006) });
     });
     const n = design.screen[0];
-    patch(b, top, [[-0.36, n - 0.36], [0.36, n - 0.36], [0.4, n - 0.2], [-0.4, n - 0.2]], word(1, BLUE), { nu: 6, nv: 2, off });
+    patch(b, top, [[-0.36, n - 0.36], [0.36, n - 0.36], [0.4, n - 0.2], [-0.4, n - 0.2]], word(1, BLUE), { nu: 6, nv: 2, off, ...on(0.006) });
     const yr = design.rear.topTip - design.plateR > 0.2 ? design.plateR + 0.08 : design.bumper[1] - 0.13;
-    patch(b, R, rect(-0.33, yr, 0.33, yr + 0.09), tagged(word(1, BLUE), yr < design.bumper[1] ? TAG.bumperR : 0), { nu: 6, nv: 1, off: yr < design.bumper[1] ? off + 0.022 : off });
+    patch(b, R, rect(-0.33, yr, 0.33, yr + 0.09), tagged(word(1, BLUE), yr < design.bumper[1] ? TAG.bumperR : 0), { nu: 6, nv: 1, off: yr < design.bumper[1] ? off + 0.022 : off, ...on(0.006, yr < design.bumper[1] ? 0.014 : 0) });
     lightBar(b, shell, S, shell.dims.overhangF + shell.dims.wheelbase * 0.48, 1.12, near);
     return;
   }
@@ -630,10 +709,10 @@ function livery(b, shell, design, S, { side, top, F, R }, near) {
     const w = (to - from) / 10;
     for (let i = 0; i < 10; i++) band(from + i * w, from + (i + 1) * w, y0, y0 + 0.22, i % 2 ? lime : red);
     band(1.3, 2.0, y0, y0 + 0.22, lime);
-    patch(b, side, rect(2.45, 1.42, 4.75, 1.8), word(2, 0xb3261c), { nu: near ? 14 : 5, nv: near ? 3 : 1, off });
+    patch(b, side, rect(2.45, 1.42, 4.75, 1.8), word(2, 0xb3261c), { nu: near ? 14 : 5, nv: near ? 3 : 1, off, ...on(0.006) });
   });
-  patch(b, top, [[-0.5, 0.26], [0.5, 0.26], [0.5, 0.42], [-0.5, 0.42]], word(2, 0xb3261c), { nu: 6, nv: 2, off });
-  patch(b, R, rect(-0.6, 1.95, 0.6, 2.045), word(2, 0xb3261c), { nu: 6, nv: 1, off: off + 0.004 });
+  patch(b, top, [[-0.5, 0.26], [0.5, 0.26], [0.5, 0.42], [-0.5, 0.42]], word(2, 0xb3261c), { nu: 6, nv: 2, off, ...on(0.006) });
+  patch(b, R, rect(-0.6, 1.95, 0.6, 2.045), word(2, 0xb3261c), { nu: 6, nv: 1, off: off + 0.004, ...on(0.006) });
   lightBar(b, shell, S, 1.98, 1.36, near);
   b.both(() => patch(b, R, rect(0.62, 1.98, 0.84, 2.1), style({ mat: MAT.lens, lamp: b.flip ? LAMP.sirenL : LAMP.sirenR, color: 0x2a55c8 }), { nu: 2, nv: 2, off: 0.02, skirt: 0.02 }));
 }

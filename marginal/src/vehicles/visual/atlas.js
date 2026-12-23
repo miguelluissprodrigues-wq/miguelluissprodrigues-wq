@@ -8,33 +8,43 @@ export const WORDS = ['TÁXI', 'POLÍCIA', 'AMBULÂNCIA', 'CASCAIS · ESTORIL'];
 
 export const ATLAS = { width: 1024, height: 512, cell: [64, 96], perRow: 16, wordTop: 288, word: [512, 112] };
 
-/** Draw the atlas and wrap it in a single-channel texture. */
-export function createAtlas() {
+/**
+ * Draw the atlas and wrap it in a single-channel texture. @param {number} [scale] pixels per unit of `ATLAS`
+ * @param {string} [family] CSS font families
+ */
+export function createAtlas(scale = 1, family = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif') {
   const { width, height, cell, perRow, wordTop, word } = ATLAS;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
   const g = canvas.getContext('2d');
+  g.scale(scale, scale);
   g.fillStyle = '#000';
   g.fillRect(0, 0, width, height);
   g.fillStyle = '#fff';
   g.textBaseline = 'alphabetic';
-  // Letters are measured and stretched into their cells, so that the font of the machine matters little.
-  const fit = (text, x, y, w, h, font, capHeight) => {
-    g.font = font;
+  // Letters are measured and stretched into their cells, so that the font of the machine matters little. `room`: units
+  // round the box w × h that accents and tails may use; nothing leaves them, so that every cell keeps an empty border.
+  const fit = (text, x, y, w, h, capHeight, [left, top, right, bottom]) => {
+    g.font = `bold 100px ${family}`;
     const m = g.measureText(text);
     const ink = Math.max(m.actualBoundingBoxLeft + m.actualBoundingBoxRight, 1);
+    const tail = Math.max(m.actualBoundingBoxDescent, 0);
     g.save();
-    g.translate(x + w / 2, y + h);
-    g.scale(Math.min(w / ink, text.length === 1 ? 1.15 : 9), h / capHeight);
+    g.beginPath();
+    g.rect(x - left, y - top, w + left + right, h + top + bottom);
+    g.clip();
+    const tall = Math.min(h / capHeight, (h + bottom - 1) / (capHeight + tail));   // a long tail lifts and shrinks the letter
+    g.translate(x + w / 2, y + h - Math.max(tail * tall - (bottom - 1), 0));
+    g.scale(Math.min(w / ink, text.length === 1 ? 1.15 : 9), tall);
     g.fillText(text, (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2, 0);
     g.restore();
   };
   [...GLYPHS].forEach((c, i) => {
-    fit(c, (i % perRow) * cell[0] + 8, Math.floor(i / perRow) * cell[1] + 10, cell[0] - 16, cell[1] - 20, 'bold 100px "Barlow Condensed", "Arial Narrow", Arial, sans-serif', 72);
+    fit(c, (i % perRow) * cell[0] + 8, Math.floor(i / perRow) * cell[1] + 10, cell[0] - 16, cell[1] - 20, 72, [4, 5, 4, 5]);
   });
   WORDS.forEach((t, i) => {                                    // room above for the accents
-    fit(t, (i % 2) * word[0] + 10, wordTop + Math.floor(i / 2) * word[1] + 30, word[0] - 20, word[1] - 40, 'bold 100px "Barlow Condensed", "Arial Narrow", Arial, sans-serif', 73);
+    fit(t, (i % 2) * word[0] + 10, wordTop + Math.floor(i / 2) * word[1] + 30, word[0] - 20, word[1] - 40, 73, [5, 25, 5, 5]);
   });
   const texture = new CanvasTexture(canvas);
   texture.name = 'vehicles.lettering';
@@ -42,7 +52,12 @@ export function createAtlas() {
   texture.colorSpace = NoColorSpace;
   texture.minFilter = LinearMipmapLinearFilter;
   texture.magFilter = LinearFilter;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
+  texture.onUpdate = () => {                       // once on the GPU the canvas is not needed: iOS limits canvas memory
+    texture.onUpdate = null;
+    canvas.width = 0;
+    canvas.height = 0;
+  };
   return texture;
 }
 

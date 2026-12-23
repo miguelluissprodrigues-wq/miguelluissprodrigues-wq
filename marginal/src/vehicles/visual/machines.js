@@ -10,7 +10,7 @@ const chrome = style({ mat: MAT.chrome, color: 0xd2d5d8 });
 const vinyl = style({ mat: MAT.interior, color: 0x242325 });
 const engine = style({ mat: MAT.under, color: 0x2b2d2f });
 const lens = (lamp, color) => style({ mat: MAT.lens, lamp, color });
-const HEAD = lens(LAMP.head, 0xdde4e8);
+const HEAD = { ...lens(LAMP.head, 0xdde4e8), shade: 6 };             // a sealed beam
 const TAIL = lens(LAMP.tail, 0x8e1414);
 const steered = (s) => ({ ...s, move: MOVE.steer });
 const indicator = (side) => lens(side > 0 ? LAMP.indR : LAMP.indL, 0xd98324);
@@ -35,7 +35,7 @@ export const MACHINE_COCKPITS = {
 
 export function* buildScooter(b, entry, design, level) {
   const { dims, seats } = entry;
-  const near = level === 'near';
+  const near = level === 'near' || level === 'hero';
   const far = level === 'far';
   const n = near ? 12 : far ? 5 : 7;
   const zF = -dims.wheelbase / 2; const zR = dims.wheelbase / 2; const R = dims.wheelRadius;
@@ -85,7 +85,7 @@ export function* buildScooter(b, entry, design, level) {
 
 export function* buildMoto(b, entry, design, level) {
   const { dims, seats } = entry;
-  const near = level === 'near';
+  const near = level === 'near' || level === 'hero';
   const far = level === 'far';
   const n = near ? 12 : far ? 5 : 7;
   const zF = -dims.wheelbase / 2; const zR = dims.wheelbase / 2; const R = dims.wheelRadius;
@@ -156,7 +156,7 @@ function riders(b, seats, level, { hands, feet, back }) {
 /** The three-wheeler: a small lofted tub with a canopy on posts. */
 export function* buildTuk(b, entry, design, level) {
   const { dims, seats } = entry;
-  const near = level === 'near';
+  const near = level === 'near' || level === 'hero';
   const far = level === 'far';
   const shell = new Shell(dims, design);
   const floor = style({ mat: MAT.interior, color: 0x2a2a2b });
@@ -198,7 +198,7 @@ export function* buildTuk(b, entry, design, level) {
   const g = b.chunk();
   const at = (x, t) => [x * (0.43 + 0.1 * t), 1.0 + 0.64 * t, 0.36 + 0.2 * t + z0];
   const pane = [[-1, 0.02], [1, 0.02], [1, 0.98], [-1, 0.98]].map(([x, t]) => g.v(...at(x, t)));
-  g.quad(pane[1], pane[0], pane[3], pane[2], style({ mat: MAT.glass, color: 0x11181a, shade: near ? 1 : 0.8 }));
+  g.quad(pane[1], pane[0], pane[3], pane[2], style({ mat: MAT.glass, color: 0x11181a, shade: near ? 0.98 : 0.8 }));
   tube(b, [at(-1, 0), at(1, 0)], 0.02, near ? 6 : 3, black);
   if (level === 'proxy') return;
   // Lamps.

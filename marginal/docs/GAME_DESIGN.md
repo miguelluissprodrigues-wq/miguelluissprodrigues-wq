@@ -665,7 +665,8 @@ phone's album for the session.
 ### 7.17 Touch and small screens
 
 Both orientations are playable; no card asks the player to rotate the device.
-`docs/PHONE.md` §2 fixes the layouts and wins where it differs.
+`docs/PHONE.md` §2 fixes the layouts and overrides this section: in place of a card, one
+line of text says once that landscape shows more.
 
 - **Wide** (the view is at least as wide as high): the arrangement of 7.2. The touch
   controls of `docs/DESIGN.md` 4.5 occupy the lower corners; their pause and map buttons
@@ -678,8 +679,8 @@ Both orientations are playable; no card asks the player to rotate the device.
   under the objective, notifications below them; vehicle cluster bottom right and prompts
   bottom centre of the view. The heading tape is hidden.
 
-On the first tall touch session one line in the deck says that landscape gives a wider
-view, once, for four seconds, in both languages.
+That line shows the first time a touch session is tall, for four seconds, in both languages, at the
+bottom of the view above the deck.
 
 ## 8. First ten minutes
 

@@ -105,6 +105,10 @@ test('a planted host, fetch or link fails the build and leaves no package', asyn
   await failsWith(/src\/app\.js: foreign host in "https:\/\/example\.org/);
   await writeFile(main, clean + "\nwindow.__a = () => fetch('data/roads.json');\n");
   await failsWith(/src\/app\.js: fetch outside ctx\.assets/);
+  await writeFile(main, clean + "\nwindow.__a = 'tracker.example.com';\n");
+  await failsWith(/src\/app\.js: "tracker\.example\.com" looks like a foreign host/);
+  await writeFile(main, clean + "\nexport const a = (n) => import('./' + n + '.js');\n");
+  await failsWith(/src\/app\.js: import\(\) of a computed path/);
   await writeFile(main, clean);
   await writeFile(join(root, 'data/places.json'), '{"url":"http:\\/\\/example.org"}');
   await failsWith(/data\/places\.json: foreign host/);
@@ -119,12 +123,15 @@ test('audit: hosts', () => {
   const hosts = (text) => auditHosts('x', text).length;
   for (const good of [
     "'https://cdn.jsdelivr.net/npm/'", '"https://fonts.googleapis.com/css2?x"', 'href="https://fonts.gstatic.com"',
-    "xmlns='http://www.w3.org/2000/svg'", 'a / b // note', 'f( // note', '`${a}//${b}`',
+    "xmlns='http://www.w3.org/2000/svg'", 'a / b // note', 'f( // note', 'a, // note', '`${a}//${b}`', "'cdn.jsdelivr.net'",
+    "'height.png'", "'core.touch.map'", "'0.187.0'", "a['b'].io / 2", "{ https: 'x' }", "'ocean.at'", "'Rua 5.1, 2'",
   ]) assert.equal(hosts(good), 0, good);
   for (const bad of [
     "'https://example.org'", "'wss://example.org/x'", '"//example.org/x.js"', 'url(//example.org/a.png)', "'https:\\/\\/example.org'",
     "'https%3A%2F%2Fexample.org'", "'https://cdn.jsdelivr.net.example.org/'", "'https://cdn.jsdelivr.net@example.org/'",
     "'http://cdn.jsdelivr.net/'", "'http://www.w3.org.example.org/2000/svg'", "'https://' + host", '`https://${host}/`', '// see https://example.org',
+    "'tracker.example.com'", "['x', '', 'tracker.example.pt'].join('/')", "'example.org/a.js'", "'example.io:8080'", "'10.1.2.3'", "'https:example.org'",
+    "'https:/example.org'", "'https:\\\\example.org'", 'srcset="a.png 1x, //example.org/b.png 2x"', "'https://cdn.jsdelivr.net/npm/other@1/x.js'",
   ]) assert.equal(hosts(bad), 1, bad);
 });
 
@@ -136,7 +143,13 @@ test('audit: network', async () => {
   for (const bad of [
     "fetch('a')", "window['fetch']('a')", 'const f = globalThis.fetch;', 'new XMLHttpRequest()', "new WebSocket('a')",
     "navigator.sendBeacon('a')", "new EventSource('a')", "new Worker('a')", "new SharedWorker('a')",
+    "fetchLater('a')", "globalThis[k]('a')", "window[['fe', 'tch'].join('')]('a')", "window['fe' + 'tch']('a')", 'navigator?.[k]', 'self[`${a}`]',
+    "new Function('return 1')", "Function('return 1')", "eval('1')", 'ctx.audioWorklet.addModule(u)', 'const i = new Image();', "document.createElement('img')",
+    "import('./' + n + '.js')", 'import(n)',
   ]) assert.equal(await uses(bad), 1, bad);
+  for (const good of ["window['a']", 'window.a[k]', "import('three')", 'import(new URL(path, import.meta.url).href)', 'myself[k]', 'new ImageData(1, 1)', '/* eval */ 1']) {
+    assert.equal(await uses(good), 0, good);
+  }
   assert.equal(await uses("<!-- fetch --><script>fetch('a')</script>", 'x.html'), 1);
 });
 

@@ -11,8 +11,8 @@ import { wallBottom } from './footprint.js';
 const cm = 0.02;
 const OVERLAP = 0.015;                              // metres a wall runs on into the neighbour's, against pinholes
 
-/** The byte columns of a wall panel. `panel` null: a blank wall. */
-export function wallBytes(b, tint, seed, panel, bits = 0) {
+/** The byte columns of a wall panel. `panel` null: a blank wall. `extra`: trade of its shops + 64 × kind of its balconies. */
+export function wallBytes(b, tint, seed, panel, bits = 0, extra = 0) {
   const styleByte = b.styleId + 16 * b.palette;
   const n = panel ? panel.n : 0;
   const bal = panel && panel.balcony;
@@ -23,7 +23,7 @@ export function wallBytes(b, tint, seed, panel, bits = 0) {
       Math.min(255, Math.round(b.groundH * 20)), bal ? (bal.period << 4) | (bal.phase << 2) | bal.run : 0,
       accentOf(seed) + 16 * Math.min(15, panel ? panel.low : 0), panel ? panel.garage + 1 : 0,
     ],
-    tint: [...tint, 255],
+    tint: [tint[0], tint[1], tint[2], extra],
   };
 }
 
@@ -89,9 +89,9 @@ export function cutProfile(tops, t0, t1) {
  * @param {object} roof from `buildRoof`
  * @param {object[]} panels from `wallPanels`
  * @param {object} o `tintOf(seed)` wall colour, `rise(edge)` parapet height, `geometry` balconies are built,
- *   `shops` set of panels with shop fronts
+ *   `shops` set of panels with shop fronts, `balconies` their kind (`balconyKind`)
  */
-export function buildWalls(out, b, roof, panels, { tintOf, rise, geometry, shops }) {
+export function buildWalls(out, b, roof, panels, { tintOf, rise, geometry, shops, balconies = 0 }) {
   const shut = b.kind.name !== 'apartments' && hash32(b.seed, 23) % 12 === 0;      // a closed-up summer house
   for (const w of panels) {
     const e = w.edge;
@@ -100,7 +100,8 @@ export function buildWalls(out, b, roof, panels, { tintOf, rise, geometry, shops
     if (geometry) bits |= WALL.GEOMETRY;
     if (shut) bits |= WALL.CLOSED;
     if (roof.pitched && roof.lines.length) bits |= WALL.NOCROWN;
-    const bytes = wallBytes(b, tintOf(w.seed), w.seed, w.n ? w : null, bits);
+    if (b.is.dado) bits |= WALL.DADO;
+    const bytes = wallBytes(b, tintOf(w.seed), w.seed, w.n ? w : null, bits, (b.trade || 0) + 64 * balconies);
     const index = Math.round((((w.p[0] - e.p[0]) * e.dx + (w.p[1] - e.p[1]) * e.dz) / e.l) * w.parts);
     const up = rise(e);
     const tops = up ? [[0, b.eave + up], [1, b.eave + up]] : cutProfile(roof.top(e.p, e.q), index / w.parts, (index + 1) / w.parts);

@@ -3,8 +3,8 @@
  * a fixed pool of shadowless spot and point lights with its allocator.
  */
 import { HemisphereLight, Object3D, PointLight, SpotLight, Vector3 } from 'three';
-import { SunLight } from 'three/addons/lights/SunLight.js';
 import { sortInPlace } from '../sort.js';
+import { createSun } from './shadows.js';
 
 const KINDS = ['spot', 'point'];
 const scratch = new Vector3();
@@ -32,7 +32,7 @@ export class Lights {
   constructor() {
     this.group = new Object3D();
     this.group.name = 'core.lights';
-    this.sun = new SunLight(0xffffff, 1);
+    this.sun = createSun();
     this.sun.name = 'sun';
     this.hemi = new HemisphereLight(0xffffff, 0xffffff, 1);
     this.hemi.name = 'hemi';

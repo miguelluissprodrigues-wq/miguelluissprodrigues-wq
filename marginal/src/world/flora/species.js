@@ -16,6 +16,26 @@ export const SHRUBS = [
   { name: 'broom', height: 1.6, crownR: 1.0, trunkR: 0 },
   { name: 'hedge', height: 1.3, crownR: 0.8, trunkR: 0 },
   { name: 'oleander', height: 2.2, crownR: 1.3, trunkR: 0 },
+  { name: 'pittosporum', height: 1.9, crownR: 1.25, trunkR: 0 },
+  { name: 'agave', height: 1.2, crownR: 1.05, trunkR: 0 },
+  { name: 'pricklyPear', height: 2.0, crownR: 1.2, trunkR: 0 },
+];
+
+/**
+ * Dressing: small things and modules that are there near the camera only and have no impostor. `hedgeFace` and the
+ * creepers are pieces along x for hedges and walls (`scatter.js`).
+ */
+export const DRESS = [
+  { name: 'lavender', height: 0.62, crownR: 0.5, trunkR: 0 },
+  { name: 'aloe', height: 0.75, crownR: 0.45, trunkR: 0 },
+  { name: 'bedWarm', height: 0.42, crownR: 0.55, trunkR: 0 },
+  { name: 'bedCool', height: 0.4, crownR: 0.55, trunkR: 0 },
+  { name: 'weed', height: 0.28, crownR: 0.24, trunkR: 0 },
+  { name: 'litterDry', height: 0.027, crownR: 0.6, trunkR: 0 },
+  { name: 'litterViolet', height: 0.027, crownR: 0.6, trunkR: 0 },
+  { name: 'hedgeFace', height: 1.5, crownR: 0.92, trunkR: 0 },
+  { name: 'creeperIvy', height: 1.3, crownR: 1.05, trunkR: 0 },
+  { name: 'creeperMagenta', height: 1.3, crownR: 1.05, trunkR: 0 },
 ];
 
 /** Clumps: what grows in them, [species, share]; `size` = radius of the patch in metres. */
@@ -23,7 +43,13 @@ export const CLUMPS = [
   { name: 'clumpPine', size: 11, of: [['umbrellaPine', 5], ['maritimePine', 3]] },
   { name: 'clumpGum', size: 11, of: [['eucalyptus', 6], ['maritimePine', 2]] },
   { name: 'clumpOak', size: 11, of: [['oak', 5], ['maritimePine', 2], ['olive', 1]] },
+  { name: 'clumpScrub', size: 9, of: [['lentisk', 9], ['broom', 3]] },
 ];
+
+/** Species that get a level of their own for the metres next to the camera. */
+export const CLOSE = new Set([
+  'umbrellaPine', 'maritimePine', 'datePalm', 'fanPalm', 'plane', 'jacaranda', 'olive', 'cypress', 'eucalyptus', 'oak', 'citrus', 'bougainvillea',
+]);
 
 /** How the shadow proxy of a form looks: bottom of the crown (share of the height), kind of cell. */
 const PROXY = {
@@ -32,8 +58,9 @@ const PROXY = {
 
 /**
  * @param {object[]} treeSpecies `world.classes.treeSpecies`
- * @returns {{ types: object[], id: Record<string, number> }} `types[i]` = `{ name, height, crownR, trunkR,
- *   form, variants, base }`; `base` = the first row of the type in the table of variants. Clumps have `of`.
+ * @returns {{ types: object[], id: Record<string, number>, rows: number, drawn: number }} `types[i]` = `{ name, height, crownR, trunkR,
+ *   form, variants, base }`; `base` = the first row of the type in the table of variants. Clumps have `of`, dressing
+ *   `dress: true` and the last rows, from `drawn` on: they have no impostors.
  */
 export function plantTypes(treeSpecies) {
   const types = [];
@@ -47,5 +74,7 @@ export function plantTypes(treeSpecies) {
   }
   for (const s of SHRUBS) add({ ...s, form: 'shrub', variants: 1, proxy: PROXY.shrub });
   for (const c of CLUMPS) add({ ...c, form: 'clump', variants: 1 });
-  return { types, id: Object.fromEntries(types.map((t, i) => [t.name, i])), rows: base };
+  const drawn = base;
+  for (const s of DRESS) add({ ...s, form: 'shrub', variants: 1, proxy: PROXY.shrub, dress: true });
+  return { types, id: Object.fromEntries(types.map((t, i) => [t.name, i])), rows: base, drawn };
 }

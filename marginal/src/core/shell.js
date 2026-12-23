@@ -32,8 +32,9 @@ const CSS = `
 #card-menu .core-menu li:first-child button{font-size:max(4.4em,28px);font-weight:700}
 #app[data-touch] .core-menu button{min-height:48px;min-width:48px}
 #shell .veil{position:absolute;inset:0;background:rgba(27,27,29,.35);pointer-events:auto;display:none;touch-action:none}
-#shell .panel{position:absolute;left:0;top:0;bottom:0;box-sizing:border-box;width:calc(max(46em,284px) + var(--safe-left,0px));display:flex;flex-direction:column;
+#shell .panel{position:absolute;left:0;top:0;bottom:0;box-sizing:border-box;width:max-content;min-width:min(100%,calc(max(46em,284px) + var(--safe-left,0px)));max-width:100%;display:flex;flex-direction:column;
   padding:calc(4em + var(--safe-top,0px)) 0 calc(2em + var(--safe-bottom,0px)) calc(6.4em + var(--safe-left,0px));background:rgba(27,27,29,.76)}
+#shell .core-menu button{white-space:normal}
 #shell .panel.wide{width:min(calc(78em + var(--safe-left,0px)),100%)}
 #shell .name{flex:none;font:700 5.2em/1 var(--sign);margin:.7em 0 .9em;letter-spacing:.09em}
 #shell .name small{display:block;font-size:max(.46em,12px);font-weight:600;letter-spacing:.02em;color:#8FB3E8}
@@ -44,7 +45,7 @@ const CSS = `
   scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.4) transparent}
 #shell .scroll *{touch-action:pan-y}
 #shell .scroll>*{flex:none}
-#shell .credit{margin:auto 0 0;padding-top:1.4em;font-size:max(1.1em,11px);line-height:1.3;opacity:.85}
+#shell .credit{width:0;min-width:100%;margin:auto 0 0;padding-top:1.4em;font-size:max(1.1em,11px);line-height:1.3;opacity:.85}
 #shell .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 12px;min-height:48px;padding:4px 0;
   border-bottom:1px solid rgba(255,255,255,.14);font-size:max(1.8em,15px)}
 #shell .row.sel>.label,#shell .row.sel>.go{text-decoration:underline;text-decoration-color:#C4683F;text-decoration-thickness:2px;text-underline-offset:4px}
@@ -353,6 +354,7 @@ export class Shell {
     this._pages = new Map();             // id → { id, title, rows }
     this._page = null;                   // the open one
     this._view = null;                   // its Page
+    this._stale = false;                 // the system of the open page is being built again
     this._restoring = false;
     this._continue = false;
     /** The debug overlay `{ show(on), visible }`; set by core. */
@@ -403,6 +405,7 @@ export class Shell {
       }),
       events.on('input:device', () => this._relabel()),
       events.on('input:key', ({ code }) => this._key(code)),
+      events.on('game:ready', () => this._rebuilt()),
       events.on('config:change', () => this._view?.refresh()),
       events.on('quality:change', () => this._view?.refresh()),
     );
@@ -432,7 +435,8 @@ export class Shell {
   /**
    * A page of the pause menu until `ui` exists; its entry stands in the menu while the page does.
    * @param {string} id system id
-   * @param {{ title: string, rows: () => object[] }} page `title`: i18n key. `rows` is asked each time the page opens. A row is
+   * @param {{ title: string, rows: () => object[] }} page `title`: i18n key. `rows` is asked each time the page opens,
+   *   and again on `game:ready` when that comes while it is open; never inside this call. A row is
    *   `{ type, key, … }`, `key` its i18n key, `note` a second one below it, `id` for tests (default: the end of the key):
    *   - `action`: `run()`; `close: true` leaves the menu first
    *   - `choice` (a few) and `list` (many, on a page of their own): `options() → [{ value, key | text }]`, `get()`, `set(value)`;
@@ -444,9 +448,12 @@ export class Shell {
   page(id, { title, rows }) {
     const page = { id, title, rows };
     this._pages.set(id, page);
-    // Its system was built again (a change of tier) while the page was open: show the new one.
-    if (this._page && (this._page.id === id || this._page.parent?.id === id)) this._show(page);
-    else if (!this._page) this._show(null);
+    // Its system is built again (a change of tier, a lost context) while the page is open: the old one stands, out of reach,
+    // until all systems are up (`_rebuilt`).
+    if (this._page && (this._page.id === id || this._page.parent?.id === id)) {
+      this._stale = true;
+      this._view.el.style.pointerEvents = 'none';
+    } else if (!this._page) this._show(null);
     return {
       refresh: () => { if (this._page === page) this._view.refresh(); },
       remove: () => {
@@ -588,7 +595,7 @@ export class Shell {
     } else if (this._releasePause) {
       if (acts('pause')) this.closePause();
       else if (acts('back')) this._back();
-      else (this._view || this._pauseMenu).drive(acts);
+      else if (!this._stale) (this._view || this._pauseMenu).drive(acts);
     } else if (this._titleMenu) {
       this._titleMenu.drive(acts);
     }
@@ -618,9 +625,23 @@ export class Shell {
 
   // --- pages ---------------------------------------------------------------------------
 
+  /** All systems are there, perhaps new ones: the open page asks for its rows again and stays where it was. */
+  _rebuilt() {
+    if (!this._page) return;
+    const own = this._page.parent && !this._stale ? this._page : this._pages.get((this._page.parent || this._page).id) || null;
+    const { scrollTop } = this._scroll;
+    const id = this._view.rows[this._view.index]?.box.dataset.id;
+    this._show(own);
+    if (!own) return;
+    const at = this._view.rows.findIndex((r) => r.box.dataset.id === id);
+    if (at >= 0) this._view.select(at, false);
+    this._scroll.scrollTop = scrollTop;
+  }
+
   /** The menu itself (null) or one of its pages. */
   _show(page) {
     this._page = page;
+    this._stale = false;
     this._view?.el.remove();
     this._view = null;
     this._panel.classList.toggle('wide', !!page);

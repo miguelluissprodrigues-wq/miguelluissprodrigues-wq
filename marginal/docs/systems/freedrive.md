@@ -75,7 +75,7 @@ Debug commands: `freedrive.state()` → position, heading, `id`, `type`, `uprigh
 `freedrive.vehicle(type?)`; `freedrive.scene()` → `{ parked, people }`; `freedrive.follow()` — back to the chase camera after `__game.view(…)`.
 
 Events consumed: `game:ready`, `game:teleport` (moves and repairs the vehicle, on to a deck when `y` is its height), `i18n:change`. Emitted: none.
-Save part `{ v: 1, type, color }`; place and heading are core's part, clock and weather those of `environment`.
+Save part `{ v: 1, type, color, view }` (`view`: chase distance, index as in `framing`, 0 when it is missing); place and heading are core's part, clock and weather those of `environment`.
 
 ## Known limits
 

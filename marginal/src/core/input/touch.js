@@ -5,14 +5,15 @@
  *
  * Driving: scheme `buttons` (two steer buttons, eased by `steering.js`) or `stick` (a slider). A thumb slides from one steer
  * button or pedal to the next without lifting, and one that lands beside them takes the nearest. On foot: a floating stick on
- * the left. Any other drag looks round.
+ * the side away from the buttons. Any other drag looks round.
  *
  * Settings: `touch.scheme`, `touch.steer`, `touch.size`, `touch.left`, `core.sensitivity`, `core.invertY`.
  */
-import { SIZES, controlRects } from './layout.js';
+import { SIZES, STICK_RADIUS, controlRects } from './layout.js';
 import { easePedal, easeSteer, followSlider, steerCurve } from './steering.js';
 
-export const STICK_RADIUS = 56;                 // CSS px
+export { STICK_RADIUS };
+const STICK_REACH = 0.45;                       // share of the width in which a thumb brings the stick, from its side
 const LOOK = 0.005;                             // rad per CSS px
 const SPRINT_AT = 0.92;
 const IDLE_AFTER = 3;                           // s untouched until the controls fade (wide layout)
@@ -82,7 +83,7 @@ const CSS = `
   border:2px solid rgba(255,255,255,.6);border-radius:50%;background:rgba(27,27,29,.25);pointer-events:none;display:none}
 #touch .stick.rest{opacity:.45}
 #touch .knob{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px;border-radius:50%;background:rgba(255,255,255,.8)}
-#touch .hint{position:absolute;left:0;right:0;bottom:calc(var(--deck-h) - 68px);height:68px;box-sizing:border-box;padding:0 16px;display:none;
+#touch .hint{position:absolute;left:0;right:0;bottom:var(--deck-h);min-height:44px;box-sizing:border-box;padding:6px 16px;display:none;
   align-items:center;justify-content:center;text-align:center;pointer-events:none;background:#F3EBD2;color:#1B1B1D;font:600 17px/1.25 var(--sign)}
 `;
 
@@ -132,6 +133,7 @@ export class Touch {
     this._seen = '';                            // state the rectangles were made for
     this._changed = 0;                          // counts changes of settings
     this._scheme = 'buttons';
+    this._left = false;                         // setting `touch.left`
 
     this.el = el('div');
     this.el.id = 'touch';
@@ -183,7 +185,6 @@ export class Touch {
       this._visible = visible;
       this.el.style.display = visible ? 'block' : 'none';
       if (!visible) this.releaseAll();
-      else this._offerHint();
     }
     if (!visible) return;
     this._arrange(context);
@@ -207,7 +208,7 @@ export class Touch {
         else if (p.id === 'brake') brake = true;
       } else if (p.kind === 'slider') {
         const r = this._rects.slider;
-        if (r) slide = Math.min(Math.max((p.x - this._left - r.x - r.w / 2) / (r.w / 2 - 26), -1), 1);
+        if (r) slide = Math.min(Math.max((p.x - this._x0 - r.x - r.w / 2) / (r.w / 2 - 26), -1), 1);
       } else if (p.kind === 'stick') {
         const v = stickVector(p.x - p.x0, p.y - p.y0, STICK_RADIUS, deflection);
         input.addAxis('moveX', v.x);
@@ -234,7 +235,7 @@ export class Touch {
     this.el.classList.toggle('idle', this._idle > IDLE_AFTER);
     if (this._hint > 0) {
       this._hint -= rdt || 0;
-      if (this._hint <= 0) this._hintBox.style.display = 'none';
+      if (this._hint <= 0 || !this._tall) this._hintBox.style.display = 'none';
     }
   }
 
@@ -286,10 +287,11 @@ export class Touch {
     this._seen = seen;
     const tall = view.deck > 0;
     this._scheme = config.get('touch.scheme') === 'stick' ? 'stick' : 'buttons';
+    this._left = config.get('touch.left', false) === true;
     const old = this._rects;
     const rects = controlRects({
       w: view.w, h: tall ? view.deck : view.h, inset: view.inset, tall, context, scheme: this._scheme,
-      size: SIZES[config.get('touch.size', 1)] || 1, left: config.get('touch.left', false) === true,
+      size: SIZES[config.get('touch.size', 1)] || 1, left: this._left,
       off: BUTTONS.filter((b) => !input.offered(b.id)).map((b) => b.id),
     });
     this._rects = rects;
@@ -299,7 +301,8 @@ export class Touch {
     this._slider.hidden = !rects.slider;
     if (rects.slider) place(this._slider, rects.slider);
     if (!tall) this._anchorTop(rects, view);
-    this._rest(context);
+    this._rest();
+    if (tall) this._offerHint();
     // A thumb on something that has moved or gone holds nothing any more.
     for (const [id, p] of [...this._pointers]) {
       if (p.kind !== 'look' && old !== rects) this._drop(id, p);
@@ -323,15 +326,15 @@ export class Touch {
   }
 
   /** In the deck the stick shows where it waits. */
-  _rest(context) {
-    const show = context === 'foot' && this._tall;
+  _rest() {
+    const r = this._rects.stick;
+    const show = !!r;
     this._stick.classList.toggle('rest', show);
     this._stick.style.display = show ? 'block' : 'none';
     this._knob.style.transform = '';
     if (!show) return;
-    const { w, deck, inset } = this.view;
-    this._stick.style.left = inset.left + (w - inset.left - inset.right) * 0.225 + 'px';
-    this._stick.style.top = (68 + deck - inset.bottom) / 2 + 'px';
+    this._stick.style.left = r.x + STICK_RADIUS + 'px';
+    this._stick.style.top = r.y + STICK_RADIUS + 'px';
   }
 
   /** The control a finger means: the one under it, or a driving control close by. In the deck every spot means one. */
@@ -389,9 +392,9 @@ export class Touch {
     b.el.setAttribute('aria-label', this.t((look && look.label) || 'core.touch.' + b.def.id));
   }
 
-  /** Once, in the first tall session. */
+  /** Once, the first time the controls lie in the deck: from the start, or because the phone was turned. */
   _offerHint() {
-    if (this.view.deck === 0 || this.config.get('hint.landscape')) return;
+    if (this.config.get('hint.landscape')) return;
     this.config.set('hint.landscape', true);
     this._hint = HINT_TIME;
     this._hintBox.style.display = 'flex';
@@ -406,8 +409,8 @@ export class Touch {
       this.el.setPointerCapture(e.pointerId);
     } catch { /* the pointer is already gone */ }
     const box = this._area.getBoundingClientRect();
-    this._left = box.left;
-    this._top = box.top;
+    this._x0 = box.left;
+    this._y0 = box.top;
     const x = e.clientX - box.left;
     const y = e.clientY - box.top;
     const p = { kind: 'look', id: null, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
@@ -422,7 +425,7 @@ export class Touch {
     } else if (id) {
       p.kind = 'button';
       this._press(p, id);
-    } else if (this.input.context === 'foot' && y >= 0 && x < box.width * 0.45 && !others.some((o) => o.kind === 'stick')) {
+    } else if (this.input.context === 'foot' && y >= 0 && (this._left ? box.width - x : x) < box.width * STICK_REACH && !others.some((o) => o.kind === 'stick')) {
       p.kind = 'stick';
       this._stick.classList.remove('rest');
       this._stick.style.display = 'block';
@@ -461,7 +464,7 @@ export class Touch {
       const v = stickVector(p.x - p.x0, p.y - p.y0);
       this._knob.style.transform = `translate(${v.x * STICK_RADIUS}px,${v.y * STICK_RADIUS}px)`;
     } else if (p.kind === 'button' && p.group) {
-      const id = this._slideTo(p.group, p.x - this._left, p.y - this._top);
+      const id = this._slideTo(p.group, p.x - this._x0, p.y - this._y0);
       if (id && id !== p.id) {
         this._lift(p);
         this._press(p, id);
@@ -482,7 +485,7 @@ export class Touch {
       this._slider.classList.remove('on');
       this._grip.style.transform = '';
     } else if (p.kind === 'stick') {
-      this._rest(this.input.context);
+      this._rest();
       this.input.release('Touch:sprint');
     }
   }

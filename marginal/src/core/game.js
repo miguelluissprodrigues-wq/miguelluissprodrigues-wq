@@ -223,7 +223,8 @@ export class Game {
   }
 
   /**
-   * Change the quality tier. A change across the Low boundary re-initialises every system.
+   * Change the quality tier. A change across the Low boundary re-initialises every system. The tier in effect afterwards can be
+   * lower (`config.allowed`); when that is the present one, nothing is built again.
    * @param {'low'|'medium'|'high'|'ultra'} tier
    * @param {{ auto?: boolean }} [o] auto: core's own choice; otherwise the player's, which is
    *   remembered and ends auto-tiering
@@ -237,8 +238,12 @@ export class Game {
       config.set('core.quality', tier);
     }
     const change = async () => {
-      if (tier === config.quality) return;
-      const crosses = (tier === 'low') !== (config.quality === 'low');
+      const to = config.allowed(tier);
+      if (to === config.quality) {
+        if (!auto) config.applyQuality(tier);      // no change, but now for another reason
+        return;
+      }
+      const crosses = (to === 'low') !== (config.quality === 'low');
       if (crosses && this._booted) await this.reinit(() => config.applyQuality(tier));
       else config.applyQuality(tier);
     };

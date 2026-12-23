@@ -13,27 +13,37 @@ import { Group, Vector2, Vector3 } from 'three';
 import { azimuth, elevation, moonDirection, moonPhase, starMatrix, sunDirection } from './astro.js';
 import { buildAtmosphere, luminance } from './atmosphere.js';
 import { HOURS_PER_SECOND, addHours, hoursPassed } from './clock.js';
-import { Dome } from './dome.js';
-import { createSkyState, lightHour, smoothstep } from './light.js';
+import { cubeSize } from '../core/gfx/envcube.js';
+import { hazeUniform } from '../core/gfx/haze.js';
+import { cloudPicture, cloudUniforms } from '../core/gfx/lightchunks.js';
+import { BASE, CLOUD_TILE, CloudPanorama, buildSolidNoise, coverFrom } from './clouds.js';
+import { Dome, SKYLINE } from './dome.js';
+import { airOf, createSkyState, lightHour, lookFrom, smoothstep } from './light.js';
 import { buildCloudNoise } from './noise.js';
 import { SHADOWS, shadowFor, shadowStep } from './shadows.js';
-import { KINDS, VERSION, Weather } from './weather.js';
+import { KINDS, LOOKS, VERSION, Weather } from './weather.js';
 
 /**
- * cloudSteps: slices through the cumulus layer; dither: grain against bands on an 8-bit canvas;
- * captureEvery: least number of frames between two environment captures; shadow: map size, distance and
- * softness of the key light's shadow, null for none.
+ * cloudSteps: slices through the cumulus layer where it is marched in the sky itself (Low); panorama: size of the painted
+ * clouds and their slices, null to march; cloudShade: strength of their shadows on the land; dither: grain against bands on
+ * an 8-bit canvas; captureEvery: least number of frames between two environment captures; shadow: cascades of the key light's
+ * shadow, null for none.
  */
 const KNOBS = {
-  low: { cloudSteps: 7, dither: 0.006, captureEvery: 60, shadow: SHADOWS.low },
-  medium: { cloudSteps: 10, dither: 0.004, captureEvery: 30, shadow: SHADOWS.medium },
-  high: { cloudSteps: 14, dither: 0.004, captureEvery: 20, shadow: SHADOWS.high },
-  ultra: { cloudSteps: 20, dither: 0.004, captureEvery: 20, shadow: SHADOWS.ultra },
+  low: { cloudSteps: 7, panorama: null, cloudShade: 0, dither: 0.006, captureEvery: 60, shadow: SHADOWS.low },
+  medium: { cloudSteps: 7, panorama: { size: [1024, 256], steps: 32 }, cloudShade: 0.72, dither: 0.004, captureEvery: 40, shadow: SHADOWS.medium },
+  high: { cloudSteps: 7, panorama: { size: [2048, 512], steps: 48 }, cloudShade: 0.72, dither: 0.004, captureEvery: 30, shadow: SHADOWS.high },
+  ultra: { cloudSteps: 7, panorama: { size: [2048, 512], steps: 64 }, cloudShade: 0.72, dither: 0.004, captureEvery: 30, shadow: SHADOWS.ultra },
 };
 const START = { clock: 18.5, day: 1 };                // a new game: a clear evening
 /** Captures: the sun has moved this far (radians), or the sky's light changed by this share. */
 const CAPTURE_ANGLE = Math.PI / 180;
 const CAPTURE_LIGHT = 0.05;
+/** … or, with clouds in it, they or the camera have moved this many metres. */
+const CAPTURE_MOVE = 400;
+/** Distances at which the skyline of the capture is measured, metres; what stands on the ground there, metres. */
+const SKYLINE_AT = [70, 160, 350, 700, 1400, 2800, 5000];
+const STANDING = [6, 8, 9, 9, 8, 6, 4];
 /** The key light never shines from below this sine of elevation: shadows would reach for ever. */
 const KEY_MIN_UP = 0.045;
 
@@ -51,9 +61,13 @@ export default function create(ctx) {
   const celestial = new Array(9).fill(0);
   /** Input of `lightHour`, filled again in every frame. */
   const hour = { atmosphere: null, look: weather.now, evening: 0, phase: 0, low: false, viewAzimuth: 0 };
-  const shadow = { radius: 0, bias: 0, normalBias: 0 };
-  const captured = { dir: new Vector3(), light: 0, frame: -1e9, count: 0 };
+  const shadow = { bias: 0, offset: 0 };
+  const captured = { dir: new Vector3(), at: new Vector2(), drift: new Vector2(), light: 0, frame: -1e9, count: 0 };
+  const skyline = new Float32Array(SKYLINE);
+  const seen = { ...LOOKS.clear, pale: 0, above: 0 };
   let dome = null;
+  let panorama = null;
+  let solid = null;
   let knobs = KNOBS[ctx.config.quality];
   let previousBackground = null;
   let rate = 1;
@@ -82,11 +96,29 @@ export default function create(ctx) {
     hour.phase = moonPhase(day, clock);
     hour.low = ctx.config.quality === 'low';
     hour.viewAzimuth = azimuth(forward);
+    hour.look = lookFrom(now, LOOKS.clear, ctx.camera.position.y, seen);
     lightHour(env, state, hour);
     aimKey();
-    dome.set(state, now, drift, highDrift);
+    airOf(now, state, env.sunDir, hazeUniform.value);
+    shadeClouds(now);
+    dome.set(state, hour.look, drift, highDrift);
     const m = starMatrix(clock, celestial);
     dome.starUniforms.uSky.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+  }
+
+  /** Shadows of the clouds: the cover of the drawn ones, along the ray to the sun. Not by moonlight. */
+  function shadeClouds({ cumulus, lid }) {
+    const u = cloudUniforms.uGfxCloud.value;
+    const { x, y, z } = env.sunDir;
+    const up = Math.max(y, 0.12);
+    u[0] = drift.x;
+    u[1] = drift.y;
+    u[2] = 1 / CLOUD_TILE;
+    u[3] = coverFrom(cumulus);
+    u[4] = x / up;
+    u[5] = z / up;
+    u[6] = BASE;
+    u[7] = knobs.cloudShade * smoothstep(0.02, 0.2, cumulus) * (1 - lid) * smoothstep(0.03, 0.15, y);
   }
 
   /**
@@ -109,30 +141,53 @@ export default function create(ctx) {
   }
 
   function applyShadow() {
-    const { shadow: target } = ctx.gfx.lights.sun;
     if (!knobs.shadow) return;
-    shadowFor(knobs.shadow, keyDir.y, shadow);
-    target.radius = shadow.radius;
-    target.bias = shadow.bias;
-    target.normalBias = shadow.normalBias;
+    const { shadow: target } = ctx.gfx.lights.sun;
+    shadowFor(keyDir.y, shadow);
+    target.depthBias = shadow.bias;
+    target.offsetTexels = shadow.offset;
   }
 
   function applyTier() {
     const { quality } = ctx.config;
     knobs = KNOBS[quality];
-    const { sun } = ctx.gfx.lights;
-    if (knobs.shadow) {
-      const { mapSize, distance } = knobs.shadow;
-      sun.shadow.mapSize.set(mapSize, mapSize);
-      sun.shadow.camera.far = distance;
-      sun.shadow.camera.updateProjectionMatrix();
-    } else {
-      sun.castShadow = false;
-    }
+    const { gfx } = ctx;
+    if (knobs.shadow) gfx.setShadow(knobs.shadow);
+    else gfx.lights.sun.castShadow = false;
     applyShadow();
     dome.setSteps(knobs.cloudSteps);
     dome.uniforms.uDither.value = knobs.dither;
+    applyPanorama();
     force = true;
+  }
+
+  /** The painted clouds, made when a tier first needs them. */
+  function applyPanorama() {
+    const { gfx } = ctx;
+    if (knobs.panorama) {
+      if (!solid) {
+        const job = buildSolidNoise();
+        let r = job.next();
+        while (!r.done) r = job.next();
+        solid = r.value;
+      }
+      if (!panorama) panorama = new CloudPanorama(gfx.renderer, cloudPicture, solid);
+      panorama.configure(knobs.panorama);
+      gfx.track('environment.clouds', panorama.bytes);
+    } else if (panorama) {
+      panorama.dispose();
+      panorama = null;
+      gfx.untrack('environment.clouds');
+    }
+    dome.setPanorama(panorama && panorama.uniforms);
+  }
+
+  /** One strip of the clouds, all of them after a jump of clock or weather. */
+  function paint() {
+    if (!panorama) return;
+    const { x, z } = ctx.camera.position;
+    const { cumulus, lid } = weather.now;
+    panorama.update(x + drift.x, z + drift.y, env.sunIntensity > 0 ? env.sunDir : env.moonDir, lid > 0.98 ? 0 : cumulus, force);
   }
 
   // --- time and weather ----------------------------------------------------------------------
@@ -168,6 +223,23 @@ export default function create(ctx) {
 
   // --- environment capture ---------------------------------------------------------------------
 
+  /** How high the land, and what stands on it, closes the view round the camera: sines of elevation. */
+  function measureSkyline() {
+    const { world, camera } = ctx;
+    if (!panorama || !world) return;
+    const { x, y, z } = camera.position;
+    for (let i = 0; i < SKYLINE; i++) {
+      const a = (i / SKYLINE) * 2 * Math.PI;
+      let top = 0;
+      for (let k = 0; k < SKYLINE_AT.length; k++) {
+        const d = SKYLINE_AT[k];
+        const h = world.heightAt(x + Math.sin(a) * d, z - Math.cos(a) * d);
+        if (h > 0.5) top = Math.max(top, (h + STANDING[k] - y) / d);
+      }
+      skyline[i] = top / Math.sqrt(1 + top * top);
+    }
+  }
+
   /** Render the sky into `uEnvMap` when it has changed enough. */
   function capture() {
     if (!force && frames - captured.frame < knobs.captureEvery) return;
@@ -176,10 +248,15 @@ export default function create(ctx) {
     const level = Math.max(captured.light, light, 1e-6);
     // By night the sun moves on unseen: only the light of the sky counts.
     const moved = angle > (env.night < 1 ? CAPTURE_ANGLE : 12 * CAPTURE_ANGLE);
-    if (!force && !moved && Math.abs(light - captured.light) < CAPTURE_LIGHT * level) return;
+    const { x, z } = ctx.camera.position;
+    const slid = !!panorama && (Math.hypot(captured.at.x - x, captured.at.y - z) > CAPTURE_MOVE
+      || (weather.now.cumulus > 0.05 && captured.drift.distanceTo(drift) > CAPTURE_MOVE));
+    if (!force && !moved && !slid && Math.abs(light - captured.light) < CAPTURE_LIGHT * level) return;
     const stepped = !force;                          // after a jump of clock or weather all at once
     force = false;
     captured.dir.copy(env.sunDir);
+    captured.at.set(x, z);
+    captured.drift.copy(drift);
     captured.light = light;
     captured.frame = frames;
     captured.count++;
@@ -188,6 +265,9 @@ export default function create(ctx) {
     u.uSunDir.value.copy(env.sunDir);
     u.uMoonDir.value.copy(env.moonDir);
     u.uSunColor.value.copy(env.sunColor);
+    u.uCamPos.value.copy(ctx.camera.position);
+    measureSkyline();
+    dome.setCapture(cubeSize(ctx.config.quality === 'low'), skyline);
     ctx.gfx.captureEnvironment(dome.capture, { stepped });
   }
 
@@ -198,11 +278,15 @@ export default function create(ctx) {
 
     async init() {
       const job = (fn, label) => ctx.scheduler.add(fn, { priority: 1, label });
-      const [tables, noise] = await Promise.all([
+      const [tables, noise, lumps] = await Promise.all([
         job(buildAtmosphere, 'environment.sky'), job(() => buildCloudNoise(), 'environment.clouds'),
+        knobs.panorama && !solid ? job(() => buildSolidNoise(), 'environment.solid') : solid,
       ]);
+      solid = lumps;
       hour.atmosphere = tables;
-      dome = new Dome(ctx.gfx, tables, noise, { steps: knobs.cloudSteps });
+      cloudPicture.image.data.set(noise);
+      cloudPicture.needsUpdate = true;
+      dome = new Dome(ctx.gfx, tables, cloudPicture, { steps: knobs.cloudSteps });
       root.add(dome.stars, dome.sky);
       ctx.scene.add(root);
       previousBackground = ctx.scene.background;
@@ -211,6 +295,7 @@ export default function create(ctx) {
       applyTier();
       refresh();
       applyShadow();
+      paint();
       capture();                                     // compiles its programs behind the loading screen
       ctx.events.on('quality:change', applyTier);
 
@@ -257,6 +342,7 @@ export default function create(ctx) {
       const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / height;
       dome.uniforms.uPixel.value = pixel;
       dome.starUniforms.uSize.value = Math.max(1, height / 900);
+      paint();
       capture();
     },
 
@@ -321,7 +407,9 @@ export default function create(ctx) {
         skyColor: rgb(env.skyColor), ambientColor: rgb(env.ambientColor), ambientIntensity: env.ambientIntensity,
         fogColor: rgb(env.fogColor), fogDensity: env.fogDensity, night: env.night, dusk: env.dusk, exposure: env.exposure,
         weather: { ...env.weather, wind: [env.weather.wind.x, env.weather.wind.y] },
-        captures: captured.count, shadow: { ...shadow },
+        captures: captured.count,
+        shadow: { ...shadow, texels: [...ctx.gfx.lights.sun.shadow.texels] },
+        air: Array.from(hazeUniform.value), cloudShade: Array.from(cloudUniforms.uGfxCloud.value),
       };
     },
 
@@ -344,6 +432,12 @@ export default function create(ctx) {
     dispose() {
       ctx.scene.remove(root);
       if (previousBackground) ctx.scene.background = previousBackground;
+      if (panorama) {
+        panorama.dispose();
+        panorama = null;
+        ctx.gfx.untrack('environment.clouds');
+      }
+      cloudUniforms.uGfxCloud.value.fill(0);
       if (dome) dome.dispose();
       dome = null;
     },

@@ -6,11 +6,13 @@
  * left is natural ground. The value is the anti-aliased coverage times the `LEVEL` of the class, so
  * that two classes of one family (a cobbled street that meets asphalt) keep a crisp border too.
  *
- * Id texture (RG8): R = one class per hard family, packed in 2 + 3 + 1 + 2 bits, G = natural
+ * Id texture (RGBA8): R = one class per hard family, packed in 2 + 3 + 1 + 2 bits, G = natural
  * class in the low 5 bits, above it the family the cell itself belongs to (0 natural, 1…4 = R G B A). In every
  * cell each family holds the class of its NEAREST cell, because the edge of a polygon runs through cells
- * whose centre belongs to the other side.
+ * whose centre belongs to the other side. B and A: pattern and facts of the place (facts.js).
  */
+import { fillFacts } from './facts.js';
+
 
 /** Classes of each family in the order of their packed code; code 0 is the fallback. */
 export const FAMILIES = {
@@ -178,54 +180,50 @@ const cells = ID_SIZE * ID_SIZE;
 /** Shared by all jobs, so what is in it must not be needed after a `yield`. */
 const scratch = { value: new Uint8Array(cells), dist: new Uint8Array(cells) };
 
-/**
- * Generator that fills one layer of the id texture. The class of a cell is that of the tile's 1 m class
- * grid at its centre; cells outside the tile repeat its border.
- * @param {object} world
- * @param {object} tile stream tile
- * @param {number} x0 @param {number} z0 @param {number} span the quadrant or the whole tile
- * @param {ReturnType<typeof familyTable>} table
- * @param {Uint8Array} out 2 · ID_SIZE² bytes
- */
-export function* fillIds(world, tile, x0, z0, span, table, out) {
+/** Classes of the cells from the tile's 1 m class grid at their centres. */
+function ownClasses(world, tile, x0, z0, span, own, local, localZ) {
   const n = ID_SIZE;
   const ts = world.tileSize;
-  // The grid is in place already (core queues it before any visual job), except in tests of a lone job.
-  const grid = world.surfaceGrid(tile.ix, tile.iz);
-  const local = new Int32Array(n);
-  const localZ = new Int32Array(n);
   for (let k = 0; k < n; k++) {
     const c = idCentre(k, span);
     local[k] = Math.min(Math.max(Math.floor(x0 - tile.x0 + c), 0), ts - 1);
     localZ[k] = Math.min(Math.max(Math.floor(z0 - tile.z0 + c), 0), ts - 1);
   }
-  const at = (i, j) => (grid ? grid[local[i] + localZ[j] * ts] : world.coverAt(tile.x0 + local[i] + 0.5, tile.z0 + localZ[j] + 0.5));
-  const own = new Uint8Array(cells);
-  for (let j = 0, p = 0; j < n; j++) for (let i = 0; i < n; i++, p++) own[p] = at(i, j);
-  yield;
-  for (let f = 0; f < 4; f++) {
-    const { value, dist } = scratch;
-    let known = 0;
-    for (let p = 0; p < cells; p++) {
-      const t = table[own[p]];
-      if (t.family === f) {
-        value[p] = t.code;
-        dist[p] = 0;
-        known++;
-      } else {
-        value[p] = 0;
-        dist[p] = FAR;
-      }
-    }
-    if (known && known < cells) spread(value, dist, n);
-    const bits = Uint8Array.from({ length: 8 }, (_, code) => packCode(f, code));
-    for (let p = 0; p < cells; p++) out[2 * p] = (f ? out[2 * p] : 0) | bits[value[p]];
-    yield;
+  // The grid is in place already (core queues it before any visual job), except in tests of a lone job.
+  const grid = world.surfaceGrid(tile.ix, tile.iz);
+  for (let j = 0, p = 0; j < n; j++) {
+    for (let i = 0; i < n; i++, p++) own[p] = grid ? grid[local[i] + localZ[j] * ts] : world.coverAt(tile.x0 + local[i] + 0.5, tile.z0 + localZ[j] + 0.5);
   }
+}
+
+/** Per class id for the loops over cells: family and code as bytes; family 255 = natural. */
+function lists(table) {
+  return { family: Uint8Array.from(table, (t) => t.family), code: Uint8Array.from(table, (t) => t.code) };
+}
+
+/** Class codes of family `f` in byte R. */
+function familyPass(own, kind, f, out) {
   const { value, dist } = scratch;
   let known = 0;
   for (let p = 0; p < cells; p++) {
-    const natural = table[own[p]].family < 0;
+    const c = own[p];
+    const mine = kind.family[c] === f;
+    value[p] = mine ? kind.code[c] : 0;
+    dist[p] = mine ? 0 : FAR;
+    if (mine) known++;
+  }
+  if (known && known < cells) spread(value, dist, ID_SIZE);
+  const bits = Uint8Array.from({ length: 8 }, (_, code) => packCode(f, code));
+  for (let p = 0; p < cells; p++) out[4 * p] = (f ? out[4 * p] : 0) | bits[value[p]];
+}
+
+/** Natural class and family of the cell in byte G. */
+function naturalPass(world, tile, own, kind, local, localZ, out) {
+  const n = ID_SIZE;
+  const { value, dist } = scratch;
+  let known = 0;
+  for (let p = 0; p < cells; p++) {
+    const natural = kind.family[own[p]] === 255;
     value[p] = own[p];
     dist[p] = natural ? 0 : FAR;
     if (natural) known++;
@@ -236,9 +234,40 @@ export function* fillIds(world, tile, x0, z0, span, table, out) {
       let c = value[p];
       if (dist[p] > 8) {                            // more than about 4 cells from natural ground
         c = world.coverAt(tile.x0 + local[i] + 0.5, tile.z0 + localZ[j] + 0.5);
-        if (table[c].family >= 0) c = 0;
+        if (kind.family[c] !== 255) c = 0;
       }
-      out[2 * p + 1] = packGround(c, table[own[p]].family);
+      const f = kind.family[own[p]];
+      out[4 * p + 1] = packGround(c, f === 255 ? -1 : f);
     }
   }
+}
+
+/**
+ * Generator that fills one layer of the id texture; cells outside the tile repeat its border.
+ * @param {object} world
+ * @param {object} tile stream tile
+ * @param {number} x0 @param {number} z0 @param {number} span the quadrant or the whole tile
+ * @param {ReturnType<typeof familyTable>} table
+ * @param {Uint8Array} out 4 · ID_SIZE² bytes
+ * @param {import('./facts.js').Facts} facts buffers of this job
+ * @param {ReturnType<typeof import('./facts.js').patternPlaces>} places
+ */
+export function* fillIds(world, tile, x0, z0, span, table, out, facts, places) {
+  const { own } = facts;
+  const kind = lists(table);
+  const local = new Int32Array(ID_SIZE);
+  const localZ = new Int32Array(ID_SIZE);
+  ownClasses(world, tile, x0, z0, span, own, local, localZ);
+  yield;
+  for (let f = 0; f < 4; f++) {
+    familyPass(own, kind, f, out);
+    yield;
+  }
+  naturalPass(world, tile, own, kind, local, localZ, out);
+  yield;
+  const { surface } = world.ids;
+  const natural = kind.family.map((f) => (f === 255 || f === 3 ? 1 : 0));
+  yield* fillFacts(world, tile, { x0, z0, cell: span / ID_SPAN, gutter: ID_GUTTER }, facts, {
+    places, natural, plaza: surface.plaza, concrete: surface.concrete, sea: surface.sea,
+  }, out);
 }

@@ -1,10 +1,42 @@
 /**
  * Two laps of 8 km (station, Marginal, São João, Estoril and back) on the Low tier of a phone: heap, WebAssembly memory and
  * GPU memory after the second lap are within 5 % of those after the first. PHONEPERF_TIER chooses another tier.
+ * Then every system built again, three times low → high → low: what WebGL holds stays the same, to the last buffer.
+ * PHONEPERF_PART=laps|tiers runs one part.
  */
 import assert from 'node:assert/strict';
 import { run } from './lib/browser.mjs';
 import { PHONES, memory, needData, pageInit, phonePixels, play } from '../lib/phoneperf.mjs';
+
+const only = process.env.PHONEPERF_PART;
+
+/** `stats().gpuMB` counts what the scene shows; this counts what was given to WebGL and not taken back. */
+if (!only || only === 'tiers') {
+  await run({ task: 'phoneperf.leak', page: 'index', world: 'fixture', quality: 'low', viewport: PHONES.tall, touch: true, init: pageInit() }, async (session) => {
+    const { game } = session;
+    await phonePixels(game);
+    await play(session);
+    const held = [];
+    for (let trip = 0; trip <= 3; trip++) {
+      for (const tier of trip ? ['high', 'low'] : []) {
+        await game.setQuality(tier);
+        await game.step(60);
+        await game.settle();
+        await game.render();
+      }
+      const gl = await game.eval(() => window.__phoneperf.gl());
+      const { geometries, textures } = await game.stats();
+      held.push({ ...gl, geometries, textures });
+      console.log(`low → high → low, ${trip} times: ${JSON.stringify(held.at(-1))}`);
+    }
+    // The first trip may leave pools of a size of their own; what grows after it is lost.
+    for (const k of ['buffers', 'textures', 'renderbuffers', 'geometries']) {
+      const slack = k === 'geometries' ? 0 : 65536;
+      assert.ok(held[3][k] <= held[1][k] + slack, `${k}: ${held[1][k]} after one trip, ${held[3][k]} after three`);
+    }
+  });
+}
+if (only && only !== 'laps') process.exit(0);
 
 await needData();
 const quality = process.env.PHONEPERF_TIER || 'low';

@@ -70,14 +70,24 @@ transfer: that is where a faster start has to come from.
 
 - at most 440 files, `publish.json` included; none over 32 MiB; no symbolic links;
 - only the file types of DESIGN 1.5;
-- no host in any `.html .js .json .css .svg`, comments included, except `https://cdn.jsdelivr.net`,
-  `https://fonts.googleapis.com`, `https://fonts.gstatic.com` and `http://www.w3.org/<year>/…` namespaces. A
-  URL put together from parts (`` `https://${x}` ``) fails too. A bare host name without `//` is not recognised;
+- no host in any `.html .js .json .css .svg`, comments included, except `https://cdn.jsdelivr.net/npm/` (exactly that, as
+  `src/boot/importmap.js` writes it: anybody can publish below it), `https://fonts.googleapis.com`, `https://fonts.gstatic.com` and
+  `http://www.w3.org/<year>/…` namespaces. A URL put together from parts (`` `https://${x}` ``) fails too, and so do `https:host`,
+  `//host` at the start of a string or of an entry of a `srcset`, and a string that begins with a bare host name (`'example.org/x'`) or IPv4 address;
 - no `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`, `EventSource`, `Worker` or relatives in shipped code,
   also as a string (`window['fetch']`), except two exact statements, once each: the fetch of `ctx.assets` and the
   question of `src/main.js` whether `data/manifest.json` exists, which only a local page asks. If one of them is
-  rewritten the build fails; then change `OWN_FETCH` knowingly. A name assembled at run time is not recognised;
+  rewritten the build fails; then change `OWN_FETCH` knowingly;
+- no `globalThis[…]`, `window[…]`, `self[…]`, `navigator[…]` with anything but a written-out name in the brackets;
+- no `import()` of a computed path except the registry importer of `src/main.js` and the entry in `src/boot/start.js`, once each: the file would not be in the
+  package. `tests/unit/core.repo.test.mjs` says the same of `src/`;
+- no `eval`, `Function(…)`, audio worklet, `new Image` or `createElement('img')` (DESIGN 1.4, 1.5);
 - no `data-cdn` in the page.
+
+**What still gets through.** The audit reads text; it is a net for mistakes, not a wall against somebody who wants to hide something. It does not see: a host
+name whose ending is not in `SUFFIXES` (rare ones, and those that are also ends of file names or of our own debug commands: `.md`, `.info`, `.at`, `.to`, `.run`, `.page`),
+one in the middle of a longer sentence without `//`, or one put together from pieces that do not look like one; a network function reached through another name for the global
+object (`const w = window; w[k]`, `Reflect.get`, `document.defaultView`). The Content-Security-Policy of the host is the wall.
 
 ## Republish
 
@@ -113,17 +123,18 @@ tool says so; the page is then broken until the last batch.
 | `stage()` (`stage.mjs`) | for tests: a frozen copy of the game and its package in temporary directories, each served by its own copy of `tools/serve.mjs`; `launcher(dir)` gives `launch`, `run`, `runPhone`, `PHONES` for it |
 
 `node tools/publish/measure.mjs [--runs 2] [--latency 150] [--mbit 8]` compares the plain modules, the package
-and a split bundle on the real map: requests, bytes and times up to the title menu.
+and a split bundle on the real map: requests, bytes and times up to the title menu, and from Play until a car can be driven.
 
 Tests: `tests/unit/dist.package.test.mjs`, `tests/e2e/dist.smoke.mjs`.
 
 ## Known limits
 
-- `bundled.systems` is read by the system registry only. Another computed `import()` in `src/` would not
-  be bundled; the package would ask for a file that is not there. Use literal paths, as `vehicles` does for its models.
-- The game asks for two things that a sandboxed frame may refuse, and Chromium logs each refusal: the pointer lock and
-  the screen wake lock. The smoke test ignores those two messages only.
+- `bundled.systems` is read by the system registry only. Write the path of any other `import()` out, as `vehicles` does for its models; the build refuses a
+  computed one.
+- The game asks for the pointer lock, which a sandboxed frame may refuse, and Chromium logs the refusal. The smoke test ignores that message only. The screen
+  wake lock is not asked for where the frame's permissions policy forbids it.
 - Two runs of the *same* form differ by a few hundred triangles of houses when files arrive in another order (the
   picture was the same). The smoke test therefore lets files arrive one at a time, in both forms; then triangles,
   draw calls and pictures are equal to the last one.
-- The phone run of the smoke test is the `low` tier on the reference phone held wide; the desktop run is `high`.
+- The smoke test drives on two profiles, `high` on a desktop and `low` on the reference phone held wide, each against the plain modules. The third, the reference
+  phone upright on `high`, is the package alone: boot, Play, two seconds of the pedal.

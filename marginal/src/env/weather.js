@@ -15,7 +15,7 @@ export const KINDS = ['clear', 'cloudy', 'overcast', 'fog', 'rain'];
  */
 export const LOOKS = {
   clear: { cloud: 0.08, fog: 0, rain: 0, cumulus: 0, cirrus: 0.4, lid: 0, bank: 0, sun: 1, sky: 1, grey: 0, logFog: Math.log(0.0001), haze: 0.03, windX: 0, windZ: 0, north: 1 },
-  cloudy: { cloud: 0.5, fog: 0, rain: 0, cumulus: 0.5, cirrus: 0.5, lid: 0, bank: 0, sun: 0.9, sky: 1.04, grey: 0.12, logFog: Math.log(0.00012), haze: 0.04, windX: 0.8, windZ: 0.5, north: 1 },
+  cloudy: { cloud: 0.5, fog: 0, rain: 0, cumulus: 0.5, cirrus: 0.5, lid: 0, bank: 0, sun: 1, sky: 1.12, grey: 0.12, logFog: Math.log(0.00012), haze: 0.04, windX: 0.8, windZ: 0.5, north: 1 },
   overcast: { cloud: 0.95, fog: 0, rain: 0, cumulus: 0.3, cirrus: 0, lid: 1, bank: 0, sun: 0.07, sky: 0.92, grey: 0.85, logFog: Math.log(0.00022), haze: 0.06, windX: 2.5, windZ: -1.5, north: 0.3 },
   fog: { cloud: 0.4, fog: 1, rain: 0, cumulus: 0, cirrus: 0.2, lid: 0.25, bank: 1, sun: 0.22, sky: 0.95, grey: 0.75, logFog: Math.log(0.0042), haze: 0.16, windX: 1.3, windZ: -0.4, north: 0.1 },
   rain: { cloud: 1, fog: 0.12, rain: 0.8, cumulus: 0.3, cirrus: 0, lid: 1, bank: 0, sun: 0.02, sky: 0.62, grey: 0.92, logFog: Math.log(0.0007), haze: 0.12, windX: 4.5, windZ: -4, north: 0 },

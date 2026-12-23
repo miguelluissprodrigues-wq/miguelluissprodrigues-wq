@@ -69,8 +69,12 @@ export class Writer {
     this.indices.push(a, b, c, a, c, d);
   }
 
-  /** @returns {object|null} `{ attributes: { name: { array, itemSize, normalized } }, index, vertices, box, centre, radius }` */
-  take() {
+  /**
+   * @param {boolean} [packed] positions as 16-bit numbers around the middle of the piece (8 bytes a vertex, not 12), to be drawn
+   *   with the matrix of `origin` and `unit`: 2 mm in a piece of 130 m
+   * @returns {object|null} `{ attributes: { name: { array, itemSize, normalized } }, index, vertices, box, origin?, unit? }`
+   */
+  take(packed = false) {
     if (!this.indices.length) {
       this.n = 0;
       return null;
@@ -89,10 +93,21 @@ export class Writer {
       }
     }
     const out = { attributes, index, vertices: this.n, box };
+    if (packed) pack(out);
     this.n = 0;
     this.indices = [];
     return out;
   }
+}
+
+function pack(piece) {
+  const { box } = piece;
+  const p = piece.attributes.position.array;
+  piece.origin = [0, 1, 2].map((k) => (box[k] + box[k + 3]) / 2);
+  piece.unit = Math.max(1 / 1024, box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 65000;
+  const array = new Int16Array((p.length / 3) * 4);
+  for (let i = 0, j = 0; i < p.length; i += 3, j += 4) for (let k = 0; k < 3; k++) array[j + k] = Math.round((p[i + k] - piece.origin[k]) / piece.unit);
+  piece.attributes.position = { array, itemSize: 4, normalized: false };
 }
 
 /** Returns true about every 1.5 ms: the moment for a job to yield. */

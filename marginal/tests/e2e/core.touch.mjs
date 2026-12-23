@@ -44,6 +44,25 @@ await run({ task: 'core.touch', touch: true, viewport: { width: 844, height: 390
   r = await read();
   assert.deepEqual([r.x, r.y, r.sprint, ...r.look], [0, 0, false, 0, 0]);
 
+  // Left-handed: jump and attack are on the left, the stick answers to the right half.
+  await game.eval(() => window.__game.ctx.config.set('touch.left', true));
+  await game.step(1);
+  assert.ok((await page.locator('[data-touch=jump]').boundingBox()).x < 422, 'jump is mirrored');
+  await pointer(game, 'pointerdown', 1, 694, 250);
+  await pointer(game, 'pointermove', 1, 722, 222);
+  await game.step(1);
+  r = await read();
+  assert.ok(Math.abs(r.x - 0.5) < 0.01 && Math.abs(r.y - 0.5) < 0.01, JSON.stringify(r));
+  await pointer(game, 'pointerup', 1, 722, 222);
+  await pointer(game, 'pointerdown', 1, 330, 180);
+  await pointer(game, 'pointermove', 1, 330, 120);
+  await game.step(1);
+  r = await read();
+  assert.ok(r.y === 0 && r.look[1] > 0, 'the other half looks round: ' + JSON.stringify(r));
+  await pointer(game, 'pointerup', 1, 330, 120);
+  await game.eval(() => window.__game.ctx.config.set('touch.left', false));
+  await game.step(1);
+
   // A prompt brings its button; a tap is one press.
   await game.eval(() => window.__game.ctx.input.setPrompt('enterExit', true));
   await game.step(1);
@@ -61,14 +80,30 @@ await run({ task: 'core.touch', touch: true, viewport: { width: 844, height: 390
   await game.render();
   await shot('touch-vehicle');
   r = await read();
-  assert.equal(r.shown, 'brake cameraNext enterExit handbrake horn map pause throttle');
-  const box = await page.locator('[data-touch=throttle]').boundingBox();
-  await pointer(game, 'pointerdown', 3, box.x + 20, box.y + 20);
-  await pointer(game, 'pointerdown', 4, 200, 200);
-  await pointer(game, 'pointermove', 4, 172, 300);
+  assert.equal(r.shown, 'brake cameraNext enterExit handbrake horn map pause steerL steerR throttle');
+  const press = async (id, control) => {
+    const b = await page.locator(`[data-touch=${control}]`).boundingBox();
+    await pointer(game, 'pointerdown', id, b.x + 20, b.y + 20);
+  };
+  await press(3, 'throttle');
+  await press(4, 'steerL');
   await game.step(1);
   r = await read();
-  assert.ok(r.gas === 1 && r.steer < 0 && r.brake === 0, JSON.stringify(r));
+  assert.ok(r.gas > 0.3 && r.steer < 0 && r.brake === 0, JSON.stringify(r));
+  // The wheel reaches full lock in a quarter of a second, the pedal its stop in 0.8 s.
+  await game.step(16);
+  assert.equal((await read()).steer, -1);
+  await game.step(33);
+  r = await read();
+  assert.ok(r.gas === 1 && r.steer === -1, JSON.stringify(r));
+  await pointer(game, 'pointerup', 4, 0, 0);
+  await press(5, 'steerR');
+  await game.step(30);
+  r = await read();
+  assert.ok(r.gas === 1 && r.steer === 1 && r.brake === 0, JSON.stringify(r));
+  await pointer(game, 'pointerup', 5, 0, 0);
+  await game.step(16);
+  assert.equal((await read()).steer, 0, 'and centres by itself');
   // No target smaller than 56 px, none overlapping, all on screen.
   const boxes = await game.eval(() => [...document.querySelectorAll('#touch button:not([hidden])')].map((b) => {
     const q = b.getBoundingClientRect();

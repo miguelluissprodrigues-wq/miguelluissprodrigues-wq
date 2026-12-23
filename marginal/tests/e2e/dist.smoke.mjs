@@ -1,10 +1,12 @@
 /**
  * The published package (`npm run dist`) as its host serves it: boot, Play, 300 m by keyboard and
  * 300 m by touch (steer buttons and pedal, real touches), every system present, and the same picture and counts as the plain modules.
+ * Then the reference phone as most owners hold it, upright and on `high`: boot, Play and the pedal, the package alone.
  * Prints SKIPPED without `data/`.
  */
 import assert from 'node:assert/strict';
-import { access, readFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { stage } from '../../tools/publish/stage.mjs';
 import { MAX_FILES } from '../../tools/publish/audit.mjs';
 import { MANIFEST } from '../../src/systems.manifest.js';
@@ -93,20 +95,19 @@ async function complete(game) {
 
 const PROFILES = {
   desktop: { quality: 'high', viewport: { width: 1280, height: 720 } },
-  phone: { quality: 'low', phone: 'pro' },              // the reference phone, held wide
+  phone: { quality: 'low', phone: 'pro', hold: 'wide' },   // the reference phone
+  upright: { quality: 'high', phone: 'pro', hold: 'tall', alone: true },
 };
 
 /** What Chromium itself logs when a sandboxed frame asks for something it may not have; the game goes on without. `run` fails on anything else. */
 const REFUSALS = [
   "Blocked pointer lock on an element because the element's frame is sandboxed",
-  'Permissions policy violation: screen-wake-lock is not allowed in this document',
 ];
 
 /**
  * Runs in every frame before its scripts, in both forms alike.
  * One transfer at a time: the order in which files arrive decides how the world is put together, and with it a few
  * triangles of the houses, from one run of the same form to the next. In a fixed order both forms must draw the same.
- * And the host's page fits the screen of a phone; the one that `tools/serve.mjs` makes does not say so.
  */
 const prepare = () => {
   const get = window.fetch.bind(window);
@@ -119,20 +120,23 @@ const prepare = () => {
     last = answer.catch(() => {});
     return answer;
   };
-  if (window.top !== window) return;
-  document.addEventListener('DOMContentLoaded', () => {
-    document.head.insertAdjacentHTML('beforeend', '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
-  });
 };
+
+/** Other runs of this test may write the same pictures: what is compared is what the browser returned, never a file. */
+const OUT = fileURLToPath(new URL('../out/dist/', import.meta.url));
+async function keep(name, picture) {
+  await mkdir(OUT, { recursive: true });
+  await writeFile(OUT + name + '.png', picture);
+}
 
 /** Boot, Play, picture and counts at the spawn; then `after(session)`. */
 async function session(launcher, form, profile, after = async () => {}) {
   const { run, runPhone, PHONES } = launcher;
-  const { phone, ...options } = PROFILES[profile];
+  const { phone, hold, alone, ...options } = PROFILES[profile];
   const all = { task: 'dist.smoke', page: 'index', hosted: true, world: 'data', init: prepare, ...options };
   let out;
   const body = async (s) => {
-    const { frame, game, shot } = s;
+    const { page, frame, game } = s;
     if (phone) assert.equal(await game.eval(() => window.__game.ctx.input.device), 'touch');
     const scripts = await frame.evaluate(() => performance.getEntriesByType('resource').map((r) => new URL(r.name).pathname).filter((p) => p.startsWith('/src/')));
     const button = '#card-menu li:first-child button';
@@ -142,14 +146,15 @@ async function session(launcher, form, profile, after = async () => {}) {
     await game.step(30);
     await game.settle();
     await game.render();
-    const picture = await readFile(await shot(`${profile}-${form}`));
+    const picture = await page.screenshot();
+    await keep(`${profile}-${form}`, picture);
     const { calls, triangles } = await game.stats();
     out = { scripts, picture, calls, triangles };
     await after(s);
     const others = s.problems.filter((p) => !REFUSALS.some((r) => p.includes(r)));
     s.problems.splice(0, Infinity, ...others);
   };
-  if (phone) await runPhone(PHONES[phone].wide, all, body);
+  if (phone) await runPhone(PHONES[phone][hold], all, body);
   else await run(all, body);
   return out;
 }
@@ -196,16 +201,29 @@ try {
       await shot('phone-drive');
       return r;
     },
+    async upright({ frame, touch, game }) {
+      const size = await game.eval(() => { const { view } = window.__game.ctx.input; return [innerWidth, innerHeight, view.layout]; });
+      assert.deepEqual(size, [430, 932, 'tall'], 'the frame has the size of the phone');
+      const from = await game.cmd('freedrive.state');
+      const gas = await touch.down(await centre(frame, '[data-touch=throttle]'));
+      await game.step(120);
+      await gas.up();
+      const to = await game.cmd('freedrive.state');
+      const metres = Math.hypot(to.x - from.x, to.z - from.z);
+      assert.ok(metres > 3, `${metres} m`);
+      return { metres };
+    },
   };
   for (const profile of Object.keys(PROFILES)) {
-    const a = await session(plain, 'modules', profile);
+    const a = PROFILES[profile].alone ? null : await session(plain, 'modules', profile);
     const b = await session(packed, 'package', profile, async (s) => {
       await complete(s.game);
       console.log(`${profile}: drove ${JSON.stringify(await drives[profile](s))}`);
       await complete(s.game);
     });
-    console.log(`${profile}: ${JSON.stringify({ calls: b.calls, triangles: b.triangles })}, ${a.scripts.length} own scripts as modules, ${b.scripts.length} in the package`);
+    console.log(`${profile}: ${JSON.stringify({ calls: b.calls, triangles: b.triangles })}, ${a ? a.scripts.length : 'not counted:'} own scripts as modules, ${b.scripts.length} in the package`);
     assert.deepEqual(b.scripts.sort(), ['/src/app.js', '/src/boot/importmap.js', '/src/boot/start.js']);
+    if (!a) continue;
     assert.deepEqual([b.calls, b.triangles], [a.calls, a.triangles]);
     assert.ok(a.picture.equals(b.picture), 'the same picture');
   }

@@ -1,12 +1,15 @@
 # environment — clock, sun and moon, sky, clouds, weather, light values
 
 `src/env/index.js`; helpers `astro.js` (sun, moon, stars), `clock.js`, `atmosphere.js` (sky tables),
-`light.js` (every value of `ctx.env` by hour and weather), `weather.js`, `noise.js` (cloud picture), `stars.js`,
-`dome.js` (shaders), `shadows.js`. Runs alone or with anything: `?sys=environment`, usually
+`light.js` (every value of `ctx.env` by hour and weather), `weather.js`, `noise.js` (cloud picture), `clouds.js` (painted
+cumulus), `stars.js`, `dome.js` (shaders), `shadows.js`. The light and shadow code of core belongs to it, too:
+`src/core/gfx/lights.js`, `shadows.js` (cascades), `lightchunks.js` (changes to three's lit shaders), `haze.js` (air),
+`envcube.js` (captured sky). Runs alone or with anything: `?sys=environment`, usually
 `?sys=physics,debugworld,environment&time=18.5&weather=cloudy`.
 
 It writes `ctx.env`, `ctx.time.clock` and `ctx.time.day`, sets `scene.background = null`, configures
-`gfx.lights.sun.shadow`, and creates no lights.
+the cascades of the key light (`gfx.setShadow`), and creates no lights. It fills three shared values of core: `hazeUniform`,
+`cloudUniforms`, `cloudPicture`.
 
 ## Public API (`ctx.systems.environment`)
 
@@ -38,56 +41,48 @@ systems later in the order may not have their own part of the save yet. A new ga
 
 ## `ctx.env` through the day
 
-Clear weather, High, day 1 to the morning of day 2, camera looking north. Colours are linear RGB. At and after
-22:00 `key` is the moon.
+Clear weather, medium and above, camera looking north, 1 to 7 o'clock on day 2, the rest on day 1. Colours are linear RGB. At
+and after 22:00 `key` is the moon.
 
-| clock | sun azimuth / elevation ° | `sunColor` | `sunIntensity` | moon az / el ° | `moonIntensity` | `key.intensity` | `skyColor` | `ambientColor` | `ambientIntensity` | `fogColor` | `night` | `dusk` | `exposure` | `wind` x, z m/s |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 00:00 | 335 / -23.6 | 1.00 0.19 0.10 | 0.00 | 176 / 26 | 0.41 | 0.41 | 0.010 0.014 0.024 | 0.002 0.003 0.004 | 10.49 | 0.009 0.015 0.035 | 1.00 | 0.00 | 2.00 | 1.0, 4.9 |
-| 01:00 | 350 / -27.2 | 1.00 0.19 0.10 | 0.00 | 191 / 25 | 0.41 | 0.41 | 0.010 0.014 0.024 | 0.002 0.003 0.004 | 10.49 | 0.009 0.015 0.035 | 1.00 | 0.00 | 2.00 | 0.8, 3.9 |
-| 02:00 | 5 / -27.7 | 1.00 0.19 0.10 | 0.00 | 204 / 22 | 0.41 | 0.41 | 0.010 0.014 0.024 | 0.002 0.003 0.004 | 10.49 | 0.009 0.015 0.035 | 1.00 | 0.00 | 2.00 | 0.6, 3.0 |
-| 03:00 | 20 / -25.1 | 1.00 0.19 0.10 | 0.00 | 217 / 16 | 0.41 | 0.41 | 0.010 0.014 0.024 | 0.002 0.003 0.004 | 10.49 | 0.009 0.015 0.035 | 1.00 | 0.00 | 2.00 | 0.5, 2.3 |
-| 04:00 | 34 / -19.7 | 1.00 0.19 0.10 | 0.00 | 228 / 8 | 0.18 | 0.18 | 0.009 0.012 0.021 | 0.002 0.002 0.003 | 15.30 | 0.008 0.013 0.029 | 1.00 | 0.00 | 2.00 | 0.4, 1.8 |
-| 05:00 | 46 / -12.2 | 1.00 0.19 0.10 | 0.00 | 237 / -0 | 0.00 | 0.00 | 0.013 0.012 0.017 | 0.003 0.002 0.002 | 16.42 | 0.033 0.018 0.023 | 1.00 | 0.00 | 1.93 | 0.3, 1.6 |
-| 05:30 | 51 / -7.7 | 1.00 0.19 0.10 | 0.00 | 241 / -6 | 0.00 | 0.00 | 0.028 0.022 0.034 | 0.007 0.004 0.005 | 9.38 | 0.11 0.050 0.053 | 0.93 | 0.24 | 1.65 | 0.3, 1.6 |
-| 06:00 | 56 / -2.8 | 1.00 0.19 0.10 | 0.00 | 245 / -11 | 0.00 | 0.00 | 0.11 0.087 0.094 | 0.025 0.017 0.014 | 2.95 | 0.22 0.10 0.078 | 0.13 | 1.00 | 1.19 | 0.3, 1.6 |
-| 06:30 | 61 / 2.3 | 1.00 0.33 0.12 | 0.97 | 249 / -16 | 0.00 | 0.97 | 0.19 0.18 0.18 | 0.049 0.038 0.027 | 2.68 | 0.32 0.24 0.14 | 0.00 | 1.00 | 0.97 | 0.3, 1.6 |
-| 07:00 | 66 / 7.3 | 1.00 0.56 0.25 | 2.13 | 253 / -21 | 0.00 | 2.13 | 0.23 0.25 0.26 | 0.073 0.057 0.040 | 2.43 | 0.32 0.35 0.29 | 0.00 | 0.65 | 0.88 | 0.3, 1.6 |
-| 08:00 | 74 / 18.3 | 1.00 0.74 0.47 | 3.01 | 261 / -32 | 0.00 | 3.01 | 0.30 0.33 0.37 | 0.14 0.11 0.074 | 1.98 | 0.35 0.47 0.53 | 0.00 | 0.00 | 0.81 | 0.3, 1.6 |
-| 09:00 | 83 / 29.7 | 1.00 0.82 0.61 | 3.38 | 269 / -44 | 0.00 | 3.38 | 0.34 0.38 0.45 | 0.21 0.16 0.11 | 1.97 | 0.37 0.54 0.68 | 0.00 | 0.00 | 0.78 | 0.3, 1.6 |
-| 10:00 | 92 / 41.4 | 1.00 0.88 0.71 | 3.55 | 279 / -55 | 0.00 | 3.55 | 0.37 0.41 0.49 | 0.27 0.21 0.15 | 1.96 | 0.37 0.58 0.78 | 0.00 | 0.00 | 0.77 | 0.3, 1.6 |
-| 11:00 | 102 / 53.0 | 1.00 0.91 0.78 | 3.63 | 294 / -66 | 0.00 | 3.63 | 0.39 0.44 0.52 | 0.31 0.25 0.18 | 1.96 | 0.38 0.60 0.84 | 0.00 | 0.00 | 0.76 | 0.4, 2.0 |
-| 12:00 | 119 / 63.9 | 1.00 0.92 0.81 | 3.66 | 10 / -75 | 0.00 | 3.66 | 0.39 0.44 0.54 | 0.35 0.28 0.20 | 1.95 | 0.37 0.60 0.86 | 0.00 | 0.00 | 0.75 | 0.6, 3.1 |
-| 13:00 | 148 / 72.6 | 1.00 0.93 0.82 | 3.69 | 50 / -69 | 0.00 | 3.69 | 0.40 0.45 0.54 | 0.36 0.30 0.21 | 1.95 | 0.37 0.60 0.87 | 0.00 | 0.00 | 0.74 | 0.9, 4.5 |
-| 14:00 | 197 / 74.1 | 1.00 0.93 0.83 | 3.69 | 71 / -59 | 0.00 | 3.69 | 0.40 0.45 0.55 | 0.37 0.30 0.21 | 1.95 | 0.37 0.60 0.88 | 0.00 | 0.00 | 0.74 | 1.2, 6.0 |
-| 15:00 | 234 / 67.1 | 1.00 0.92 0.81 | 3.67 | 83 / -49 | 0.00 | 3.67 | 0.40 0.45 0.54 | 0.35 0.29 0.20 | 1.95 | 0.38 0.60 0.87 | 0.00 | 0.00 | 0.75 | 1.5, 7.3 |
-| 16:00 | 253 / 56.5 | 1.00 0.90 0.77 | 3.64 | 93 / -37 | 0.00 | 3.64 | 0.39 0.44 0.53 | 0.32 0.26 0.18 | 1.96 | 0.38 0.60 0.85 | 0.00 | 0.00 | 0.76 | 1.7, 8.1 |
-| 17:00 | 265 / 45.1 | 1.00 0.84 0.64 | 3.60 | 101 / -26 | 0.00 | 3.60 | 0.38 0.42 0.49 | 0.28 0.22 0.15 | 1.97 | 0.40 0.59 0.76 | 0.00 | 0.00 | 0.77 | 1.7, 8.2 |
-| 18:00 | 275 / 33.4 | 1.00 0.74 0.47 | 3.43 | 109 / -15 | 0.00 | 3.43 | 0.35 0.39 0.44 | 0.23 0.17 0.10 | 1.98 | 0.41 0.55 0.62 | 0.00 | 0.00 | 0.78 | 1.7, 8.2 |
-| 18:30 | 279 / 27.6 | 1.00 0.64 0.33 | 3.34 | 113 / -10 | 0.00 | 3.34 | 0.34 0.37 0.40 | 0.20 0.14 0.082 | 1.98 | 0.42 0.51 0.50 | 0.00 | 0.00 | 0.79 | 1.7, 8.2 |
-| 19:00 | 283 / 21.8 | 1.00 0.62 0.30 | 3.14 | 118 / -5 | 0.00 | 3.14 | 0.32 0.34 0.37 | 0.16 0.11 0.070 | 1.98 | 0.41 0.48 0.44 | 0.00 | 0.00 | 0.80 | 1.7, 8.2 |
-| 20:00 | 292 / 10.7 | 1.00 0.54 0.23 | 2.54 | 127 / 5 | 0.00 | 2.54 | 0.26 0.27 0.29 | 0.096 0.070 0.046 | 2.13 | 0.36 0.38 0.31 | 0.00 | 0.21 | 0.85 | 1.7, 8.1 |
-| 20:30 | 296 / 5.4 | 1.00 0.45 0.17 | 1.82 | 132 / 9 | 0.00 | 1.82 | 0.22 0.22 0.23 | 0.062 0.048 0.034 | 2.59 | 0.33 0.30 0.21 | 0.00 | 0.87 | 0.90 | 1.6, 7.9 |
-| 21:00 | 301 / 0.6 | 1.00 0.22 0.10 | 0.36 | 137 / 13 | 0.00 | 0.36 | 0.18 0.16 0.16 | 0.043 0.032 0.023 | 2.69 | 0.33 0.19 0.11 | 0.00 | 1.00 | 1.01 | 1.6, 7.6 |
-| 21:30 | 305 / -4.8 | 1.00 0.19 0.10 | 0.00 | 143 / 16 | 0.03 | 0.03 | 0.067 0.052 0.064 | 0.016 0.010 0.009 | 3.84 | 0.18 0.078 0.073 | 0.46 | 0.84 | 1.38 | 1.5, 7.2 |
-| 22:00 | 310 / -9.4 | 1.00 0.19 0.10 | 0.00 | 149 / 19 | 0.41 | 0.41 | 0.026 0.021 0.030 | 0.006 0.004 0.004 | 6.98 | 0.11 0.053 0.050 | 1.00 | 0.02 | 1.80 | 1.4, 6.8 |
-| 22:30 | 316 / -13.7 | 1.00 0.19 0.10 | 0.00 | 155 / 22 | 0.41 | 0.41 | 0.019 0.017 0.025 | 0.005 0.003 0.004 | 8.04 | 0.031 0.019 0.031 | 1.00 | 0.00 | 1.99 | 1.3, 6.4 |
-| 23:00 | 322 / -17.5 | 1.00 0.19 0.10 | 0.00 | 162 / 24 | 0.41 | 0.41 | 0.010 0.014 0.024 | 0.002 0.003 0.004 | 10.47 | 0.009 0.015 0.035 | 1.00 | 0.00 | 2.00 | 1.2, 5.9 |
-| 01:00, day 18 (new moon) | 350 / -27.2 | 1.00 0.19 0.10 | 0.00 | 354 / -24 | 0.00 | 0.00 | 0.006 0.008 0.015 | 0.002 0.002 0.002 | 24.25 | 0.005 0.009 0.021 | 1.00 | 0.00 | 2.00 | 0.8, 4.0 |
+| clock | sun azimuth / elevation ° | `sunColor` | `sunIntensity` | `moonIntensity` | `skyColor` | `ambientColor` | `ambientIntensity` | `fogColor` | `night` | `dusk` | `exposure` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 01:00 | 350 / -27.2 | 1.00 0.19 0.10 | 0.00 | 0.41 | 0.010 0.014 0.024 | 0.002 0.003 0.004 | 10.49 | 0.009 0.015 0.035 | 1.00 | 0.00 | 2.00 |
+| 04:00 | 34 / -19.7 | 1.00 0.19 0.10 | 0.00 | 0.18 | 0.009 0.012 0.021 | 0.002 0.002 0.003 | 15.31 | 0.008 0.013 0.029 | 1.00 | 0.00 | 2.00 |
+| 05:30 | 51 / -7.7 | 1.00 0.19 0.10 | 0.00 | 0.00 | 0.028 0.022 0.034 | 0.006 0.004 0.006 | 9.45 | 0.11 0.050 0.053 | 0.93 | 0.24 | 1.65 |
+| 06:00 | 56 / -2.8 | 1.00 0.19 0.10 | 0.00 | 0.00 | 0.11 0.085 0.095 | 0.025 0.017 0.016 | 3.09 | 0.22 0.10 0.078 | 0.13 | 1.00 | 1.19 |
+| 06:30 | 61 / 2.3 | 1.00 0.33 0.12 | 0.97 | 0.00 | 0.19 0.18 0.18 | 0.046 0.038 0.032 | 2.62 | 0.32 0.24 0.14 | 0.00 | 1.00 | 0.97 |
+| 07:00 | 66 / 7.3 | 1.00 0.56 0.25 | 2.13 | 0.00 | 0.23 0.25 0.27 | 0.069 0.060 0.049 | 1.99 | 0.32 0.35 0.29 | 0.00 | 0.65 | 0.89 |
+| 08:00 | 74 / 18.3 | 1.00 0.74 0.47 | 3.29 | 0.00 | 0.28 0.33 0.40 | 0.16 0.13 0.10 | 1.29 | 0.35 0.47 0.53 | 0.00 | 0.00 | 0.84 |
+| 10:00 | 92 / 41.4 | 1.00 0.88 0.71 | 4.05 | 0.00 | 0.34 0.41 0.53 | 0.37 0.32 0.25 | 0.87 | 0.38 0.58 0.78 | 0.00 | 0.00 | 0.81 |
+| 13:00 | 148 / 72.6 | 1.00 0.93 0.82 | 4.24 | 0.00 | 0.37 0.45 0.59 | 0.55 0.48 0.39 | 0.77 | 0.38 0.60 0.87 | 0.00 | 0.00 | 0.79 |
+| 16:00 | 253 / 56.5 | 1.00 0.90 0.77 | 4.17 | 0.00 | 0.37 0.44 0.57 | 0.48 0.42 0.33 | 0.77 | 0.39 0.61 0.85 | 0.00 | 0.00 | 0.80 |
+| 17:00 | 265 / 45.1 | 1.00 0.84 0.64 | 4.12 | 0.00 | 0.35 0.42 0.53 | 0.40 0.33 0.25 | 0.83 | 0.40 0.59 0.76 | 0.00 | 0.00 | 0.81 |
+| 18:30 | 279 / 27.6 | 1.00 0.64 0.33 | 3.76 | 0.00 | 0.33 0.37 0.42 | 0.25 0.18 0.12 | 1.03 | 0.43 0.51 0.50 | 0.00 | 0.00 | 0.82 |
+| 19:00 | 283 / 21.8 | 1.00 0.62 0.30 | 3.47 | 0.00 | 0.31 0.34 0.39 | 0.19 0.14 0.094 | 1.19 | 0.41 0.48 0.44 | 0.00 | 0.00 | 0.84 |
+| 20:00 | 292 / 10.7 | 1.00 0.54 0.23 | 2.61 | 0.00 | 0.26 0.27 0.30 | 0.095 0.074 0.057 | 1.62 | 0.36 0.38 0.31 | 0.00 | 0.21 | 0.87 |
+| 20:30 | 296 / 5.4 | 1.00 0.45 0.17 | 1.82 | 0.00 | 0.22 0.22 0.23 | 0.059 0.050 0.041 | 2.28 | 0.33 0.30 0.21 | 0.00 | 0.87 | 0.90 |
+| 21:00 | 301 / 0.6 | 1.00 0.22 0.10 | 0.36 | 0.00 | 0.18 0.16 0.16 | 0.042 0.033 0.027 | 2.78 | 0.33 0.19 0.11 | 0.00 | 1.00 | 1.01 |
+| 21:30 | 305 / -4.8 | 1.00 0.19 0.10 | 0.00 | 0.03 | 0.069 0.051 0.065 | 0.015 0.010 0.011 | 3.96 | 0.18 0.078 0.073 | 0.46 | 0.84 | 1.38 |
+| 22:00 | 310 / -9.4 | 1.00 0.19 0.10 | 0.00 | 0.41 | 0.026 0.021 0.030 | 0.006 0.004 0.005 | 7.01 | 0.11 0.053 0.050 | 1.00 | 0.02 | 1.80 |
+| 23:00 | 322 / -17.5 | 1.00 0.19 0.10 | 0.00 | 0.41 | 0.010 0.014 0.024 | 0.002 0.003 0.004 | 10.47 | 0.009 0.015 0.035 | 1.00 | 0.00 | 2.00 |
+| 01:00, day 18 (new moon) | 350 / -27.2 | 1.00 0.19 0.10 | 0.00 | 0.00 | 0.006 0.008 0.015 | 0.001 0.002 0.003 | 24.25 | 0.005 0.009 0.021 | 1.00 | 0.00 | 2.00 |
 
-`moonColor` is always 0.60 0.74 1.00; `fogDensity` 0.00010 in clear weather. On Low `ambientIntensity` is higher,
-because there is no `scene.environment`: 1.61 times the table by day, 12.49 at 01:00 and 26.27 at new moon; everything else is
-the same.
+`moonColor` is always 0.60 0.74 1.00; `fogDensity` 0.00010 in clear weather. On Low `ambientIntensity` is higher (about twice by
+day), because there is no `scene.environment`; everything else is the same.
 
 Weathers settled at 13:00:
 
-| kind | `cloud` | `fog` | `rain` | `wetness` | `wind` | `key.intensity` | `skyColor` | `ambientIntensity` | `fogColor` | `fogDensity` | `exposure` |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| clear | 0.08 | 0 | 0 | 0.00 | 0.95 4.57 | 3.69 | 0.40 0.45 0.54 | 1.95 | 0.37 0.60 0.87 | 0.00010 | 0.74 |
-| cloudy | 0.5 | 0 | 0 | 0.00 | 1.78 5.08 | 3.32 | 0.42 0.47 0.55 | 1.95 | 0.41 0.62 0.87 | 0.00012 | 0.74 |
-| overcast | 0.95 | 0 | 0 | 0.00 | 2.86 -0.172 | 0.26 | 0.40 0.41 0.42 | 1.95 | 0.33 0.35 0.37 | 0.00022 | 0.98 |
-| fog | 0.4 | 1 | 0 | 0.00 | 1.43 0.046 | 0.81 | 0.41 0.42 0.45 | 1.95 | 0.46 0.51 0.57 | 0.00420 | 0.90 |
-| rain | 1 | 0.12 | 0.8 | 1.00 | 4.64 -4.120 | 0.07 | 0.27 0.28 0.28 | 1.95 | 0.23 0.23 0.24 | 0.00070 | 1.07 |
+| kind | `cloud` | `fog` | `rain` | `key.intensity` | `skyColor` | `ambientIntensity` | `fogColor` | `fogDensity` | `exposure` |
+|---|---|---|---|---|---|---|---|---|---|
+| clear | 0.08 | 0 | 0 | 4.24 | 0.37 0.45 0.59 | 0.77 | 0.38 0.60 0.87 | 0.00010 | 0.79 |
+| cloudy | 0.5 | 0 | 0 | 4.24 | 0.43 0.50 0.65 | 0.77 | 0.45 0.67 0.94 | 0.00012 | 0.79 |
+| overcast | 0.95 | 0 | 0 | 0.30 | 0.40 0.41 0.43 | 1.85 | 0.33 0.35 0.37 | 0.00022 | 1.04 |
+| fog | 0.4 | 1 | 0 | 0.93 | 0.41 0.42 0.46 | 1.85 | 0.46 0.51 0.57 | 0.00420 | 0.95 |
+| rain | 1 | 0.12 | 0.8 | 0.08 | 0.27 0.28 0.28 | 1.85 | 0.23 0.23 0.24 | 0.00070 | 1.14 |
+
+**Sun against shade.** A white level surface at 13:00 gets RATIO times as much light in the sun as in the shade (3.5
+before December's calibration). The light of the sky on the ground (`SKY_LIGHT`) is 1.0 of the drawn sky at noon and 1.65 at sunset;
+under a closed lid 1.55. Shade in narrow streets is still as bright as on a roof: that is for the sky-occlusion pass.
 
 How to read them:
 
@@ -99,8 +94,9 @@ How to read them:
   sky and for glitter.
 - **`fogColor` follows the camera**: 55 % of it is the horizon straight ahead (warm towards the sunset,
   mauve away from it). Read it from `ctx.gfx.uniforms` at draw time and do not cache it.
-- **`skyColor`** is the light of the sky, partly greyed, for the hemisphere light. It is darker than core's default
-  (0.45 against 0.52 luminance at noon), `ambientIntensity` is higher.
+- **`fogColor` holds no light of the sun**: haze that glows towards the sun is added by the pixel (`gfxHazeSun`, below).
+- **`skyColor`** is the light of the sky, partly greyed, for the hemisphere light. Its share of all light of the sky is what
+  `scene.environment` does not give: 0.39 at noon. Only `ambientIntensity` knows; do not use `skyColor` alone.
 - **Nights without a moon** (58 % of the full-night hours of a month) keep a floor of light: what moon and sky do not give
   level ground, `ambientIntensity` makes up (`NIGHT_FLOOR` in `light.js`), divided by the extra exposure of bad weather. Asphalt as drawn is
   about 65 % as bright as under the full moon, in rain (wet) 33 %. `skyColor` is then very dark and
@@ -132,51 +128,89 @@ night. The north wind blows 1.6 m/s at dawn and 8 m/s from 16:00 to 20:00, plus 
   something transparent.
 - Colour comes from two 3D tables (10 × 24 × 42, half float) computed at boot: scattering by air and maritime haze, ozone,
   estimated multiple scattering. Brightness comes from the curve `SKY` in `light.js`.
-- Cumulus is a layer of 950–1380 m marched in slices; cirrus, the overcast lid and the fog bank are flat layers.
-  All read one 256² noise picture at a mip level chosen by pixel size and slice distance.
-- The cumulus march reads the noise at `cloudSteps` slices, runs it straight between them and works out the density at 4 finer steps:
-  no terraces, and **no dither**. Any pattern fixed to the screen crawls over the clouds when the camera turns. Only the ± ½ step
-  of noise against 8-bit bands (`dither`) is fixed to the screen.
+- **Cumulus** (medium and above) is painted into a panorama of the upper half sky (`clouds.js`): solid noise 48³ cuts lumps and crumbs
+  out of heaps whose ground plan is the cover picture, base 950 m, up to 780 m deep, five steps towards the sun for every sample. A texel holds
+  the share of sunlight, of skylight, the opacity and the height of what is seen, not colours, so the light of the hour applies at once. It is painted
+  again in 32 vertical strips, one a frame, when wind and camera have moved it 25 m, the sun has turned 0.6° or the cover has changed; after a jump of clock or weather in one frame. Between
+  paintings the dome slides it with wind and camera, each cloud at its own height. No cloud, no work.
+- On **Low** the cumulus is marched in the sky itself at 7 slices, as before; no noise is fixed to the screen on any tier.
+- Cirrus, the overcast lid and the fog bank are flat layers read from the cover picture, at a mip level chosen by pixel size.
 - About 60 of the stars are real (Plough, Scorpius, Summer Triangle, Pole Star).
-- **Capture:** `gfx.captureEnvironment` when the sun has moved 1°, the light of the sky changed by 5 %, or time, weather
-  or tier were set; at most once per `captureEvery` frames. It is spread over seven frames (`stepped`), but done at once after a jump of the clock, the
+- **Capture:** `gfx.captureEnvironment` when the sun has moved 1°, the light of the sky changed by 5 %, the camera has moved 400 m, clouds in the sky have
+  drifted 400 m, or time, weather or tier were set; at most once per `captureEvery` frames. It is spread over twelve frames (six faces, six levels of roughness), but done at once after a jump of the clock, the
   weather or the tier. The captured sky has clouds and glow, no discs (the key
-  light makes the highlight) and lit ground below the horizon. Its haze is the mean of the horizon, not `fogColor`, so it does not
+  light makes the highlight), a skyline in 32 directions from the height of the land plus 4 to 9 m of trees and roofs, and lit ground below. Its haze is the mean of the horizon, not `fogColor`, so it does not
   depend on where the camera looks.
+- Above Low the cube has 256 px a face, and `uEnvMap` **is** `scene.environment`: level 0 sharp, levels 1 to 5 prefiltered for rising roughness
+  (`level = 5 · r · (2 − r)`), level 5 the diffuse mean. On Low it is a plain cube of 64 px with box-filtered levels.
+
+## Air (`src/core/gfx/haze.js`)
+
+`through = exp(−loss · d · thin − k² d²)` for each of red, green and blue; `thin` is the mean density along the ray in air that thins with height
+(1/e in 380 m, sea fog in 72 m). Sea-level loss in clear weather 0.00012, 0.00016, 0.00023 a metre; fog takes 0.005 of every colour. The light of the haze is `fogColor` plus a lobe
+towards the sun. From above about 200 m one looks down on sea fog from under a blue sky (`lookFrom`): sun, sky and exposure of `ctx.env`
+follow the height of the camera then, `env.weather.fog` does not.
+
+- three's own materials with `fog: true` have it by themselves. A `ShaderMaterial` that contains `gfx.glsl.fogPars` gets the values without naming them.
+- `gfx.glsl.fog`: as before, a statement on `vec3 color` and `vec3 worldPos`. For light that only fades (lamps, sprites): `color *= gfxAir(worldPos - uCamPos, uCamPos.y)` with `fogPars` or `gfx.glsl.haze`.
+- In JavaScript: `airAlong(hazeUniform.value, dx, dy, dz, eyeY)` → `[r, g, b]`.
+- `uFogDensity` stays what it was, for old formulas; `exp(−(uFogDensity · d)²)` is **not** what the ground does any more.
+
+## Lit materials (`src/core/gfx/lightchunks.js`)
+
+Patches of three's `ShaderChunk`, applied before the first program; a changed three makes them throw at boot.
+
+- **Mirror image at full strength.** `scene.environmentIntensity` is 1; matt surfaces take `IBL_DIFFUSE` = 0.4 of the captured sky. Two-sided materials without clearcoat (leaves, grass, awnings) mirror 0.4.
+- **Lights that do not reach a pixel are skipped**: pool lights by day, the sun in full shadow.
+- **Cloud shade** on the sun's light, on everything lit that is drawn with shadows (medium and above), read at the *vertices* from `cloudPicture`: no fragment texture unit. For own shaders:
+  `CLOUD_SHADE_GLSL` with `cloudUniforms` gives `float gfxCloudShade(vec3 worldPos)`.
+- **Hook for sky occlusion and bounce**: assign `ShaderChunk.gfx_surround_pars_fragment` (uniforms, functions) and `ShaderChunk.gfx_surround_fragment` (statements that set `gfxSkyOpen`, `gfxMirrorOpen`, `gfxBounce`)
+  in `patchLightChunks`, i.e. fill the two strings of `SURROUND`; give uniforms to all materials with `shareUniform(name, { value })` from `haze.js` (arrays as `Float32Array`, textures as one lasting object). It runs at the end of
+  `lights_fragment_maps`, before the light meets the material; vehicles replace their mirror image after it. World position there: `( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix`. A lamp field adds its light to `gfxBounce`.
+
+## Shadows (`src/core/gfx/shadows.js`)
+
+- Cascades side by side in one 16-bit depth map; `gfx.setShadow({ mapSize, splits, every })`. The shader takes the finest cascade that *holds the point* and blends over its border.
+- The near cascade is drawn in every frame, the others in turns with their matrix held; all are drawn when the light steps, and one at once when the view leaves it. A thing that moves 18 to 65 m away has its shadow one frame late.
+- Filter: a 5 × 5 tent from nine comparisons, no noise. Offset along the normal in texels of the cascade, depth bias 5 cm.
+- A device with textures under 4608 px gets smaller cascades.
 
 ## Tier knobs
 
 | | low | medium | high | ultra |
 |---|---|---|---|---|
-| `cloudSteps` (more at low angles, up to × 2.6) | 7 | 10 | 14 | 20 |
-| `captureEvery` (frames) | 60 | 30 | 20 | 20 |
+| clouds | 7 slices in the sky | 1024 × 256, 32 strides | 2048 × 512, 48 | 2048 × 512, 64 |
+| cloud shade | – | 0.72 | 0.72 | 0.72 |
+| captured sky | 64 px | 256 px | 256 px | 256 px |
+| `captureEvery` (frames) | 60 | 40 | 30 | 30 |
 | `dither` | 0.006 | 0.004 | 0.004 | 0.004 |
-| `shadow` (rows in `shadows.js`): map, distance (A.4) | none | 1024, 200 m | 2048, 300 m | 2048, 400 m |
-| shadow radius, high … low sun (texels) | – | 1.4…2.2 | 1.6…3 | 1.6…3 |
+| cascade size, ends (m) | none | 1536: 35, 160 | 1536: 18, 65, 260 | 2048: 22, 80, 320 |
+| drawn every … frames | – | 1, 2 | 1, 2, 4 | 1, 1, 2 |
+| texel, phone's wide view (cm) | – | TEXM | TEXH | TEXU |
 
-`normalBias` is (radius + ½) · texel · cos(elevation), at most 0.3 m; the depth bias is 5 cm. Both are set again whenever
-the key light moves. `scene.environment` is updated on medium and above, never on Low.
+`shadowMapSize` and `shadowDistance` in `src/core/config.js` name the same size and the last end: casters are gathered by them.
 
 ## Cost
 
-Measured in the harness (software rendering): 1 draw call by day, 2 at night; 1 triangle; `ms` 0.02–0.05 between captures.
-A capture took about 1.5 ms of CPU on Low and 4 ms on High in one frame; it is now spread over seven frames, once in some seconds. Boot work
-(tables and noise) is about 0.25 s on the test machine, in scheduler slices. The GPU cost of the cloud march has not been measured
-on real hardware.
+COST
 
 ## Known limits
 
 - Two evaluations of the light run per frame (`update`, `preRender`), about 3 µs each. They create no objects; the JavaScript engine still
   boxes some numbers (about 250 bytes each).
 - `stats().ms.environment` is a running mean: for some frames after `setTime` or `setWeather` it shows the capture.
-- Clouds cast no shadows on the ground and do not dim the sun as they pass; `cloudy` dims it by a constant 10 %.
-- One uniform fog density for all heights: from a hill one does not look down on a sea of fog.
+- The sea is drawn by its own shader and has no cloud shade until it calls `gfxCloudShade`; Low has none at all.
+- Cloud shade is worked out at vertices: on the far terrain its edge is as coarse as the mesh. The drawn clouds are eaten into by solid noise, their shade is not.
+- `ctx.env.sunIntensity` does not know whether a cloud stands before the sun.
+- The top of the sea fog is a density, not a surface: no waves, no edge.
+- The panorama has 0.18° a texel, about six pixels of the phone: clouds are firm, not sharp.
+- The skyline of the capture is one ring for the whole neighbourhood; streets are not in it.
 - The violet of late dusk is stronger than in most real evenings; it is intended.
 - `setTime` keeps the weather; it does not look up what the plan says until the hold ends (the next frames).
 
 ## Tests
 
-`tests/unit/environment.{astro,weather,light}.test.mjs`; `node tests/e2e/run.mjs environment`: `day` (24 h time-lapse, events,
+`tests/unit/environment.{astro,weather,light,shadow}.test.mjs`; `node tests/e2e/run.mjs environment`: `day` (24 h time-lapse, events,
 save, tiers, cost), `shadow` (acne and gaps at five hours), `steady` (no shimmer: a walk, and turns of ¼, 1, 2, 3 and 5 pixels
 with the pictures laid over each other), `night` (brightness of asphalt with and without a moon), `look` (26 pictures in
-`tests/out/environment/`; the bay of Cascais only when `data/` exists).
+`tests/out/environment/`; the bay of Cascais only when `data/` exists), `light` (sun against shade, passing clouds, pictures of four places at four hours, draw calls, memory, texture units; `[tier]` runs one tier).

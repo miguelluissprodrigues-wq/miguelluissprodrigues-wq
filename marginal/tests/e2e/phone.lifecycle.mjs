@@ -1,6 +1,6 @@
 /**
  * The life of the page on a phone (docs/PHONE.md §4): hidden and back, the graphics context lost and given back, the frame cap,
- * the wake lock. PHONE_PART=hidden|context|giveup|cap runs one part.
+ * the wake lock. PHONE_PART=hidden|context|page|giveup|cap runs one part.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -119,6 +119,38 @@ await part('context', async () => {
     });
   }
 });
+
+// Lost while the Free drive page is open: the page comes back whole, and with the systems that were built for it.
+await part('page', () => runPhone(PHONES.pro.wide, { ...base, world, quality: 'low', init }, async (session) => {
+  const { page, game, touch } = session;
+  await start(session);
+  await game.step(2);
+  await touch.tap('[data-touch=pause]');
+  await game.step(2);
+  await touch.tap('#shell .core-menu [data-id=freedrive]');
+  await touch.tap('#shell .row[data-id=camera] button[data-value="1"]');
+  const rows = () => game.eval(() => [...document.querySelectorAll('#shell .row')].map((r) => r.dataset.id));
+  const all = await rows();
+  assert.deepEqual(all, ['vehicle', 'reset', 'time', 'weather', 'camera', 'quality', 'language', 'saver']);
+  await game.eval(() => {
+    window.__lose = window.__game.ctx.renderer.getContext().getExtension('WEBGL_lose_context');
+    window.__lose.loseContext();
+  });
+  await page.waitForFunction(() => window.__game.ctx.gfx.lost);
+  await game.eval(() => { window.__game.restoring = null; window.__lose.restoreContext(); });
+  await page.waitForFunction(() => window.__game.restoring);
+  await game.eval(() => window.__game.restoring);
+  assert.deepEqual(await rows(), all);
+  await touch.tap('#shell .resume');
+  assert.equal(await paused(game), true, 'the menu is still open');
+  assert.equal(await page.getAttribute('#shell .row[data-id=camera] button[data-value="1"]', 'aria-pressed'), 'true');
+  await touch.tap('#shell .row[data-id=weather] button[data-value=rain]');
+  assert.equal(await game.eval(() => window.__game.ctx.env.weather.kind), 'rain');
+  await touch.tap('#shell .bar');
+  await touch.tap('#shell .core-menu [data-id=resume]');
+  await game.step(2);
+  assert.equal(await paused(game), false);
+}));
 
 // A context that does not come back: the reload card, after three seconds.
 await part('giveup', async () => {

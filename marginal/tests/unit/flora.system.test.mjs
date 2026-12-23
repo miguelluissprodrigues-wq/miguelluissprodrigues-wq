@@ -9,6 +9,6 @@ test('dispose after an init that failed early: no error of its own, nothing left
   const flora = create({ gfx: { untrack: (name) => untracked.push(name) }, scene: { remove: (o) => removed.push(o.name) } });
   flora.preRender();
   flora.dispose();
-  assert.deepEqual(untracked.sort(), ['flora.impostors', 'flora.leaf']);
+  assert.deepEqual(untracked.sort(), ['flora.bark', 'flora.ground', 'flora.impostors', 'flora.leaf', 'flora.leafNormal', 'flora.meshes']);
   assert.deepEqual(removed, ['flora']);
 });

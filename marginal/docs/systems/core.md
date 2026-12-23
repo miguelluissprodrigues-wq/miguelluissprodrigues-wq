@@ -108,8 +108,8 @@ A pause taken during a frame takes effect in the next one.
 - `phase` — `'loading' | 'title' | 'play' | 'failed'`. The harness has no title.
 - `progress(value 0…1, labelKey)` — loading display; `labelKey` is an i18n key.
 - `setQuality(tier) → Promise` — use this, not `ctx.config`. Remembers the choice and ends
-  auto-tiering. Crossing Low runs `reinit()`; other changes only emit `quality:change`. An unknown
-  tier rejects and changes nothing.
+  auto-tiering. Crossing Low runs `reinit()`; other changes only emit `quality:change`. The tier in effect afterwards may be a lower
+  one (`ctx.config.allowed`); when that is the present one nothing is built again. An unknown tier rejects and changes nothing.
 - `reinit() → Promise` — dispose and create all systems, state kept through save parts.
 - `buildSave()`, `applySave(save)`, `loadSave() → save | null`, `autosave() → boolean`.
 - `play()` — leaves the title; call inside a click or key handler. `hideCard()` wipes the poster,
@@ -121,7 +121,8 @@ A pause taken during a frame takes effect in the next one.
   - **`shell.line(id) → { set(text), remove() }`**: a line of text at the top left of the game, for
     a readout; hidden under the title and while a menu or overlay is open. `const speed = ctx.game.shell.line('freedrive'); speed.set('83 km/h');`
   - **`shell.page(id, { title, rows }) → { refresh(), remove() }`**: a page of the pause menu, with an entry of its own. `title` is an i18n
-    key, `rows()` is asked each time the page opens. A row is `{ type, key, note?, id?, … }`, driven by tap, mouse, keys and gamepad alike:
+    key, `rows()` is asked each time the page opens, and again on `game:ready` when all systems were built anew under the open page (quality across Low, a lost
+    context): in `rows()` every system of the manifest is there, and it is never called inside `shell.page`. A row is `{ type, key, note?, id?, … }`, driven by tap, mouse, keys and gamepad alike:
     `action` (`run`, `close`), `choice` and `list` (`options() → [{ value, key | text }]`, `get`, `set`, a list also `close`), `toggle` (`get`, `set`),
     `range` (`min max step big? get set format`). Labels and targets keep to docs/PHONE.md §2. Remove it in `dispose`.
   - `shell.rows() → { quality, language, saver }`: core's own rows, to put into such a page. `shell.busy(key) → release()`: a line at the bottom while something works.
@@ -173,7 +174,8 @@ while `'loading'` is held.
 ### `ctx.config`
 
 `quality`, `knobs` (the current row of `TIER_KNOBS`), `renderScale`,
-`get(key, fallback)`, `set(key, value)` (persisted; keys `'<id>.<key>'`).
+`get(key, fallback)`, `set(key, value)` (persisted; keys `'<id>.<key>'`), `allowed(tier) → tier`: what would be in effect if this tier were
+asked for, after the crash guard and the test drawings.
 
 | knob | low | medium | high | ultra |
 |---|---|---|---|---|
@@ -188,7 +190,8 @@ The LOD0 terrain step is no knob: it is the 5 m grid (`world.gridStep`) on every
 divide the 500 m tile.
 
 Core settings keys: `core.quality`, `core.language`, `core.sensitivity` (1), `core.invertY` (false), `touch.scheme` (`'buttons'` | `'stick'`),
-`touch.steer` (1; 0.5…2), `touch.size` (1; 0, 1, 2), `touch.left` (false), `frame.cap30` (false), `hint.landscape` (true once shown).
+`touch.steer` (1; 0.5…2), `touch.size` (1; 0, 1, 2), `touch.left` (false), `frame.cap30` (false), `hint.landscape` (true once shown), `core.qualityFell` (true while `core.quality` is what the crash
+guard made of the player's choice).
 
 Auto-tiering looks at 5 s windows of play: mean frame above 28 ms steps down, below 17.6 ms at
 full render scale steps up (never to ultra), at most three windows. That is the rule of computers; phones: next section. Dynamic render scale looks at
@@ -208,13 +211,19 @@ full render scale steps up (never to ultra), at most three windows. That is the 
   failed step. Floors (`phoneScaleFloor`): low and medium 0.65, high 0.8 (1.47 Mpx), ultra 0.85 (2.02 Mpx); a tier the player chose: 0.65. At the floor and still slow
   (high 21 ms, ultra 19.5, medium 28): one tier down, not back up in this session. Eight calm windows at full scale: one tier up, to ultra at most.
   A steady 33 ms: the scale goes down to 0.65 to see; when 33 ms stay it is a cap of the system (`pacer.capped`), the scale comes back, the tier stays.
+  Steady means: three quarters of the frames of a window last 33 ms, next to none are shorter or last 50 ms (which only a 60 Hz display shows). It takes two
+  windows in a row to change that judgement, so hitches of loading do not end the search. Under a cap, a mean above 37 ms in two windows, or 50 ms frames in three,
+  count as slow. `pacer.ceiling` is the highest tier the pacer may ask for: from the crash guard at the start, and lowered when a tier is not allowed or did not hold.
 - **Device ceiling.** Before a tier above Low is used, `gfx.probe` draws a few pixels into the formats of the chain and looks at them
   (`{ half, halfTwo, blend, depth, compare, samples }`). A wrong pixel: Low, or no multisampling and `high`. `host.targets` tells whether all passed.
 - **Crash guard.** `marginal.tierguard` in the storage holds the tier on probation, from its choice until 10 s of play; it goes when the page is hidden or left.
-  Found at boot: one tier lower, a line says so, and core does not choose the failed tier for 7 days (`marginal.tierfailed`). The player's choice lifts that.
+  Found at boot: one tier lower, a line says so, and core does not choose the failed tier for 7 days (`marginal.tierfailed`). A tier the player had chosen is lowered
+  in the settings too, at boot and after a lost context, so the menu shows what is in effect. The player's choice in the menu lifts all that, also the same tier again.
 - **Something missing** (a limit of `probe.js`, or WebAssembly): boot ends with a card that names it.
 - **Device report.** `ctx.game.deviceReport() → string[]`, `'Name: value'` in the language of the game; `ctx.game.showDeviceReport()` shows them as a page over the
-  pause menu, with a Close button; it goes by itself on `game:resume`. While it is open it counts callbacks for a second and asks for a WebGPU adapter.
+  pause menu, with a Close button; it goes by itself on `game:resume`. While it is open it counts callbacks for a second and asks for a WebGPU adapter; it is
+  written anew when the phone is turned. Frames of a second and more are counted by themselves, with the longest, beside minute 1, minute 10 and the time played.
+  Limits of memory per tier: `PHONE_BUDGETS` in `src/core/config.js`.
   `config.reason`: `'fixed' | 'player' | 'start' | 'raised' | 'lowered' | 'device' | 'crash'`.
 - With `flags.test` or an explicit `quality` in the address none of this changes tier, pixels or scale.
 
@@ -256,16 +265,19 @@ full render scale steps up (never to ultra), at most three windows. That is the 
   `--safe-top`, `-right`, `-bottom`, `-left`, which are `env(safe-area-inset-*)`: use these variables, tests and hosts set them. `#game` and `#ui` end above the deck.
   `#ui` is a size container: `cqw` and `cqh`, never `vw` or `vh`.
 - `#deck` is the ground, `#touch` (inside `#ui`, reaching down over the deck) holds the controls: elements `[data-touch=<id>]` with the ids `throttle brake handbrake
-  steerL steerR slider horn cameraNext interact enterExit pause map jump attack`. `controlRects(o)` in `layout.js` is the one place that says where they are; pure and
-  tested for every size, scheme and hand on 16 screen shapes.
+  steerL steerR slider horn cameraNext interact enterExit pause map jump attack`. `controlRects(o)` in `layout.js` is the one place that says where they are, the waiting
+  stick on foot in the deck (`stick`) included; pure and tested for every size, scheme and hand on 16 screen shapes.
 - **Steering** (`STEER`). `easeSteer`: a button runs the wheel to full lock in 0.25 s up to 2 m/s, and 0.013 s longer for each m/s beyond; back to the centre in 0.6
   of that. `steerCurve`: exponent 1 when parking to 1.5 at 25 m/s; from 12 to 35 m/s full lock falls to 80 %. The vehicle's own lock by speed comes after that.
 - **Pedals** (`PEDAL`). They have travel, though a thumb only knows down and up: throttle 40 % at once and all after 0.8 s from standing, all at once from 7 m/s;
   brake all in 0.1 s; as reverse 45 % at once and all after 1.6 s, for parking.
 - A thumb slides from one steer button or pedal to the next; one that lands beside a driving control takes the nearest (26 px in the wide layout, anywhere below the
-  small buttons in the deck); the handbrake only when it is hit. Any other touch is look, `stick` on foot is the floating stick. Leaving the context, a rotation, or a
+  small buttons in the deck); the handbrake only when it is hit. Any other touch is look. On foot a floating stick comes under a thumb in
+  the left 45 % of the width; with `touch.left` in the right 45 %, and jump and attack are on the left. Leaving the context, a rotation, or a
   change of size drops all fingers.
-- Wide layout: 55 % opacity after 3 s without a finger. Tall: the hint about the wider view, once.
+- Wide layout: 55 % opacity after 3 s without a finger. Tall: the hint about the wider view, once, at the bottom of the view above the deck, the first time
+  there is a deck: from the start or after turning the phone.
+- Narrowest supported view: 360 px upright.
 
 ### `ctx.stream`
 

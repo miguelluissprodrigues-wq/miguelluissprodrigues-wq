@@ -16,7 +16,7 @@ const STEP = 0.4;                      // m between two tests of the body
 const FULL = 0.15;                     // m of air round the body in the tests
 const SPACES = [0.45, 0.25];           // m between the sides
 const TAILS = [1.2, 3, 6];             // m past it before he goes back
-const BACK = 7;                        // m a driver wants in front of him before he gives up reversing
+const BACK = 7;                        // m a driver wants in front of him to get out; a long vehicle more
 const FIRM = 5;                        // s after which he takes a gap that makes others brake
 const LET = 9;                         // s somebody lets others go before him, at most
 const TURN = 15;                       // s for which he has then done his bit
@@ -90,14 +90,14 @@ function collect(sim, a, reach, seconds) {
   for (const o of sim.agents) {
     if (o === a || (o.v > 0.5 && o !== a.ahead?.agent)) continue;
     const b = sim._box(o, o.box);
-    if (Math.abs(b.x - x) < reach && Math.abs(b.z - z) < reach) put(b.x, b.z, b.s, b.c, b.hl, b.hw, null);
+    if (Math.abs(b.x - x) < reach && Math.abs(b.z - z) < reach) put(b.x, b.z, b.s, b.c, b.hl, b.hw, null, o);
   }
   return quiet;
 }
 
-function put(x, z, s, c, hl, hw, key) {
+function put(x, z, s, c, hl, hw, key, agent = null) {
   const b = pool.pop() ?? {};
-  b.x = x; b.z = z; b.s = s; b.c = c; b.hl = hl; b.hw = hw; b.key = key; b.slack = 0;
+  b.x = x; b.z = z; b.s = s; b.c = c; b.hl = hl; b.hw = hw; b.key = key; b.slack = 0; b.agent = agent;
   boxes.push(b);
 }
 
@@ -167,7 +167,7 @@ function laneFree(sim, a, lane, u0, u1, along, nose, seconds, firm) {
       const front = o.X - p.x0; const rear = front - o.L;
       if (rear > u1) continue;
       if (along && rear > nose + 2 + a.v && o.v > 2) continue;                    // drives on before him
-      if (front > u0 - 0.8) return false;
+      if (front > u0 - 0.1) return false;
       const d = u0 - front;
       if (o.v < 0.5) { if (o.reason === 'let' && o.still > LET) return false; continue; }      // stands; and it is his turn now
       if (along ? d < 3 + o.v * 1.1 + Math.max(0, o.v - Math.max(a.v, 3)) * 3 : d < o.v * (seconds + 1)) {
@@ -203,9 +203,12 @@ export function blockAhead(sim, a) {
       const d = x0 + b.u0 - a.X;
       if (b.agent === a || d < 0 || d > best) continue;
       if (b.taken) { if ((a.v * a.v) / 12 < d) best = d; continue; }
-      if (b.until < sim.time || a.big || a.panic > 0 || (a.v * a.v) / 3.6 + a.v * 0.6 + 1.5 > d || d > 45) continue;
-      if (sim.time > a.letNext) { a.letUntil = sim.time + LET; a.letNext = a.letUntil + TURN; }
-      if (sim.time < a.letUntil) best = d;
+      if (b.until < sim.time || a.big || a.panic > 0 || d > 55) continue;
+      if (a.letting === b.agent && sim.time < a.letUntil) { if ((a.v * a.v) / 6 < d) best = d; continue; }     // made up his mind already
+      if ((a.v * a.v) / 3.6 + a.v * 0.6 + 1.5 > d || sim.time < a.letNext) continue;
+      a.letting = b.agent;
+      a.letUntil = sim.time + LET + d / Math.max(a.v, 3); a.letNext = a.letUntil + TURN;
+      best = d;
     }
   }
   return best;
@@ -213,24 +216,27 @@ export function blockAhead(sim, a) {
 
 // ---- the manoeuvres -------------------------------------------------------------------------
 
-function remember(a) {
+/** Whatever the tested line leaves behind it by X is clear of it. What stands further on is not: he has to see it again. */
+function remember(sim, a, way, X) {
   a.clear.length = 0;
-  for (const b of boxes) if (b.key) a.clear.push({ key: b.key, x: b.x, z: b.z });
+  sim.point(way, X, F);
+  for (const b of boxes) if (b.key && (b.x - F[0]) * F[2] + (b.z - F[1]) * F[3] < -1) a.clear.push({ key: b.key, x: b.x, z: b.z });
 }
 
 /**
  * A line on to the neighbouring lane `next`, on which the agent's front bumper would be at `s`, `lat` beside its middle.
+ * @param {number} on m beyond its end that have to be free as well
  * @returns {object|null} the profile
  */
-export function lineInto(sim, a, next, s, lat, gap) {
-  collect(sim, a, 45, 0);
+export function lineInto(sim, a, next, s, lat, gap, on) {
+  collect(sim, a, 45 + on, 0);
   const way = { segs: [{ seg: next, x0: a.X - s }], front: 0 };
   const p = profile();
   p.x0 = a.X; p.l0 = lat; p.y0 = p.y1 = Infinity;
   for (const len of lengths(a, lat, Math.min(gap, 40))) {
     if (s + len > next.len - 0.5) continue;
     p.x1 = a.X + len;
-    if (fits(sim, a, way, p, 0, len + a.L, false)) { remember(a); return p; }
+    if (fits(sim, a, way, p, 0, len + a.L + on, false)) { remember(sim, a, way, p.x1 + a.L); return p; }
   }
   return null;
 }
@@ -307,7 +313,8 @@ export function around(sim, a, waited) {
     }
   }
   if (busy) return 'traffic';
-  if (tight && !out && gap < BACK && !a.slides) return backUp(sim, a, BACK - gap) ? '' : 'space';
+  const need = a.big ? BACK + 5 : a.large ? BACK + 2 : BACK;
+  if (tight && !out && gap < need && !a.slides) return backUp(sim, a, need - gap) ? '' : 'space';
   return 'space';
 }
 
@@ -342,7 +349,7 @@ function take(sim, a, j, p, shift, mid, seconds, waited) {
   if (!free && waited < FIRM - 2) return false;
   if (!free) { for (let i = 0; i < want.length; i += 4) block(sim, a, want[i], want[i + 1], want[i + 2], false); return false; }
   for (let i = 0; i < want.length; i += 4) block(sim, a, want[i], want[i + 1], want[i + 2], true);
-  remember(a);
+  remember(sim, a, a, p.y1 + a.L);
   a.plan = a.prof; a.prof = p;
   a.slides = true;
   a.latTo = a.goal = 0;
@@ -351,9 +358,9 @@ function take(sim, a, j, p, shift, mid, seconds, waited) {
   return true;
 }
 
-/** Too close to get out: back, if there is space behind. */
-export function backUp(sim, a, need) {
-  if (a.v > 0.15 || a.backs > 1) return false;
+/** Too close to get out: back, if there is space behind; if there is none, those behind have to make it, the last one first. */
+export function backUp(sim, a, need, depth = 0) {
+  if (a.v > 0.15 || a.backs > 2 || a.reverse > -Infinity) return false;
   if (a.wb < 1.6) return false;                         // on two wheels nobody does
   const back = Math.min(need, a.X - a.L - a.segs[0].x0 - 0.3);
   if (back < 0.8) return false;
@@ -362,7 +369,11 @@ export function backUp(sim, a, need) {
   for (let d = 0.8; d <= back + 1.2; d += 0.8) {
     sim.point(a, a.X - a.L / 2 - d, F, a.lat);
     ME.x = F[0]; ME.z = F[1]; ME.s = F[2]; ME.c = -F[3];
-    for (const b of boxes) if ((b.x - F[0]) * F[2] + (b.z - F[1]) * F[3] < 1 && boxesOverlap(ME, b)) return false;
+    for (const b of boxes) {
+      if ((b.x - F[0]) * F[2] + (b.z - F[1]) * F[3] > 1 || !boxesOverlap(ME, b)) continue;
+      if (b.agent && depth < 9 && b.agent.ahead?.agent === a && b.agent.ahead.gap < need + 3) { b.agent.keep = sim.time + 12; backUp(sim, b.agent, need, depth + 1); }
+      return false;
+    }
     for (const o of sim.agents) if (o !== a && o.v > 0.5 && boxesOverlap(ME, sim._box(o, o.box))) return false;
   }
   a.reverse = a.X - back;

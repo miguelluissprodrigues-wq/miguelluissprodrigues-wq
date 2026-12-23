@@ -6,8 +6,7 @@
  * `shadowMapSize`, `shadowDistance`, `spotLights`, `pointLights`.
  */
 import {
-  ACESFilmicToneMapping, Color, DepthFormat, DepthTexture, FloatType, FogExp2, GreaterEqualCompare, HalfFloatType, LessEqualCompare,
-  LinearFilter, NearestFilter, PCFShadowMap, PerspectiveCamera, RedFormat, Scene, UnsignedByteType, UnsignedIntType, Vector2, Vector3,
+  ACESFilmicToneMapping, Color, DepthTexture, FloatType, FogExp2, HalfFloatType, PCFShadowMap, PerspectiveCamera, Scene, Vector2, Vector3,
   WebGLRenderTarget, WebGLRenderer,
 } from 'three';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -15,6 +14,8 @@ import { initialTier, pixelRatio } from '../config.js';
 import { glsl, patchFogChunks } from './glsl.js';
 import { cloneMaterial, extendMaterial, extensionKeys, litMaterial, wetnessExtension } from './materials.js';
 import { plainSkyLight } from './env.js';
+import { plainHaze } from './haze.js';
+import { cloudPicture } from './lightchunks.js';
 import { EnvironmentCube } from './envcube.js';
 import { Lights } from './lights.js';
 import { Pace } from './pace.js';
@@ -124,7 +125,7 @@ export class Gfx {
       uSunDir: u(new Vector3()), uSunColor: u(new Color()), uSunIntensity: u(0), uMoonDir: u(new Vector3()),
       uKeyDir: u(new Vector3(0, 1, 0)), uKeyColor: u(new Color()),
       uWind: u(new Vector2()), uFogColor: u(new Color()), uFogDensity: u(0), uSkyColor: u(new Color()),
-      uAmbientColor: u(new Color()), uCamPos: u(new Vector3()), uEnvMap: u(this._cube.target.texture),
+      uAmbientColor: u(new Color()), uCamPos: u(new Vector3()), uEnvMap: u(this._cube.texture),
       uTileMask: u(null), uWorldMin: u(new Vector2()), uTileSize: u(500),
     };
     this._wet = wetnessExtension(this.uniforms);
@@ -137,7 +138,8 @@ export class Gfx {
     this._countShadowPass();
     this._fov = this.camera.fov;
     this._aspect = 0;
-    this.track('core.envCube', 2 * 64 * 64 * 6 * 8 * 4 / 3);
+    this.track('core.envCube', this._cube.bytes);
+    this.track('core.clouds', cloudPicture.image.data.byteLength * 4 / 3);
   }
 
   /**
@@ -165,7 +167,7 @@ export class Gfx {
     };
     canvas.addEventListener('webglcontextlost', () => {
       this.probe = null;
-      if (config.guard && document.visibilityState !== 'hidden') config.guard.contextLost();
+      if (document.visibilityState !== 'hidden') config.contextLost();
     });
     i18n.register('gfx', STRINGS);
     if (!config.guard) return;
@@ -246,18 +248,20 @@ export class Gfx {
   /**
    * Refresh `uEnvMap` and, on medium and above, `scene.environment` from a sky.
    * @param {import('three').Object3D} sky a dome or group around the origin, drawn alone;
-   *   its materials must output linear colour. Costs one 64 px cube render and a prefilter.
-   * @param {{ stepped?: boolean }} [o] `stepped`: spread over seven frames, one face a frame and then the prefilter;
+   *   its materials must output linear colour. Costs one cube render (64 px on Low, 256 above) and a prefilter.
+   * @param {{ stepped?: boolean }} [o] `stepped`: spread over twelve frames, one face a frame and then one level of roughness;
    *   the old picture stays in use until the new one is complete. The sky must stay drawable for that long.
    */
   captureEnvironment(sky, { stepped = false } = {}) {
-    if (stepped) this._cube.begin(sky, !this._low);
-    else this._useEnvironment(this._cube.capture(sky, !this._low));
+    if (stepped) this._cube.begin(sky);
+    else this._cube.capture(sky);
+    this._useEnvironment();
   }
 
-  _useEnvironment(texture) {
-    this.uniforms.uEnvMap.value = this._cube.target.texture;
-    if (texture) this.scene.environment = texture;
+  _useEnvironment() {
+    const { texture } = this._cube;
+    this.uniforms.uEnvMap.value = texture;
+    this.scene.environment = this._low ? null : texture;
   }
 
   /**
@@ -328,16 +332,8 @@ export class Gfx {
     this.camera.near = this._low || !this.reversedDepth ? 0.5 : 0.3;
     this._aspect = 0;                              // forces a projection update
     if (knobs.shadowMapSize) {
-      sun.shadow.mapSize.set(knobs.shadowMapSize, knobs.shadowMapSize);
-      sun.shadow.camera.far = knobs.shadowDistance;
-      sun.shadow.camera.updateProjectionMatrix();
-      if (!this.ctx.systems?.environment) {          // it sets them with every step of the key light
-        sun.shadow.bias = -0.0002;
-        sun.shadow.normalBias = 0.06;
-        sun.shadow.radius = 2;
-      }
-      if (!sun.shadow.map) sun.shadow.map = shadowTarget(sun.shadow, this.reversedDepth);
-      this.track('core.shadow', knobs.shadowMapSize * knobs.shadowMapSize * 2 * 5);
+      // An environment system sets its own cascades with every tier.
+      if (!sun.shadow.map || !this.ctx.systems?.environment) this.setShadow({ mapSize: knobs.shadowMapSize, splits: [30, knobs.shadowDistance], every: [1, 1] });
     } else {
       this.untrack('core.shadow');
     }
@@ -349,13 +345,30 @@ export class Gfx {
       }
       this.lights.setPool(knobs.spotLights, knobs.pointLights);
       this._cube.setLow(this._low);
-      const texture = this._cube.captureGradient(this.ctx.env, !this._low);
-      this._useEnvironment(texture);
-      this.scene.environment = texture;
-      this.scene.environmentIntensity = 0.4;
+      this.track('core.envCube', this._cube.bytes);
+      this._cube.captureGradient(this.ctx.env);
+      this._useEnvironment();
+      this.scene.environmentIntensity = 1;           // matt surfaces take a part of it: `IBL_DIFFUSE` in lightchunks.js
       if (this.tileMask) this.tileMask.clear();
     }
     this.resize(this.width, this.height);
+  }
+
+  /**
+   * Cascades of the key light's shadow: `mapSize` of one, `splits` (their ends in metres), `every` (drawn each n-th frame).
+   * Makes the depth atlas anew when its size changes. See `shadows.js`.
+   */
+  setShadow(o) {
+    const { shadow } = this.lights.sun;
+    shadow.configure(o, this.renderer.capabilities.maxTextureSize);
+    const { map } = shadow;
+    if (map && map.width === shadow.mapSize.x * o.splits.length && map.height === shadow.mapSize.y) return;
+    if (map) {
+      map.depthTexture.dispose();
+      map.dispose();
+    }
+    shadow.createMap(this.reversedDepth);
+    this.track('core.shadow', shadow.bytes);
   }
 
   /** Match the canvas to a CSS size; emits `gfx:resize`. */
@@ -465,6 +478,7 @@ export class Gfx {
     fog.color.copy(env.fogColor);
     fog.density = env.fogDensity;
     this.renderer.toneMappingExposure = env.exposure;
+    if (!this.ctx.systems.environment) plainHaze(env.fogDensity, env.sunDir);
     if (this._low) acesToneMap(env.skyColor, env.exposure, this._background);
     else this._background.copy(env.skyColor);
     // Without an environment system there is only core's plain sky; see `plainSkyLight`.
@@ -475,7 +489,7 @@ export class Gfx {
   render() {
     if (this.width < 2 || this.height < 2) return;
     const { renderer } = this;
-    if (this._cube.step()) this._useEnvironment(this._cube.prefiltered && this._cube.prefiltered.texture);
+    if (this._cube.step()) this._useEnvironment();
     const info = renderer.info.render;
     const c0 = info.calls;
     const t0 = info.triangles;
@@ -515,6 +529,8 @@ export class Gfx {
   /** Render the scene with its shadow pass into `sceneRT`, or to the canvas on Low. */
   renderScene() {
     const { renderer } = this;
+    const { sun } = this.lights;
+    if (sun.castShadow) sun.shadow.prepare(this.uniforms.uKeyDir.value, this.camera, this.reversedDepth);
     renderer.shadowMap.needsUpdate = true;
     renderer.setRenderTarget(this.sceneRT);
     renderer.render(this.scene, this.camera);
@@ -544,28 +560,14 @@ export class Gfx {
     shadowMap.render = (lights, scene, camera) => {
       const c = info.render.calls;
       const t = info.render.triangles;
+      const { shadow } = this.lights.sun;
+      shadow.begin();
       original.call(shadowMap, lights, scene, camera);
+      shadow.end();
       this._shadow.calls += info.render.calls - c;
       this._shadow.triangles += info.render.triangles - t;
     };
   }
-}
-
-/**
- * The target three would make itself for `PCFShadowMap`, but with one byte of colour a texel instead of four: nothing reads
- * the colour, and WebGL wants an attachment. 25 MB less at 2048. three resizes it with `mapSize`.
- */
-function shadowTarget(shadow, reversed) {
-  const size = shadow.mapSize.clone().multiply(shadow.getFrameExtents());
-  const map = new WebGLRenderTarget(size.x, size.y, { format: RedFormat, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter });
-  const depth = new DepthTexture(size.x, size.y, UnsignedIntType);
-  depth.name = 'core.shadowMap';
-  depth.format = DepthFormat;
-  depth.compareFunction = reversed ? GreaterEqualCompare : LessEqualCompare;
-  depth.minFilter = LinearFilter;
-  depth.magFilter = LinearFilter;
-  map.depthTexture = depth;
-  return map;
 }
 
 /** Will the session begin on Low? Only there the canvas smooths edges itself; above, the picture arrives finished. */

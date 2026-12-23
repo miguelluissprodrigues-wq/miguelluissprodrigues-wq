@@ -93,8 +93,9 @@ for (const quality of ['low', 'high']) {
         const { gfx } = g.ctx;
         g.setTime(21.5);
         g.render();
+        const at = gfx._cube.target.width / 2 - 32;
         const data = new (gfx._cube.low ? Uint8Array : Uint16Array)(64 * 64 * 4);     // 8 bits on Low (PHONE.md 6)
-        gfx.renderer.readRenderTargetPixels(gfx._cube.target, 0, 0, 64, 64, data, 0);
+        gfx.renderer.readRenderTargetPixels(gfx._cube.target, at, at, 64, 64, data, 0);
         return Array.from(data);
       }));
       assert.ok(faces[0].some((v) => v > 0));
@@ -151,7 +152,7 @@ for (const quality of ['low', 'high']) {
           const { sun } = ctx.gfx.lights;
           return { cast: sun.castShadow, size: sun.shadow.mapSize.x, far: sun.shadow.camera.far, clock: ctx.time.clock, env: !!ctx.scene.environment, background: ctx.scene.background };
         });
-        const want = { medium: [true, 1024, 200], ultra: [true, 2048, 400], high: [true, 2048, 300], low: [false] }[tier];
+        const want = { medium: [true, 1536, 160], ultra: [true, 2048, 320], high: [true, 1536, 260], low: [false] }[tier];
         assert.deepEqual([s.cast, s.size, s.far].slice(0, want.length), want);
         assert.equal(s.env, tier !== 'low');
         assert.equal(s.background, null);

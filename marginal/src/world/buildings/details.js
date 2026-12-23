@@ -15,19 +15,32 @@ const FASCIA = 0.13;
 const WHITE = [232, 228, 218];
 const GREYS = [[176, 170, 160], [150, 148, 144], [190, 184, 172], [168, 158, 146]];
 const PAVING = [[178, 120, 92], [190, 170, 145], [172, 166, 156]];
+const HOLED = new Set([SOLID.BARS, SOLID.AERIAL, SOLID.WASHING]);
+const LEDGE = 0.07;                                 // metres a coping rises above its parapet: thinner ones break into dashes from afar
 const accent = (id) => [1, 3, 5].map((k) => parseInt(ACCENTS[id].slice(k, k + 2), 16));
 
 /** Polygon of `[x, y, z]` corners (counter-clockwise from its front) with metric uv per corner. */
 export function solidPoly(out, corners, normal, uvs, look, tint, shadow = true) {
-  const v = corners.map((c, k) => out.solid.vertex(c[0], c[1], c[2], normal, uvs[k][0], uvs[k][1], look, tint));
-  for (let k = 2; k < v.length; k++) out.solid.triangle(v[0], v[k - 1], v[k]);
+  const to = HOLED.has(look[0]) && out.bars ? out.bars : out.solid;                  // things with holes have a batch of their own
+  const v = corners.map((c, k) => to.vertex(c[0], c[1], c[2], normal, uvs[k][0], uvs[k][1], look, tint));
+  for (let k = 2; k < v.length; k++) to.triangle(v[0], v[k - 1], v[k]);
   if (shadow && out.shadow) {
     const s = corners.map((c) => out.shadow.vertex(c[0], c[1], c[2]));
     for (let k = 2; k < s.length; k++) out.shadow.triangle(s[0], s[k - 1], s[k]);
   }
 }
 
-const rgba = (c) => [c[0], c[1], c[2], 255];
+export const rgba = (c) => [c[0], c[1], c[2], 255];
+/** Frame of a `box` at a point, along the long side of a `minAreaRect`. */
+export const frameAt = (x, z, r) => ({ x, z, ux: r.ux, uz: r.uz });
+
+/** Upright sheet seen from both faces: `p` its lower left corner, `[ux, uz]` along it, l long, h high. */
+export function sheet(out, p, [ux, uz], l, h, look, tint) {
+  const at = (a, y) => [p[0] + ux * a, p[1] + y, p[2] + uz * a];
+  const uv = [[0, 0], [l, 0], [l, h], [0, h]];
+  solidPoly(out, [at(0, 0), at(l, 0), at(l, h), at(0, h)], [-uz, 0, ux], uv, look, tint, false);
+  solidPoly(out, [at(l, 0), at(0, 0), at(0, h), at(l, h)], [uz, 0, -ux], [uv[1], uv[0], uv[3], uv[2]], look, tint, false);
+}
 
 /**
  * Box standing at `y0`…`y1` on the frame `{ x, z, ux, uz }`: a0…a1 along (ux, uz), c0…c1 along its
@@ -182,6 +195,9 @@ export function ridgeTiles(out, b, roof, tint) {
   }
 }
 
+/** Has the parapet of height h a coping of its own (`cornice`)? */
+const coped = (b, h) => b.coping && h > 0.5;
+
 /** Parapet of a flat roof: coping and inner face. `heights` per edge of `b.rings`. */
 export function parapets(out, b, tintOf, rise, { inner = true } = {}) {
   const rings = b.rings.map((r) => r.map((e) => e.p));
@@ -197,12 +213,20 @@ export function parapets(out, b, tintOf, rise, { inner = true } = {}) {
     const m = (k + 1) % ring.length;
     const p = small ? small[r][k] : e.p;
     const q = small ? small[r][m] : e.q;
-    if (small) {
+    if (small && !coped(b, h)) {
       solidPoly(out, [[e.p[0], y, e.p[1]], [e.q[0], y, e.q[1]], [q[0], y, q[1]], [p[0], y, p[1]]], [0, 1, 0],
         [[0, 0], [e.l, 0], [e.l, COPING], [0, COPING]], look, rgba(WHITE), false);
     }
     if (inner) wallStrip(out, b, e, p, q, b.eave, [[0, y], [1, y]], bytes, 0, true);
   }));
+}
+
+/** What closes the balconies of a building: 0 a wall, 1 glass, 2 dark bars, 3 light bars. The painted ones show the same. */
+export function balconyKind(b) {
+  if (b.style.name === 'azulejo') return 2;
+  const h = hash32(b.seed, 41);
+  const kind = [0, 1, 2, 0, 2][(h >>> 4) % 5];
+  return kind === 2 && !((h >>> 10) % 2) ? 3 : kind;
 }
 
 /**
@@ -214,14 +238,15 @@ export function balconyGeometry(out, b, w, other = () => NaN) {
   const h = hash32(b.seed, 41);
   const old = b.style.name === 'azulejo';
   const depth = old ? 0.42 : b.style.name === 'villa' ? 1.5 : 1.1 + 0.1 * (h % 4);
-  const kind = old ? 'bars' : ['solid', 'glass', 'bars', 'solid', 'bars'][(h >>> 4) % 5];
+  const type = balconyKind(b);
+  const kind = ['solid', 'glass', 'bars', 'bars'][type];
   const e = w.edge;
   const f = { x: w.p[0], z: w.p[1], ux: e.dx, uz: e.dz };
   const joined = !old && (h >>> 8) % 2 === 0;
   const wall = [SOLID.PLAIN, b.seed & 255, 0, 0];
   const slab = rgba(WHITE);
   const paint = rgba((h >>> 9) % 3 ? WHITE : [214, 208, 196]);
-  const bar = rgba(old || (h >>> 10) % 2 ? [38, 42, 42] : [205, 205, 200]);
+  const bar = rgba(type === 2 ? [38, 42, 42] : [205, 205, 200]);
   const rings = b.rings.map((r) => r.map((v) => v.p));
   const until = new Float64Array(w.n).fill(-Infinity);                              // height up to which something is in the way
   for (let c = 0; c < w.n; c++) {
@@ -242,7 +267,7 @@ export function balconyGeometry(out, b, w, other = () => NaN) {
     for (const [c] of columnRuns(w, false, (j) => wanted(j) && until[j] > y - 0.2)) {
       const half = Math.min(0.95, w.bay / 2 - 0.12);
       const at = w.start + (c + 0.5) * w.bay;
-      rail(out, f, at - half, at + half, y + 0.04, 0.09, [SOLID.BARS, b.seed & 255, 100, 0], bar);
+      rail(out, f, at - half, at + half, y + 0.04, 0.09, [SOLID.BARS, b.seed & 255, 100, old ? 1 : 0], bar);
     }
     for (const [c, count] of columnRuns(w, joined || w.balcony.period > 1, (j) => wanted(j) && !(until[j] > y - 0.2))) {
       const a0 = w.start + c * w.bay + 0.1;
@@ -264,7 +289,7 @@ export function balconyGeometry(out, b, w, other = () => NaN) {
         continue;
       }
       box(out, f, a0, a1, y - (old ? 0.12 : 0.16), y + 0.04, 0, depth, wall, slab, 'k');
-      const look = [kind === 'bars' ? SOLID.BARS : SOLID.GLASS, b.seed & 255, 100, 0];
+      const look = [kind === 'bars' ? SOLID.BARS : SOLID.GLASS, b.seed & 255, 100, old ? 1 : 0];
       rail(out, f, a0 + 0.04, a1 - 0.04, y + 0.04, depth - 0.05, look, bar);
     }
   }
@@ -292,7 +317,7 @@ export function cornice(out, b, w, rise) {
   const f = { x: w.p[0], z: w.p[1], ux: e.dx, uz: e.dz };
   const look = [SOLID.PLAIN, b.seed & 255, 0, 0];
   if (old) box(out, f, 0, w.l, b.eave - 0.24, b.eave + 0.02, 0, 0.16, look, rgba(WHITE), 'k');
-  if (rise > 0.5) box(out, f, 0, w.l, b.eave + rise - 0.06, b.eave + rise + 0.03, 0, 0.05, look, rgba(WHITE), 'k', false);
+  if (rise > 0.5 && b.coping) box(out, f, -0.05, w.l + 0.05, b.eave + rise - 0.02, b.eave + rise + LEDGE, -COPING - 0.02, 0.05, look, rgba(WHITE), '', false);
 }
 
 /** Fabric awnings over shop fronts, one per run of one to three bays. */

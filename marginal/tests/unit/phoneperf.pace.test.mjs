@@ -84,6 +84,46 @@ test('a steady 33 ms of the system is recognised: the tier stays, the scale come
   assert.equal(p.tier, 'high');
 });
 
+/** The system caps at 30; `hitch(i, t)`: ms that frame i lasts instead, or 0. */
+function underCap(tier, hitch) {
+  const pacer = new Pacer();
+  const log = [];
+  let t = 0;
+  for (let i = 0; t < 180; i++) {
+    const s = (hitch(i, t) || 100 / 3) / 1000;
+    t += s;
+    const next = pacer.frame(s, { tier, auto: true });
+    if (next) {
+      log.push(`${t.toFixed(0)}s: ${tier}->${next}`);
+      tier = next;
+      pacer.retier();
+    }
+  }
+  return { log, pacer };
+}
+/** One frame of so many ms at each of the given times. */
+const at = (ms, ...times) => (i, t) => (times.some((x) => t <= x && t + 1 / 30 > x) ? ms : 0);
+
+test('hitches under a 30 Hz cap do not push the tier down, whenever they come', () => {
+  for (const tier of ['high', 'medium', 'ultra']) {
+    for (const ms of [60, 100, 120, 150, 200, 240]) {
+      for (const when of [3, 5, 8, 10, 14, 17, 19, 20.5, 22, 23, 30, 60]) {
+        const { log, pacer } = underCap(tier, at(ms, when));
+        assert.deepEqual(log, [], `${tier}, ${ms} ms at ${when} s`);
+        assert.ok(pacer.capped && pacer.scale === 1, `${tier}, ${ms} ms at ${when} s: recognised`);
+      }
+      // Loading along a drive: one every five seconds.
+      const periodic = underCap(tier, (i) => (i % 145 === 100 ? ms : 0));
+      assert.deepEqual([periodic.log, periodic.pacer.capped], [[], true], `${tier}, ${ms} ms every five seconds`);
+    }
+    // Two seconds with every sixth frame late, and eight seconds of rough going at the beat of that display.
+    for (const [from, to, ms] of [[10, 12, 50], [14, 16.5, 50], [8, 16, 200 / 3]]) {
+      const { log, pacer } = underCap(tier, (i, t) => (t > from && t < to && i % 6 === 0 ? ms : 0));
+      assert.deepEqual([log, pacer.capped], [[], true], `${tier}, every sixth frame ${ms.toFixed(0)} ms from ${from} to ${to} s`);
+    }
+  }
+});
+
 test('a GPU that needs 33 ms is not taken for a cap', () => {
   const p = phone({ cost: (tier, s) => (tier === 'high' ? 100 / 3 * (0.2 + 0.8 * s * s) : 12) }).play(120);
   assert.equal(p.pacer.capped, false);
@@ -108,6 +148,35 @@ test('at the edge it does not flap', () => {
 test('battery saver: 33 ms are what it asked for', () => {
   const p = phone({ cost: () => 12, rate: 30, saving: true }).play(120);
   assert.deepEqual(p.log, []);
+});
+
+test('a GPU that holds neither 60 nor a beat of 33 ms still goes down', () => {
+  for (const ms of [23, 27, 30, 36, 40, 45]) assert.equal(phone({ cost: (tier) => (tier === 'high' ? ms : 12) }).play(120).tier, 'medium', `${ms} ms`);
+});
+
+test('recognised as capped, then too slow even for 30: down after all', () => {
+  const p = phone({ cost: (tier, s, t) => (t < 60 ? 100 / 3 : tier === 'high' ? 36.5 : 100 / 3) });
+  p.play(58);
+  assert.deepEqual([p.pacer.capped, p.tier], [true, 'high']);
+  p.play(60);
+  assert.equal(p.tier, 'medium');
+});
+
+test('freezes of a second and more are counted by themselves', () => {
+  const log = new PlayLog();
+  const second = () => { for (let i = 0; i < 60; i++) log.frame(1 / 60); };
+  second();
+  log.frame(1.2);
+  second();
+  log.frame(3.4);
+  second();
+  const m = log.minute(0);
+  assert.deepEqual([m.frames, m.stalls], [180, { n: 2, longest: 3.4 }]);
+  assert.ok(Math.abs(m.ms - 1000 / 60) < 0.01, 'and leave the average alone');
+  for (let i = 0; i < 70; i++) second();
+  log.frame(2);
+  assert.deepEqual([log.stalls, log.minute(0).stalls.n], [{ n: 3, longest: 3.4 }, 2]);
+  assert.ok(Math.abs(log.seconds - 79.6) < 0.01, 'they are time played all the same');
 });
 
 test('the log keeps the first and the tenth minute', () => {

@@ -2,14 +2,15 @@
  * Impostor atlas: every row of the table of variants rendered once, from two directions and two
  * elevations, into a colour and a normal texture. Nothing is read back.
  *
- * Colour is stored as its square root; normals in the frame of the view (right, up, towards the camera).
+ * Colour is stored as its square root; normals in the frame of the view: right and up in two channels, the third follows.
+ * The lower LOWER of a cell shows what is below `splitOf` of its row: bare stems leave most of the picture to the crown.
  */
 import {
   Color, GLSL3, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, NoBlending, NoColorSpace, OrthographicCamera,
-  DepthTexture, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector2, Vector4, WebGLRenderTarget, DoubleSide,
+  DepthTexture, PlaneGeometry, RGBAFormat, RGFormat, Scene, ShaderMaterial, UnsignedByteType, Vector2, Vector4, WebGLRenderTarget, DoubleSide,
 } from 'three';
 import { ATLAS_COLS, ATLAS_ROWS } from './atlas.js';
-import { BAKE_ELEVATIONS, VIEWS } from './materials.js';
+import { BAKE_ELEVATIONS, LOWER, PLANT_VERTEX, VIEWS, splitOf } from './materials.js';
 
 const COLUMNS = 16;
 
@@ -31,15 +32,16 @@ export function bakeImpostors(ctx, rows, leaf, cell) {
   });
   target.textures[0].name = 'flora.impostorColour';
   target.textures[1].name = 'flora.impostorNormal';
+  target.textures[1].format = RGFormat;
 
   const head = 'precision highp float; layout(location = 0) out vec4 oColour; layout(location = 1) out vec4 oNormal;';
   const plant = new ShaderMaterial({
     glslVersion: GLSL3, side: DoubleSide, blending: NoBlending, uniforms: { uLeaf: { value: leaf } },
-    vertexShader: `in float aCell; in vec4 aC1; in vec4 aC2;
+    vertexShader: `${PLANT_VERTEX}
       out vec3 vN; out vec3 vUv; out vec4 vC1; out vec4 vC2;
       void main() {
         vN = mat3(viewMatrix) * normalize(mat3(modelMatrix) * normal);
-        vUv = vec3(uv, aCell); vC1 = aC1; vC2 = aC2;
+        vUv = vec3(floraUv, floraCell); vC1 = vec4(aC1.rgb * aC1.rgb, floraShade); vC2 = vec4(aC2.rgb * aC2.rgb, floraFlutter);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: `${head}
@@ -49,7 +51,7 @@ export function bakeImpostors(ctx, rows, leaf, cell) {
         float id = floor(vUv.z + 0.5);
         vec4 leaf = textureGrad(uLeaf, (vec2(mod(id, grid.x), floor(id / grid.x)) + fract(vUv.xy) * 0.992 + 0.004) / grid, dFdx(vUv.xy) / grid, dFdy(vUv.xy) / grid);
         if (leaf.a < 0.45 && vC2.w > 0.0) discard;
-        vec3 c = mix(vC1.rgb, vC2.rgb, leaf.g) * (2.0 * leaf.r) * vC1.a;
+        vec3 c = mix(vC1.rgb, vC2.rgb, leaf.g) * (2.0 * leaf.r) * mix(0.3, 1.0, vC1.a);
         oColour = vec4(sqrt(clamp(c, 0.0, 1.0)), 1.0);
         oNormal = vec4(normalize(vN) * 0.5 + 0.5, 1.0);
       }`,
@@ -84,23 +86,27 @@ export function bakeImpostors(ctx, rows, leaf, cell) {
         m.frustumCulled = false;
         group.add(m);
       }
-      wash.uniforms.uMean.value.copy(row.mean);
+      wash.uniforms.uMean.value.copy(row.mean).multiplyScalar(0.8);
       for (let v = 0; v < VIEWS; v++) {
         const e = BAKE_ELEVATIONS[v >> 1];
-        const tall = row.half * Math.cos(e) + row.radius * Math.sin(e);
-        Object.assign(camera, { left: -row.radius, right: row.radius, top: tall, bottom: -tall });
-        camera.updateProjectionMatrix();
         const flat = v & 1 ? [1, 0] : [0, 1];                       // side 1 looks from +X, side 0 from +Z
         camera.position.set(flat[0] * Math.cos(e) * 150, row.mid + Math.sin(e) * 150, flat[1] * Math.cos(e) * 150);
         camera.lookAt(0, row.mid, 0);
         camera.updateMatrixWorld();
         const id = r * VIEWS + v;
-        target.viewport.set((id % COLUMNS) * cell, Math.floor(id / COLUMNS) * cell, cell, cell);
-        target.scissor.copy(target.viewport);
-        // Mip levels are made once, after the last cell.
-        if (id === cells - 1) for (const t of target.textures) t.generateMipmaps = true;
-        renderer.setRenderTarget(target);
-        renderer.render(scene, camera);
+        const tall = row.half * Math.cos(e) + row.radius * Math.sin(e);
+        const split = splitOf(row, e);
+        const low = Math.round(cell * LOWER);
+        for (const part of [0, 1]) {
+          Object.assign(camera, { left: -row.radius, right: row.radius, bottom: part ? split * tall : -tall, top: part ? tall : split * tall });
+          camera.updateProjectionMatrix();
+          target.viewport.set((id % COLUMNS) * cell, Math.floor(id / COLUMNS) * cell + (part ? low : 0), cell, part ? cell - low : low);
+          target.scissor.copy(target.viewport);
+          // Mip levels are made once, after the last cell.
+          if (id === cells - 1 && part) for (const t of target.textures) t.generateMipmaps = true;
+          renderer.setRenderTarget(target);
+          renderer.render(scene, camera);
+        }
       }
     });
   } finally {
@@ -119,7 +125,7 @@ export function bakeImpostors(ctx, rows, leaf, cell) {
   target.depthTexture = null;
   return {
     target, colour: target.textures[0], normal: target.textures[1], grid, cells,
-    bytes: (2 * target.width * target.height * 4 * 4) / 3,
+    bytes: (6 * target.width * target.height * 4) / 3,
     dispose: () => target.dispose(),
   };
 }

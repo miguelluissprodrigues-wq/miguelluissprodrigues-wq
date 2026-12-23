@@ -2,17 +2,27 @@
  * Shared GLSL snippets (`ctx.gfx.glsl`) and the fog rewrite of three's own chunks.
  */
 import { ShaderChunk } from 'three';
+import { HAZE_GLSL, shareHaze } from './haze.js';
+import { patchLightChunks } from './lightchunks.js';
 
 export const glsl = {
-  /** Uniform declarations `fog` needs. Pass `uFogColor`, `uFogDensity`, `uCamPos` from `ctx.gfx.uniforms`. */
+  /**
+   * Uniform declarations `fog` needs. Pass `uFogColor`, `uFogDensity`, `uCamPos` from `ctx.gfx.uniforms`. Also gives
+   * `vec3 gfxAir(vec3 ray, float eyeY)`, what the air lets through: for lamps and sprites that fade without the haze's own light.
+   */
   fogPars: `
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform vec3 uCamPos;
-`,
+${HAZE_GLSL}`,
+  /** The functions of the air alone (`haze.js`). */
+  haze: HAZE_GLSL,
   /** Statement; expects `vec3 color` (linear) and `vec3 worldPos`. */
   fog: `
-color = mix(color, uFogColor, 1.0 - exp(-pow(uFogDensity * distance(worldPos, uCamPos), 2.0)));
+{
+  vec3 gfxRay = worldPos - uCamPos;
+  color = mix(uFogColor + gfxHazeSun(normalize(gfxRay)), color, gfxAir(gfxRay, uCamPos.y));
+}
 `,
   /** Last statement of a vertex shader: puts the vertex on the far plane. */
   farPlane: `
@@ -27,11 +37,13 @@ color = mix(color, uFogColor, 1.0 - exp(-pow(uFogDensity * distance(worldPos, uC
 /**
  * three mixes fog after tone mapping and by view depth, so on Low (drawn straight to the
  * canvas) fogged geometry would not match the sky or our own shaders. This moves the mix
- * before tone mapping, in linear light, and measures true distance, which is the formula
- * of `glsl.fog` everywhere. Must run before the first shader is compiled.
+ * before tone mapping, in linear light, and uses true distance and height, which is the formula
+ * of `glsl.fog` everywhere (`haze.js`). Must run before the first shader is compiled.
  */
 export function patchFogChunks() {
   if (ShaderChunk.fog_vertex.includes('vFogView')) return;
+  shareHaze();
+  patchLightChunks();
   ShaderChunk.fog_pars_vertex = `
 #ifdef USE_FOG
   varying vec3 vFogView;
@@ -51,11 +63,13 @@ export function patchFogChunks() {
   uniform vec3 fogColor;
   uniform float fogDensity;
   varying vec3 vFogView;
+  ${HAZE_GLSL}
 #endif
 `;
   ShaderChunk.tonemapping_fragment = `
 #ifdef USE_FOG
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-fogDensity * fogDensity * dot(vFogView, vFogView)));
+  vec3 gfxRay = vFogView * mat3(viewMatrix);
+  gl_FragColor.rgb = mix(fogColor + gfxHazeSun(normalize(gfxRay)), gl_FragColor.rgb, gfxAir(gfxRay, cameraPosition.y));
 #endif
 ` + ShaderChunk.tonemapping_fragment;
   ShaderChunk.fog_fragment = '';

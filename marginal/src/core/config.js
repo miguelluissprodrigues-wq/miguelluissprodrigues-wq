@@ -20,25 +20,24 @@ export const TIER_KNOBS = {
   medium: {
     lod0Radius: 300, lod1Radius: 900, terrainStep1: 10, terrainStepFar: 50,
     maxPixelRatio: 1.25, maxPixels: 1.5e6, samples: 0, sceneTarget: true,
-    shadowMapSize: 1024, shadowDistance: 200, spotLights: 2, pointLights: 2,
+    shadowMapSize: 1536, shadowDistance: 160, spotLights: 2, pointLights: 2,
   },
   high: {
     lod0Radius: 350, lod1Radius: 1100, terrainStep1: 10, terrainStepFar: 25,
     maxPixelRatio: 1.5, maxPixels: 2.3e6, samples: 0, sceneTarget: true,
-    shadowMapSize: 2048, shadowDistance: 300, spotLights: 4, pointLights: 4,
+    shadowMapSize: 1536, shadowDistance: 260, spotLights: 4, pointLights: 4,
   },
   ultra: {
     lod0Radius: 500, lod1Radius: 1500, terrainStep1: 10, terrainStepFar: 25,
     maxPixelRatio: 2, maxPixels: 4.2e6, samples: 4, sceneTarget: true,
-    shadowMapSize: 2048, shadowDistance: 400, spotLights: 4, pointLights: 4,
+    shadowMapSize: 2048, shadowDistance: 320, spotLights: 4, pointLights: 4,
   },
 };
 
 /**
  * Phones (docs/PHONE.md §1): the pixel budget of the tier decides alone. The caps of A.3 on the ratio are meant for the
  * large, coarse screens of computers; on a phone they leave most of the budget unused and the picture soft. `ultra` gives its
- * multisampling up for pixels, and keeps the streaming rings of `high`: with its own, heap, WebAssembly and GPU memory come to
- * 920 MB, more than the 850 a phone may hold.
+ * multisampling up for pixels, and keeps the streaming rings of `high`: with its own, memory leaves `PHONE_BUDGETS`.
  */
 const PHONE_KNOBS = {
   low: { ...TIER_KNOBS.low, maxPixelRatio: 3 },
@@ -48,6 +47,14 @@ const PHONE_KNOBS = {
     ...TIER_KNOBS.ultra, maxPixelRatio: 3, maxPixels: 2.8e6, samples: 0,
     lod0Radius: TIER_KNOBS.high.lod0Radius, lod1Radius: TIER_KNOBS.high.lod1Radius,
   },
+};
+
+/**
+ * What a tier may hold on a phone, MB (docs/PHONE.md §1): `gpu` is `stats().gpuMB`, `all` adds JavaScript heap, array buffers and
+ * WebAssembly memory. Read by the device report and `tests/e2e/phoneperf.budget.mjs`.
+ */
+export const PHONE_BUDGETS = {
+  low: { gpu: 160, all: 550 }, medium: { gpu: 400, all: 850 }, high: { gpu: 600, all: 1000 }, ultra: { gpu: 680, all: 1100 },
 };
 
 /** Fewest pixels a phone draws on the upper tiers; with fewer the next tier down, on all its pixels, looks better. */
@@ -65,6 +72,8 @@ export const RING_HYSTERESIS = 40;
 export const STREAM_BUDGET = { play: 4, loading: 12 };
 
 const SETTINGS_KEY = 'marginal.settings';
+/** Setting: `core.quality` is not what the player chose but what the crash guard made of it. */
+const FELL = 'core.qualityFell';
 
 export class Config {
   /**
@@ -95,10 +104,24 @@ export class Config {
     this.admit = null;
     /** Crash guard (docs/PHONE.md §1), null where nothing is stored. */
     this.guard = persist ? new TierGuard({ storage, events }) : null;
-    if (this.guard && this.guard.fallen && TIERS.includes(this._settings['core.quality'])) {
-      this._settings['core.quality'] = this.guard.cap(this._settings['core.quality']);
-      storage.set(SETTINGS_KEY, this._settings);
-    }
+    if (this.guard && this.guard.fallen) this._fall();
+  }
+
+  /** The tier the player chose has crashed: the setting goes down with it, or the menu would show what is not so. */
+  _fall() {
+    const prev = this._settings['core.quality'];
+    if (!TIERS.includes(prev)) return;
+    const value = this.guard.cap(prev);
+    if (value === prev) return;
+    this._settings['core.quality'] = value;
+    this._settings[FELL] = true;
+    this._storage.set(SETTINGS_KEY, this._settings);
+    this._events.emit('config:change', { key: 'core.quality', value, prev });
+  }
+
+  /** Core: the graphics context was lost in view of the player. */
+  contextLost() {
+    if (this.guard && this.guard.contextLost()) this._fall();
   }
 
   /** Current tier: 'low' | 'medium' | 'high' | 'ultra'. */
@@ -116,38 +139,48 @@ export class Config {
     return key in this._settings ? this._settings[key] : fallback;
   }
 
-  /** Store a player setting; emits `config:change { key, value, prev }`. */
+  /** Store a player setting; emits `config:change { key, value, prev }`, not when the value is the same. */
   set(key, value) {
+    if (key === 'core.quality') {                  // the player's word, also when it is the same one again
+      if (this.guard && value !== undefined) this.guard.forgive();
+      this.set(FELL, undefined);
+    }
     const prev = this._settings[key];
     if (prev === value) return;
     if (value === undefined) delete this._settings[key];
     else this._settings[key] = value;
     if (this._persist) this._storage.set(SETTINGS_KEY, this._settings);
-    if (this.guard && key === 'core.quality' && value !== undefined) this.guard.forgive();
     this._events.emit('config:change', { key, value, prev });
+  }
+
+  /**
+   * The tier that would be in effect if this one were asked for: the device may not be able to draw it (`admit`), or it has just
+   * crashed (`guard`). @param {string} tier @param {(to: string, why: string) => void} [lowered] told of each step down
+   * @returns {string}
+   */
+  allowed(tier, lowered = () => {}) {
+    const lower = (to, why) => {
+      if (to !== tier) lowered(to, why);
+      tier = to;
+    };
+    if (this.admit) lower(this.admit(tier), 'device');
+    if (this.guard && !this.fixedPixelRatio) lower(this.guard.cap(tier), 'crash');
+    return tier;
   }
 
   /**
    * Set the tier value and emit `quality:change`. Systems and menus use
    * `ctx.game.setQuality(tier)`, which also handles the Low boundary. The tier in effect can be lower than the one asked
-   * for: the device may not be able to draw it (`admit`), or it has just crashed (`guard`).
+   * for: see `allowed`.
    */
   applyQuality(tier) {
     if (!TIERS.includes(tier)) throw new RangeError('unknown quality tier: ' + tier);
     const prev = this._quality;
     const step = TIERS.indexOf(tier) - TIERS.indexOf(prev);
-    let reason = this.fixedPixelRatio ? 'fixed' : this.get('core.quality') === tier ? 'player' : !this._began ? 'start'
+    let reason = this.fixedPixelRatio ? 'fixed' : this.get('core.quality') === tier ? (this.get(FELL) ? 'crash' : 'player') : !this._began ? 'start'
       : step > 0 ? 'raised' : step < 0 ? 'lowered' : this.reason;
-    const lower = (to, why) => {
-      if (to !== tier) reason = why;
-      tier = to;
-    };
-    if (this.admit) lower(this.admit(tier), 'device');
-    const guard = this.fixedPixelRatio ? null : this.guard;
-    if (guard) {
-      lower(guard.cap(tier), 'crash');
-      guard.arm(tier, (tier === 'low') !== (prev === 'low'));
-    }
+    tier = this.allowed(tier, (to, why) => { reason = why; });
+    if (this.guard && !this.fixedPixelRatio) this.guard.arm(tier, (tier === 'low') !== (prev === 'low'));
     this._began = true;
     this.reason = reason;
     if (prev === tier) return;

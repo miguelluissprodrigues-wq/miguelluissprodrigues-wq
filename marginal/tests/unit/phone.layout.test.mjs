@@ -43,7 +43,13 @@ for (const [name, sizes, tall] of [['tall', TALL, true], ['wide', WIDE, false]])
             assert.ok(Math.max(dx, dy) >= 8 - 1e-6, `${id} and ${other} are ${Math.max(dx, dy).toFixed(1)} apart: ${what}`);
           }
         }
-        if (context !== 'vehicle') continue;
+        if (context === 'foot') {
+          assert.equal(!!rects.stick, tall, what);
+          const middle = (r) => r.x + r.w / 2 - inset.left - (w - inset.left - inset.right) / 2;
+          for (const id of ['jump', 'attack']) assert.ok(left ? middle(rects[id]) < 0 : middle(rects[id]) > 0, `${id} on the wrong side: ${what}`);
+          if (tall) assert.ok(left ? middle(rects.stick) > 0 : middle(rects.stick) < 0, `the stick on the wrong side: ${what}`);
+          continue;
+        }
         // Under the thumbs: the accelerator outermost, left is left, and in the wide layout the middle of the view stays free.
         const pedals = left ? -1 : 1;
         assert.ok((rects.throttle.x - rects.brake.x) * pedals > 0, what);

@@ -4,6 +4,8 @@
  *
  * `ctx.game.deviceReport()` returns the lines, `ctx.game.showDeviceReport()` puts them on the screen, over the pause menu.
  */
+import { PHONE_BUDGETS } from '../config.js';
+
 const STRINGS = {
   en: {
     title: 'Device report', close: 'Close', send: 'Take one screenshot of this page and send it.', yes: 'yes', no: 'no',
@@ -12,6 +14,15 @@ const STRINGS = {
     webgpu: 'WebGPU adapter', gpu: 'Graphics', cores: 'Processor', errors: 'Errors', browser: 'Browser', data: 'Map',
     passed: 'all passed', notRun: 'not run on this quality', failed: 'failed: {names}', asking: 'asking…', measuring: 'measuring…', notYet: 'not reached yet',
     automatic: 'automatic', capped: 'system caps at 30 a second', none: 'none',
+    pixels: '{w} × {h} = {mpx} Mpx, × {ratio}, scale {scale}',
+    minute: '{ms} ms ({rate}/s), 1 %: {low}/s, {n} × in {s} s', stalls: ', {n} over 1 s, longest {s} s',
+    drawn: '{all} calls ({main} + {shadow} + {post}), {k} k triangles',
+    held: '{gpu} MB tracked{of}, canvas {canvas} MB{heap}; {textures} textures, {geometries} geometries, {programs} programs', of: ' of {mb}',
+    most: 'texture {texture}, layers {layers}, samples {samples}, units {units}, uniforms {uniforms}, varyings {varyings}',
+    ext: {
+      multiDraw: 'multi-draw', clipControl: 'clip control', colorBufferFloat: 'float targets', colorBufferHalfFloat: 'half-float targets',
+      floatLinear: 'float filtering', floatBlend: 'float blending', provokingVertex: 'provoking vertex', anisotropy: 'anisotropy', parallelCompile: 'parallel compile',
+    },
     why: {
       fixed: 'fixed by the address', player: 'the player’s choice', start: 'chosen at the start', raised: 'raised, frames were fast',
       lowered: 'lowered, frames were slow', device: 'highest this device can draw', crash: 'lowered after a stop',
@@ -24,6 +35,15 @@ const STRINGS = {
     webgpu: 'Adaptador WebGPU', gpu: 'Gráficos', cores: 'Processador', errors: 'Erros', browser: 'Navegador', data: 'Mapa',
     passed: 'todos passaram', notRun: 'não feitos nesta qualidade', failed: 'falharam: {names}', asking: 'a perguntar…', measuring: 'a medir…', notYet: 'ainda não chegou',
     automatic: 'automática', capped: 'o sistema limita a 30 por segundo', none: 'nenhum',
+    pixels: '{w} × {h} = {mpx} Mpx, × {ratio}, escala {scale}',
+    minute: '{ms} ms ({rate}/s), 1 %: {low}/s, {n} × em {s} s', stalls: ', {n} acima de 1 s, a maior {s} s',
+    drawn: '{all} desenhos ({main} + {shadow} + {post}), {k} mil triângulos',
+    held: '{gpu} MB contados{of}, tela {canvas} MB{heap}; {textures} texturas, {geometries} geometrias, {programs} programas', of: ' de {mb}',
+    most: 'textura {texture}, camadas {layers}, amostras {samples}, unidades {units}, uniformes {uniforms}, variáveis {varyings}',
+    ext: {
+      multiDraw: 'desenho múltiplo', clipControl: 'controlo de recorte', colorBufferFloat: 'alvos de 32 bits', colorBufferHalfFloat: 'alvos de 16 bits',
+      floatLinear: 'filtragem de 32 bits', floatBlend: 'mistura de 32 bits', provokingVertex: 'vértice de referência', anisotropy: 'anisotropia', parallelCompile: 'compilação paralela',
+    },
     why: {
       fixed: 'fixada pelo endereço', player: 'escolha do jogador', start: 'escolhida no arranque', raised: 'subiu, as imagens eram rápidas',
       lowered: 'desceu, as imagens eram lentas', device: 'a mais alta que o dispositivo desenha', crash: 'desceu depois de uma paragem',
@@ -47,10 +67,6 @@ const CSS = `
 #app[data-layout=wide] .device-report dl{grid-template-columns:auto 1fr auto 1fr}
 `;
 
-const NAMES = {
-  multiDraw: 'multi-draw', clipControl: 'clip control', colorBufferFloat: 'float targets', colorBufferHalfFloat: 'half-float targets',
-  floatLinear: 'float filtering', floatBlend: 'float blending', provokingVertex: 'provoking vertex', anisotropy: 'anisotropy', parallelCompile: 'parallel compile',
-};
 const num = (v, digits = 0) => v.toFixed(digits);
 const total = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 
@@ -66,6 +82,7 @@ export class DeviceReport {
     ctx.game.showDeviceReport = () => this.show();
     ctx.events.on('game:resume', () => this.close());
     ctx.events.on('i18n:change', () => this._fill());
+    ctx.events.on('gfx:resize', () => this._fill());   // turned while it is open: the screenshot shows what is true now
   }
 
   /** @returns {[string, string][]} names and values in the language of the game */
@@ -78,25 +95,32 @@ export class DeviceReport {
     const { limits, extensions } = gfx.capabilities;
     const { log, pacer } = gfx.pace;
     const { drawingBufferWidth: w, drawingBufferHeight: h } = gfx.renderer.getContext();
+    const stalls = ({ n, longest }) => (n ? t('stalls', { n, s: num(longest, 1) }) : '');
     const minute = (i) => {
       const m = log.minute(i);
-      return m ? `${num(m.ms, 1)} ms (${num(1000 / m.ms)}/s), 1 %: ${num(1000 / m.low)}/s, ${m.frames} × in ${num(m.seconds)} s` : t('notYet');
+      return m ? t('minute', { ms: num(m.ms, 1), rate: num(1000 / m.ms), low: num(1000 / m.low), n: m.frames, s: num(m.seconds) }) + stalls(m.stalls) : t('notYet');
     };
     const failed = gfx.probe && Object.keys(gfx.probe).filter((k) => !gfx.probe[k]);
-    const names = (on) => Object.keys(extensions).filter((k) => extensions[k] === on).map((k) => NAMES[k]).join(', ') || t('none');
+    const names = (on) => Object.keys(extensions).filter((k) => extensions[k] === on).map((k) => t('ext.' + k)).join(', ') || t('none');
     const heap = globalThis.performance && performance.memory ? `, JS ${num(performance.memory.usedJSHeapSize / 1048576)} MB` : '';
     const { errors } = debug;
     return [
       [t('quality'), [ctx.t('gfx.' + config.quality), t('why.' + config.reason), ...(config.autoTier ? [t('automatic')] : []), ...(pacer.capped ? [t('capped')] : [])].join(', ')],
       [t('screen'), `${gfx.width} × ${gfx.height} px, × ${num(window.devicePixelRatio || 1, 2)}`],
-      [t('canvas'), `${w} × ${h} = ${num((w * h) / 1e6, 2)} Mpx, × ${num(gfx.pixelRatio, 2)}, scale ${num(config.renderScale, 2)}`],
+      [t('canvas'), t('pixels', { w, h, mpx: num((w * h) / 1e6, 2), ratio: num(gfx.pixelRatio, 2), scale: num(config.renderScale, 2) })],
       [t('rate'), this._rate ? `${num(this._rate)}/s` : t('measuring')],
       [t('first'), minute(0)],
       [t('tenth'), minute(9)],
-      [t('now'), `${Math.floor(log.seconds / 60)}:${String(Math.floor(log.seconds % 60)).padStart(2, '0')}`],
-      [t('work'), `${total(s.calls)} calls (${s.calls.main} + ${s.calls.shadow} + ${s.calls.post}), ${num(total(s.triangles) / 1000)} k triangles`],
-      [t('memory'), `${num(s.gpuMB)} MB tracked, canvas ${num(s.canvasMB)} MB${heap}; ${s.textures} textures, ${s.geometries} geometries, ${s.programs} programs`],
-      [t('limits'), `texture ${limits.textureSize}, layers ${limits.arrayLayers}, samples ${limits.samples}, units ${limits.fragmentTextures}, uniforms ${limits.vertexUniforms}/${limits.fragmentUniforms}, varyings ${limits.varyings}`],
+      [t('now'), `${Math.floor(log.seconds / 60)}:${String(Math.floor(log.seconds % 60)).padStart(2, '0')}${stalls(log.stalls)}`],
+      [t('work'), t('drawn', { all: total(s.calls), main: s.calls.main, shadow: s.calls.shadow, post: s.calls.post, k: num(total(s.triangles) / 1000) })],
+      [t('memory'), t('held', {
+        gpu: num(s.gpuMB), of: config.phone ? t('of', { mb: PHONE_BUDGETS[config.quality].gpu }) : '', canvas: num(s.canvasMB), heap,
+        textures: s.textures, geometries: s.geometries, programs: s.programs,
+      })],
+      [t('limits'), t('most', {
+        texture: limits.textureSize, layers: limits.arrayLayers, samples: limits.samples, units: limits.fragmentTextures,
+        uniforms: `${limits.vertexUniforms}/${limits.fragmentUniforms}`, varyings: limits.varyings,
+      })],
       [t('has'), names(true)],
       [t('lacks'), names(false)],
       [t('depth'), yes(gfx.reversedDepth)],

@@ -5,7 +5,10 @@ import {
   FAMILIES, FAMILY_ORDER, ID_GUTTER, ID_SIZE, LEVEL, Pool, codeExpression, familyTable, fillIds, idCentre, mapSize, packCode, packGround,
   ringCapacity, spread, toTexel,
 } from '../../src/world/terrain/maps.js';
-import { DETAIL, LOOKS, STRIDE, classUniforms, hasLook, meanColour } from '../../src/world/terrain/looks.js';
+import { layout } from '../../src/gfx/matlib/layers.js';
+import { CALM, Facts, PLAZA, PLAZA_YARD, hollows, packStyle, patternPlaces, toAngle } from '../../src/world/terrain/facts.js';
+import { drapeDecal, placeDecals } from '../../src/world/terrain/decals.js';
+import { LOOKS, STRIDE, classUniforms, hasLook, meanColour } from '../../src/world/terrain/looks.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
 const world = await loadFromDisk();
@@ -19,21 +22,23 @@ test('every surface class has a look and the family the data gives it', () => {
   assert.deepEqual(Object.keys(LOOKS).sort(), surface.map((c) => c.name).sort());
   const index = { road: 0, hardscape: 1, water: 2, sand: 3, natural: -1 };
   for (const c of surface) assert.equal(table[c.id].family, index[c.family], c.name);
-  const u = classUniforms(surface);
+  const { index: number } = layout(false);
+  const layer = (name) => number[name];
+  const u = classUniforms(surface, layer);
   assert.equal(u.length, 26 * STRIDE * 4);
   for (const c of surface) {
     const o = c.id * STRIDE * 4;
-    assert.ok(DETAIL.includes(LOOKS[c.name].detail));
-    assert.equal(u[o + 7], DETAIL.indexOf(LOOKS[c.name].detail));
+    assert.ok(LOOKS[c.name].detail in number, LOOKS[c.name].detail);
+    assert.equal(u[o + 7], number[LOOKS[c.name].detail]);
     assert.ok(Math.abs(u[o + 12] * LOOKS[c.name].tile - 1) < 1e-6);
     assert.ok(u.subarray(o, o + 16).every(Number.isFinite));
   }
-  assert.throws(() => classUniforms([{ name: 'lava' }]), /no look/);
+  assert.throws(() => classUniforms([{ name: 'lava' }], layer), /no look/);
   for (const name of ['lava', 'toString', 'constructor', '__proto__', '', undefined]) {
     assert.equal(hasLook(name), false);
     assert.throws(() => meanColour(name), RangeError);
   }
-  assert.throws(() => classUniforms([{ name: 'toString' }]), /no look/);
+  assert.throws(() => classUniforms([{ name: 'toString' }], layer), /no look/);
 });
 
 test('codes survive packing; natural ids leave room for the family', () => {
@@ -106,20 +111,112 @@ test('spread fills unknown cells from the nearest known one', () => {
 
 test('id layers give the class of world.surfaceAt', async () => {
   await world.loadTile(0, 1);
-  const tile = { ix: 0, iz: 1, x0: -400, z0: -100 };
+  const tile = { ix: 0, iz: 1, x0: -400, z0: -100, data: world.getTile(0, 1) };
   for (const [x0, z0, span] of [[-400, -100, 250], [-150, 150, 250], [-400, -100, 500]]) {
-    const out = new Uint8Array(2 * ID_SIZE * ID_SIZE);
-    for (const _ of fillIds(world, tile, x0, z0, span, table, out)) { /* run to the end */ }
+    const out = new Uint8Array(4 * ID_SIZE * ID_SIZE);
+    for (const _ of fillIds(world, tile, x0, z0, span, table, out, new Facts(ID_SIZE), [])) { /* run to the end */ }
     const cell = span / (ID_SIZE - 2 * ID_GUTTER);
     for (let k = 0; k < 4000; k++) {
       const i = ID_GUTTER + ((k * 7919) % (ID_SIZE - 2 * ID_GUTTER));
       const j = ID_GUTTER + ((k * 104729) % (ID_SIZE - 2 * ID_GUTTER));
       const id = world.surfaceAt(x0 + (i - ID_GUTTER + 0.5) * cell, z0 + (j - ID_GUTTER + 0.5) * cell);
-      const p = 2 * (i + j * ID_SIZE);
+      const p = 4 * (i + j * ID_SIZE);
       const { family, code } = table[id];
       assert.equal(out[p + 1] >> 5, family + 1);
       if (family < 0) assert.equal(out[p + 1] & 31, id);
       else assert.equal(unpackCodes(out[p])[family], code);
     }
+  }
+});
+
+test('a calm cell has one class and one pattern around it, whatever the polygons do', async () => {
+  const data = await world.loadTile(0, 1);
+  const [x0, z0, span] = [-400, -100, 250];
+  const tile = { ix: 0, iz: 1, x0, z0, data };
+  const out = new Uint8Array(4 * ID_SIZE * ID_SIZE);
+  for (const _ of fillIds(world, tile, x0, z0, span, table, out, new Facts(ID_SIZE), patternPlaces(world))) { /* run to the end */ }
+  const s = data.surf;
+  /** Class from the polygons themselves: the 1 m grid misses what is narrower. */
+  const exact = (x, z) => {
+    for (let p = s.count - 1; p >= 0; p--) {
+      if (x < s.bbox[4 * p] || z < s.bbox[4 * p + 1] || x > s.bbox[4 * p + 2] || z > s.bbox[4 * p + 3]) continue;
+      let inside = false;
+      for (let r = s.ringStart[p]; r < s.ringStart[p + 1]; r++) {
+        for (let v = s.vertStart[r], w = s.vertStart[r + 1] - 1; v < s.vertStart[r + 1]; w = v++) {
+          const [ax, az, bx, bz] = [s.xz[2 * v], s.xz[2 * v + 1], s.xz[2 * w], s.xz[2 * w + 1]];
+          if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+        }
+      }
+      if (inside) return s.cls[p];
+    }
+    return world.coverAt(x, z);
+  };
+  let calm = 0;
+  let asked = 0;
+  for (let j = CALM; j < ID_SIZE - CALM; j++) {
+    for (let i = CALM; i < ID_SIZE - CALM; i++) {
+      const p = 4 * (i + j * ID_SIZE);
+      if (!(out[p + 3] & 128)) continue;
+      calm++;
+      for (const [di, dj] of [[-1, 0], [1, 0], [0, -1], [0, 1], [1, 1], [-1, -1]]) {
+        const o = p + 4 * (di + dj * ID_SIZE);
+        assert.equal(out[o + 1] >> 5, out[p + 1] >> 5, 'family');
+        assert.equal(out[o + 2], out[p + 2], 'pattern');
+      }
+      if ((i * 31 + j * 17) % 5) continue;
+      const [x, z] = [x0 + (i - ID_GUTTER) * (span / 250), z0 + (j - ID_GUTTER) * (span / 250)];
+      const here = exact(x + 0.5, z + 0.5);
+      for (const [dx, dz] of [[0.1, 0.1], [0.9, 0.2], [0.3, 0.9], [-0.4, 0.5], [1.4, 0.5]]) {
+        const c = exact(x + dx, z + dz);
+        asked++;
+        assert.equal(world.classes.surface[c].name, world.classes.surface[here].name, `${x}, ${z}`);
+      }
+    }
+  }
+  assert.ok(calm > 8000 && asked > 500, `${calm} calm cells, ${asked} asked`);
+});
+
+test('patterns, directions and hollows', () => {
+  assert.deepEqual([0, Math.PI / 2, Math.PI, -Math.PI / 4].map(toAngle), [0, 8, 0, 12]);
+  assert.equal(packStyle(PLAZA.scales, Math.PI / 2), 5 | (8 << 4));
+  for (const p of patternPlaces(world)) assert.ok(p.r > 10 && (p.byte & 15) >= PLAZA.waves && (p.byte & 15) < PLAZA_YARD);
+  // A bowl holds water, a dome and a slope do not.
+  const land = (f) => ({ gridStep: 5, bounds: { xMin: 0, zMin: 0, xMax: 200, zMax: 200 }, heightAt: f });
+  const at = (f) => hollows(land(f), 50, 50, 100)(100, 100);
+  assert.ok(at((x, z) => 0.002 * ((x - 100) ** 2 + (z - 100) ** 2)) > 0.8);
+  assert.ok(at((x, z) => -0.002 * ((x - 100) ** 2 + (z - 100) ** 2)) < 0.05);
+  assert.equal(at((x) => 0.08 * x), 0);
+  const flat = at(() => 3);
+  assert.ok(flat > 0.3 && flat < 0.5);
+});
+
+test('decals lie on the road, in their square, in one plane each, and are the same every time', async () => {
+  const data = await world.loadTile(0, 1);
+  const tile = { ix: 0, iz: 1, key: '0_1', data };
+  const collect = () => {
+    const job = placeDecals(world, tile, 1, -150, -100, 250);
+    for (;;) { const r = job.next(); if (r.done) return r.value; }
+  };
+  const list = collect();
+  assert.deepEqual(list, collect());
+  assert.ok(list.length > 10, `${list.length} decals`);
+  for (const d of list) {
+    assert.ok(d.x >= -150 && d.x < 100 && d.z >= -100 && d.z < 150);
+    if (d.kind === 0) assert.ok(['asphalt', 'parking'].includes(world.classes.surface[world.surfaceAt(d.x, d.z)].name));
+    let area = 0;
+    drapeDecal(world, d, (part) => {
+      const m = part.length / 2;
+      let sum = 0;
+      for (let i = 0, j = m - 1; i < m; j = i++) sum += part[2 * j] * part[2 * i + 1] - part[2 * i] * part[2 * j + 1];
+      area += Math.abs(sum / 2);
+      let [cx, cz] = [0, 0];
+      for (let i = 0; i < m; i++) { cx += part[2 * i] / m; cz += part[2 * i + 1] / m; }
+      const [nx, ny, nz] = world.normalAt(cx, cz);
+      for (let i = 0; i < m; i++) {
+        const y = world.heightAt(cx, cz) - ((part[2 * i] - cx) * nx + (part[2 * i + 1] - cz) * nz) / ny;
+        assert.ok(Math.abs(y - world.heightAt(part[2 * i], part[2 * i + 1])) < 2e-3, 'flat piece');
+      }
+    });
+    assert.ok(Math.abs(area - 4 * d.half * d.wide) < 0.01, 'the pieces make up the whole');
   }
 });

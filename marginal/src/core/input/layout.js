@@ -13,6 +13,9 @@ const MIN_DRIVE = 56;                  // smallest driving control
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 
+/** Radius of the stick on foot, CSS px. */
+export const STICK_RADIUS = 56;
+
 /** 'wide' when the box is at least as wide as high, else 'tall'. */
 export const layoutOf = (w, h) => (w >= h ? 'wide' : 'tall');
 
@@ -37,10 +40,11 @@ export const SMALL = {
  * @param {'foot'|'vehicle'} o.context
  * @param {'buttons'|'stick'} [o.scheme] steering
  * @param {number} [o.size] factor, one of SIZES
- * @param {boolean} [o.left] left-handed: pedals under the left thumb
+ * @param {boolean} [o.left] left-handed: pedals, jump and attack under the left thumb
  * @param {string[]} [o.off] small buttons that are not offered; the others close up
  * @returns {Record<string, { x: number, y: number, w: number, h: number }>} by control id, relative to the area.
- *   Vehicle: `steerL steerR` or `slider`, `throttle brake handbrake`; foot: `jump attack`; and the small buttons.
+ *   Vehicle: `steerL steerR` or `slider`, `throttle brake handbrake`; foot: `jump attack` and, in the deck, `stick`, where the
+ *   stick waits (in the wide layout it is nowhere until a thumb lands); and the small buttons.
  */
 export function controlRects(o) {
   const { w, h, inset, tall, context, scheme = 'buttons', size = 1, left = false, off = [] } = o;
@@ -78,7 +82,11 @@ export function controlRects(o) {
     const attack = Math.max(68 * k, MIN_DRIVE);
     out.jump = { x: x1 - jump, y: y1 - jump, w: jump, h: jump };
     out.attack = { x: x1 - jump - GAP - attack, y: y1 - attack - (tall ? 0 : 10), w: attack, h: attack };
-    if (left) mirror(out, ['jump', 'attack'], x0 + x1);
+    if (tall) {
+      const x = inset.left + (w - inset.left - inset.right) * 0.225;
+      out.stick = { x: x - STICK_RADIUS, y: (68 + h - inset.bottom) / 2 - STICK_RADIUS, w: 2 * STICK_RADIUS, h: 2 * STICK_RADIUS };
+    }
+    if (left) mirror(out, ['jump', 'attack', 'stick'], x0 + x1);
     return out;
   }
 

@@ -73,11 +73,13 @@ await run({ task: 'terrain.stream', sys: 'physics,terrain', at: '-160,-250' }, a
       look('update');
       for (let k = 0; k < 40; k++) await new Promise((r) => { setTimeout(r, 0); });      // tile files
       stream.update();
+      let flips = 0;
       while (scheduler._queue.length) {
         scheduler._slice(scheduler._queue[0]);
         slices++;
         look(`slice at ${x},${z}`);
-        if (slices % 37 === 0) { stream.setFocus(x + 120, z + 60); stream.update(); look('flip'); stream.setFocus(x, z); stream.update(); }
+        // Not for ever: a quadrant that flips more often than its jobs have slices is never done.
+        if (slices % 37 === 0 && flips++ < 10) { stream.setFocus(x + 120, z + 60); stream.update(); look('flip'); stream.setFocus(x, z); stream.update(); }
       }
     }
     return { bad: [...bad], slices };

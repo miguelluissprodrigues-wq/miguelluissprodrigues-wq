@@ -41,7 +41,9 @@ for (const quality of ['low', 'high']) {
       return [on[0] - off[0], on[1] - off[1]];
     });
     console.log(quality, 'draw calls main, shadow:', calls.join(', '));
-    assert.ok(calls[0] <= 6 && calls[1] <= 2, `${calls}`);
+    // Four batches, rails and one far chunk; on High the three meshes of the kit too. Three casters (walls and
+    // roofs, surrounds, shutters) for every shadow map the light keeps, at most three.
+    assert.ok(calls[0] <= (quality === 'high' ? 9 : 6) && calls[1] <= 9, `${calls}`);
     assert.equal(calls[1] > 0, quality === 'high');
   });
 }

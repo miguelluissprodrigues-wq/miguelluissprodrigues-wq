@@ -34,8 +34,8 @@ const SKY = [
   [-18, 0.0001], [-14, 0.0005], [-11, 0.0022], [-8, 0.0095], [-6, 0.021], [-4, 0.042], [-2, 0.072],
   [0, 0.1], [3, 0.125], [8, 0.16], [16, 0.2], [30, 0.24], [50, 0.27], [76, 0.28],
 ].map(([e, v]) => [e, Math.log(v)]);
-const SUN = [[-0.9, 0], [0, 0.16], [1, 0.5], [2.5, 1.05], [5, 1.75], [9, 2.4], [15, 2.9], [28, 3.35], [45, 3.6], [76, 3.7]];
-const EXPOSURE = [[-14, 2], [-10, 1.85], [-6, 1.5], [-3, 1.2], [0, 1.02], [5, 0.9], [15, 0.82], [30, 0.78], [76, 0.74]];
+const SUN = [[-0.9, 0], [0, 0.16], [1, 0.5], [2.5, 1.05], [5, 1.75], [9, 2.4], [15, 3.12], [28, 3.78], [45, 4.12], [76, 4.25]];
+const EXPOSURE = [[-14, 2], [-10, 1.85], [-6, 1.5], [-3, 1.2], [0, 1.02], [5, 0.9], [15, 0.85], [30, 0.82], [76, 0.785]];
 
 /** Colour of the night sky itself (airglow, stars, the glow of the towns). */
 const NIGHT = [0.0042, 0.0072, 0.0165];
@@ -47,17 +47,24 @@ const MOON_LIGHT = 0.42;
  * about 0.09; most night hours have no moon, and what it does not give the ambient light makes up.
  */
 const NIGHT_FLOOR = 0.07;
-/** Dry summer ground, reflectance. */
-const EARTH = [0.24, 0.2, 0.145];
+/** What the ground throws back, reflectance: the mean of dry soil, paving and pale walls. */
+const EARTH = [0.225, 0.205, 0.17];
 /**
- * Share of the ambient light that `scene.environment` gives, on every tier but Low; the rest comes from
+ * What `scene.environment` gives of the light on matt surfaces, on every tier but Low: by day per unit of `state.level`; the rest comes from
  * the hemisphere light. At night the captured sky is far darker than the light wanted on the ground.
  */
-const CAPTURED = { day: 0.38, night: 0.16 };
-/** Light of the sky on the ground, over what the drawn sky would give: walls and ground throw it back. */
-const SKY_LIGHT = 1.6;
+const CAPTURED = { day: 0.608, night: 0.16 };
+/**
+ * Light of the sky on the ground, over what the drawn sky would give: walls and ground throw it back. At noon the sun then
+ * lights level ground about five times as strongly as the shade; a low sun lights walls, not the ground, and the shade gets more
+ * from them. Under a closed sky there is no sun to be stronger than.
+ */
+const SKY_LIGHT = [[0, 1.65], [8, 1.4], [28, 1.12], [50, 1]];
+const LID_LIGHT = 1.55;
+/** The same for what the clouds receive. */
+const CLOUD_LIGHT = 1.6;
 /** Grey that clouds and surroundings mix into the light of the sky by day; less at night, which stays blue. */
-const BOUNCE = 0.75;
+const BOUNCE = 0.62;
 
 const WARM = [[0, 0], [6, 4.2], [14, 6.4], [28, 8.5], [45, 24], [62, 55], [76, 76]];
 
@@ -83,8 +90,47 @@ export function createSkyState() {
     sunCoord: 0, level: 0, stars: 0, moonDisc: 0, disc: 0,
     /** `haze`: the fog colour without the part that follows the camera, for the environment capture. */
     nightSky: [0, 0, 0], sunHigh: [0, 0, 0], cloudLight: [0, 0, 0], cloudShade: [0, 0, 0], lid: [0, 0, 0],
-    ground: [0, 0, 0], haze: [0, 0, 0], sunDeg: 0, view: 0,
+    ground: [0, 0, 0], haze: [0, 0, 0], hazeSun: [0, 0, 0], sunDeg: 0, view: 0,
   };
+}
+
+// --- fog and air by height -----------------------------------------------------------------------
+
+/** Height in which the air thins to 1/e, metres: clear air, and sea fog, which lies on the water. */
+const THIN = { air: 380, fog: 72 };
+/** Loss of red, green and blue relative to `fogDensity`, in clear air; fog takes all alike. */
+const LOSS = [1.2, 1.6, 2.3];
+const FOG_LOSS = 1.2;
+
+/**
+ * What the sky looks like from the height of the camera: sea fog is a layer, and above it the sun shines from a blue sky.
+ * `pale` keeps what the fog itself looks like.
+ * @param {object} now `Weather.now` @param {object} clear `LOOKS.clear` @param {number} y height of the camera
+ * @param {object} out filled and returned
+ */
+export function lookFrom(now, clear, y, out) {
+  const above = now.fog > 0.5 ? smoothstep(85, 215, y) * smoothstep(0.5, 1, now.fog) : 0;
+  Object.assign(out, now);
+  out.pale = Math.max(now.lid, now.bank);
+  out.above = above;
+  if (above > 0) for (const f of ['sun', 'sky', 'grey', 'lid', 'bank', 'cirrus', 'haze']) out[f] = mix(now[f], clear[f], above);
+  return out;
+}
+
+/** Fill the shared values of the air (`src/core/gfx/haze.js`) from the weather and the sky state. */
+export function airOf(now, state, sunDir, out) {
+  const density = Math.exp(now.logFog);
+  const grey = clamp01(Math.max(now.fog, now.grey));
+  out[0] = state.hazeSun[0];
+  out[1] = state.hazeSun[1];
+  out[2] = state.hazeSun[2];
+  out[4] = sunDir.x;
+  out[5] = sunDir.y;
+  out[6] = sunDir.z;
+  out[7] = 1 / mix(THIN.air, THIN.fog, now.fog);
+  for (let i = 0; i < 3; i++) out[8 + i] = density * mix(mix(LOSS[i], LOSS[1], grey), FOG_LOSS, now.fog);
+  out[11] = Math.min(density, 0.00012) ** 2;
+  return out;
 }
 
 const horizon = [0, 0, 0];
@@ -111,8 +157,10 @@ function hazeLevel(rgb, mean, flat, pale) {
   for (let i = 0; i < 3; i++) rgb[i] *= k;
 }
 
-/** Phase function of haze around the sun, softened for use on the fog colour. */
-const hazePhase = (c) => 0.06 + 0.12 * Math.max(c, 0) ** 6;
+/** Phase function of haze away from the sun, for the fog colour. The part towards the sun is `hazeSun`, by the pixel. */
+const HAZE_PHASE = 0.075;
+/** The same at the sun itself, softened: the full strength would turn the coast below a low sun into a white wall. */
+const HAZE_SUN = 0.42;
 
 /**
  * Fill `ctx.env` (except clock and weather) and the sky state.
@@ -157,14 +205,17 @@ export function lightHour(env, state, { atmosphere, look, evening, phase, low, v
   for (let i = 0; i < 4; i++) {
     const a = (i + 0.5) * Math.PI / 4;
     atmosphere.add(air, a, 0.07, coord, 0.25, horizon);
-    atmosphere.add(haze, a, 0.07, coord, 0.25 * hazePhase(Math.cos(a)), horizon);
+    atmosphere.add(haze, a, 0.07, coord, 0.25 * HAZE_PHASE, horizon);
     atmosphere.add(air, a, 0.75, coord, 0.25, overhead);
   }
   const off = Math.abs(((viewAzimuth - azimuth(env.sunDir)) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
   ahead[0] = ahead[1] = ahead[2] = 0;
   atmosphere.add(air, off, 0.07, coord, 1, ahead);
-  atmosphere.add(haze, off, 0.07, coord, hazePhase(Math.cos(off)), ahead);
+  atmosphere.add(haze, off, 0.07, coord, HAZE_PHASE, ahead);
   state.view = off;
+  const glowing = state.hazeSun;
+  glowing[0] = glowing[1] = glowing[2] = 0;
+  atmosphere.add(haze, 0, 0.07, coord, HAZE_SUN * sky * look.sun, glowing);
 
   level(horizon, sky, ns, 1.6);
   level(ahead, sky, ns, 1.6);
@@ -175,11 +226,11 @@ export function lightHour(env, state, { atmosphere, look, evening, phase, low, v
   greyed(overhead, grey);
 
   // --- fog: the horizon, half of it the one in front of the camera; paler and flatter in bad weather
-  const pale = Math.max(look.lid, look.bank);
+  const pale = look.pale ?? Math.max(look.lid, look.bank);
   const mean = luminance(overhead[0], overhead[1], overhead[2]);
   const flat = sky * mix(1.35, 1.9, look.bank) + luminance(ns[0], ns[1], ns[2]) * 1.6;
   for (let i = 0; i < 3; i++) c[i] = mix(horizon[i], ahead[i], 0.55 * (1 - pale));
-  hazeLevel(c, mean, flat, pale);
+  hazeLevel(c, mean, flat * (1 + 0.75 * (look.above || 0)), pale);       // the top of a layer of fog lies in the sun
   env.fogColor.setRGB(c[0], c[1], c[2]);
   for (let i = 0; i < 3; i++) state.haze[i] = horizon[i];
   hazeLevel(state.haze, mean, flat, pale);
@@ -196,15 +247,17 @@ export function lightHour(env, state, { atmosphere, look, evening, phase, low, v
   const moonlight = env.moonIntensity * Math.max(env.moonDir.y, 0) * luminance(MOON[0], MOON[1], MOON[2]) / Math.PI;
   const dim = mix(1, 1.32, look.lid) * mix(1, 1.12, look.rain) * mix(1, 1.12, look.bank);     // answered by exposure
   const missing = Math.max(0, NIGHT_FLOOR * night / dim - nightLight - moonlight);
-  const dayLight = sky * SKY_LIGHT * (1 + 0.35 * env.dusk);
+  const dayLight = sky * mix(curve(SKY_LIGHT, deg), LID_LIGHT, pale) * (1 + 0.35 * env.dusk);
   const target = dayLight + nightLight + missing;
-  const captured = low ? 0 : CAPTURED.day * dayLight + CAPTURED.night * nightLight;
+  const captured = low ? 0 : CAPTURED.day * sky * (1 + 0.35 * env.dusk) + CAPTURED.night * nightLight;
   env.ambientIntensity = Math.PI * (target - captured) / Math.max(lum, 1e-6);
 
   const direct = env.sunIntensity * Math.max(env.sunDir.y, 0.05) / Math.PI;
   const share = target / Math.max(lum, 1e-6);
   const g = state.ground;
-  for (let i = 0; i < 3; i++) g[i] = EARTH[i] * (direct * beam[i] + c[i] * share);
+  // Part of the ground below lies in the shade itself, and what it throws up has met more than one surface: paler than the beam.
+  const paler = luminance(beam[0], beam[1], beam[2]);
+  for (let i = 0; i < 3; i++) g[i] = EARTH[i] * (0.75 * direct * mix(beam[i], paler, 0.5) + c[i] * share);
   env.ambientColor.setRGB(g[0] / share, g[1] / share, g[2] / share);
 
   env.exposure = curve(EXPOSURE, deg) * dim;
@@ -216,7 +269,8 @@ export function lightHour(env, state, { atmosphere, look, evening, phase, low, v
 
   // --- clouds: lit from above by a sun that stands higher for them than for the ground
   atmosphere.sunlight(colour + 1.6, 1.4, state.sunHigh);
-  const seen = (dayLight + nightLight) / Math.max(lum, 1e-6);       // the floor of the night is for the ground alone
+  const cloudDay = sky * CLOUD_LIGHT * (1 + 0.35 * env.dusk);
+  const seen = (cloudDay + nightLight) / Math.max(lum, 1e-6);       // the floor of the night is for the ground alone
   const high = curve(SUN, deg + 2.2) / Math.PI;
   const moonlit = MOON_LIGHT * moonUp / Math.PI;
   const top = Math.max(state.sunHigh[0], state.sunHigh[1], state.sunHigh[2], 1e-6);
@@ -226,7 +280,7 @@ export function lightHour(env, state, { atmosphere, look, evening, phase, low, v
     state.cloudLight[i] = 0.8 * (high * sun + moonlit * MOON[i]);
     state.cloudShade[i] = mix(c[i] * seen, 0.5 * (horizon[i] + overhead[i]), 0.5) * 0.8;
   }
-  const lidLight = (dayLight + 0.45 * nightLight) * 1.05;
+  const lidLight = (cloudDay + 0.45 * nightLight) * 1.05;
   const tint = luminance(c[0], c[1], c[2]);
   for (let i = 0; i < 3; i++) {
     state.lid[i] = lidLight * mix(c[i] / Math.max(tint, 1e-6), 1, 0.72 * (1 - 0.6 * night)) * (i === 2 ? 1.04 : 1);

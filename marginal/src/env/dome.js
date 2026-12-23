@@ -6,15 +6,17 @@
  * the moon let through.
  */
 import {
-  BufferAttribute, BufferGeometry, CustomBlending, Data3DTexture, DataTexture, DataUtils, DoubleSide, HalfFloatType,
-  LinearFilter, LinearMipmapLinearFilter, Matrix3, Mesh, NoBlending, NoColorSpace, OneFactor, Points,
-  RepeatWrapping, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector2, Vector3, ZeroFactor,
+  BufferAttribute, BufferGeometry, CustomBlending, Data3DTexture, DataUtils, DoubleSide, HalfFloatType,
+  LinearFilter, Matrix3, Mesh, NoBlending, OneFactor, Points,
+  RGBAFormat, ShaderMaterial, SrcAlphaFactor, Vector2, Vector3, ZeroFactor,
 } from 'three';
 import { NX, NY, NZ } from './atmosphere.js';
+import { BASE, CLOUD_TILE, DEPTH, PANORAMA_GLSL } from './clouds.js';
 import { SIZE } from './noise.js';
 import { starField } from './stars.js';
 
-const CLOUD_TILE = 11000;                             // metres covered by one noise picture
+/** Directions of the skyline in the environment capture. */
+export const SKYLINE = 32;
 
 const VERTEX = (farPlane) => `
 varying vec3 vRay;
@@ -26,7 +28,7 @@ void main() {
   ${farPlane}
 }`;
 
-const FRAGMENT = `
+const FRAGMENT = (haze) => `
 precision highp sampler3D;
 uniform sampler3D uAir, uHaze;
 uniform sampler2D uNoise;
@@ -36,7 +38,7 @@ uniform float uCumulus, uCirrus, uLid, uBank;
 uniform vec3 uNightSky, uCloudLight, uCloudShade, uLidColor, uGround;
 uniform vec2 uDrift, uHighDrift;
 varying vec3 vRay;
-
+${haze}
 const float PI = 3.14159265;
 
 /** Even noise in 0…1, fixed to the screen. */
@@ -85,6 +87,29 @@ vec2 inside(vec3 d, vec3 at, float hn, float gap, vec2 toSun) {
   return vec2(noiseAt(at.xy + d.xz * 40.0 * hn, 2900.0, pixel).g, noiseAt(at.xy + toSun, ${CLOUD_TILE}.0, pixel).r);
 }
 
+#ifdef PANORAMA
+uniform sampler2D uPanorama;
+uniform vec2 uPanoramaAt;
+${PANORAMA_GLSL}
+/** The painted heaps, slid to where wind and camera have taken them, each at its own height. */
+vec4 cumulus(vec3 d, float cosSun) {
+  vec2 moved = uCamPos.xz + uDrift - uPanoramaAt;
+  float t = shell(d.y, ${BASE + DEPTH * 0.4}.0);
+  // Finer crumbs than the picture holds, where a cloud is thin; read at one height, or they would dance with the next line.
+  float crumbs = noiseAt(uCamPos.xz + uDrift + d.xz * t, 1500.0, t * uPixel * 1.5).g - 0.5;
+  float hn = textureLod(uPanorama, panoramaAt(normalize(d * t + vec3(moved.x, 0.0, moved.y))), 0.0).a;
+  t = shell(d.y, ${BASE}.0 + ${DEPTH}.0 * hn);
+  vec4 heap = textureLod(uPanorama, panoramaAt(normalize(d * t + vec3(moved.x, 0.0, moved.y))), 0.0);
+  float edge = heap.b * (1.0 - heap.b) * 4.0;
+  float a = clamp(heap.b + edge * crumbs * 0.3 * smoothstep(0.05, 0.4, heap.b), 0.0, 1.0);
+  float k = a / max(heap.b, 0.004);
+  float silver = pow(max(cosSun, 0.0), 10.0) * (1.0 - a * 0.7);
+  vec3 c = (uCloudLight * heap.r * (1.15 + 1.9 * silver) + uCloudShade * heap.g * 1.05) * k;
+  // Air in front of the far ones.
+  c = mix(c, uFogColor * a, 1.0 - exp(-t * 0.000022));
+  return vec4(c, 1.0 - a);
+}
+#else
 /**
  * Heaps with flat bases, marched from base to top. Returns light and what passes through.
  * The noise is read at a few slices and runs straight between them, where the density is worked out
@@ -141,6 +166,11 @@ vec4 cumulus(vec3 d, float cosSun) {
   }
   return vec4(light, through);
 }
+#endif
+
+#ifdef CAPTURE
+uniform float uSkyline[${SKYLINE}];
+#endif
 
 void main() {
   vec3 d = normalize(vRay);
@@ -227,11 +257,17 @@ void main() {
     veil = max(veil, uBank * mix(0.72, 1.0, bank));
   }
   if (d.y <= 0.0) veil = 1.0;
-  c = mix(c, uFogColor, veil);
+  c = mix(c, uFogColor + gfxHazeSun(d), veil);
   through *= 1.0 - veil;
 
 #ifdef CAPTURE
-  c = mix(c, uGround, smoothstep(0.0, -0.06, d.y));
+  // The skyline round the camera: hills, trees and roofs in the haze, over the ground.
+  float turn = (atan(d.x, -d.z) / (2.0 * PI) + 1.0) * ${SKYLINE}.0;
+  int one = int(turn) % ${SKYLINE};
+  float line = mix(uSkyline[one], uSkyline[(one + 1) % ${SKYLINE}], fract(turn));
+  float soft = uPixel * 0.75;
+  c = mix(c, mix(uGround * 1.25, uFogColor, 0.3), step(0.0005, line) * (1.0 - smoothstep(line - soft, line + soft, d.y)));
+  c = mix(c, uGround, 1.0 - smoothstep(-0.02 - soft, soft - 0.02, d.y));
   gl_FragColor = vec4(c, 1.0);
 #else
   gl_FragColor = vec4(c, through);
@@ -286,20 +322,16 @@ function table(data) {
 export class Dome {
   /**
    * @param {object} gfx `ctx.gfx` @param {import('./atmosphere.js').Atmosphere} atmosphere
-   * @param {Uint8Array} noise from `buildCloudNoise` @param {{ steps: number }} knobs
+   * @param {import('three').DataTexture} picture core's picture of the clouds, filled from `buildCloudNoise`
+   * @param {{ steps: number }} knobs
    */
-  constructor(gfx, atmosphere, noise, { steps }) {
+  constructor(gfx, atmosphere, picture, { steps }) {
     this._air = table(atmosphere.air);
     this._haze = table(atmosphere.haze);
-    this._noise = new DataTexture(noise, SIZE, SIZE, RGBAFormat, UnsignedByteType);
-    Object.assign(this._noise, {
-      wrapS: RepeatWrapping, wrapT: RepeatWrapping, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
-      generateMipmaps: true, colorSpace: NoColorSpace, needsUpdate: true,
-    });
     const u = (value) => ({ value });
     const shared = gfx.uniforms;
     this.uniforms = {
-      uAir: u(this._air), uHaze: u(this._haze), uNoise: u(this._noise),
+      uAir: u(this._air), uHaze: u(this._haze), uNoise: u(picture),
       uSunDir: shared.uSunDir, uMoonDir: shared.uMoonDir, uSunColor: shared.uSunColor,
       uFogColor: shared.uFogColor, uCamPos: shared.uCamPos,
       uSunCoord: u(0), uLevel: u(1), uDisc: u(1), uMoonDisc: u(0), uGrey: u(0), uHazeTop: u(0.03),
@@ -313,7 +345,7 @@ export class Dome {
     this._triangle.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     const { farPlane } = gfx.glsl;
     const vertexShader = VERTEX(farPlane);
-    const common = { vertexShader, fragmentShader: FRAGMENT, side: DoubleSide, depthWrite: false, fog: false };
+    const common = { vertexShader, fragmentShader: FRAGMENT(gfx.glsl.haze), side: DoubleSide, depthWrite: false, fog: false };
     this.material = new ShaderMaterial({
       ...common, uniforms: this.uniforms, defines: { CLOUD_STEPS: steps, CLOUD_FINE: 4 }, transparent: true, blending: CustomBlending,
       blendSrc: OneFactor, blendDst: SrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
@@ -326,8 +358,10 @@ export class Dome {
     this._captureHaze = u(new Vector3());
     this._captureMaterial = new ShaderMaterial({
       ...common, defines: { CLOUD_STEPS: 5, CLOUD_FINE: 2, CAPTURE: 1 }, blending: NoBlending, depthTest: false, toneMapped: false,
-      uniforms: { ...this.uniforms, uPixel: u(1 / 32), uCamPos: u(new Vector3()), uFogColor: this._captureHaze },
+      uniforms: { ...this.uniforms, uPixel: u(1 / 32), uCamPos: u(new Vector3()), uFogColor: this._captureHaze, uSkyline: u(new Float32Array(SKYLINE)) },
     });
+    this._still = this._captureMaterial.uniforms.uCamPos;
+    this._shared = shared;
     const { TERRAIN } = gfx.layers;
     this.sky = new Mesh(this._triangle, this.material);
     this.sky.name = 'environment.sky';
@@ -349,6 +383,30 @@ export class Dome {
     this.stars.name = 'environment.stars';
     this.stars.frustumCulled = false;
     this.stars.renderOrder = TERRAIN - 101;
+  }
+
+  /**
+   * Take the cumulus from a painted panorama, or march it (null). Recompiles when that changes.
+   * @param {object|null} uniforms of `CloudPanorama`
+   */
+  setPanorama(uniforms) {
+    for (const m of [this.material, this._captureMaterial]) {
+      if ((m.defines.PANORAMA === 1) === !!uniforms) continue;
+      if (uniforms) {
+        m.defines.PANORAMA = 1;
+        Object.assign(m.uniforms, uniforms);
+      } else {
+        delete m.defines.PANORAMA;
+      }
+      m.needsUpdate = true;
+    }
+    this._captureMaterial.uniforms.uCamPos = uniforms ? this._shared.uCamPos : this._still;
+  }
+
+  /** What the capture needs: size of its faces in pixels, and the skyline (sines of elevation, from north clockwise). */
+  setCapture(size, skyline) {
+    this._captureMaterial.uniforms.uPixel.value = 2 / size;
+    this._captureMaterial.uniforms.uSkyline.value.set(skyline);
   }
 
   /** Number of cloud slices; recompiles when it changes. */
@@ -387,7 +445,6 @@ export class Dome {
   dispose() {
     this._air.dispose();
     this._haze.dispose();
-    this._noise.dispose();
     this._triangle.dispose();
     this.material.dispose();
     this._captureMaterial.dispose();

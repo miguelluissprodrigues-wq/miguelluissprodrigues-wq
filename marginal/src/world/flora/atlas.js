@@ -1,9 +1,10 @@
 /**
- * Leaf and bark atlas, drawn in code into plain byte arrays (three-free, no canvas).
+ * Leaf atlas, drawn in code into plain byte arrays (three-free, no canvas).
  *
  * RGBA8: R = brightness of the leaf (0.5 is neutral), G = share of the second colour (flowers,
- * fruit, twigs), B = unused, A = coverage. Colours come from the vertices. Each mip level is
- * scaled so that every cell keeps its coverage: foliage does not thin out with distance.
+ * fruit, twigs), B = how much light comes through (0 none, 1 a single thin leaf), A = coverage. Colours come from
+ * the vertices. Each mip level is scaled so that every cell keeps its coverage: foliage does not thin out with distance.
+ * A second picture of the same layout, RG8, holds the normals in the frame of the cell (right, up).
  */
 import { mulberry32 } from '../../core/hash.js';
 
@@ -15,6 +16,8 @@ export const CELLS = [
   'broom', 'heath', 'grassDry', 'grassGreen',
   'dune', 'mat', 'oleander', 'bark',
   'barkPale', 'barkPalm', 'blob', 'star',
+  'blade', 'pad', 'lavender', 'ivy',
+  'box', 'weed', 'litter', 'flowers',
 ];
 export const ATLAS_COLS = 4;
 export const ATLAS_ROWS = CELLS.length / ATLAS_COLS;
@@ -29,24 +32,33 @@ class Cell {
     this.shade = new Float32Array(res * res).fill(0.5);
     this.mask = new Float32Array(res * res);
     this.alpha = new Float32Array(res * res);
+    this.thin = new Float32Array(res * res);
+    this.nx = new Float32Array(res * res);
+    this.ny = new Float32Array(res * res);
   }
 
   r(a = 0, b = 1) {
     return a + (b - a) * this.rng();
   }
 
-  _put(k, cover, shade, mask) {
+  _put(k, cover, shade, mask, thin = 0.5, nx = 0, ny = 0) {
     const keep = this.alpha[k] * (1 - cover);
     const a = cover + keep;
     if (a <= 0) return;
+    // A leaf over another lets less light through.
+    this.thin[k] = (thin * (1 - 0.45 * this.alpha[k]) * cover + this.thin[k] * keep) / a;
+    this.nx[k] = (nx * cover + this.nx[k] * keep) / a;
+    this.ny[k] = (ny * cover + this.ny[k] * keep) / a;
     this.shade[k] = (shade * cover + this.shade[k] * keep) / a;
     this.mask[k] = (mask * cover + this.mask[k] * keep) / a;
     this.alpha[k] = a;
   }
 
   /** A leaf from (x, y) in direction `angle`, `len` long, `half` wide at its widest point `at`. */
-  leaf(x, y, angle, len, half, shade = 0.5, mask = 0, { at = 0.45, rib = 0.12, bend = 0 } = {}) {
+  leaf(x, y, angle, len, half, shade = 0.5, mask = 0, { at = 0.45, rib = 0.12, bend = 0, thin = 1, curl = 0.5, tilt = 0.32 } = {}) {
     const { res } = this;
+    const tx = tilt * this.r(-1, 1);
+    const ty = tilt * this.r(-1, 1);
     const c = Math.cos(angle);
     const s = Math.sin(angle);
     const reach = half + Math.abs(bend) + 1.5 / res;
@@ -68,7 +80,8 @@ class Cell {
         if (cover <= 0) continue;
         const side = across / (half || 1);
         const light = shade + 0.10 * side + (Math.abs(across) * res < 0.8 ? rib : 0) + 0.06 * (t - 0.5);
-        this._put(i + j * res, cover, light, mask);
+        const over = curl * Math.min(1, Math.max(-1, side));      // folded along the rib, edges bent down
+        this._put(i + j * res, cover, light, mask, thin * (Math.abs(across) * res < 0.8 && rib ? 0.6 : 1), tx - s * over, ty + c * over);
       }
     }
   }
@@ -85,7 +98,7 @@ class Cell {
         const dy = (j + 0.5) / res - y;
         const d = Math.hypot(dx, dy);
         const cover = Math.min(1, Math.max(0, (radius - d) * res + 0.5));
-        if (cover > 0) this._put(i + j * res, cover, shade + 0.16 * (dy - 0.6 * dx) / radius - 0.12 * (d / radius) ** 2, mask);
+        if (cover > 0) this._put(i + j * res, cover, shade + 0.16 * (dy - 0.6 * dx) / radius - 0.12 * (d / radius) ** 2, mask, 0.35, 0.7 * dx / radius, 0.7 * dy / radius);
       }
     }
   }
@@ -102,8 +115,8 @@ class Cell {
     const { res } = this;
     for (let j = 0; j < res; j++) {
       for (let i = 0; i < res; i++) {
-        const [shade, mask] = fn((i + 0.5) / res, (j + 0.5) / res);
-        this._put(i + j * res, 1, shade, mask);
+        const [shade, mask, thin = 0, nx = 0, ny = 0] = fn((i + 0.5) / res, (j + 0.5) / res);
+        this._put(i + j * res, 1, shade, mask, thin, nx, ny);
       }
     }
   }
@@ -128,7 +141,7 @@ function blades(c, n, { spread, len, half, bend, foot = 0.42, mask = () => 0 }) 
 }
 
 /** Tileable value noise, period `p` cells. */
-function tileNoise(seed, p, q = p) {
+export function tileNoise(seed, p, q = p) {
   const rng = mulberry32(seed);
   const v = Float32Array.from({ length: p * q }, () => rng());
   const f = (t) => t * t * (3 - 2 * t);
@@ -145,10 +158,10 @@ function tileNoise(seed, p, q = p) {
 const UP = Math.PI / 2;
 const PAINT = {
   needle(c) {
-    for (let k = 0; k < 17; k++) {
-      const [x, y, , d] = c.spot(0.31, 0.5);
+    for (let k = 0; k < 15; k++) {
+      const [x, y, , d] = c.spot(0.29, 0.5);
       const shade = 0.3 + 0.02 * k;
-      for (let i = 0; i < 34; i++) c.leaf(x, y, c.r(0, 2 * UP * 2), c.r(0.11, 0.19) * (1.1 - 0.3 * d), 0.0058, shade + c.r(-0.08, 0.12), 0, { at: 0.3, rib: 0 });
+      for (let i = 0; i < 27; i++) c.leaf(x, y, c.r(0, 2 * UP * 2), c.r(0.13, 0.23) * (1.1 - 0.3 * d), 0.0074, shade + c.r(-0.08, 0.12), 0, { at: 0.3, rib: 0, thin: 0.55 });
     }
   },
   broad(c) {
@@ -306,6 +319,91 @@ const PAINT = {
       c.leaf(x, y, a + c.r(-0.9, 0.9), c.r(0.05, 0.075), 0.02, 0.5, 0);
     }
   },
+  /** One thick or folded leaf that fills the cell along v, never cut out: agave, aloe, leaflets of palms. */
+  blade(c) {
+    const b = tileNoise(41, 40, 3);
+    c.fill((u, v) => {
+      const across = 2 * Math.abs(u - 0.5);
+      const rib = across < 0.06 ? 0.1 : 0;
+      const edge = across > 0.86 ? 1 : 0;
+      return [0.44 + 0.1 * across + rib + 0.12 * (b(u, v) - 0.5), edge * 0.85, 0.55, (u - 0.5) * 0.9, 0];
+    });
+  },
+  /** Skin of a prickly pear pad with its spine cushions. */
+  pad(c) {
+    const b = tileNoise(43, 9, 9);
+    c.fill((u, v) => {
+      const row = Math.floor(v * 9);
+      const du = (((u * 7 + 0.5 * (row % 2)) % 1) - 0.5) / 7;
+      const dv = ((v * 9) % 1 - 0.5) / 9;
+      const d = Math.hypot(du, dv) / 0.017;
+      const spot = Math.max(0, 1 - d);
+      return [0.46 + 0.16 * (b(u, v) - 0.5) + 0.3 * spot, Math.min(1, 1.6 * spot), 0.2, d < 2 ? 14 * du : 0, d < 2 ? 14 * dv : 0];
+    });
+  },
+  lavender(c) {
+    for (let i = 0; i < 90; i++) {
+      const x = 0.5 + c.r(-0.25, 0.25);
+      c.leaf(x, c.r(-0.02, 0.2), UP + (0.5 - x) * 2.2 + c.r(-0.5, 0.5), c.r(0.16, 0.3), 0.008, 0.36 + 0.2 * (i / 90), 0, { rib: 0 });
+    }
+    for (let i = 0; i < 44; i++) {
+      const x = 0.5 + c.r(-0.2, 0.2);
+      const a = UP + (0.5 - x) * 2.4 + c.r(-0.16, 0.16);
+      const l = c.r(0.55, 0.9);
+      c.leaf(x, 0.05, a, l, 0.0045, 0.5, 0, { rib: 0, at: 0.2 });
+      for (let k = 0; k < 13; k++) {
+        const t = l * (0.72 + 0.022 * k);
+        c.dot(x + Math.cos(a) * t + c.r(-0.008, 0.008), 0.05 + Math.sin(a) * t, c.r(0.009, 0.014) * (1.1 - 0.03 * k), c.r(0.4, 0.7));
+      }
+    }
+  },
+  /** Climbing leaves, hanging, all over the cell with a ragged lower edge. */
+  ivy(c) {
+    for (let i = 0; i < 520; i++) {
+      const t = i / 520;
+      const x = c.r(0.03, 0.97);
+      const floor = 0.16 + 0.12 * Math.sin(x * 21) + 0.08 * Math.sin(x * 47 + 1);
+      const y = c.r(floor, 0.95);
+      const l = c.r(0.055, 0.085);
+      const a = -UP + c.r(-0.8, 0.8);
+      const s = 0.26 + 0.36 * t + c.r(-0.07, 0.07);
+      for (const side of [-0.75, 0.75, 0]) c.leaf(x, y, a + side, l * (side ? 0.75 : 1), l * 0.3, s, 0);
+    }
+  },
+  /** Clipped small leaves, dense in the middle: hedges and pittosporum. */
+  box(c) {
+    bunch(c, 620, 0.45, (x, y, a, s) => c.leaf(x, y, a, c.r(0.05, 0.075), 0.019, s, 0, { tilt: 0.45, thin: 0.45 }));
+  },
+  weed(c) {
+    blades(c, 34, { spread: 1.7, len: 0.8, half: 0.011, bend: 0.16, foot: 0.24 });
+    for (let i = 0; i < 46; i++) {
+      const x = 0.5 + c.r(-0.32, 0.32);
+      c.leaf(x, c.r(0, 0.3), UP + (0.5 - x) * 2.6 + c.r(-0.7, 0.7), c.r(0.1, 0.2), 0.024, 0.3 + 0.3 * (i / 46), 0);
+    }
+    for (let i = 0; i < 16; i++) c.dot(0.5 + c.r(-0.35, 0.35), c.r(0.35, 0.8), c.r(0.014, 0.022), c.r(0.55, 0.75));
+  },
+  /** Fallen leaves or petals, lying apart. */
+  litter(c) {
+    for (let i = 0; i < 74; i++) {
+      const [x, y, a] = c.spot(0.43, 0.5);
+      c.leaf(x, y, a + c.r(-3, 3), c.r(0.05, 0.085), c.r(0.012, 0.022), c.r(0.32, 0.66), c.r() < 0.4 ? 1 : 0, { thin: 0 });
+    }
+  },
+  flowers(c) {
+    for (let i = 0; i < 170; i++) {
+      const x = 0.5 + c.r(-0.42, 0.42);
+      c.leaf(x, c.r(-0.02, 0.5), UP + (0.5 - x) * 1.2 + c.r(-0.9, 0.9), c.r(0.1, 0.17), 0.02, 0.28 + 0.3 * (i / 170), 0);
+    }
+    for (let i = 0; i < 52; i++) {
+      const x = 0.5 + c.r(-0.42, 0.42);
+      const y = c.r(0.34, 0.86);
+      const s = c.r(0.5, 0.72);
+      const n = 5;
+      const turn = c.r(0, 6);
+      for (let k = 0; k < n; k++) c.leaf(x, y, turn + (k / n) * 2 * Math.PI, 0.036, 0.014, s, 1, { at: 0.6, rib: 0 });
+      c.dot(x, y, 0.009, 0.8, 0.4);
+    }
+  },
   /** Palm crown from above, for shadows. */
   star(c) {
     for (let k = 0; k < 17; k++) {
@@ -333,47 +431,58 @@ function halve(level) {
   const w = level.width >> 1;
   const h = level.height >> 1;
   const out = new Uint8Array(4 * w * h);
-  const { data, width } = level;
+  const { data, width, normal } = level;
+  const flat = normal ? new Uint8Array(2 * w * h) : null;
   for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {
       const a = 4 * (2 * i + 2 * j * width);
       const ks = [a, a + 4, a + 4 * width, a + 4 * width + 4];
-      let r = 0; let g = 0; let b = 0; let s = 0;
+      let r = 0; let g = 0; let b = 0; let s = 0; let nx = 0; let ny = 0;
       for (const k of ks) {
         const weight = data[k + 3] + 1;
         r += data[k] * weight;
         g += data[k + 1] * weight;
         b += data[k + 2] * weight;
         s += weight;
+        if (flat) {
+          nx += normal[k / 2] * weight;
+          ny += normal[k / 2 + 1] * weight;
+        }
       }
       const o = 4 * (i + j * w);
       out[o] = r / s;
       out[o + 1] = g / s;
       out[o + 2] = b / s;
       out[o + 3] = (s - 4) / 4;
+      if (flat) {
+        flat[o / 2] = nx / s;
+        flat[o / 2 + 1] = ny / s;
+      }
     }
   }
-  return { data: out, width: w, height: h };
+  return { data: out, width: w, height: h, normal: flat };
 }
 
 /**
  * Generator: paint the atlas; yields after every cell and level.
  * @param {number} res pixels of a cell's side, a power of two
- * @returns {Generator<void, { data: Uint8Array, width: number, height: number }[]>} mip levels,
- *   the last one with cells of 8 pixels
+ * @returns {Generator<void, { data: Uint8Array, width: number, height: number, normal: Uint8Array }[]>} mip levels,
+ *   the last one with cells of 8 pixels; `normal`: two bytes per pixel, null without `normals`
  */
-export function* leafAtlasJob(res) {
+export function* leafAtlasJob(res, normals = true) {
   const width = res * ATLAS_COLS;
   const height = res * ATLAS_ROWS;
-  const base = { data: new Uint8Array(4 * width * height), width, height };
+  const base = { data: new Uint8Array(4 * width * height), width, height, normal: normals ? new Uint8Array(2 * width * height).fill(128) : null };
+  const byte = (v) => 128 + 127 * Math.min(1, Math.max(-1, v));
   const wanted = [];
   for (let id = 0; id < CELLS.length; id++) {
     const c = new Cell(res, 7919 * (id + 1));
     PAINT[CELLS[id]](c);
-    let shade = 0; let mask = 0; let sum = 0;
+    let shade = 0; let mask = 0; let thin = 0; let sum = 0;
     for (let k = 0; k < res * res; k++) {
       shade += c.shade[k] * c.alpha[k];
       mask += c.mask[k] * c.alpha[k];
+      thin += c.thin[k] * c.alpha[k];
       sum += c.alpha[k];
     }
     const x0 = (id % ATLAS_COLS) * res;
@@ -386,7 +495,12 @@ export function* leafAtlasJob(res) {
         const clear = a <= 0;
         base.data[o] = 255 * Math.min(1, Math.max(0, clear ? shade / sum : c.shade[k]));
         base.data[o + 1] = 255 * Math.min(1, clear ? mask / sum : c.mask[k]);
+        base.data[o + 2] = 255 * Math.min(1, clear ? thin / sum : c.thin[k]);
         base.data[o + 3] = 255 * Math.min(1, a);
+        if (normals && !clear) {
+          base.normal[o / 2] = byte(c.nx[k]);
+          base.normal[o / 2 + 1] = byte(c.ny[k]);
+        }
       }
     }
     wanted.push(coverage(base.data, width, x0, y0, res, 1));
@@ -425,8 +539,8 @@ export function* leafAtlasJob(res) {
 }
 
 /** The whole atlas at once. */
-export function leafAtlas(res) {
-  const job = leafAtlasJob(res);
+export function leafAtlas(res, normals = true) {
+  const job = leafAtlasJob(res, normals);
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;

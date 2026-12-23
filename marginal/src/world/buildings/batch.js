@@ -3,17 +3,19 @@
  * material. Ranges of removed pieces are kept and used again for pieces that fit, so that the
  * buffers are compacted rarely; when nothing fits they are compacted, a few pieces at a time, then grown.
  */
-import { Box3, BatchedMesh, BufferAttribute, BufferGeometry, Sphere, Vector3 } from 'three';
+import { Box3, BatchedMesh, BufferAttribute, BufferGeometry, Matrix4, Sphere, Vector3 } from 'three';
 
 const ROUND = 256;                                  // vertices; reserved ranges are multiples of this
 const SLICE = 1.5;                                  // milliseconds of moving pieces between two yields
+const MATRIX = new Matrix4();
 const roundUp = (n, k) => Math.ceil(n / k) * k;
 
 function toGeometry(piece) {
   const g = new BufferGeometry();
   for (const [name, a] of Object.entries(piece.attributes)) g.setAttribute(name, new BufferAttribute(a.array, a.itemSize, a.normalized));
   g.setIndex(new BufferAttribute(piece.index, 1));
-  const [x0, y0, z0, x1, y1, z1] = piece.box;
+  const { origin: o, unit: s } = piece;
+  const [x0, y0, z0, x1, y1, z1] = s ? piece.box.map((v, k) => (v - o[k % 3]) / s) : piece.box;
   g.boundingBox = new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
   g.boundingSphere = g.boundingBox.getBoundingSphere(new Sphere());
   return g;
@@ -50,7 +52,7 @@ export class Batch {
   }
 
   /**
-   * Put a piece (from `Writer.take`) into the batch, invisible. A generator: it yields while it makes room; the
+   * Put a piece (from `Writer.take`; packed or not, but all pieces of a batch alike) into the batch, invisible. A generator: it yields while it makes room; the
    * batch can be drawn, added to and removed from in between.
    * @returns {number|null} its id; null for an empty piece
    */
@@ -77,6 +79,7 @@ export class Batch {
       this.mesh.setInstanceCount(this.pieces);
     }
     const id = this.mesh.addInstance(slot.geometry);
+    if (piece.unit) this.mesh.setMatrixAt(id, MATRIX.makeScale(piece.unit, piece.unit, piece.unit).setPosition(...piece.origin));
     this.mesh.setVisibleAt(id, false);
     this.live.set(id, { ...slot, triangles: piece.index.length / 3, visible: false });
     return id;

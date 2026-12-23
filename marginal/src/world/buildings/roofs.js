@@ -397,10 +397,10 @@ export function* roofSteps(b, { overhang = true } = {}) {
   if (b.is.annex) {
     const host = b.rings[0].filter((e) => e.party && !(e.other < b.eave + 0.4)).sort((p, q) => q.l - p.l)[0];
     let to = host && [host.nx, host.nz];
-    if (!to) {                                      // a shed in the garden: half of them have a sloping roof
-      if (b.seed % 2 || b.rings[0].length > 8) return flat();
+    if (!to) {                                      // a shed in the garden: most of them have a sloping roof
+      if (b.seed % 4 === 0 || b.rings[0].length > 8) return flat();
       const r = minAreaRect(plain[0]);
-      to = b.seed % 4 ? [-r.uz, r.ux] : [r.uz, -r.ux];
+      to = b.seed % 8 < 4 ? [-r.uz, r.ux] : [r.uz, -r.ux];
     }
     planes = planeFaces(plain, ...to, Math.min(LEAN, 0.7 / extent(plain[0], ...to)), b.eave);
   } else if (name === 'shed' || name === 'sawtooth') {

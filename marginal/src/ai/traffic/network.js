@@ -720,32 +720,47 @@ export class Network {
     // Would a bus on this way brush past those who wait at the other lines?
     const p = [0, 0, 0, 0];
     const box = { x: 0, z: 0, s: 0, c: 0, hl: 2.7, hw: 1.15 };
+    const waits = (o, back) => {
+      const at = o.hold - back - box.hl;
+      (at < 0 ? o.from.track : o.track).at(at < 0 ? o.from.len + at : at, p);
+      box.x = p[0]; box.z = p[1]; box.s = p[2]; box.c = -p[3];
+      return box;
+    };
+    for (const m of moves) for (const o of moves) if (o.from !== m.from && !m.sweeps) m.sweeps = this.brushes(m, waits(o, 0));
+    // It does not, but its tail cuts the bend a little: they wait a little further back.
     for (const m of moves) {
+      if (m.sweeps || m.minRadius < 4.8) continue;
       for (const o of moves) {
-        if (o.from === m.from || m.sweeps) continue;
-        const at = o.hold - box.hl;
-        (at < 0 ? o.from.track : o.track).at(at < 0 ? o.from.len + at : at, p);
-        box.x = p[0]; box.z = p[1]; box.s = p[2]; box.c = -p[3];
-        m.sweeps = this.brushes(m, box);
+        if (o.from === m.from || o.from.len < 12 || !this.brushes(m, waits(o, 0), true)) continue;
+        let back = 0.5;
+        while (back < 2.6 && this.brushes(m, waits(o, back), true)) back += 0.5;
+        if (back < 2.6) o.hold -= back;
       }
     }
   }
 
-  /** Does a bus that drives this move touch a box `{ x, z, s, c, hl, hw }` with its body, which swings out at both ends? */
-  brushes(move, box) {
-    if (!move.bus) {
+  /**
+   * Does a bus that drives this move touch a box `{ x, z, s, c, hl, hw }` with its body, which swings out at both ends?
+   * @param {boolean} [cuts] with the rear axle dragged after the front one, as real wheels are: the tail cuts the bend. Else both keep to the line.
+   */
+  brushes(move, box, cuts = false) {
+    const key = cuts ? 'tail' : 'bus';
+    if (!move[key]) {
       const f = [0, 0, 0, 0]; const r = [0, 0, 0, 0];
       const point = (s, out) => (s < 0 ? move.from.track.at(move.from.len + s, out) : s > move.len ? move.to.track.at(s - move.len, out) : move.track.at(s, out));
-      move.bus = [];
+      const list = move[key] = [];
+      point(-BUS.over - BUS.wb, r);
       for (let s = 0; s <= move.len + BUS.length; s += 1) {
-        point(s - BUS.over, f); point(s - BUS.over - BUS.wb, r);
+        point(s - BUS.over, f);
+        if (!cuts) point(s - BUS.over - BUS.wb, r);
         const l = Math.hypot(f[0] - r[0], f[1] - r[1]) || 1;
         const sin = (f[0] - r[0]) / l; const cos = (r[1] - f[1]) / l;
+        if (cuts) { r[0] = f[0] - sin * BUS.wb; r[1] = f[1] + cos * BUS.wb; }
         const ahead = BUS.wb / 2 + BUS.over - BUS.length / 2;
-        move.bus.push({ x: (f[0] + r[0]) / 2 + sin * ahead, z: (f[1] + r[1]) / 2 - cos * ahead, s: sin, c: cos, hl: BUS.length / 2, hw: BUS.hw });
+        list.push({ x: (f[0] + r[0]) / 2 + sin * ahead, z: (f[1] + r[1]) / 2 - cos * ahead, s: sin, c: cos, hl: BUS.length / 2, hw: BUS.hw + (cuts ? 0.2 : 0) });
       }
     }
-    return move.bus.some((b) => boxesOverlap(b, box));
+    return move[key].some((b) => boxesOverlap(b, box));
   }
 }
 

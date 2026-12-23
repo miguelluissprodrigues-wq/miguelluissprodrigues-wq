@@ -1,16 +1,17 @@
-/** The real world, when it is there: budgets of A.7 at the densest places, Low and High. */
+/** The real world, when it is there: budgets of A.7 at the densest places, Low and High (TIERS=medium,ultra for the others). */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { run } from './lib/browser.mjs';
 
 const PLACES = { townNorth: [400, -1800], oldTown: [-49, 215], parede: [5250, -250], birre: [-2380, -1650] };
 // Triangles of the whole system in one view: A.7 gives Low 125 k near + 40 k far.
-const LIMIT = { low: { calls: 30, triangles: 165000, shadow: 0 }, high: { calls: 30, triangles: 900000, shadow: 350000 } };
+const HIGH = { calls: 30, triangles: 900000, shadow: 350000 };
+const LIMIT = { low: { calls: 30, triangles: 165000, shadow: 0 }, medium: HIGH, high: HIGH, ultra: { ...HIGH, triangles: 1200000 } };
 
 const there = await access('data/manifest.json').then(() => true, () => false);
 if (!there) console.log('SKIPPED: no data/manifest.json');
 else {
-  for (const quality of ['low', 'high']) {
+  for (const quality of (process.env.TIERS || 'low,high').split(',')) {
     await run({ task: 'buildings.data', sys: 'buildings', world: 'data', at: '-49,215', quality, viewport: { width: 1280, height: 720 } }, async ({ game }) => {
       for (const [name, [x, z]] of Object.entries(PLACES)) {
         await game.teleport(x, z);

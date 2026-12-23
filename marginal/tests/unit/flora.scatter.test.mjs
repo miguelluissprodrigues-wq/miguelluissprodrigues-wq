@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { quadRect } from '../../src/world/stream.js';
-import { BLOCK, COVER, COVERS, GARDEN_BORDER, MODE, WILD_MAX, createScatter, occupancyJob } from '../../src/world/flora/scatter.js';
+import { BLOCK, COVER, COVERS, GRASS, GARDEN_BORDER, MODE, WILD_MAX, createScatter, occupancyJob } from '../../src/world/flora/scatter.js';
+import { grassShare } from '../../src/world/flora/cover.js';
 import { plantTypes } from '../../src/world/flora/species.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
@@ -135,9 +136,11 @@ test('garden shrubs keep clear of the tile border, beyond which houses are unkno
   for (const [x, z] of got) assert.ok(Math.min(x, z, 500 - x, 500 - z) >= GARDEN_BORDER, `${x}, ${z}`);
 });
 
-test('every kind of ground cover has its row, and turf the colour of an existing class', () => {
+test('every kind of ground cover has its row, and grass an existing class', () => {
   assert.deepEqual(Object.values(COVER).sort((a, b) => a - b), COVERS.map((_, i) => i));
-  for (const c of COVERS) assert.ok(c.ground ? c.ground in S : c.c1 && c.c2, JSON.stringify(c));
+  for (const c of COVERS) assert.ok(c.c1 && c.c2, JSON.stringify(c));
+  assert.ok(GRASS.length <= 6, 'the picture of the ground has six fields');
+  for (const g of GRASS) assert.ok(g.surface in S, g.surface);
 });
 
 const DATA = new URL('../../data/manifest.json', import.meta.url);
@@ -201,7 +204,7 @@ test('density: never more than the pools are made for, and it scales', () => {
     assert.equal(n(0), 0);
   }
   const { scatter, grid } = flat(() => S.garden);
-  assert.ok(all(scatter.wild(grid(0, 0, 500), { x0: 0, z0: 0, x1: 500, z1: 500 }, 1)).n < 400, 'open gardens stay sparse');
+  assert.ok(all(scatter.wild(grid(0, 0, 500), { x0: 0, z0: 0, x1: 500, z1: 500 }, 1)).n < 0.02 * 250000, 'open gardens stay lawns with islands');
 });
 
 test('fixture: wild plants keep off buildings, parking slots, streets and pools', async () => {
@@ -263,4 +266,76 @@ test('far clumps stand on forest only and never on a tile border', () => {
     assert.equal(world.coverAt(x, z), S.forest);
     assert.ok(Math.abs((x - world.bounds.xMin) % world.tileSize) > 0.5 && Math.abs((z - world.bounds.zMin) % world.tileSize) > 0.5);
   }
+});
+
+test('grass: only on its classes, never across an edge, every beginning of a cell spread evenly', () => {
+  // The edge between lawn and pavement runs at an angle, as it does in the town: cells are the 1 m staircase of it.
+  const hard = (x, z) => x > 30 + 0.4 * z;
+  const { scatter, grid } = flat((x, z) => (hard(x, z) ? S.pavement : S.lawn));
+  const g = grid(0, 0, 100);
+  const got = [];
+  for (let i = 0; i < 33; i++) for (let j = 0; j < 10; j++) scatter.grass(() => g, i, j, 3, 216, (x, y, z, scale, turn, kind) => got.push([x, z, kind]));
+  assert.ok(got.length > 10000);
+  let over = 0;
+  for (const [x, z, kind] of got) {
+    assert.equal(GRASS[kind].surface, 'lawn');
+    if (x > 30 + 0.4 * z) over = Math.max(over, x - 30 - 0.4 * z);
+  }
+  assert.ok(over < 0.35, `a blade ${over} m into the pavement`);
+  const cell = [];
+  scatter.grass(() => g, 2, 2, 3, 216, (x, y, z) => cell.push([x, z]));
+  for (const n of [24, 60, 216]) {
+    const quarters = [0, 0, 0, 0];
+    for (const [x, z] of cell.slice(0, n)) quarters[(x > 7.5 ? 1 : 0) + (z > 7.5 ? 2 : 0)]++;
+    assert.ok(Math.min(...quarters) > 0.7 * (n / 4), `${n}: ${quarters}`);
+  }
+  assert.deepEqual(grassShare(0, 18), 1);
+  assert.ok(grassShare(18, 18) < 0.4 && grassShare(10, 18) < 1);
+  const bare = flat(() => S.asphalt);
+  bare.scatter.grass(() => bare.grid(0, 0, 100), 3, 3, 3, 216, () => assert.fail('grass on asphalt'));
+});
+
+test('dressing: hedges are covered from end to end, creepers lie on the tops of garden walls, beds in gardens only', async () => {
+  const { scatter, grid } = flat(() => S.garden);
+  const type = (name) => world.ids.barrierType[name];
+  const lines = [['hedge', 1.5, [20, 20, 60, 20]], ['hedge', 1.2, [20, 40, 20, 70]], ['gardenWall', 1.6, [5, 100, 240, 130]]];
+  const data = {
+    trees: { qStart: [0, 0, 0, 0, 0] },
+    barriers: { qStart: [0, 3, 3, 3, 3], type: lines.map(([n]) => type(n)), height: lines.map((l) => l[1]), vertStart: [0, 2, 4, 6], xz: lines.flatMap((l) => l[2]) },
+  };
+  const rect = { x0: 0, z0: 0, x1: 250, z1: 250 };
+  const g = grid(0, 0, 500);
+  const list = (density, on = g) => {
+    const b = all(scatter.dress(data, on, 0, rect, density));
+    return Array.from({ length: b.n }, (_, i) => ({ name: plants.types.find((t) => t.base === b.b[4 * i + 1]).name, x: b.a[4 * i], y: b.a[4 * i + 1], z: b.a[4 * i + 2], s: b.a[4 * i + 3], turn: b.b[4 * i] }));
+  };
+  const full = list(1);
+  const faces = full.filter((p) => p.name === 'hedgeFace');
+  const long = faces.filter((p) => p.z === 20).map((p) => p.x).sort((a, b) => a - b);
+  const width = 2 * 0.72 * plants.types[plants.id.hedgeFace].crownR;
+  for (let i = 1; i < long.length; i++) assert.ok(long[i] - long[i - 1] <= width, 'a gap in the hedge');
+  assert.ok(long[0] - 20 < width / 2 + 0.05 && 60 - long[long.length - 1] < width / 2 + 0.05);
+  for (const p of faces.filter((q) => q.x === 20)) {
+    // The piece lies along the hedge, here along z, and is as high as the hedge.
+    assert.ok(Math.abs(Math.sin(p.turn)) > 0.999 && Math.abs(p.s * 1.5 - 1.2) < 1e-6);
+  }
+  const creepers = full.filter((p) => p.name.startsWith('creeper'));
+  assert.ok(creepers.length > 3, 'creepers ' + creepers.length);
+  for (const p of creepers) {
+    assert.ok(Math.abs(p.z - 100 - ((p.x - 5) * 30) / 235) < 0.01, 'off the wall');
+    assert.ok(Math.abs(p.y + 0.78 * 1.3 * p.s - 21.6) < 1e-3, 'not on its top');
+  }
+  assert.ok(full.some((p) => p.name === 'weed'));
+  assert.deepEqual([...new Set(list(0).map((p) => p.name.replace(/Ivy|Magenta/, '')))].sort(), ['creeper', 'hedgeFace'], 'density 0: hedges and creepers only');
+  g.block.fill(BLOCK.EDGE);
+  assert.ok(list(1).filter((p) => /lavender|aloe|bed/.test(p.name)).length > 200);
+  const paved = flat(() => S.plaza);
+  assert.ok(!list(1, paved.grid(0, 0, 500)).some((p) => /lavender|aloe|bed|creeper/.test(p.name)));
+});
+
+test('scrub has clumps beyond the single shrubs, of its own kind', () => {
+  const { scatter, grid } = flat(() => S.scrub);
+  const b = scatter.canopy(grid(0, 0, 500), { x0: 0, z0: 0, x1: 250, z1: 250 }, 1);
+  assert.ok(b.n > 60, String(b.n));
+  for (let i = 0; i < b.n; i++) assert.equal(b.b[4 * i + 1], plants.types[plants.id.clumpScrub].base);
 });

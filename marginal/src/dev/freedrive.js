@@ -152,7 +152,7 @@ export default function create(ctx) {
   let saved = null;                    // vehicle of the save
   let next = null;                     // { type, pose, … }: comes when the old vehicle has gone
   let speedLine; let placeLine; let hintLine;
-  let view = 0;
+  let view = 0;                        // chase distance, index into CAMERAS
   let lamps;                           // undefined: by themselves
   let overturned = 0;                  // s
   let sincePlace = Infinity;           // s since street and zone were looked up
@@ -489,14 +489,15 @@ export default function create(ctx) {
       streets.flush();
     },
 
-    /** The vehicle; its place is core's part of the save, clock and weather those of `environment`. */
+    /** The vehicle and the chase distance; its place is core's part of the save, clock and weather those of `environment`. */
     serialize() {
-      if (!car) return { v: 1, type: saved ? saved.type : FIRST, color: saved ? saved.color : null };
-      return { v: 1, type: next ? next.type : car.type, color: next ? null : car.color ?? null };
+      if (!car) return { v: 1, type: saved ? saved.type : FIRST, color: saved ? saved.color : null, view };
+      return { v: 1, type: next ? next.type : car.type, color: next ? null : car.color ?? null, view };
     },
     deserialize(data) {
       if (data.v !== 1) throw new Error('freedrive: unknown save version ' + data.v);
       if (TYPES.includes(data.type)) saved = { type: data.type, color: Number.isInteger(data.color) ? data.color : undefined };
+      view = CAMERAS[data.view] ? data.view : 0;           // parts of before have none
     },
 
     /** Gives everything taken in `init` back and removes what it made. */

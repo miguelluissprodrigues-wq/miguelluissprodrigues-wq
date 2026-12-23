@@ -1,7 +1,7 @@
 /**
  * Layout on phone profiles, on the real map when it is there (docs/PHONE.md §2): title, play, pause menu and every page in both
  * orientations with safe areas; nothing overlaps or is cut off, targets and texts are large enough; turning the phone while a
- * car is driven. Pictures: tests/out/phone/.
+ * car is driven; a change of quality on an open page. Pictures: tests/out/phone/.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -18,6 +18,17 @@ const inspect = (game, insets) => game.eval((inset) => {
   const bad = [];
   const app = document.getElementById('app').getBoundingClientRect();
   const safe = { left: (inset.left || 0), top: (inset.top || 0), right: app.width - (inset.right || 0), bottom: app.height - (inset.bottom || 0) };
+  /** Is a part of this text hidden by a box around it? By how many px, at most. */
+  const clipped = (e, r) => {
+    let most = 0;
+    for (let box = e; box && box.id !== 'app'; box = box.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(box);
+      const b = box.getBoundingClientRect();
+      if (overflowX !== 'visible') most = Math.max(most, b.left - r.left, r.right - b.right);
+      if (overflowY !== 'visible') most = Math.max(most, b.top - r.top, r.bottom - b.bottom);
+    }
+    return most;
+  };
   /** The part of an element that its scrolling box lets through, or null. */
   const seen = (e) => {
     const r = e.getBoundingClientRect();
@@ -65,6 +76,7 @@ const inspect = (game, insets) => game.eval((inset) => {
     if (r.left < safe.left - 1 || r.right > safe.right + 1 || r.top < safe.top - 1 || r.bottom > safe.bottom + 1) {
       bad.push(`text cut off: ${e.textContent.slice(0, 30)} ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);
     }
+    if (clipped(e, r) > 1) bad.push(`text cut off by its box, ${clipped(e, r).toFixed(0)} px: ${e.textContent.slice(0, 30)}`);
     for (const [button, o] of targets) {
       if (!button.contains(e) && !e.contains(button) && r.left < o.right - 1 && o.left < r.right - 1 && r.top < o.bottom - 1 && o.top < r.bottom - 1) {
         bad.push(`text under ${name(button)}: ${e.textContent.slice(0, 30)}`);
@@ -135,6 +147,20 @@ for (const [phone, other, quality, lang] of [
     const hint = () => game.eval(() => getComputedStyle(document.querySelector('#touch .hint')).display !== 'none');
     const tall = phone.viewport.height > phone.viewport.width;
     assert.equal(await hint(), tall);
+    const strip = () => game.eval(() => {
+      const r = document.querySelector('#touch .hint').getBoundingClientRect();
+      const over = [...document.querySelectorAll('#touch button:not([hidden])')].map((b) => [b.dataset.touch, b.getBoundingClientRect()])
+        .filter(([, b]) => r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom).map(([id]) => id);
+      return { over, top: r.top, bottom: r.bottom, view: document.getElementById('game').getBoundingClientRect().bottom };
+    });
+    if (tall) {
+      await checked(session, phone, 'play with the hint');
+      const s = await strip();
+      assert.deepEqual(s.over, [], 'the hint covers a control');
+      assert.ok(s.top > s.view * 0.75 && s.bottom <= s.view + 0.5, `the hint is at the bottom of the view: ${JSON.stringify(s)}`);
+      await game.render();
+      await picture('hint');
+    }
     await game.step(60 * 4);
     assert.equal(await hint(), false);
     await game.render();
@@ -153,7 +179,14 @@ for (const [phone, other, quality, lang] of [
     await gas.up();
     await game.step(60);
     await game.render();
+    // Started on its side, the first tall view is this one.
+    assert.equal(await hint(), !tall);
     await checked(session, other, 'turned');
+    if (!tall) {
+      assert.deepEqual((await strip()).over, []);
+      await game.step(60 * 4);
+      assert.equal(await hint(), false);
+    }
     await drivable(session, other);
     const speed = () => game.eval(() => window.__game.ctx.systems.freedrive.car.state.speed);
     const again = await touch.down('[data-touch=throttle]');
@@ -202,3 +235,37 @@ for (const [phone, other, quality, lang] of [
   });
   console.log(phone.name + ' ok');
 }
+
+// Another quality, across the Low boundary, on the open Free drive page: every system is built again under it, and every row stays.
+await runPhone(PHONES.pro.wide, { ...options, quality: 'medium', lang: 'pt' }, async (session) => {
+  const { page, game, touch, shot } = session;
+  await touch.tap('#card-menu li:first-child button');
+  await page.waitForSelector('#card', { state: 'hidden' });
+  await game.step(2);
+  await touch.tap('[data-touch=pause]');
+  await game.step(2);
+  await touch.tap('#shell .core-menu [data-id=freedrive]');
+  const rows = () => game.eval(() => [...document.querySelectorAll('#shell .row')].map((r) => r.dataset.id));
+  const all = await rows();
+  assert.deepEqual(all, ['vehicle', 'reset', 'time', 'weather', 'camera', 'quality', 'language', 'saver']);
+  await touch.tap('#shell .row[data-id=camera] button[data-value="1"]');
+  for (const tier of ['low', 'high']) {
+    const old = await game.eval(() => { window.__old = window.__game.ctx.systems.environment; return !!window.__old; });
+    assert.ok(old);
+    await touch.tap(`#shell .row[data-id=quality] button[data-value=${tier}]`);
+    await page.waitForFunction((t) => {
+      const { ctx } = window.__game;
+      return ctx.config.quality === t && ctx.systems.environment && ctx.systems.environment !== window.__old && !ctx.game.isPausedFor('loading');
+    }, tier);
+    assert.deepEqual(await rows(), all, 'on ' + tier);
+    assert.equal(await page.getAttribute(`#shell .row[data-id=quality] button[data-value=${tier}]`, 'aria-pressed'), 'true');
+    assert.equal(await page.getAttribute('#shell .row[data-id=camera] button[data-value="1"]', 'aria-pressed'), 'true', 'the chosen camera stays');
+    await checked(session, PHONES.pro.wide, 'after ' + tier);
+    // The rows are those of the new systems.
+    await touch.tap('#shell .row[data-id=weather] button[data-value=fog]');
+    assert.equal(await game.eval(() => window.__game.ctx.env.weather.kind), 'fog');
+    await touch.tap('#shell .row[data-id=weather] button[data-value=clear]');
+  }
+  await shot('pro-wide-requality');
+});
+console.log('quality on an open page ok');

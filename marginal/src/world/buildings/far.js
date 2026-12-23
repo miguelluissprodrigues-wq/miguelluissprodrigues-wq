@@ -4,6 +4,7 @@
  * channel G of `ctx.gfx.tileMask`; on Low the index buffers hold only the tiles in range.
  */
 import { Box3, BufferAttribute, BufferGeometry, Color, Group, Mesh, Sphere, Vector3 } from 'three';
+import { hash32 } from '../../core/hash.js';
 import { minAreaRect, triangulate } from './roofs.js';
 import { weathered } from './palette.js';
 import { pacer } from './writer.js';
@@ -34,10 +35,11 @@ export function boxOutline(ring) {
 /** Append a prism without floor to `out = { position, normal, color, index }` (plain arrays). */
 export function farPrism(out, ring, y0, y1, wall, roof) {
   const n = ring.length;
-  const push = (x, y, z, nx, ny, nz, c) => {
+  const high = Math.max(0, y1 - y0 - SINK);             // the alpha byte: height above the ground in 25 cm, for rows of windows
+  const push = (x, y, z, nx, ny, nz, c, rise = 0) => {
     out.position.push(x, y, z);
     out.normal.push(nx * 127, ny * 127, nz * 127, 0);
-    out.color.push(c[0], c[1], c[2], 255);
+    out.color.push(c[0], c[1], c[2], Math.min(255, Math.round(rise * 4)));
     return out.position.length / 3 - 1;
   };
   for (let k = 0; k < n; k++) {
@@ -48,8 +50,8 @@ export function farPrism(out, ring, y0, y1, wall, roof) {
     const nz = (q[0] - p[0]) / l;
     const a = push(p[0], y0, p[1], nx, 0, nz, wall);
     push(q[0], y0, q[1], nx, 0, nz, wall);
-    push(q[0], y1, q[1], nx, 0, nz, wall);
-    push(p[0], y1, p[1], nx, 0, nz, wall);
+    push(q[0], y1, q[1], nx, 0, nz, wall, high);
+    push(p[0], y1, p[1], nx, 0, nz, wall, high);
     out.index.push(a, a + 1, a + 2, a, a + 2, a + 3);
   }
   const first = ring.map((p) => push(p[0], y1, p[1], 0, 1, 0, roof))[0];
@@ -118,8 +120,13 @@ export class FarBuildings {
         for (let v = chunk.vertStart[i]; v < chunk.vertStart[i + 1]; v++) ring.push([chunk.xz[2 * v], chunk.xz[2 * v + 1]]);
         const c = this.colours[chunk.tone[i]];
         const tall = chunk.top[i] - chunk.base[i] > 11 || chunk.area[i] > 700;     // the far data has no roof type
-        const wall = this.debug || c.wall;
-        farPrism(out, boxes ? boxOutline(ring) : ring, chunk.base[i] - SINK, chunk.top[i], wall, this.debug || (tall ? c.flat : c.tiles));
+        const h = hash32(Math.round(ring[0][0]), Math.round(ring[0][1]));
+        const vary = (k, by) => 1 + by * (((h >>> k) & 255) / 255 - 0.5);
+        const shade = vary(0, 0.30);
+        const paint = [c.wall[0] * shade, c.wall[1] * shade * vary(8, 0.06), c.wall[2] * shade * vary(16, 0.20)].map((v) => Math.min(255, v));
+        const wall = this.debug || paint;
+        const cap = (tall ? c.flat : c.tiles).map((v) => Math.min(255, v * vary(12, 0.34)));
+        farPrism(out, boxes ? boxOutline(ring) : ring, chunk.base[i] - SINK, chunk.top[i], wall, this.debug || cap);
         while (tile.length < (out.position.length / 3) * 2) tile.push(ix, iz);
         records++;
         if (due()) {

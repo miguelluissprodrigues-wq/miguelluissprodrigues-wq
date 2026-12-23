@@ -211,7 +211,8 @@ const bluePixels = (game) => game.eval(async () => {
     if (b > r + 12 && b > g + 4) blue.push(p);
   }
   // Which of them are ground above the sea? Ask the meshes.
-  const meshes = ['terrain.lod0', 'terrain.lod1', 'terrain.far'].map((n) => scene.getObjectByName(n));
+  const meshes = [];
+  scene.traverse((o) => { if (['terrain.lod0', 'terrain.lod1', 'terrain.far'].includes(o.name)) meshes.push(o); });
   const ray = new Raycaster();
   const step = Math.max(1, Math.floor(blue.length / 400));
   const bad = [];

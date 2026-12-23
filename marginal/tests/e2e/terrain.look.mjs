@@ -53,6 +53,33 @@ for (const quality of ['low', 'high']) {
       if (quality === 'low') assert.ok(s.triangles.main <= 90000 && s.gpuMB <= 80, name);
     }
 
+    // What the ground costs: texture units of its programs, `discard` only where basins are cut out, one shared library.
+    const cost = await game.eval(() => {
+      const { ctx } = window.__game;
+      const gl = ctx.renderer.getContext();
+      const samplers = new Set([gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY, gl.SAMPLER_2D_ARRAY_SHADOW, gl.SAMPLER_CUBE_SHADOW,
+        gl.INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D, gl.INT_SAMPLER_2D_ARRAY, gl.UNSIGNED_INT_SAMPLER_2D_ARRAY]);
+      const out = { discards: 0, most: 0, decals: 0, matlib: ctx.gfx._tracked.get('matlib') / 1048576 };
+      for (const p of ctx.renderer.info.programs) {
+        const source = gl.getShaderSource(p.fragmentShader);
+        if (!source.includes('uTerIds') && !source.includes('vDecKind')) continue;
+        let units = 0;
+        for (let i = 0; i < gl.getProgramParameter(p.program, gl.ACTIVE_UNIFORMS); i++) {
+          const u = gl.getActiveUniform(p.program, i);
+          if (samplers.has(u.type) && !/^batching/.test(u.name)) units += u.size;
+        }
+        out.most = Math.max(out.most, units);
+        if (source.includes('vDecKind')) out.decals = units;
+        else if (source.includes('#define TER_HOLES')) out.discards++;
+        else if (/^\s*#ifdef TER_HOLES\s*\n\s*if \(hole\) discard;/m.test(source) === false) throw new Error('the near material has changed: look for its discard');
+      }
+      return { ...out, count: window.__game.cmd['terrain.count']() };
+    });
+    console.log(`${quality}: at most ${cost.most} texture units, decals ${cost.decals}; library ${cost.matlib.toFixed(1)} MB; decals ${JSON.stringify(cost.count.decals)}`);
+    assert.ok(cost.most > 5 && cost.most <= 10, `${cost.most} texture units: 16 is the limit, and light maps are still to come`);
+    assert.ok(cost.discards <= 1);
+    assert.ok(cost.count.decals.quads > 0 && cost.count.decals.triangles > 50 && cost.count.decals.growths === 0, 'decals');
+
     // A raised pavement and a deck painted like the ground, one class per material and one per vertex.
     const looks = await game.eval(async () => {
       const { BoxGeometry, BufferAttribute, Mesh } = await import('three');

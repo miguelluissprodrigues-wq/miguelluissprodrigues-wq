@@ -64,6 +64,20 @@ export class FootprintGrid {
     }
   }
 
+  /** `visit(i)` once for every footprint with a cell that touches the square of r metres around a point. */
+  near(x, z, r, visit) {
+    const seen = new Set();
+    for (let cx = Math.floor((x - r) / GRID); cx <= Math.floor((x + r) / GRID); cx++) {
+      for (let cz = Math.floor((z - r) / GRID); cz <= Math.floor((z + r) / GRID); cz++) {
+        for (const i of this.cells.get(cx * 65536 + cz) || []) {
+          if (seen.has(i)) continue;
+          seen.add(i);
+          visit(i);
+        }
+      }
+    }
+  }
+
   at(x, z, visit) {
     for (const i of this.cells.get(Math.floor(x / GRID) * 65536 + Math.floor(z / GRID)) || []) {
       if (insideOuter(this.bld, i, x, z)) visit(i);

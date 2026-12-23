@@ -27,14 +27,17 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   pixel-ratio cap of A.3 does not apply: the tier's pixel budget rules, so `high`
   draws about 2.3 megapixels (ratio about 2.4 in landscape) and `ultra` about 2.8.
   `ultra` on a phone uses no multisampling: it relies on the higher resolution and
-  the anti-aliasing pass.
-- **Holding the frame rate.** The render scale moves in steps of 0.05, down to 0.65
-  on a phone, on sustained frame time only. The target is a steady 60 frames a
-  second after ten minutes of play (a phone's GPU loses a third or more of its
-  speed once warm), with the scene at 2.0 megapixels or more in normal driving and
-  never under 1.3. Web views on iPhone draw at 60 Hz at most. A steady 33 ms is
-  treated as a possible cap by the system (low power mode), not as a slow GPU: it
-  must not push the tier down.
+  the anti-aliasing pass. It also keeps the streaming rings of `high`, for the memory.
+- **Holding the frame rate.** The render scale moves in steps of 0.05, on sustained
+  frame time only. The target is a steady 60 frames a second after ten minutes of
+  play (a phone's GPU loses a third or more of its speed once warm), with the scene
+  at 2.0 megapixels or more in normal driving. With automatic tiers the scale goes no
+  lower than 0.80 on `high` and 0.85 on `ultra`, so that the picture there never falls
+  under about 1.3 megapixels; then the tier steps down. On `low` and `medium`, on a
+  tier the player chose by hand, and while testing for a 30 Hz cap of the system, it
+  may go to 0.65. Web views on iPhone draw at 60 Hz at most. A steady 33 ms is treated
+  as a possible cap by the system (low power mode), not as a slow GPU: it must not
+  push the tier down, and neither may single hitches in between.
 - **Device report.** A page the player can open from the pause menu and send as one
   screenshot: callback rate, canvas size and render scale, frame times over the
   first and the tenth minute (average, 1 % low), tier and why it was chosen, draw
@@ -46,12 +49,20 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   `game:ready` or within 10 s after it (a crash or a kill by the system), the next
   boot starts one tier lower and says so in one line. A phone must never be left in
   a loop of black screens.
-- Budgets: on `low`, Appendix A.7 "Low tier (phone)" — 400 k triangles, 150 draw
-  calls and 160 MB of GPU memory for the whole frame — with JavaScript heap + WASM
-  memory + `gpuMB` together at most 550 MB. On `medium` and `high` on a phone, the
-  High budgets of A.7 with those three together at most 850 MB (iOS ends a page not
-  far above 1 GB). At most 14 MB transferred before first play, the libraries not
-  counted.
+- **Budgets.** Triangles and draw calls are those of Appendix A.7: "Low tier (phone)"
+  on `low` (400 k triangles, 150 draw calls for the whole frame), the High ones on
+  `medium`, `high` and `ultra`. Memory on a phone:
+
+  | tier | `gpuMB` | heap + array buffers + WASM memory + `gpuMB` |
+  |---|---|---|
+  | `low` | 160 MB | 550 MB |
+  | `medium` | 400 MB | 850 MB |
+  | `high` | 600 MB | 1,000 MB |
+  | `ultra` | 680 MB | 1,100 MB |
+
+  The reference phone has 8 GB; a device that cannot hold a tier is stepped down by the
+  crash guard. At most 14 MB are transferred before first play, the libraries not
+  counted. `tests/e2e/phoneperf.budget.mjs` prints how much of each limit is used.
 - This repository's environment has no phone, no GPU and no WebKit. Behaviour and
   layout are tested on phone profiles in Chromium (touch, viewport, user agent);
   performance is judged by counts and memory; WebKit and Firefox are covered by the
@@ -95,15 +106,18 @@ Core sets two attributes on `#app` and keeps them current:
   below that, the angle that keeps the horizontal field of a 16:9 view, capped at
   80°. Every camera owner passes its angle through it and again on `gfx:resize`.
 - **Text and targets.** No text under 11 CSS px. Touch targets at least 48 CSS px, 56
-  for driving controls, with 8 px between them.
+  for driving controls, with 8 px between them. The narrowest supported view is 360 CSS
+  px upright: on less, six small buttons in one row come closer than 8 px.
 - **Edges.** `viewport-fit=cover`; every edge-anchored control adds the matching
   `env(safe-area-inset-*)`.
 - **Gestures.** No page zoom, scroll, selection, callout, double-tap zoom or
   pull-to-refresh anywhere in the app (`touch-action: none` on the canvas, the deck
   and every button; scrolling lists in menus use `touch-action: pan-y`).
-- **No rotate card.** `GAME_DESIGN.md` §7.17's card is withdrawn. On the first tall
-  touch session a one-line hint in the deck says that landscape gives a wider view
-  (English and European Portuguese), for four seconds, once (`hint.landscape`).
+- **No rotate card.** `GAME_DESIGN.md` §7.17's card is withdrawn. The first
+  time a touch session is tall, from the start or because the phone was turned, a
+  one-line hint says that landscape gives a wider view (English and European
+  Portuguese), for four seconds, once (`hint.landscape`). It lies at the bottom of the
+  view, above the deck, and never covers a control.
 
 ## 3. Every action by touch
 
@@ -123,6 +137,8 @@ replace the floating steer stick of §4.5 as the default.
 - Handbrake sits above the brake pedal; horn, camera and enter or exit are smaller
   and out of the thumbs' resting arc; nothing overlaps at any supported size, and
   no control covers the car or the road ahead.
+- On foot a floating stick under one thumb, jump and attack under the other; the
+  left-handed setting mirrors both.
 - Pressed controls show it at once (fill and scale). Controls fade to 55 % opacity
   while untouched for 3 s in the wide layout.
 - The chase camera follows by itself: it swings behind the car, looks into the
@@ -131,22 +147,23 @@ replace the floating steer stick of §4.5 as the default.
 - A "Controls" page in the menu, by touch: scheme, steering sensitivity, control
   size (three steps), left-handed swap, camera sensitivity, invert vertical look.
 - A Bluetooth gamepad works on a phone as on a desktop (§4.5); while one is in use
-  the touch controls hide. In the free-drive build this includes: change
-vehicle, time of day, weather, reset to the road, camera, pause, language and
-quality (a "Free drive" page in the pause menu is enough). Menus work with tap; lists
-scroll by drag; sliders have targets 48 px high.
+  the touch controls hide.
+
+In the free-drive build every action includes: change vehicle, time of day, weather,
+reset to the road, camera, pause, language and quality (a "Free drive" page in the pause
+menu is enough). Menus work with tap; lists scroll by drag; sliders have targets 48 px high.
 
 ## 4. Lifecycle
 
 - Hidden or `pagehide`: pause and autosave (§4.12). Never auto-resume.
 - `webglcontextlost`: `preventDefault`, pause. On `webglcontextrestored` core runs
   `ctx.game.reinit()` and shows "Tap to continue". If the context is not restored
-  within 3 s, the reload card shows. A test loses and restores the context
+  within 3 s, the reload card shows. An open page of the pause menu stays complete. A test loses and restores the context
   (`WEBGL_lose_context`) and checks that the world draws again.
 - Sound starts with the Play tap: the audio system resumes its context inside that
   gesture and again inside the resume tap.
 - A screen wake lock is requested while playing and released on pause; refusal is
-  silent.
+  silent. Where the permissions policy of the frame forbids it, it is not asked for.
 - Frame cap: on a touch device the Low tier draws at most 60 frames a second on
   faster displays. The setting "Battery saver" (`frame.cap30`) caps at 30.
 - Vibration, device tilt and fullscreen are not used.

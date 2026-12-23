@@ -32,6 +32,8 @@ export class Parking {
     this.moved = { x: Infinity, z: Infinity };
     this.count = 0;
     this.bodies = 0;
+    /** m within which parked vehicles are solid; a benchmark may raise it. */
+    this.bodyReach = BODY_REACH;
     /** Vehicles that were ours once: removed when nobody owns or drives them, they are far away and nobody looks. */
     this.loose = [];
   }
@@ -125,7 +127,7 @@ export class Parking {
       if (show && !r.item && left > 0 && this._foreign(r.slot)) { r.full = false; this.gone.add(r.slot); continue; }
       if (show && !r.item && left > 0) { this._pose(r); r.item = this.batch.add({ type: r.type, ...r.pose, ...r.look }); left--; }
       if (!show && r.item) { this.batch.remove(r.item); r.item = 0; }
-      const solid = r.item && i < k.bodies && r.d < BODY_REACH && this.physics;
+      const solid = r.item && i < k.bodies && r.d < this.bodyReach && this.physics;
       if (solid && !r.body && left > 0) { this._solid(r); left--; } else if (!solid && r.body) this._soft(r);
       if (r.item) this.count++;
       if (r.body) this.bodies++;
@@ -215,7 +217,7 @@ export class Parking {
     const { order } = this;
     for (let i = 0; i < order.length; i++) {
       const r = order[i];
-      if (r.d > BODY_REACH + 30) break;
+      if (r.d > this.bodyReach + 30) break;
       if (r.vehicle || !r.item) { if (r.vehicle) this._watch(r, people, movers); continue; }
       let need = false;
       if (r.body && !r.body.isSleeping()) need = true;                         // touched by something nobody saw coming

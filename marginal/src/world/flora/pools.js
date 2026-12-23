@@ -4,6 +4,10 @@ import {
 } from 'three';
 import { SlotAllocator } from './slots.js';
 
+/** Metres and repeats that the packed attributes `aCard` and `uv` of a plant can span. */
+export const CARD_RANGE = 8;
+export const UV_RANGE = 32;
+
 /** Shared vertex data of `source` with instance attributes of its own. */
 function instanced(source, capacity) {
   const g = new InstancedBufferGeometry();
@@ -100,14 +104,14 @@ export class StreamPool {
     this.n = 0;
   }
 
-  /** Copy instance i of a block; false when full. */
-  push(block, i) {
+  /** Copy instance i of a block, with `last` in place of its mode; false when full. */
+  push(block, i, last = block.b[4 * i + 3]) {
     if (this.n >= this.capacity) return false;
     const o = 4 * this.n++;
     const k = 4 * i;
     const { a, b } = this;
     a[o] = block.a[k]; a[o + 1] = block.a[k + 1]; a[o + 2] = block.a[k + 2]; a[o + 3] = block.a[k + 3];
-    b[o] = block.b[k]; b[o + 1] = block.b[k + 1]; b[o + 2] = block.b[k + 2]; b[o + 3] = block.b[k + 3];
+    b[o] = block.b[k]; b[o + 1] = block.b[k + 1]; b[o + 2] = block.b[k + 2]; b[o + 3] = last;
     return true;
   }
 
@@ -133,15 +137,41 @@ export class StreamPool {
   }
 }
 
-/** Buffer geometry of a generated plant. */
+/**
+ * Buffer geometry of a generated plant, 40 bytes a vertex: position; normal (bytes); uv / UV_RANGE; aMeta = cell, flutter,
+ * shade, turn; aC1, aC2 = square roots of the colours; aCard = way to the point the card shrinks to / CARD_RANGE.
+ */
 export function plantGeometry(p) {
+  const n = p.cell.length;
+  const normal = new Int8Array(4 * n);
+  const uv = new Uint16Array(2 * n);
+  const meta = new Uint8Array(4 * n);
+  const c1 = new Uint8Array(4 * n);
+  const c2 = new Uint8Array(4 * n);
+  const card = new Int16Array(4 * n);
+  const byte = (v) => Math.round(255 * Math.min(1, Math.max(0, v)));
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) {
+      normal[4 * i + k] = Math.round(127 * p.normal[3 * i + k]);
+      c1[4 * i + k] = byte(Math.sqrt(p.c1[4 * i + k]));
+      c2[4 * i + k] = byte(Math.sqrt(p.c2[4 * i + k]));
+      card[4 * i + k] = Math.round((32767 * Math.max(-CARD_RANGE, Math.min(CARD_RANGE, p.card[4 * i + k] - p.position[3 * i + k]))) / CARD_RANGE);
+    }
+    for (let k = 0; k < 2; k++) uv[2 * i + k] = Math.round((65535 * Math.min(UV_RANGE, Math.max(0, p.uv[2 * i + k]))) / UV_RANGE);
+    const flutter = p.c2[4 * i + 3];
+    meta[4 * i] = p.cell[i];
+    meta[4 * i + 1] = flutter > 0 || p.leafy[i] ? Math.max(1, byte(flutter)) : 0;
+    meta[4 * i + 2] = byte(p.c1[4 * i + 3]);
+    meta[4 * i + 3] = byte(p.card[4 * i + 3]);
+  }
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(p.position, 3));
-  g.setAttribute('normal', new BufferAttribute(p.normal, 3));
-  g.setAttribute('uv', new BufferAttribute(p.uv, 2));
-  g.setAttribute('aCell', new BufferAttribute(p.cell, 1));
-  g.setAttribute('aC1', new BufferAttribute(p.c1, 4));
-  g.setAttribute('aC2', new BufferAttribute(p.c2, 4));
+  g.setAttribute('normal', new BufferAttribute(normal, 4, true));
+  g.setAttribute('uv', new BufferAttribute(uv, 2, true));
+  g.setAttribute('aMeta', new BufferAttribute(meta, 4, true));
+  g.setAttribute('aC1', new BufferAttribute(c1, 4, true));
+  g.setAttribute('aC2', new BufferAttribute(c2, 4, true));
+  g.setAttribute('aCard', new BufferAttribute(card, 4, true));
   g.setIndex(new BufferAttribute(p.index, 1));
   return g;
 }
@@ -153,6 +183,30 @@ function simple(position, uv, index, extra = {}) {
   g.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
   for (const name in extra) g.setAttribute(name, new BufferAttribute(new Float32Array(extra[name]), 1));
   g.setIndex(index);
+  return g;
+}
+
+/** Card of an impostor: corners −1…1 and a row at 0 between them, which the shader puts where the stem ends. */
+export function impostorGeometry() {
+  return simple([-1, -1, 0, 1, -1, 0, -1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], [0, 0, 1, 0, 0, 0.5, 1, 0.5, 0, 1, 1, 1], [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4]);
+}
+
+/** Tuft of grass: `blades` blades of three triangles; position = side, share of the height, 0; aBlade = x, z, compass, height. */
+export function grassGeometry(blades = 8) {
+  const p = []; const uv = []; const blade = []; const index = [];
+  for (let k = 0; k < blades; k++) {
+    const a = k * 2.399963;
+    const d = Math.sqrt((k + 0.3) / blades);
+    const o = p.length / 3;
+    for (const [x, y] of [[-1, 0], [1, 0], [-1, 0.55], [1, 0.55], [0, 1]]) {
+      p.push(x, y, 0);
+      uv.push(0, 0);
+      blade.push(Math.cos(a) * d, Math.sin(a) * d, a * 1.7 + 0.4 * k, 0.62 + 0.38 * ((k * 0.618034) % 1));
+    }
+    index.push(o, o + 1, o + 3, o, o + 3, o + 2, o + 2, o + 3, o + 4);
+  }
+  const g = simple(p, uv, index);
+  g.setAttribute('aBlade', new BufferAttribute(new Float32Array(blade), 4));
   return g;
 }
 

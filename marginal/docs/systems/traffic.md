@@ -7,6 +7,7 @@ weather; reads `world.roads`, tile `parking`, `world.places`. Null-checked peers
 |---|---|
 | `network.js` | lanes, ways across junctions ("moves"), junctions ("clusters"), shared narrow stretches; three-free |
 | `sim.js` | the drivers' rules: following, right of way, stops, jams; three-free |
+| `passing.js` | past what stands in the way: tested manoeuvres, room on the lanes of others, backing up; three-free |
 | `signals.js` | signal controller; three-free |
 | `track.js` | driving lines with a speed profile |
 | `wheelman.js` | steering and pedals of a real vehicle |
@@ -21,12 +22,12 @@ weather; reads `world.roads`, tile `parking`, `world.places`. Null-checked peers
 | member | |
 |---|---|
 | `signalState(signal, group)` → `'green' \| 'amber' \| 'red' \| 'flash'` | `signal`: index into `world.roads.signals`; `group` 0, 1 vehicles, 2 pedestrians. `flash` only for group 2: finish crossing, do not start. Unknown signal: `RangeError` |
-| `signalRemaining(signal, group)` → s | until that lamp changes |
-| `density(k?)` → number | factor on the number of driving vehicles, 0…4, 1 = normal; without argument the present one. Put it back yourself |
-| `clearArea(x, z, r)` → count | removes driving and parked vehicles of traffic now, seen or not. Slots stay empty until the player has been away from them |
-| `reserve({ edges?, x?, z?, r? })` → `release()` | nobody starts on these streets (edge ids, or all within a circle) or turns into them unless his lane leads nowhere else; who is there drives on; slots in the circle are not filled. Call `clearArea` too for an empty street now |
+| `signalRemaining(signal, group)` → s | until that lamp changes. Unknown signal: `RangeError` |
+| `density(k?)` → number | factor on the number of driving vehicles, 0…4, 1 = normal; without argument the present one. Put it back yourself. No finite number: `RangeError` |
+| `clearArea(x, z, r)` → count | removes driving and parked vehicles of traffic now, seen or not. Slots stay empty until the player has been away from them. A vehicle that was ours but has an `owner` or a `driver` now stays. No finite numbers: `RangeError` |
+| `reserve({ edges?, x?, z?, r? })` → `release()` | nobody starts on these streets (edge ids, or all within a circle) or turns into them unless his lane leads nowhere else; who is there drives on; slots in the circle are not filled. Call `clearArea` too for an empty street now. No finite numbers: `RangeError` |
 | `spawnScripted(type \| vehicle, { x, z, y?, heading, color?, plate?, seed?, driver? })` → `Driver` | below |
-| `release(vehicle)` | gives a vehicle of the traffic away: its driver of ours is gone, nobody despawns it while it has an `owner` or a `driver` |
+| `release(vehicle)` | gives a vehicle of the traffic away: `owner` and our stand-in driver (`'dummy'`) become null. See "Vehicles nobody owns": **set `owner` or `driver` to keep it** |
 | `carsNear(x, z, r, out?)` → `[{ x, z, heading, speed, length, width, type, vehicle }]` | driving vehicles, **also those on rails**, which are not in `vehicles.list` (`vehicle` null) |
 | `agentOf(vehicle)` | our driver of it, or null |
 | `levelCrossings` → `[{ x, z, edge, s, closed }]` | live; 1 in the data |
@@ -44,10 +45,20 @@ d.follow(vehicle, { gap: 12 }); d.ram(vehicle); d.flee(fromVehicleOrPoint); d.st
 ```
 
 - `driveTo(point | { edges, s0?, s1? }, { speed?, lawful = true })`: `speed` km/h at most; `lawful` keeps limits and signals. He stops behind others.
+- `siren` (get, set): the siren of his vehicle, the same as `vehicle.input.lights.siren`. Whatever somebody else puts into `vehicle.input.lights` (`siren`, `head`, `left`, `right`,
+  `hazard`) stays on beside the driver's own lamps until something else is put there.
+- `follow` and `ram` need a vehicle or `{ x, z }`, `driveTo` a point or a route, `flee` takes either or nothing: a missing one is a `TypeError`, coordinates, `speed` or `gap` that are no
+  numbers a `RangeError`, at the call. When the target despawns, the promise gives false and he is `idle` (`flee`: he goes on). A released driver answers every order with false.
 - `follow`, `flee`, `ram` ignore limits and lamps, pass others where there is space and use the horn.
 - Fields: `vehicle`, `order` (`idle drive follow flee ram`), `arrived`, `alive`. `release()` leaves the vehicle standing; it is despawned later out of sight.
 - He drives a real vehicle where `vehicles.solidAt` holds, and the same vehicle in rails mode elsewhere. Stuck: he backs out and plans again.
 - He does not take part in the right of way of junctions; ordinary traffic treats him as an obstacle and brakes.
+
+### Vehicles nobody owns
+
+A vehicle of the traffic or a parked car that was wrecked, released, or taken by the player belongs to nobody afterwards (`owner` null). It is despawned once it has neither `owner` nor
+`driver` and is more than 260 m from the player, or 130 m and out of sight, or 90 m when more than ten lie about. While somebody owns or drives it, it stays. A system
+that wants to keep such a vehicle (a garage, the player's own car) sets `vehicle.owner`.
 
 ## Events
 
@@ -79,8 +90,16 @@ Consumed: `game:ready`, `game:teleport`, `tile:enter`, `tile:exit`, `quality:cha
 - **Rails and bodies.** Outside `real` metres of the player, or without colliders, a vehicle runs on its line and is drawn by the vehicle batch;
   inside it is a `Vehicle` driven through `setInput`. At most `dynamic` at once, two changes a frame.
 - **Coming and going.** New vehicles start where the camera cannot see: beyond `appear`, outside the view cone or behind buildings; they go beyond 1.25 × `radius`. At junctions
-  drivers prefer ways towards the player (× 1.8), so his surroundings stay busy.
-- **Jams.** Standing 28 s without a lamp or a stop as reason: drive round an obstacle, or take another way (he keeps his turn); after 55 s (behind somebody: 100 s) go, if unseen.
+  drivers prefer ways towards the player (× 1.8), so his surroundings stay busy. Nobody plans a way that comes back to the lane he is in: his own followers stand there.
+- **Round an obstacle** (`passing.js`). How far beside his line a driver is depends on where he is, not on time: a profile over metres of way. Before he starts, the whole body is driven
+  along that profile in the mind, past every standing thing, with the wheel angle he has; what was tested is what he drives and what he looks out along. He starts when the vehicle in
+  front has stood for 4 s (10 s where it may be waiting for its turn at a junction, 6 s for a person), never while it waits at a red lamp or a closed crossing; when it has stood for long he does not
+  stop at all. First choice is the next lane of his road; else past it and back, beside it in his own lane, through a neighbouring or the oncoming one, as far as the kerb and parked
+  cars leave room (`Network.room`). Lanes of others are taken only when free; after 5 s of waiting also when those who come have to brake gently, and one of them stops to let him through (reason `let`; at most
+  9 s, then not again for 15 s). Too close to turn out: he backs up, and those behind him make room, the last one first. No room at all: he waits, and others avoid that street.
+- **Jams.** Standing 28 s without a lamp or a stop as reason: another way, at this junction or a later one (he keeps his turn); after 55 s (behind somebody: 100 s) go, if unseen.
+  Pushing against something solid for 4 s: back 3 m and again; then the street counts as walled (also after two hard hits on something static): others avoid it for 15 minutes, and those who have to pass
+  do it on rails while the player is more than 22 m away.
 - **Signals.** Junction signals joined by an edge of 30 m or less share a clock. Green 26 s, 16 s for group 1, 8 s for pedestrians in a phase of their own; amber 3 s, all red 2 s. Crossing signals:
   34 s vehicles, 9 s pedestrians. All follow from the game clock alone.
 - **Parked cars.** `taken()` depends on slot, day and part of the day: fuller at night along homes, by day in town and, in fair weather, at beaches. All drawn by the batch, the nearest have a
@@ -130,8 +149,18 @@ Cost of traffic (whole frame with − without vehicles, `traffic.phone.mjs`):
 | Low, 390 × 844 and 844 × 390, three places | 6–8 | 2 000–6 500 | 0.3–0.5 MB | 42–52 calls, 117–151 k triangles, 118–129 MB |
 | High, reference phone, Marginal | 67 with shadows | 234 k | 6.5 MB | 139 calls, 1.23 M, 368 MB |
 
-CPU: traffic's own work 0.1–0.35 ms a tick and 0.05–0.2 ms a frame. Whole tick (physics, vehicles, traffic) with 40 real driving cars and 38 bodies of
-parked ones in Node: median 1.8 ms, 95 % below 3.2 ms. Eighty parked bodies did not occur at any place tried.
+CPU (Node, `data/`, High, on a machine with a load of 11 on 4 cores): whole tick with **40 real driving cars and 80 bodies of parked ones**, forced at (−1990, −2700): median 1.6 ms, 95 % below 3.9 ms, of which
+physics 0.75 (1.7), vehicles 0.57 (1.1), traffic 0.25 (0.5). The median keeps the 2 ms of the budget, the slowest ticks do not on that machine; nobody has measured on a quiet one. In play 30 to 55
+parked bodies are the most that occur in the centre. Garbage at 64 vehicles in the centre of Cascais: about 14 KB a tick and 15 KB a frame, nearly all numbers that the engine boxes, no objects per vehicle.
+
+A van left standing for five minutes, 64 vehicles, longest wait right behind it / vehicles standing longer than 30 s at the end (worst moment), Node:
+
+| | Marginal (1664, −397), 2 lanes | Marginal (1388, −501), 2 lanes | Cascais (113, −189), 2 lanes | (2093, −384), 2 lanes | Cascais (192, −243), two-way | (2326, −462), two-way | (1487, −587), two-way |
+|---|---|---|---|---|---|---|---|
+| before | 297 s / 26 | 170 s / 9 | not taken | 219 s / 20 | not taken | not taken | not taken |
+| now, two runs | 8 / 0 (10) | 3 / 0 (7) | 0 / 6 (12) | 3 / 2 (13) | 60 / 12 (12) | 29 / 0 (7) | 10 / 1 (11) |
+
+No contact between two of ours and none with the van in these 14 runs. The street near (58, −116) is one lane of 4.5 m: there is no way past, 288 s / 20 as before.
 
 ## Debug
 
@@ -142,6 +171,10 @@ parked ones in Node: median 1.8 ms, 95 % below 3.2 ms. Eighty parked bodies did 
 ## Known limits
 
 - Single drivers wait up to about a minute and a half at the busiest junctions; the streets as a whole keep moving. In a Node run one did for 130 s before the last changes.
+- A one-way street with one lane of 4 to 4.5 m is too narrow to pass a van that stands in its middle: those behind it wait as long as it stands there.
+- A driver under orders (`Driver`) who keeps to the law stops behind an obstacle and does not drive round it.
+- (2227, −347), edge 17234: the end wall of a bridge deck stands in the carriageway with 0.3 m to the lane's middle. Vehicles near the player hit it until the street counts as walled.
+- A long vehicle turning at the Marginal's signals near (1510, −480) can still brush one that is rolling up to the line beside it (seen once in about 20 runs of five minutes, 0.7 m/s).
 - Slots are few in the centre: 30 to 55 parked vehicles stand within 210 m there, not the 80 of A.8; about 130 at the shopping area by the roundabout.
 - Near (190, 9) in Cascais a building stands in the carriageway edge: cars brush along it (up to 1.2 m/s, no damage).
 - Vehicles on rails do not bounce: what hits them is what `modes` made real before, within 45 m of any moving foreign vehicle.
@@ -151,5 +184,5 @@ parked ones in Node: median 1.8 ms, 95 % below 3.2 ms. Eighty parked bodies did 
 
 ## Tests
 
-`tests/unit/traffic.{network,rules,signals,system}.test.mjs`; the rig is `tests/lib/traffic-rig.mjs` (`simRig`, `trafficRig`). `tests/e2e/traffic.soak.mjs` (long runs),
+`tests/unit/traffic.{network,rules,signals,system,passing,upkeep}.test.mjs`; the rig is `tests/lib/traffic-rig.mjs` (`simRig`, `trafficRig`), which belongs to this system. `tests/e2e/traffic.soak.mjs` (long runs),
 `traffic.look.mjs` (pictures and vehicles in view), `traffic.phone.mjs` (cost on phones). Pictures: `tests/out/traffic/`.

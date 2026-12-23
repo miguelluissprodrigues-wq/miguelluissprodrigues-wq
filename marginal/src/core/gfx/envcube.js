@@ -1,7 +1,11 @@
 /**
- * The shared environment capture: a 64 px sky cube (`uEnvMap`, every tier) and, on medium
- * and above, its PMREM as `scene.environment`. Core fills it with a plain gradient sky; the
- * environment system calls `ctx.gfx.captureEnvironment(object)` with its own sky.
+ * The shared environment capture (`uEnvMap`, every tier; `scene.environment` on medium and above).
+ *
+ * Low: a cube of 64 px with 8 bits. Above: a cube of 256 px is painted, and three's prefilter makes the mip levels of a
+ * second one for rising roughness (level 0 is the sharp picture). That second cube is both `scene.environment` and `uEnvMap`.
+ * There are two of it, one in use and one being made, so that a capture may take its time: a face a frame, then a level a frame.
+ *
+ * Core fills it with a plain gradient sky; the environment system calls `ctx.gfx.captureEnvironment(object)` with its own.
  */
 import {
   BackSide, Color, CubeCamera, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, PMREMGenerator,
@@ -9,31 +13,71 @@ import {
 } from 'three';
 import { plainSkyLight } from './env.js';
 
-const SIZE = 64;
+/** Size of a face in pixels. Not a matter of medium, high or ultra: the number of levels is compiled into every lit program. */
+export const cubeSize = (low) => (low ? 64 : 256);
 const ZENITH = new Color(0.78, 0.83, 0.9);          // of the default sky, relative to its horizon
 
 /** On Low 8 bits with the sRGB curve: phones may lack float targets (docs/PHONE.md §6). Light above 1 is cut off there. */
 function cube(name, low) {
-  const target = new WebGLCubeRenderTarget(SIZE, {
-    ...(low ? { type: UnsignedByteType, colorSpace: SRGBColorSpace } : { type: HalfFloatType }), generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
+  const target = new WebGLCubeRenderTarget(cubeSize(low), {
+    ...(low ? { type: UnsignedByteType, colorSpace: SRGBColorSpace } : { type: HalfFloatType }),
+    generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, depthBuffer: false,
   });
   target.texture.name = name;
   return target;
 }
 
-/** `target` and `prefiltered` are in use; a capture in steps goes into a second pair and changes places with them. */
+/** three's prefilter, reading the painted cube itself instead of a copy, and able to make a single level. */
+class Prefilter extends PMREMGenerator {
+  constructor(renderer) {
+    super(renderer);
+    this._only = -1;
+  }
+
+  _renderCube(target, lod, material) {
+    if (this._only < 0 || lod === this._only) super._renderCube(target, lod, material);
+  }
+
+  allocate(size) {
+    this._cubeSize = size;
+    return this._allocateTarget();
+  }
+
+  /** Make level `lod` of `into`, all with -1. */
+  level(source, into, lod) {
+    this._cubeSize = source.width;
+    this._sourceTarget = source;
+    this._only = lod;
+    this._applyPMREM(into);
+    this._sourceTarget = null;                         // ours: not disposed with the generator
+  }
+}
+
+/** `texture` is in use; a capture in steps goes into a second cube and changes places with it. */
 export class EnvironmentCube {
   constructor(renderer) {
     this.renderer = renderer;
     this.low = false;
+    /** What the faces are painted into. On Low also what is in use. */
     this.target = cube('core.envCube', false);
     this.camera = new CubeCamera(0.1, 60000, this.target);
     this.stage = new Scene();
     this.pmrem = null;
     this.prefiltered = null;
     this.gradient = null;
-    this._back = null;                 // { target, prefiltered }, made by the first capture in steps
-    this._run = null;                  // { object, prefilter, face }
+    this._back = null;                 // on Low a second `target`, above a second `prefiltered`
+    this._run = null;                  // { object, step }
+  }
+
+  /** What the shaders read. */
+  get texture() {
+    return this.low || !this.prefiltered ? this.target.texture : this.prefiltered.texture;
+  }
+
+  /** Bytes with both cubes of the exchange. */
+  get bytes() {
+    const size = cubeSize(this.low);
+    return this.low ? 2 * size * size * 6 * 4 * 4 / 3 : 3 * size * size * 6 * 8 * 4 / 3;
   }
 
   /** Before the first capture of a session or of a new tier: targets of the format of the tier. */
@@ -43,65 +87,63 @@ export class EnvironmentCube {
     this._run = null;
     this.target.dispose();
     this.target = cube('core.envCube', low);
-    if (this._back) this._back.target.dispose();
-    if (this._back && this._back.prefiltered) this._back.prefiltered.dispose();
+    if (this._back) this._back.dispose();
     this._back = null;
-    if (low && this.prefiltered) {
-      this.prefiltered.dispose();
-      this.prefiltered = null;
-    }
+    if (this.prefiltered) this.prefiltered.dispose();
+    this.prefiltered = null;
   }
 
-  /** Start a capture that `step` carries out, one cube face or the prefilter a frame. The object stays borrowable. */
-  begin(object, prefilter) {
+  /** Start a capture that `step` carries out, one cube face or one level a frame. The object stays borrowable. */
+  begin(object) {
     if (!this.camera.coordinateSystem) {               // the cameras are set up by a first capture
-      this.capture(object, prefilter);
+      this.capture(object);
       return;
     }
-    if (!this._back) this._back = { target: cube('core.envCube', this.low), prefiltered: null };
-    this._run = { object, prefilter, face: 0 };
+    if (!this._back) this._back = this.low ? cube('core.envCube', true) : this._prefilter().allocate(cubeSize(false));
+    this._run = { object, step: 0 };
   }
 
   /** One step of a capture under way. @returns {boolean} true in the frame in which the new one is in use */
   step() {
     const run = this._run;
     if (!run) return false;
-    const { renderer, _back: back } = this;
-    if (run.face < 6) {
-      const { texture } = back.target;
+    const { renderer, low } = this;
+    const step = run.step++;
+    if (step < 6) {
+      const target = low ? this._back : this.target;
+      const { texture } = target;
       const parent = run.object.parent;
       this.stage.add(run.object);
       const auto = texture.mipmapsAutoUpdate;
-      texture.mipmapsAutoUpdate = auto && run.face === 5;
-      renderer.setRenderTarget(back.target, run.face);
-      renderer.render(this.stage, this.camera.children[run.face]);
+      texture.mipmapsAutoUpdate = auto && step === 5;
+      renderer.setRenderTarget(target, step);
+      renderer.render(this.stage, this.camera.children[step]);
       renderer.setRenderTarget(null);
       texture.mipmapsAutoUpdate = auto;
       this.stage.remove(run.object);
       if (parent) parent.add(run.object);
-      run.face++;
-      if (run.face < 6 || run.prefilter) return false;
+      if (!low || step < 5) return false;
+      [this.target, this._back] = [this._back, this.target];
     } else {
-      back.prefiltered = this._prefilter(back.target, back.prefiltered);
-      [this.prefiltered, back.prefiltered] = [back.prefiltered, this.prefiltered];
+      this._prefilter().level(this.target, this._back, step - 6);
+      if (step - 6 < this._back.texture.mipmaps.length - 1) return false;
+      [this.prefiltered, this._back] = [this._back, this.prefiltered];
     }
-    [this.target, back.target] = [back.target, this.target];
     this._run = null;
     return true;
   }
 
-  _prefilter(target, into) {
-    if (!this.pmrem) this.pmrem = new PMREMGenerator(this.renderer);
-    return this.pmrem.fromCubemap(target.texture, into);
+  _prefilter() {
+    if (!this.pmrem) this.pmrem = new Prefilter(this.renderer);
+    return this.pmrem;
   }
 
   /**
-   * Render `object` (a sky dome or a group around the origin) into the cube.
+   * Render `object` (a sky dome or a group around the origin) into the cube, at once.
    * @param {import('three').Object3D} object borrowed: it returns to its parent afterwards
-   * @param {boolean} prefilter also refresh the PMREM
-   * @returns {import('three').Texture|null} the PMREM texture
+   * @returns {import('three').Texture} the texture in use
    */
-  capture(object, prefilter) {
+  capture(object) {
     const parent = object.parent;
     this._run = null;
     this.camera.renderTarget = this.target;
@@ -109,13 +151,15 @@ export class EnvironmentCube {
     this.camera.update(this.renderer, this.stage);
     this.stage.remove(object);
     if (parent) parent.add(object);
-    if (!prefilter) return null;
-    this.prefiltered = this._prefilter(this.target, this.prefiltered);
-    return this.prefiltered.texture;
+    if (!this.low) {
+      if (!this.prefiltered) this.prefiltered = this._prefilter().allocate(cubeSize(false));
+      this._prefilter().level(this.target, this.prefiltered, -1);
+    }
+    return this.texture;
   }
 
   /** The default sky: horizon colour, deeper zenith, ground below, a soft glow at the sun. */
-  captureGradient(env, prefilter) {
+  captureGradient(env) {
     if (!this.gradient) {
       this.gradient = new Mesh(new SphereGeometry(100, 24, 16), new ShaderMaterial({
         side: BackSide, depthWrite: false, depthTest: false, fog: false, toneMapped: false,
@@ -145,15 +189,12 @@ void main() {
     u.ground.value.copy(env.ambientColor).multiplyScalar(0.5);
     u.sunDir.value.copy(env.key.dir);
     u.sunColor.value.copy(env.key.color).multiplyScalar(Math.min(env.key.intensity, 4) * 0.5);
-    return this.capture(this.gradient, prefilter);
+    return this.capture(this.gradient);
   }
 
   dispose() {
     this.target.dispose();
-    if (this._back) {
-      this._back.target.dispose();
-      if (this._back.prefiltered) this._back.prefiltered.dispose();
-    }
+    if (this._back) this._back.dispose();
     if (this.prefiltered) this.prefiltered.dispose();
     if (this.pmrem) this.pmrem.dispose();
     if (this.gradient) {

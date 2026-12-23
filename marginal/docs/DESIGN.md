@@ -205,18 +205,11 @@ Mapzen Terrain Tiles on AWS (EU-DEM, SRTM, GMTED, ETOPO1)."
 6. **Target browsers:** current Chrome, Edge, Firefox, Safari on desktop; on phones and
    tablets iOS 16.4 or later (Safari and in-app web views) and Android with Chrome 110 or
    later, with touch controls, in portrait and in landscape. The phone target binds in
-   every wave. A phone starts on `low` or `medium` (4.7). Reference device, budgets,
+   every wave. A phone starts on `low` or `high` (4.7). Reference device, budgets,
    layouts and the list of browser features to avoid: `docs/PHONE.md`, which is the
    contract.
 
-   As of 23 December 2026 the phone parts of this document are requirements, not a
-   description. Not built yet: `ctx.gfx.fovFor` (4.4, 4.12); the control deck and the
-   driving schemes (4.5; what exists is an overlay with a floating stick); the start on
-   `medium` and the crash guard (4.7; every phone starts on `low`); `data-layout`,
-   `data-touch`, the size taken from the canvas, container units, the restored graphics
-   context, the wake lock and the frame caps (4.12); the phone profiles and touch helpers
-   of the test library (9). Until they land, a caller of `ctx.gfx.fovFor` checks that it
-   exists and otherwise uses its own angle. `docs/systems/core.md` lists them once they do.
+   The phone parts of this document are built; `docs/systems/core.md` describes them.
 
 7. **Everything procedural:** geometry, textures (canvas/shader generated), animation,
    audio (WebAudio synthesis). No downloaded art, models, sounds or fonts-as-files.
@@ -897,14 +890,15 @@ shown only when the device is `'touch'` and the context is foot or vehicle):
 - **Where the controls are.** In the wide layout (4.12) they overlay the lower corners of
   the view. In the tall layout they lie in the **deck**, a solid band below the view that
   never covers it: stick or steering on the left, pedals or foot buttons on the right, and
-  a row of small buttons (handbrake, horn, camera, enter or exit, pause, map) along its
-  top edge. Sizes and the full arrangement: `docs/PHONE.md` §2.
+  a row of small buttons (horn, camera, enter or exit, pause, map) along its top edge.
+  Sizes and the full arrangement: `docs/PHONE.md` §2, which overrides this section: the
+  floating steering stick of earlier versions is replaced by the driving controls of its §3.
 - **Driving.** The default scheme `buttons` has two steer buttons under the left thumb,
   with eased steering, and an accelerate and a brake pedal (reverse when stopped) under
   the right one. The scheme `stick`, chosen in the menu, has a fixed horizontal slider for
   analog steering (`docs/PHONE.md` §3).
-- **On foot.** A floating stick in the left 45 % of the control area, radius 56 CSS px:
-  move, with sprint above 0.92 deflection. Buttons: jump, attack; interact and enterExit
+- **On foot.** A floating stick in the left 45 % of the control area (the right 45 % when
+  left-handed), radius 56 CSS px: move, with sprint above 0.92 deflection. Buttons: jump, attack; interact and enterExit
   appear only while a prompt is active.
 - Any other drag on the view: look.
 - In the wide layout pause and map sit at the top right, left of the tile map
@@ -968,7 +962,7 @@ changed with `await ctx.game.setQuality(tier)`, never by writing `ctx.config`: i
 remembers the choice and ends auto-tiering; an unknown tier rejects.
 
 - Initial tier: `low` if the unmasked renderer string matches
-  `/SwiftShader|llvmpipe|Software/`; on a phone `medium` when it reports six or more
+  `/SwiftShader|llvmpipe|Software/`; on a phone `high` when it reports six or more
   logical cores and a device pixel ratio of 3 or more, else `low`; otherwise `medium`. A
   crash guard starts the next session one tier lower when a tier just chosen or raised
   ended the last one (`docs/PHONE.md` §1). Core
@@ -1272,8 +1266,7 @@ The game runs as a frame inside another page.
 - Pixel ratio: `min(devicePixelRatio, maxPixelRatio, sqrt(maxPixels / (w · h))) ·
   renderScale`, with `maxPixelRatio` and `maxPixels` per tier from Appendix A.3.
   Dynamic `renderScale` runs from 0.6 to 1.0 in steps of 0.1, changing at most once per
-  2 s. Re-evaluate when the resolution media query changes. On phones the device pixel
-  ratio counts as at most 2.
+  2 s. Re-evaluate when the resolution media query changes. Phones: A.3.
 - On `webglcontextlost`: `preventDefault` and pause. On `webglcontextrestored` core runs
   `ctx.game.reinit()` and waits for a tap to continue; a card that offers a reload shows
   only when the context is not back within 3 s (`docs/PHONE.md` §4).
@@ -2904,8 +2897,9 @@ The table counts all 475 tiles.
 | high | 1.5 | 2.3 Mpx | 0 | full chain |
 | ultra | 2.0 | 4.2 Mpx | 4 | full chain |
 
-`renderScale` 0.6–1.0 in steps of 0.1, at most one change per 2 s. On phones the device
-pixel ratio counts as at most 2 (`docs/PHONE.md` §1). Post memory at 1080p, scene target
+`renderScale` 0.6–1.0 in steps of 0.1, at most one change per 2 s. On phones
+`maxPixelRatio` does not apply: the pixel budget of the tier alone decides, 0.9 / 1.5 / 2.3 /
+2.8 Mpx on low / medium / high / ultra, and `renderScale` follows `docs/PHONE.md` §1. Post memory at 1080p, scene target
 included: about 75 MB without MSAA (51 MB of the passes, 24 MB of the scene target), about
 175 MB with 4×.
 
@@ -2978,10 +2972,12 @@ Low triangle allocation (sum 400 k): terrain 60 k, far terrain 30 k, buildings 1
 far buildings 40 k, flora 40 k, streets 25 k, vehicles 50 k, characters 20 k, other
 10 k.
 
-Medium must stay within the High budgets; ultra has no budget of its own. On a phone,
-`medium` and `high` keep the High budgets with heap, WASM memory and `gpuMB` together
-≤ 850 MB. On every phone tier at most 14 MB are transferred before first play, the
-libraries not counted (`docs/PHONE.md` §1).
+Medium must stay within the High budgets; ultra has no budget of its own on a computer.
+On a phone, `medium`, `high` and `ultra` keep the draw calls and triangles of High, and
+memory has limits of its own (`gpuMB` / heap, array buffers, WASM memory and `gpuMB`
+together): low 160 / 550 MB, medium 400 / 850, high 600 / 1,000, ultra 680 / 1,100. On
+every phone tier at most 14 MB are transferred before first play, the libraries not
+counted (`docs/PHONE.md` §1).
 
 ### A.8 Scheduler and physics
 
@@ -3021,7 +3017,7 @@ libraries not counted (`docs/PHONE.md` §1).
 the publishing limit.**
 
 - 1.1, 1.8, 2, 9, A.9: published page loads a bundle; at most 512 files hosted, 440 in the package.
-- 1.6, 4.5, 4.7, 4.12, 9, 10, A.3, A.7, A.10: phones as in `docs/PHONE.md`; 1.6 lists what is not built yet.
+- 1.6, 4.5, 4.7, 4.12, 9, 10, A.3, A.7, A.10: phones as in `docs/PHONE.md`; memory limits and pixel budgets of phones per tier.
 - 2, 5.10: `qa.py`, `list_names.py`, `names.json`, preview layer `data`; real stage inputs.
 - 4.3: the game starts at 18:30, late afternoon.
 - 4.4: `replace` also takes literal shader text; post passes are subclasses; two forms of shadow proxy; camera fov; conventions between systems.

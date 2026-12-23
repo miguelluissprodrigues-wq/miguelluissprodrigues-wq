@@ -1,11 +1,12 @@
 /**
  * Surface maps on the GPU (DESIGN 6.4): `MapStore` holds the layers of one map size, `Painter` turns the `surf`
- * polygons of a tile into coverage layers. Two opaque canvases are painted, uploaded and merged into one RGBA8
- * layer with its mip chain by GPU copy passes; no canvas is ever read back.
+ * polygons of a tile into coverage layers. It works in strips of 64 or 128 rows, so that no step is long and the staging memory is
+ * small: two opaque canvases of one strip are painted, uploaded and merged into one RGBA8 layer with its mip levels by GPU
+ * copy passes; the smallest levels come from a small copy of the last level of which every strip has a row. No canvas is ever read back.
  */
 import {
-  CanvasTexture, ClampToEdgeWrapping, GLSL3, LinearFilter, LinearMipmapLinearFilter, Mesh, NoBlending, NoColorSpace,
-  OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLArrayRenderTarget,
+  CanvasTexture, ClampToEdgeWrapping, GLSL3, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestMipmapNearestFilter, NoBlending, NoColorSpace,
+  NearestFilter, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLArrayRenderTarget, WebGLRenderTarget,
 } from 'three';
 import { Pool, familyTable, toTexel } from './maps.js';
 
@@ -15,11 +16,17 @@ precision highp float;
 uniform sampler2D uFirst;
 uniform sampler2D uSecond;
 uniform int uLevel;
+uniform int uRow;                 // first row of the strip in the level that is drawn
+uniform bool uWhole;              // uFirst holds all four channels
 out vec4 outColor;
 void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 p = ivec2(gl_FragCoord.xy) - ivec2(0, uRow);
+  if (uWhole) { outColor = texelFetch(uFirst, p, uLevel); return; }
   outColor = vec4(texelFetch(uFirst, p, uLevel).rgb, texelFetch(uSecond, p, uLevel).r);
 }`;
+
+/** Rows of a strip: 128 of the 1024² maps (31 m), 64 of the smaller ones, which cover more ground a row. */
+const stripOf = (size) => (size > 512 ? 128 : 64);
 
 /** Wheel tracks: stroke width in metres and factor · 255; together at most 6 % (`WEAR_DEPTH` in shader.js). */
 const WEAR = [[1.05, 247], [0.6, 248]];
@@ -37,7 +44,7 @@ export class MapStore {
     this.pool = new Pool(layers);
     this.target = new WebGLArrayRenderTarget(size, size, layers, {
       depthBuffer: false, generateMipmaps: false, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
-      wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, anisotropy: 4, colorSpace: NoColorSpace,
+      wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, anisotropy: ctx.config.quality === 'low' ? 4 : 8, colorSpace: NoColorSpace,
     });
     // Tells three to allocate every level; they are drawn one by one, so that one layer costs one layer.
     this.target.texture.mipmaps = Array.from({ length: this.levels }, () => ({}));
@@ -56,16 +63,19 @@ export class MapStore {
   }
 }
 
-/** One pair of canvases with their staging textures. */
+/** One pair of canvases of a strip with their staging textures, and the copy of the last level that every strip has a row of. */
 class Sheet {
   constructor(ctx, size) {
     this.ctx = ctx;
     this.size = size;
     this.busy = false;
+    this.strip = stripOf(size);
+    /** The last mip level a strip has a row of. */
+    this.last = Math.log2(this.strip);
     this.pens = [0, 1].map(() => {
       const canvas = document.createElement('canvas');
       canvas.width = size;
-      canvas.height = size;
+      canvas.height = this.strip;
       return canvas.getContext('2d', { alpha: false });
     });
     this.textures = this.pens.map((pen) => {
@@ -78,12 +88,16 @@ class Sheet {
       t.magFilter = LinearFilter;
       return t;
     });
+    this.tail = new WebGLRenderTarget(size >> this.last, size >> this.last, {
+      depthBuffer: false, generateMipmaps: true, minFilter: NearestMipmapNearestFilter, magFilter: NearestFilter, colorSpace: NoColorSpace,
+    });
     this.label = `terrain.sheet.${size}.${Sheet.count++}`;
-    ctx.gfx.track(this.label, 2 * layerBytes(size));
+    ctx.gfx.track(this.label, (2 * size * this.strip * 16) / 3);
   }
 
   dispose() {
     for (const t of this.textures) t.dispose();
+    this.tail.dispose();
     for (const { canvas } of this.pens) {            // iOS counts canvases until they are empty
       canvas.width = 0;
       canvas.height = 0;
@@ -92,6 +106,19 @@ class Sheet {
   }
 }
 Sheet.count = 0;
+
+/** Polygon `p` of a `surf` section as a path in world metres. */
+function outline(s, p) {
+  const path = new Path2D();
+  for (let r = s.ringStart[p]; r < s.ringStart[p + 1]; r++) {
+    const end = s.vertStart[r + 1];
+    let v = s.vertStart[r];
+    path.moveTo(s.xz[2 * v], s.xz[2 * v + 1]);
+    for (v++; v < end; v++) path.lineTo(s.xz[2 * v], s.xz[2 * v + 1]);
+    path.closePath();
+  }
+  return path;
+}
 
 /**
  * Paints coverage layers. Jobs of different priority may be half done at the same time, so each takes
@@ -113,7 +140,7 @@ export class Painter {
     this.patch = document.createElement('canvas');
     this.material = new ShaderMaterial({
       glslVersion: GLSL3, vertexShader: COPY_VERTEX, fragmentShader: COPY_FRAGMENT, blending: NoBlending, depthTest: false, depthWrite: false,
-      uniforms: { uFirst: { value: null }, uSecond: { value: null }, uLevel: { value: 0 } },
+      uniforms: { uFirst: { value: null }, uSecond: { value: null }, uLevel: { value: 0 }, uRow: { value: 0 }, uWhole: { value: false } },
     });
     this.scene = new Scene();
     const quad = new Mesh(new PlaneGeometry(2, 2), this.material);
@@ -121,8 +148,8 @@ export class Painter {
     this.scene.add(quad);
     this.quad = quad;
     this.camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    /** Milliseconds of the last map: canvas work, uploads, copies. */
-    this.times = { paint: 0, upload: 0, copy: 0, polygons: 0 };
+    /** Milliseconds of the last map: canvas work, uploads, copies, and the longest slice. */
+    this.times = { paint: 0, upload: 0, copy: 0, polygons: 0, slices: 0, longest: 0 };
   }
 
   _sheet(size) {
@@ -164,109 +191,153 @@ export class Painter {
     const k = toTexel(1, 0, span, margin, size) - toTexel(0, 0, span, margin, size);
     const wx = x0 - margin;
     const wz = z0 - margin;
-    const far = span + margin;
-    const spent = { paint: 0, upload: 0, copy: 0, polygons: 0 };
+    const extent = span + 2 * margin;
+    const { strip, last } = sheet;
+    const strips = size / strip;
+    const tall = extent / strips;                   // metres of a strip
+    const spent = { paint: 0, upload: 0, copy: 0, polygons: 0, slices: 0, longest: 0 };
     let t = performance.now();
-    const due = () => performance.now() - t > 1.5;
-    const pause = () => { spent.paint += performance.now() - t; };
+    let begun = t;                                  // of this slice
+    const due = () => performance.now() - begun > 1;
+    /** End of a step. True: the slice is long enough, yield and call `resume`. */
+    const pause = (what, least = 0.8) => {
+      const now = performance.now();
+      spent[what] += now - t;
+      t = now;
+      if (now - begun < least) return false;
+      spent.slices++;
+      spent.longest = Math.max(spent.longest, now - begun);
+      return true;
+    };
+    const resume = () => { begun = t = performance.now(); };
     try {
-      for (const pen of sheet.pens) pen.setTransform(1, 0, 0, 1, 0, 0);
-      this._cover(sheet, wx, wz, span + 2 * margin);
-      for (const pen of sheet.pens) {
-        pen.setTransform(k, 0, 0, k, ox, oz);
-        pen.lineWidth = 0.1;                        // closes hairlines between abutting polygons
-        pen.lineJoin = 'round';
-      }
+      const shapes = [];
       const s = tile.data.surf;
       for (let p = 0; p < s.count; p++) {
         const b = 4 * p;
-        if (s.bbox[b] > x0 + far || s.bbox[b + 2] < wx || s.bbox[b + 1] > z0 + far || s.bbox[b + 3] < wz) continue;
-        const path = new Path2D();
-        for (let r = s.ringStart[p]; r < s.ringStart[p + 1]; r++) {
-          const end = s.vertStart[r + 1];
-          let v = s.vertStart[r];
-          path.moveTo(s.xz[2 * v], s.xz[2 * v + 1]);
-          for (v++; v < end; v++) path.lineTo(s.xz[2 * v], s.xz[2 * v + 1]);
-          path.closePath();
-        }
-        const fill = this.fill[s.cls[p]];
-        one.fillStyle = fill[0];
-        one.strokeStyle = fill[0];
-        one.fill(path, 'evenodd');
-        one.stroke(path);
-        two.fillStyle = fill[1];
-        two.strokeStyle = fill[1];
-        two.fill(path, 'evenodd');
-        two.stroke(path);
-        spent.polygons++;
-        if (due()) {
-          pause();
+        if (s.bbox[b] > wx + extent || s.bbox[b + 2] < wx || s.bbox[b + 1] > wz + extent || s.bbox[b + 3] < wz) continue;
+        shapes.push({ path: outline(s, p), fill: this.fill[s.cls[p]], from: s.bbox[b + 1] - 0.2, to: s.bbox[b + 3] + 0.2 });
+        if (due() && pause('paint')) {
           yield;
-          t = performance.now();
+          resume();
         }
       }
-      if (this.wear) this._tracks(one, wx, wz, span + 2 * margin);
-      pause();
-      yield;
-      const { renderer } = this.ctx;
-      for (const texture of sheet.textures) {      // at most 4.2 MB each, one per slice
-        t = performance.now();
-        texture.needsUpdate = true;
-        renderer.initTexture(texture);
-        spent.upload += performance.now() - t;
-        yield;
+      spent.polygons = shapes.length;
+      const cover = this._cover(wx, wz, extent);
+      let tracks = null;
+      if (this.wear) {
+        const job = this._tracks(wx, wz, extent, strips);
+        for (;;) {
+          const r = job.next();
+          if (r.done) {
+            tracks = r.value;
+            break;
+          }
+          if (due() && pause('paint')) {
+            yield;
+            resume();
+          }
+        }
       }
-      t = performance.now();
-      for (let level = 0; level < store.levels; level++) {
-        this._merge(sheet, store, layer, level);
-        if (due()) {
-          spent.copy += performance.now() - t;
+      for (let row = 0; row < strips; row++) {
+        const top = wz + row * tall;
+        this._ground(sheet, cover, wx, top, k);
+        for (const pen of sheet.pens) {
+          pen.setTransform(k, 0, 0, k, ox, oz - row * strip);
+          pen.lineWidth = 0.1;                      // closes hairlines between abutting polygons
+          pen.lineJoin = 'round';
+        }
+        for (const { path, fill, from, to } of shapes) {
+          if (from > top + tall || to < top) continue;
+          one.fillStyle = fill[0];
+          one.strokeStyle = fill[0];
+          one.fill(path, 'evenodd');
+          one.stroke(path);
+          two.fillStyle = fill[1];
+          two.strokeStyle = fill[1];
+          two.fill(path, 'evenodd');
+          two.stroke(path);
+          if (due() && pause('paint')) {
+            yield;
+            resume();
+          }
+        }
+        if (tracks && tracks[row]) {
+          one.save();
+          one.globalCompositeOperation = 'multiply';
+          one.lineCap = 'butt';
+          for (const [width, value] of WEAR) {
+            one.lineWidth = width;
+            one.strokeStyle = `rgb(${value},255,255)`;
+            one.stroke(tracks[row]);
+          }
+          one.restore();
+        }
+        if (pause('paint', 0.3)) {                   // browsers draw a canvas when it is uploaded: that step is the long one
           yield;
-          t = performance.now();
+          resume();
+        }
+        const { renderer } = this.ctx;
+        for (const texture of sheet.textures) {    // at most 0.5 MB each
+          texture.needsUpdate = true;
+          renderer.initTexture(texture);
+          if (pause('upload')) {
+            yield;
+            resume();
+          }
+        }
+        for (let level = 0; level <= last; level++) this._merge(sheet, store.target, size, layer, level, row);
+        sheet.tail.texture.mipmapsAutoUpdate = row === strips - 1;
+        this._merge(sheet, sheet.tail, size, 0, last, row);
+        if (row === strips - 1) for (let level = last + 1; level < store.levels; level++) this._merge(sheet, store.target, size, layer, level, -1);
+        if (pause('copy')) {
+          yield;
+          resume();
         }
       }
-      spent.copy += performance.now() - t;
       this.times = spent;
     } finally {
       sheet.busy = false;
     }
   }
 
-  /** One mip level of the two staging textures into the layer. */
-  _merge(sheet, store, layer, level) {
+  /** One mip level of a strip into a target; `row` −1: a level from the small copy. */
+  _merge(sheet, target, size, layer, level, row) {
     const { renderer } = this.ctx;
     const { uniforms } = this.material;
-    uniforms.uFirst.value = sheet.textures[0];
+    const whole = row < 0;
+    const side = size >> level;
+    const high = whole ? side : sheet.strip >> level;
+    const first = whole ? 0 : row * high;
+    uniforms.uFirst.value = whole ? sheet.tail.texture : sheet.textures[0];
     uniforms.uSecond.value = sheet.textures[1];
-    uniforms.uLevel.value = level;
-    const { target, size } = store;
+    uniforms.uLevel.value = whole ? level - sheet.last : level;
+    uniforms.uRow.value = first;
+    uniforms.uWhole.value = whole;
     const before = renderer.getRenderTarget();
     const { autoClear } = renderer;
     renderer.autoClear = false;
-    target.viewport.set(0, 0, size >> level, size >> level);
-    renderer.setRenderTarget(target, layer, level);
+    target.viewport.set(0, first, side, high);
+    renderer.setRenderTarget(target, layer, target === sheet.tail ? 0 : level);
     renderer.render(this.scene, this.camera);
     renderer.autoClear = autoClear;
     renderer.setRenderTarget(before);
   }
 
-  /** Coarse cover underneath: every node owns the square of `gridStep` metres centred on it. */
-  _cover(sheet, wx, wz, extent) {
+  /**
+   * Coarse cover underneath: every node owns the square of `gridStep` metres centred on it. One small picture per canvas,
+   * null where nothing of it belongs there.
+   */
+  _cover(wx, wz, extent) {
     const { world } = this.ctx;
     const g = world.gridStep;
     const { xMin, zMin } = world.bounds;
     const i0 = Math.floor((wx - xMin) / g);
     const j0 = Math.floor((wz - zMin) / g);
     const n = Math.ceil(extent / g) + 2;
-    const { patch, table } = this;
-    if (patch.width !== n) {
-      patch.width = n;
-      patch.height = n;
-    }
-    const to = patch.getContext('2d');
-    const k = sheet.size / extent;
-    sheet.pens.forEach((pen, c) => {
-      const image = to.createImageData(n, n);
+    const { table } = this;
+    const images = [0, 1].map((c) => {
+      const image = new ImageData(n, n);
       let any = false;
       for (let j = 0, p = 0; j < n; j++) {
         for (let i = 0; i < n; i++, p += 4) {
@@ -278,32 +349,44 @@ export class Painter {
           image.data[p + 3] = 255;
         }
       }
+      return any ? image : null;
+    });
+    return { images, n, g, x: xMin + (i0 - 0.5) * g, z: zMin + (j0 - 0.5) * g };
+  }
+
+  /** Black, and the coarse cover on it; `wx`, `wz`: the corner of the strip. */
+  _ground(sheet, { images, n, g, x, z }, wx, wz, k) {
+    const { patch } = this;
+    sheet.pens.forEach((pen, c) => {
+      pen.setTransform(1, 0, 0, 1, 0, 0);
       pen.globalCompositeOperation = 'source-over';
       pen.fillStyle = '#000';
-      pen.fillRect(0, 0, sheet.size, sheet.size);
-      if (!any) return;
-      to.putImageData(image, 0, 0);
+      pen.fillRect(0, 0, sheet.size, sheet.strip);
+      if (!images[c]) return;
+      if (patch.width !== n) {
+        patch.width = n;
+        patch.height = n;
+      }
+      patch.getContext('2d').putImageData(images[c], 0, 0);
       pen.imageSmoothingEnabled = true;
-      pen.drawImage(patch, (xMin + (i0 - 0.5) * g - wx) * k, (zMin + (j0 - 0.5) * g - wz) * k, n * g * k, n * g * k);
+      pen.drawImage(patch, (x - wx) * k, (z - wz) * k, n * g * k, n * g * k);
     });
   }
 
   /**
-   * Wheel tracks: strokes along both wheel paths of every lane that multiply the road channel by a few per
-   * cent. The shader reads the shortfall inside a carriageway as wear.
+   * Generator that returns the wheel tracks: strokes along both wheel paths of every lane that multiply the road channel by a
+   * few per cent. The shader reads the shortfall inside a carriageway as wear. One path a strip (or null) for all lanes: where
+   * lanes cross in a junction the strokes do not add up.
    */
-  _tracks(pen, wx, wz, extent) {
+  * _tracks(wx, wz, extent, strips) {
+    const out = new Array(strips).fill(null);
     const { roads } = this.ctx.world;
-    if (!roads) return;
+    if (!roads) return out;
     const e = roads.edges;
     const near = roads.edgesNear(wx + extent / 2, wz + extent / 2, extent * 0.71);
-    pen.save();
-    pen.globalCompositeOperation = 'multiply';
-    pen.lineCap = 'butt';
     const at = [0, 0, 0];
-    // One path for all lanes: where lanes cross in a junction the strokes do not add up.
-    const tracks = new Path2D();
-    const inside = (x, z) => x > wx - 8 && x < wx + extent + 8 && z > wz - 8 && z < wz + extent + 8;
+    const tall = extent / strips;
+    const open = new Uint8Array(strips);            // the last point of the path of a strip is the last point of the track
     for (const edge of near) {
       const length = e.length[edge];
       const steps = Math.max(1, Math.ceil(length / 6));
@@ -311,26 +394,35 @@ export class Painter {
         for (let lane = 0; lane < roads.laneCount(de); lane++) {
           const o = roads.laneOffset(de, lane);
           for (const wheel of [-0.78, 0.78]) {
-            let down = false;
+            let px = 0;
+            let pz = 0;
+            open.fill(0);
             for (let i = 0; i <= steps; i++) {
               roads.pointAlong(edge, (length * i) / steps, at, o + wheel);
-              if (!inside(at[0], at[1])) down = false;
-              else if (down) tracks.lineTo(at[0], at[1]);
-              else {
-                tracks.moveTo(at[0], at[1]);
-                down = true;
-              }
+              const [x, z] = at;
+              if (i && Math.max(x, px) > wx - 1 && Math.min(x, px) < wx + extent + 1) {
+                const first = Math.max(0, Math.floor((Math.min(z, pz) - 1 - wz) / tall));
+                const last = Math.min(strips - 1, Math.floor((Math.max(z, pz) + 1 - wz) / tall));
+                for (let r = 0; r < strips; r++) {
+                  if (r < first || r > last) {
+                    open[r] = 0;
+                    continue;
+                  }
+                  const path = out[r] || (out[r] = new Path2D());
+                  if (!open[r]) path.moveTo(px, pz);
+                  path.lineTo(x, z);
+                  open[r] = 1;
+                }
+              } else open.fill(0);
+              px = x;
+              pz = z;
             }
           }
         }
       }
+      yield;
     }
-    for (const [width, value] of WEAR) {
-      pen.lineWidth = width;
-      pen.strokeStyle = `rgb(${value},255,255)`;
-      pen.stroke(tracks);
-    }
-    pen.restore();
+    return out;
   }
 
   dispose() {

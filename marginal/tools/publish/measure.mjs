@@ -1,6 +1,6 @@
 /**
- * Requests, bytes and times up to the title menu, on the real map: the plain modules, the
- * package, and the package split at its dynamic imports.
+ * Requests, bytes and times up to the title menu, and from there until the car can be driven, on the real map: the plain
+ * modules, the package, and the package split at its dynamic imports.
  *   node tools/publish/measure.mjs [--runs 2] [--latency 150] [--mbit 8]
  *
  * HTTP/2 with gzip as a content network serves the page; round trips and bandwidth are slowed
@@ -59,13 +59,15 @@ async function serveFast(dir, tls, overrides, log) {
   return { origin: `https://127.0.0.1:${server.address().port}`, close: () => new Promise((done) => { server.close(done); server.closeAllConnections?.(); }) };
 }
 
-/** Runs in the page before its scripts: notes when the code first speaks, and when the menu is there. */
+/** Runs in the page before its scripts: notes when the code first speaks, when the menu is there, and when a car stands ready after Play. */
 function watch() {
   const t = window.__times = {};
   const look = () => {
     const status = document.getElementById('card-percent');
     if (!t.code && status && status.textContent) t.code = performance.now();
-    if (window.__game && window.__game.ctx.game.phase === 'title') t.title = performance.now();
+    const ctx = window.__game && window.__game.ctx;
+    if (!t.title && ctx && ctx.game.phase === 'title') t.title = performance.now();
+    if (ctx && ctx.game.phase === 'play' && !ctx.time.paused && ctx.systems.freedrive.car) t.drive = performance.now();
     else requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
@@ -90,10 +92,17 @@ async function load(dir, tls, overrides) {
     await page.goto(`${server.origin}/index.html?world=data&quality=low`, { waitUntil: 'commit' });
     await page.waitForFunction(() => window.__times && window.__times.title, null, { timeout: 300000 });
     const requests = log.slice();
+    await page.evaluate(() => {
+      window.__times.play = performance.now();
+      document.querySelector('#card-menu li:first-child button').click();
+    });
+    await page.waitForFunction(() => window.__times.drive, null, { timeout: 300000 });
+    const later = log.slice(requests.length);
     const times = await page.evaluate(() => ({ paint: performance.getEntriesByName('first-contentful-paint')[0]?.startTime, ...window.__times }));
     errors.push(...await page.evaluate(() => window.__game.errors.map((e) => e.message)));
     if (errors.length) throw new Error(errors.join('\n'));
-    return { requests, times };
+    times.drive -= times.play;
+    return { requests, later, times };
   } finally {
     await browser.close();
     await server.close();
@@ -120,14 +129,16 @@ try {
     for (const [name, [dir, overrides]] of Object.entries(forms)) (results[name] ||= []).push(await load(dir, tls, overrides));
   }
   for (const [name, runs] of Object.entries(results)) {
-    const { requests } = runs[0];
+    const { requests, later } = runs[0];
     const library = (r) => r.path.startsWith('/node_modules/');
     const data = (r) => r.path.startsWith('/data/');
     const least = (k) => Math.round(Math.min(...runs.map((r) => r.times[k])));
     console.log(name, JSON.stringify({
       code: share(requests.filter((r) => !library(r) && !data(r))), data: share(requests.filter(data)),
       libraries: share(requests.filter(library)), missing: requests.filter((r) => r.missing).map((r) => r.path),
-      times: { firstPaint: least('paint'), codeRuns: least('code'), title: least('title') },
+      times: { firstPaint: least('paint'), codeRuns: least('code'), title: least('title'), playToDriving: least('drive') },
+      // What `loadRest` had asked for by then; it goes on in the background.
+      menuToDriving: share(later), beforeDriving: share([...requests, ...later].filter((r) => !library(r))),
     }));
   }
 } finally {

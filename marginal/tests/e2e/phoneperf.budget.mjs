@@ -1,17 +1,23 @@
 /**
  * The budgets of a phone (docs/PHONE.md §1, DESIGN A.7) at six places of the real world, at noon and at night, at rest and
  * on a drive at 90 km/h, held upright and on its side, on every tier a phone uses. PHONEPERF_TIER=low|medium|high|ultra runs one tier, PHONEPERF_SHOTS=1 keeps
- * pictures (many: not for every run). The table of docs/SYSTEMS.md, "Phone budgets", is this script's output.
+ * pictures (many: not for every run). After every measurement it prints the share of each limit that is used: the headroom of
+ * whoever adds something. The table of docs/SYSTEMS.md, "Phone budgets", is this script's output.
  */
 import assert from 'node:assert/strict';
+import { PHONE_BUDGETS } from '../../src/core/config.js';
 import { run } from './lib/browser.mjs';
 import { PHONES, PLACES, memory, needData, pageInit, phonePixels, play, sum, transfers, visit } from '../lib/phoneperf.mjs';
 
 await needData();
 const tiers = (process.env.PHONEPERF_TIER || 'low,medium,high,ultra').split(',');
 const HOURS = [13, 23.5];
-const TOTAL_MB = { low: 550, medium: 850, high: 850, ultra: 850 };
 const TRANSFER_MB = 14;
+/** DESIGN A.7. On Low calls and triangles are those of the whole frame; the other tiers have limits by stage, and drives are held to their sums. */
+const HIGH = { 'main calls': 450, 'shadow calls': 200, 'post calls': 25, 'main triangles': 2.2e6, 'shadow triangles': 350000 };
+const LIMITS = {
+  low: { calls: 150, triangles: 400000 }, medium: HIGH, high: HIGH, ultra: HIGH,
+};
 
 /** Drive towards a point for some seconds; draws now and then and keeps the largest numbers. */
 const drive = (game, [x, z], seconds) => game.eval(async ([tx, tz, limit]) => {
@@ -59,8 +65,22 @@ const drive = (game, [x, z], seconds) => game.eval(async ([tx, tz, limit]) => {
 
 const failures = [];
 const check = (ok, text) => { if (!ok) failures.push(text); };
+const most = {};                                   // tier → limit → { share, where }
+/** Hold `used` against `limits`, print the shares and remember the largest. */
+const hold = (quality, where, used, limits) => {
+  const parts = Object.entries(used).map(([name, value]) => {
+    const share = value / limits[name];
+    check(share <= 1, `${quality} ${where}: ${name} ${Math.round(value * 10) / 10} of ${limits[name]}`);
+    const top = (most[quality] ||= {});
+    if (!(top[name]?.share >= share)) top[name] = { share, where };
+    return `${name} ${Math.round(share * 100)} %`;
+  });
+  console.log(`${quality} ${where}: used ${parts.join(', ')}`);
+};
 
 for (const quality of tiers) {
+  const budget = PHONE_BUDGETS[quality];
+  const limits = { calls: 450 + 200 + 25, ...LIMITS[quality], gpuMB: budget.gpu, 'MB in all': budget.all };
   const init = `${pageInit()}`;
   await run({ task: 'phoneperf.budget', page: 'index', world: 'data', quality, viewport: PHONES.owner, touch: true, init, wait: true }, async (session) => {
     const { game, shot, page } = session;
@@ -97,28 +117,31 @@ for (const quality of tiers) {
       for (const [i, s] of seen.entries()) {
         const hour = HOURS[i] || 'wide';
         console.log(`${quality} ${place.name} ${hour}: calls ${s.calls.main}+${s.calls.shadow}+${s.calls.post}, triangles ${s.triangles.main}+${s.triangles.shadow}, gpuMB ${s.gpuMB}, canvasMB ${s.canvasMB}, textures ${s.textures}, geometries ${s.geometries}, programs ${s.programs}, ms ${JSON.stringify(s.ms)}`);
-        const where = `${quality} ${place.name} ${hour}`;
-        if (quality === 'low') {
-          check(sum(s.calls) <= 150, `${where}: ${sum(s.calls)} calls`);
-          check(sum(s.triangles) <= 400000, `${where}: ${sum(s.triangles)} triangles`);
-          check(s.gpuMB <= 160, `${where}: ${s.gpuMB} MB`);
-        } else if (quality !== 'ultra') {              // which has no budget of its own but the memory
-          check(s.calls.main <= 450 && s.calls.shadow <= 200 && s.calls.post <= 25, `${where}: calls ${JSON.stringify(s.calls)}`);
-          check(s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000, `${where}: triangles ${JSON.stringify(s.triangles)}`);
-          check(s.gpuMB <= 450, `${where}: ${s.gpuMB} MB`);
-        }
+        const { calls: c, triangles: t } = s;
+        hold(quality, `${place.name} ${hour}`, {
+          ...(quality === 'low' ? { calls: sum(c), triangles: sum(t) }
+            : { 'main calls': c.main, 'shadow calls': c.shadow, 'post calls': c.post, 'main triangles': t.main, 'shadow triangles': t.shadow }),
+          gpuMB: s.gpuMB,
+        }, limits);
       }
       if (process.env.PHONEPERF_SHOTS) await shot(`${quality}-${place.name}-night`);
       await game.setTime(13);
       const moving = await drive(game, place.to, 25);
       const m = await memory(session);
       console.log(`${quality} ${place.name} drive: ${JSON.stringify(moving)}`);
-      const total = Math.round(m.heap + m.buffers + seen[0].gpuMB);
-      console.log(`${quality} ${place.name} memory: ${JSON.stringify(m)}, heap + buffers + wasm + gpuMB at most ${Math.round(total + m.wasm)}`);
-      check(total + m.wasm <= TOTAL_MB[quality], `${quality} ${place.name}: ${total + m.wasm} MB in all`);
-      if (moving && quality === 'low') check(moving.calls <= 150 && moving.triangles <= 400000 && moving.gpuMB <= 160, `${quality} ${place.name} drive: ${JSON.stringify(moving)}`);
-      if (moving && (quality === 'medium' || quality === 'high')) check(moving.triangles <= 2.2e6 && moving.shadow <= 350000 && moving.gpuMB <= 450, `${quality} ${place.name} drive: ${JSON.stringify(moving)}`);
+      const gpuMB = Math.max(...seen.map((x) => x.gpuMB), moving ? moving.gpuMB : 0);
+      const all = m.heap + m.buffers + m.wasm + gpuMB;
+      console.log(`${quality} ${place.name} memory: ${JSON.stringify(m)}, heap + buffers + wasm + gpuMB at most ${Math.round(all)}`);
+      hold(quality, `${place.name} in all`, { 'MB in all': all }, limits);
+      check(moving, `${quality} ${place.name}: no way to drive`);
+      if (moving) {
+        // `triangles` of a drive are those of all stages but the shadow pass.
+        hold(quality, `${place.name} drive`, {
+          calls: moving.calls, ...(quality === 'low' ? { triangles: moving.triangles + moving.shadow } : { 'main triangles': moving.triangles, 'shadow triangles': moving.shadow }), gpuMB: moving.gpuMB,
+        }, limits);
+      }
     }
   });
+  console.log(`${quality}: most used: ${Object.entries(most[quality]).map(([name, { share, where }]) => `${name} ${Math.round(share * 100)} % (${where})`).join(', ')}`);
 }
 assert.deepEqual(failures, [], 'over budget');

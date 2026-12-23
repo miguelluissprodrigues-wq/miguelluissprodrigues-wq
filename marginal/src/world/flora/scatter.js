@@ -8,6 +8,7 @@
  *
  * A block of plants is `{ n, a, b, x0, z0, x1, z1 }`:
  *   a = x, y, z, scale · b = turn (radians), row of the table of variants, tint 0…1, mode
+ * Turn is about the vertical, from +z towards +x; a module along x lies in the direction (cos turn, -sin turn).
  */
 import { hash32 } from '../../core/hash.js';
 
@@ -21,8 +22,9 @@ export const BLOCK = { BUILDING: 1, OBSTACLE: 2, EDGE: 4, TREE: 8, DECK: 16 };
 const SOFT = ['ground', 'lawn', 'meadow', 'scrub', 'forest', 'farmland', 'garden', 'golf', 'dune', 'bare', 'dirt', 'rock'];
 const WOOD_SPACING = 7.2;                            // metres between candidates
 const SCRUB_SPACING = 4.6;
-/** Most wild plants per square metre at density 1 (one in a hundred candidates more than the rules give). */
-export const WILD_MAX = Math.max(1.21 / WOOD_SPACING ** 2, 0.91 / SCRUB_SPACING ** 2);
+const GARDEN_SPACING = 3.1;
+/** Most wild plants per square metre at density 1: garden beds along walls have the most. */
+export const WILD_MAX = 0.065;
 const MIN_HEIGHT = 0.6;                             // above the sea: nothing below the tide line
 const DECK_CLEAR = 3;                               // metres beside a deck kept free, on top of the clear radius of the plant
 /** Metres along the tile border without garden shrubs: houses of the next tile, unknown here, reach over it. */
@@ -280,6 +282,22 @@ export function createScatter(world, plants, seed) {
     return true;
   }
 
+  const grassOf = new Int8Array(256).fill(-1);
+  GRASS.forEach((g, i) => { grassOf[surface[g.surface]] = i; });
+
+  /** Share of soft ground around a point, 0…1: 0.5 on the edge, which runs smoothly through the 1 m cells. */
+  function softness(grid, x, z) {
+    const { size, cls } = grid;
+    const u = Math.min(size - 1.001, Math.max(0, x - grid.x0 - 0.5));
+    const v = Math.min(size - 1.001, Math.max(0, z - grid.z0 - 0.5));
+    const i = Math.floor(u);
+    const j = Math.floor(v);
+    const a = u - i;
+    const b = v - j;
+    const k = i + j * size;
+    return (soft[cls[k]] * (1 - a) + soft[cls[k + 1]] * a) * (1 - b) + (soft[cls[k + size]] * (1 - a) + soft[cls[k + size + 1]] * a) * b;
+  }
+
   /** Species shares of a wood at a place: pines by the western sea, gums and oaks on the hills. */
   function wood(x, z, y) {
     const stand = noise(seed + 71, x, z, 130);
@@ -335,14 +353,19 @@ export function createScatter(world, plants, seed) {
       const patch = noise(seed + 72, x, z, 45);
       if (t < 0.018) return ['maritimePine', 0.3 + 0.3 * s];
       if (t < 0.03) return ['olive', 0.6 + 0.4 * s];
+      if (t < 0.045 && y < 60) return [s < 0.6 ? 'agave' : 'pricklyPear', 0.6 + 0.6 * s];
       if (t > 0.45 + 0.45 * patch) return null;
       return patch > 0.66 && t > 0.3 ? ['broom', 0.7 + 0.7 * s] : ['lentisk', 0.5 + 0.75 * s];
     }],
-    ['dune', 4, 11, (c) => c === dune, 1.1, (x, z, y, t, s) => (t < 0.05 ? ['lentisk', 0.35 + 0.35 * s] : null)],
-    ['garden', 5, 4.6, (c) => c === garden, 1.25, (x, z, y, t, s, edge) => {
-      if (t > (edge ? 0.3 : 0.022)) return null;
-      const u = edge ? t / 0.3 : t / 0.022;
-      return u < 0.62 ? ['hedge', 0.65 + 0.6 * s] : u < 0.86 ? ['oleander', 0.6 + 0.45 * s] : ['lentisk', 0.5 + 0.3 * s];
+    ['dune', 4, 11, (c) => c === dune, 1.1, (x, z, y, t, s) => (t < 0.05 ? ['lentisk', 0.35 + 0.35 * s] : t < 0.075 ? ['agave', 0.6 + 0.5 * s] : null)],
+    // Along walls and houses borders of mixed shrubs, by groups of about 9 m; on the open lawn a few islands.
+    ['garden', 5, GARDEN_SPACING, (c) => c === garden, 1.0, (x, z, y, t, s, edge) => {
+      const group = noise(seed + 75, x, z, 9);
+      const island = noise(seed + 76, x, z, 13);
+      if (t > (edge ? 0.5 : island > 0.8 ? 0.6 : 0.005)) return null;
+      const near = y < 45 && noise(seed + 77, x, z, 120) > 0.45;       // dry gardens by the sea
+      const pickOf = group < 0.3 ? 'hedge' : group < 0.47 ? 'pittosporum' : group < 0.6 ? 'oleander' : group < 0.72 ? (near ? 'agave' : 'pittosporum') : group < 0.8 && near ? 'pricklyPear' : 'lentisk';
+      return [pickOf, (pickOf === 'lentisk' ? 0.42 : 0.55) + 0.45 * s];
     }, GARDEN_BORDER],
     ['open', 6, 13, (c) => c === meadow || c === ground || c === bare, 1.4, (x, z, y, t, s) => {
       if (noise(seed + 73, x, z, 60) < 0.5) return null;
@@ -404,22 +427,24 @@ export function createScatter(world, plants, seed) {
       return out.done();
     },
 
-    /** Clumps that stand for the woods of a quadrant beyond the LOD0 ring. */
+    /** Clumps that stand for the woods and the scrub of a quadrant beyond the LOD0 ring. */
     canopy(grid, rect, density) {
       const out = new Block(rect);
       if (!grid || !(density > 0)) return out.done();
       each(rect, 15 / Math.sqrt(density), 21, (x, z, h) => {
+        const kind = grid.cls[cell(grid, x, z)];
+        if (kind !== forest && (kind !== scrub || part(h, 2) > 0.35 + 0.5 * noise(seed + 72, x, z, 45))) return;
         let hits = 0;
         for (const [dx, dz] of [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6]]) {
           const k = cell(grid, x + dx, z + dz);
           if (grid.block[k] & BLOCK.DECK) return;
-          if (grid.cls[k] === forest && !(grid.block[k] & BLOCK.BUILDING)) hits++;
+          if (grid.cls[k] === kind && !(grid.block[k] & BLOCK.BUILDING)) hits++;
           else if (!dx && !dz) return;
         }
         if (hits < 4) return;
         const y = world.heightAt(x, z);
         if (y < MIN_HEIGHT) return;
-        out.add(x, y - 0.3, z, 0.72 + 0.3 * part(h, 2), part(hash32(h, 6), 0) * Math.PI * 2, rowOf(shareOfGums(x, z, y), 0), part(h, 3), MODE.CLUMP_ALONE);
+        out.add(x, y - (kind === scrub ? 0.1 : 0.3), z, 0.72 + 0.3 * part(h, 2), part(hash32(h, 6), 0) * Math.PI * 2, rowOf(kind === scrub ? 'clumpScrub' : shareOfGums(x, z, y), 0), part(h, 3), MODE.CLUMP_ALONE);
       });
       return out.done();
     },
@@ -451,6 +476,150 @@ export function createScatter(world, plants, seed) {
           out.add(x, y - 1.2, z, (0.85 + 0.3 * part(h, 2)) * (step > 45 ? 1.25 : 1), part(hash32(h, 6), 0) * Math.PI * 2, rowOf(shareOfGums(x, z, y), 0), part(h, 3), MODE.FAR);
         }
         if (j % (8 * s) < s) yield;
+      }
+      return out.done();
+    },
+
+    /**
+     * Tufts of grass of one square cell. Any first part of them is spread evenly over the cell.
+     * @param {(x, y, z, scale, turn, kind, tint) => void} put `kind`: row of `GRASS`
+     */
+    grass(gridAt, cx, cz, side, per, put) {
+      const bits = BLOCK.BUILDING | BLOCK.OBSTACLE | BLOCK.DECK;
+      const start = hash32(seed, 41, cx, cz);
+      for (let i = 0; i < per; i++) {
+        const u = (part(start, 0) + i * 0.7548776662) % 1;
+        const v = (part(start, 1) + i * 0.569840291) % 1;
+        const x = (cx + u) * side;
+        const z = (cz + v) * side;
+        const grid = gridAt(x, z);
+        if (!grid) continue;
+        const k = cell(grid, x, z);
+        const kind = grassOf[grid.cls[k]];
+        if (kind < 0 || grid.block[k] & bits) continue;
+        const h = hash32(start, i);
+        const { share, patch } = GRASS[kind];
+        const thick = noise(seed + 78, x, z, 2.6);
+        if (part(h, 0) > share * (1 - patch + 2 * patch * thick) || softness(grid, x, z) < 0.72) continue;
+        const y = world.heightAt(x, z);
+        if (y < MIN_HEIGHT) continue;
+        put(x, y, z, (0.7 + 0.3 * part(h, 1)) * (0.75 + 0.5 * thick), part(h, 2) * Math.PI * 2, kind, part(h, 3));
+      }
+    },
+
+    /**
+     * Dressing of a quadrant, for the metres around the camera: leaves on hedges, creepers on garden walls, flowers and
+     * herbs in beds, weeds at the foot of walls, fallen leaves. Generator.
+     * @param {number} density 0…1; at 0 only hedges and creepers
+     */
+    * dress(data, grid, q, rect, density) {
+      const out = new Block(rect);
+      if (!grid) return out.done();
+      const { barriers, trees } = data;
+      const names = world.classes.barrierType.map((t) => t.name);
+      const row = (name) => types[id[name]].base;
+      const classAt = (x, z) => grid.cls[cell(grid, x, z)];
+      let work = 0;
+      for (let i = barriers.qStart[q]; i < barriers.qStart[q + 1]; i++) {
+        const name = names[barriers.type[i]];
+        const { thickness } = world.classes.barrierType[barriers.type[i]];
+        const h = barriers.height[i];
+        const hedge = name === 'hedge';
+        const wall = (name === 'gardenWall' || name === 'wall') && h >= 1;
+        for (let k = barriers.vertStart[i]; k + 1 < barriers.vertStart[i + 1]; k++) {
+          const ax = barriers.xz[2 * k];
+          const az = barriers.xz[2 * k + 1];
+          const dx = barriers.xz[2 * k + 2] - ax;
+          const dz = barriers.xz[2 * k + 3] - az;
+          const l = Math.hypot(dx, dz);
+          if (l < 0.6) continue;
+          const turn = Math.atan2(-dz, dx);
+          const [ex, ez] = [dx / l, dz / l];
+          if (hedge) {
+            const s = h / types[id.hedgeFace].height;
+            const n = Math.max(1, Math.round(l / (1.28 * s)));
+            for (let m = 0; m < n; m++) {
+              const t = ((m + 0.5) / n) * l;
+              const [x, z] = [ax + ex * t, az + ez * t];
+              const g = hash32(seed, 42, Math.round(x * 8), Math.round(z * 8));
+              out.add(x, world.heightAt(x, z), z, s, turn + (g & 1 ? Math.PI : 0), row('hedgeFace'), 0.35 + 0.3 * part(g, 2), MODE.PLACED);
+            }
+          }
+          const long = types[id.creeperIvy].crownR * 1.35;
+          if (wall && l > long) {
+            const n = Math.floor(l / long);
+            for (let m = 0; m < n; m++) {
+              const t = ((m + 0.5) / n) * l;
+              const [x, z] = [ax + ex * t, az + ez * t];
+              if (noise(seed + 79, x, z, 11) < 0.7) continue;
+              const [gx, gz] = [-ez * 1.4, ex * 1.4];
+              if (classAt(x + gx, z + gz) !== garden && classAt(x - gx, z - gz) !== garden) continue;
+              const g = hash32(seed, 43, Math.round(x * 8), Math.round(z * 8));
+              const kind = noise(seed + 80, x, z, 23) > 0.5 ? 'creeperMagenta' : 'creeperIvy';
+              const s = 0.9 + 0.35 * part(g, 1);
+              out.add(x, world.heightAt(x, z) + h - 0.78 * types[id[kind]].height * s, z, s, turn + (g & 1 ? Math.PI : 0), row(kind), part(g, 2), MODE.PLACED);
+            }
+          }
+          if (density > 0 && (wall || name === 'fence' || name === 'retainingWall')) {
+            const n = Math.floor((l / 1.4) * density);
+            for (let m = 0; m < n; m++) {
+              const g = hash32(seed, 44, Math.round(ax * 8) + m * 977, Math.round(az * 8));
+              if (part(g, 0) > 0.34) continue;
+              const t = ((m + part(g, 1)) / n) * l;
+              const off = (thickness / 2 + 0.09) * (g & 1 ? 1 : -1);
+              const [x, z] = [ax + ex * t - ez * off, az + ez * t + ex * off];
+              const kind = world.classes.surface[classAt(x, z)];
+              if (kind.family === 'road' || kind.family === 'water' || kind.family === 'sand') continue;
+              const y = world.heightAt(x, z);
+              if (y < MIN_HEIGHT) continue;
+              out.add(x, y + (kind.raise || 0), z, 0.5 + 0.7 * part(g, 2), part(g, 3) * 6.28, row('weed'), part(g, 3), MODE.PLACED);
+            }
+          }
+          work += l;
+          if (work > 260) {
+            work = 0;
+            yield;
+          }
+        }
+      }
+      if (!(density > 0)) return out.done();
+      yield;
+      // Beds: the shares of herbs and flowers follow the borders of the shrubs.
+      const bits = BLOCK.BUILDING | BLOCK.OBSTACLE | BLOCK.DECK;
+      for (let z0 = rect.z0; z0 < rect.z1; z0 += 25) {
+        each({ x0: rect.x0, z0, x1: rect.x1, z1: Math.min(rect.z1, z0 + 25) }, 1.15 / Math.sqrt(density), 45, (x, z, g) => {
+          const k = cell(grid, x, z);
+          if (grid.cls[k] !== garden || grid.block[k] & bits) return;
+          const edge = (grid.block[k] & BLOCK.EDGE) !== 0;
+          if (part(g, 2) > (edge ? 0.55 : noise(seed + 76, x, z, 13) > 0.78 ? 0.6 : 0)) return;
+          if (noise(seed + 81, x, z, 6) < 0.58 || !clear(grid, x, z, 0.4, bits)) return;
+          const y = world.heightAt(x, z);
+          if (y < MIN_HEIGHT) return;
+          const kind = noise(seed + 82, x, z, 7);
+          const name = kind < 0.45 ? 'lavender' : kind < 0.55 ? 'bedCool' : kind < 0.65 ? 'bedWarm' : 'aloe';
+          const more = hash32(g, 8);
+          out.add(x, y, z, 0.75 + 0.5 * part(more, 0), part(more, 1) * 6.28, row(name), part(more, 2), MODE.PLACED);
+        });
+        yield;
+      }
+      for (let i = trees.qStart[q]; i < trees.qStart[q + 1]; i++) {
+        const t = types[trees.species[i]];
+        const violet = t.name === 'jacaranda';
+        if (!violet && t.name !== 'plane' && t.name !== 'oak' && t.name !== 'eucalyptus') continue;
+        const n = Math.round((violet ? 9 : 5) * density);
+        for (let m = 0; m < n; m++) {
+          const g = hash32(seed, 46, Math.round(trees.xz[2 * i] * 8) + m, Math.round(trees.xz[2 * i + 1] * 8));
+          const a = part(g, 0) * 6.28;
+          const d = (0.5 + t.crownR * 0.85 * Math.sqrt(part(g, 1))) * trees.scale[i];
+          const x = trees.xz[2 * i] + Math.cos(a) * d;
+          const z = trees.xz[2 * i + 1] + Math.sin(a) * d;
+          if (x < rect.x0 || x >= rect.x1 || z < rect.z0 || z >= rect.z1) continue;
+          const k = cell(grid, x, z);
+          const kind = world.classes.surface[grid.cls[k]];
+          if (kind.family === 'water' || grid.block[k] & (BLOCK.BUILDING | BLOCK.DECK) || softness(grid, x, z) < 0.99 && softness(grid, x, z) > 0.01) continue;
+          out.add(x, world.heightAt(x, z) + (kind.raise || 0), z, 0.7 + 0.5 * part(g, 2), part(g, 3) * 6.28, row(violet ? 'litterViolet' : 'litterDry'), part(g, 3), MODE.PLACED);
+        }
+        if (i % 40 === 39) yield;
       }
       return out.done();
     },
@@ -496,22 +665,31 @@ export function createScatter(world, plants, seed) {
       case meadow: return grass && t < 0.35 + 0.65 * patch ? COVER.dry : -1;
       case ground: case bare: return grass && t < 0.45 * patch ? COVER.dry : -1;
       case surface.farmland: return grass && t < 0.3 ? COVER.dry : -1;
-      case surface.lawn: return grass && t < 0.8 ? COVER.lawn : -1;
-      case garden: return grass && t < 0.3 + 0.5 * patch ? COVER.garden : -1;
       default: return -1;
     }
   }
 }
 
 /** Kinds of ground cover: rows of `COVERS`. */
-export const COVER = { dry: 0, lawn: 1, dune: 2, heath: 3, mat: 4, garden: 5, wood: 6 };
-/** Half width, height (m), atlas cell, flat (0 crossed cards, 1 lying mat, 2 short turf); two colours, or the surface class whose colour it takes. */
+export const COVER = { dry: 0, dune: 1, heath: 2, mat: 3, wood: 4 };
+/** Half width, height (m), atlas cell, flat (0 crossed cards, 1 lying mat); two colours. */
 export const COVERS = [
   { half: 0.42, height: 0.42, cell: 'grassDry', flat: 0, c1: '#a5a05a', c2: '#d6c68c' },
-  { half: 0.24, height: 0.1, cell: 'grassGreen', flat: 2, ground: 'lawn' },
   { half: 0.62, height: 0.85, cell: 'dune', flat: 0, c1: '#8d9a62', c2: '#cdbd85' },
   { half: 0.5, height: 0.52, cell: 'heath', flat: 0, c1: '#66783f', c2: '#a98a9c' },
   { half: 0.75, height: 0.1, cell: 'mat', flat: 1, c1: '#7d8f4c', c2: '#cf6a86' },
-  { half: 0.24, height: 0.13, cell: 'grassGreen', flat: 2, ground: 'garden' },
   { half: 0.38, height: 0.36, cell: 'grassDry', flat: 0, c1: '#5f6038', c2: '#8a7d52' },
+];
+
+/**
+ * Grass of solid blades, by the class it grows on, whose colour it takes: height and width of a blade (m), share of
+ * dry blades, radius of a tuft (m), share of the tufts that grow, and how patchy they are (0 even … 0.5).
+ */
+export const GRASS = [
+  { surface: 'lawn', height: 0.11, width: 0.0065, dry: 0.15, spread: 0.27, share: 1, patch: 0 },
+  { surface: 'garden', height: 0.16, width: 0.007, dry: 0.35, spread: 0.25, share: 0.9, patch: 0.25 },
+  { surface: 'golf', height: 0.045, width: 0.004, dry: 0.05, spread: 0.27, share: 1, patch: 0 },
+  { surface: 'meadow', height: 0.36, width: 0.005, dry: 0.8, spread: 0.17, share: 0.7, patch: 0.4 },
+  { surface: 'forest', height: 0.2, width: 0.0045, dry: 0.6, spread: 0.14, share: 0.32, patch: 0.5 },
+  { surface: 'scrub', height: 0.26, width: 0.005, dry: 0.7, spread: 0.15, share: 0.4, patch: 0.45 },
 ];

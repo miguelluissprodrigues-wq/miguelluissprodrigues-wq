@@ -1,10 +1,12 @@
 /** Sky tables and the light of every hour. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { TIER_KNOBS } from '../../src/core/config.js';
 import { createEnv } from '../../src/core/gfx/env.js';
+import { airAlong } from '../../src/core/gfx/haze.js';
 import { moonDirection, moonPhase, sunDirection } from '../../src/env/astro.js';
 import { buildAtmosphere, luminance, NX, NY, NZ, sunCoord } from '../../src/env/atmosphere.js';
-import { colourElevation, createSkyState, lightHour, smoothstep } from '../../src/env/light.js';
+import { airOf, colourElevation, createSkyState, lightHour, lookFrom, smoothstep } from '../../src/env/light.js';
 import { buildCloudNoise, SIZE } from '../../src/env/noise.js';
 import { SHADOWS, shadowFor, shadowStep } from '../../src/env/shadows.js';
 import { KINDS, LOOKS } from '../../src/env/weather.js';
@@ -145,14 +147,58 @@ test('cloud noise is reproducible, tiles and is spread evenly', () => {
   }
 });
 
-test('shadow settings: tiers of A.4, softer and wider biased when the sun is low', () => {
+test('shadow settings: cascades by tier, a wider offset when the sun is low', () => {
   assert.equal(SHADOWS.low, null);
-  assert.deepEqual(['medium', 'high', 'ultra'].map((t) => [SHADOWS[t].mapSize, SHADOWS[t].distance]), [[1024, 200], [2048, 300], [2048, 400]]);
+  assert.deepEqual(['medium', 'high', 'ultra'].map((t) => [SHADOWS[t].mapSize, SHADOWS[t].splits]), [[1536, [35, 160]], [1536, [18, 65, 260]], [2048, [22, 80, 320]]]);
   for (const t of ['medium', 'high', 'ultra']) {
-    const high = shadowFor(SHADOWS[t], 0.96, {});
-    const low = shadowFor(SHADOWS[t], 0.1, {});
-    assert.ok(low.radius > high.radius && low.normalBias > high.normalBias && low.normalBias <= 0.3);
-    assert.ok(high.bias < 0);
+    const { shadowMapSize, shadowDistance } = TIER_KNOBS[t];       // casters are gathered up to the distance core names
+    assert.deepEqual([SHADOWS[t].mapSize, SHADOWS[t].splits.at(-1)], [shadowMapSize, shadowDistance]);
+    assert.equal(SHADOWS[t].splits.length, SHADOWS[t].every.length);
+    assert.equal(SHADOWS[t].every[0], 1, 'the near cascade moves with what is near');
   }
+  const high = shadowFor(0.96, {});
+  const low = shadowFor(0.1, {});
+  assert.ok(low.offset > high.offset && low.offset < 3 && high.bias > 0);
   assert.ok(shadowStep(0.05) < shadowStep(0.9));
+});
+
+test('at noon the sun lights level ground about five times as strongly as the shade', () => {
+  for (const low of [false, true]) {
+    const { env, state } = at(13, { low });
+    const luma = (c) => luminance(c.r, c.g, c.b);
+    // The captured sky gives its share on every tier but Low: 0.4 of the irradiance of the drawn sky.
+    const captured = low ? 0 : 0.608 * state.level;
+    const shade = env.ambientIntensity * luma(env.skyColor) / Math.PI + captured;
+    const sun = env.key.intensity * luma(env.key.color) * env.key.dir.y / Math.PI;
+    const ratio = (sun + shade) / shade;
+    assert.ok(ratio > 4.5 && ratio < 5.6, `${low ? 'low' : 'high'}: ${ratio}`);
+  }
+});
+
+test('above a layer of sea fog the sky is clear, below it nothing changes', () => {
+  const inside = lookFrom(LOOKS.fog, LOOKS.clear, 5, {});
+  for (const f of Object.keys(LOOKS.fog)) assert.equal(inside[f], LOOKS.fog[f], f);
+  const above = lookFrom(LOOKS.fog, LOOKS.clear, 260, {});
+  assert.equal(above.sun, 1);
+  assert.equal(above.bank, 0);
+  assert.equal(above.pale, 1, 'the fog itself keeps its colour');
+  assert.deepEqual(lookFrom(LOOKS.clear, LOOKS.clear, 260, {}), { ...LOOKS.clear, pale: 0, above: 0 });
+});
+
+test('air: thinner with height, blue goes first, fog is a layer one can stand above', () => {
+  const air = (kind) => airOf(LOOKS[kind], createSkyState(), { x: 0, y: 1, z: 0 }, new Float32Array(12));
+  const clear = air('clear');
+  const [r, g, b] = airAlong(clear, 3000, 0, 0, 10);
+  assert.ok(r > g && g > b && g > 0.4 && g < 0.75, `at 3 km ${[r, g, b]}`);
+  assert.ok(airAlong(clear, 300, 0, 0, 2)[1] > 0.94, 'clear near by');
+  assert.ok(airAlong(clear, 3000, 0, 0, 250)[1] > g + 0.05, 'less haze from the hills');
+  assert.ok(airAlong(clear, 40000, 0, 0, 200)[1] < 0.02, 'the horizon closes');
+  // The way there and back is the same.
+  const there = airAlong(clear, 2000, -200, 0, 210);
+  const back = airAlong(clear, -2000, 200, 0, 10);
+  assert.ok(Math.abs(there[1] - back[1]) < 0.02);
+  const fog = air('fog');
+  assert.ok(airAlong(fog, 600, 0, 0, 2)[1] < 0.1, 'thick at the shore');
+  assert.ok(airAlong(fog, 2000, 0, 0, 280)[1] > 0.7, 'open above');
+  assert.ok(airAlong(fog, 1500, -270, 0, 280)[1] < 0.45, 'and closed below');
 });

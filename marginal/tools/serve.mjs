@@ -39,7 +39,7 @@ function policy(origin) {
 function shellPage(origin, search) {
   const params = new URLSearchParams(search);
   params.set('cdn', origin + '/npm/');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Hosted</title><link rel="icon" href="data:,">
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Hosted</title><link rel="icon" href="data:,">
 <style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style></head>
 <body><iframe id="game-frame" sandbox="allow-scripts" src="/index.html?${params.toString().replace(/&/g, '&amp;')}"></iframe></body></html>`;
 }

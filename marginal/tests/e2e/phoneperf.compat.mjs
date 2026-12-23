@@ -1,6 +1,6 @@
 /**
  * The browser list of docs/PHONE.md §6, as far as Chromium can stand in for other browsers: extensions are hidden, the
- * decompressor is broken, targets are refused. PHONEPERF_PART=draws|targets|decode|refused|corner|report|card|live runs one part.
+ * decompressor is broken, targets are refused. PHONEPERF_PART=draws|targets|decode|refused|corner|report|card|live|ceiling runs one part.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -221,6 +221,20 @@ await part('report', () => run({ task, page: 'index', world, quality: 'high', vi
   const tall = await size();
   assert.ok(tall[0] <= tall[1] && tall[2] <= tall[3], `fits one screenshot upright: ${tall}`);
   await page.setViewportSize({ width: 932, height: 430 });
+  // The page follows: what it says is what the canvas is now.
+  await page.waitForFunction(() => { const { gfx, canvas } = window.__game.ctx; return gfx.width === 932 && gfx.width === canvas.clientWidth && gfx.height === canvas.clientHeight; });
+  const shown = await game.eval(() => {
+    const { gfx, i18n } = window.__game.ctx;
+    const said = {};
+    for (const dt of document.querySelectorAll('.device-report dt')) said[dt.textContent] = dt.nextSibling.textContent;
+    const { drawingBufferWidth: w, drawingBufferHeight: h } = gfx.renderer.getContext();
+    return { screen: said[i18n.t('report.screen')], drawn: said[i18n.t('report.canvas')], css: `${gfx.width} × ${gfx.height} px`, pixels: `${w} × ${h} =` };
+  });
+  assert.ok(shown.screen.startsWith(shown.css) && shown.drawn.startsWith(shown.pixels), 'stale after turning: ' + JSON.stringify(shown));
+  // In Portuguese no word of the English report is left.
+  await game.eval(() => window.__game.ctx.i18n.setLanguage('pt'));
+  const page2 = await page.textContent('.device-report');
+  assert.deepEqual(page2.match(/\b(calls|triangles|tracked|textures|geometries|programs|scale|layers|samples|units|uniforms|varyings|targets|filtering|yes)\b/g), null);
   await shot('report-wide');
   const wide = await size();
   assert.ok(wide[0] <= wide[1] && wide[2] <= wide[3], `fits one screenshot on its side: ${wide}`);
@@ -239,6 +253,43 @@ await part('card', () => run({ task, sys: '', viewport: PHONES.tall, touch: true
   await page.evaluate(() => { window.__game.errors.length = 0; });
   problems.length = 0;
 }));
+
+/**
+ * A phone held on Low, by the crash guard or because it cannot draw the other tiers, and fast on it: the pacer wants more, but nothing
+ * may be built again for a tier that is not allowed.
+ */
+await part('ceiling', async () => {
+  for (const why of ['crash', 'device']) {
+    await run({
+      task, page: 'index', world: 'fixture', quality: '', test: false, viewport: { width: 390, height: 420 }, touch: true, wait: false,
+      context: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1', screen: { width: 430, height: 932 } },
+      init: `${pageInit(why === 'device' ? ['EXT_color_buffer_float', 'EXT_color_buffer_half_float'] : [])};
+        const parameter = WebGL2RenderingContext.prototype.getParameter;
+        WebGL2RenderingContext.prototype.getParameter = function (p) { return p === 0x9246 ? 'Apple GPU' : parameter.call(this, p); };
+        ${why === 'crash' ? "localStorage.setItem('marginal.tierfailed', JSON.stringify({ tier: 'medium', t: Date.now() }));" : ''}`,
+    }, async ({ page }) => {
+      await page.waitForFunction(() => window.__game && window.__game.ctx.game.phase === 'title');
+      await page.click('#card-menu li:first-child button');
+      await page.waitForFunction(() => window.__game.ctx.game.phase === 'play' && !window.__game.ctx.time.paused);
+      const r = await page.evaluate(async () => {
+        const { game, gfx, config, events } = window.__game.ctx;
+        const out = { reinits: 0, ready: 0, before: config.quality };
+        const { reinit } = game;
+        game.reinit = (...a) => { out.reinits++; return reinit.apply(game, a); };
+        events.on('game:ready', () => { out.ready++; });
+        game.adapt = () => {};
+        // Frame times of a phone that holds 60 with ease, for 40 s.
+        for (let k = 0; k < 20; k++) {
+          for (let i = 0; i < 120; i++) gfx.pace.frame(1 / 60, false);
+          await game._changing;
+        }
+        return { ...out, quality: config.quality, reason: config.reason, ceiling: gfx.pace.pacer.ceiling, auto: config.autoTier };
+      });
+      console.log(`held on low (${why}): ${JSON.stringify(r)}`);
+      assert.deepEqual(r, { reinits: 0, ready: 0, before: 'low', quality: 'low', reason: why, ceiling: 0, auto: true });
+    });
+  }
+});
 
 /** A live boot as on the reference phone: it starts on `high` with the pixels of the budget; after a crash one tier lower. */
 await part('live', () => run({

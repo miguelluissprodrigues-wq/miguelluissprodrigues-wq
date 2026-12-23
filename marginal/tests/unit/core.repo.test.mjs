@@ -50,6 +50,17 @@ test('imports are relative, three, three/addons or rapier; addons do not pull in
   assert.deepEqual(bad, []);
 });
 
+test('dynamic imports name their file: a bundler follows nothing else, and the package would lack it', () => {
+  const computed = [];
+  for (const { path, text } of code) {
+    for (const m of bare(text).matchAll(/\bimport\s*\(\s*(?!'[^'\n]*'\s*\)|"[^"\n]*"\s*\))[^\n]*/g)) computed.push(`${path}: ${m[0]}`);
+  }
+  // The registry, which has a table in the package (`core/systems.js`), and the entry, which the build rewrites.
+  assert.equal(computed.length, 2, computed.join('\n'));
+  assert.match(computed[0] + '\n' + computed[1], /main\.js: import\(new URL\(path, import\.meta\.url\)\.href/);
+  assert.match(computed[0] + '\n' + computed[1], /boot\/start\.js: import\(window\.__MARGINAL_ROOT__ \+ 'src\/main\.js'\)/);
+});
+
 test('only core/storage.js touches localStorage', () => {
   const users = code.filter((f) => /\blocalStorage\b/.test(bare(f.text))).map((f) => f.path);
   assert.deepEqual(users, [join('src', 'core', 'storage.js')]);

@@ -1,35 +1,33 @@
 /** Shadow settings of the one directional light by tier and by its height (DESIGN A.4). */
 
 /**
- * `mapSize`, `distance`: A.4. `radius`: PCF radius in texels with a high and with a low sun, soft
- * and long at golden hour. `texel`: size of a texel of the near cascade, metres (measured).
- * On Low there are no shadows.
+ * `mapSize`: side of one cascade in texels; `splits`: metres from the camera at which each ends; `every`: drawn each n-th
+ * frame, the near one always; `soft`: half width of the filter's tent in texels, for the offset. On Low there are no shadows.
  */
 export const SHADOWS = {
   low: null,
-  medium: { mapSize: 1024, distance: 200, radius: [1.4, 2.2], texel: 0.13 },
-  high: { mapSize: 2048, distance: 300, radius: [1.6, 3], texel: 0.09 },
-  ultra: { mapSize: 2048, distance: 400, radius: [1.6, 3], texel: 0.12 },
+  medium: { mapSize: 1536, splits: [35, 160], every: [1, 2] },
+  high: { mapSize: 1536, splits: [18, 65, 260], every: [1, 2, 4] },
+  ultra: { mapSize: 2048, splits: [22, 80, 320], every: [1, 1, 2] },
 };
 
 /** Depth bias along the light, metres. */
 const BIAS = 0.05;
+/** Half width of the filter, texels (`lightchunks.js`). */
+const SOFT = 2.5;
 
 /**
- * Bias and softness for a light at an elevation.
+ * Bias of a light at an elevation.
  *
- * A flat floor needs a normal offset of (radius + ½) · texel · cos(elevation) not to shade itself.
- * three draws back faces into the shadow map, so closed shapes and one-sided ground do not need it;
- * it is given in full all the same for two-sided things, up to a limit that keeps cars on the ground.
- * @param {object} knobs a row of `SHADOWS` @param {number} up sine of the light's elevation
- * @param {{ radius: number, bias: number, normalBias: number }} out
+ * A flat floor needs an offset along its normal of the filter's half width · texel · cos(elevation) not to shade itself, less
+ * what the depth bias gives. three draws back faces into the shadow map, so closed shapes and one-sided ground do not need
+ * it; two-sided things do.
+ * @param {number} up sine of the light's elevation
+ * @param {{ bias: number, offset: number }} out `bias`: metres along the light; `offset`: along the normal, texels
  */
-export function shadowFor(knobs, up, out) {
-  const low = 1 - Math.min(Math.max((up - 0.1) / 0.5, 0), 1);
-  out.radius = knobs.radius[0] + (knobs.radius[1] - knobs.radius[0]) * low;
-  out.normalBias = Math.min((out.radius + 0.5) * knobs.texel * Math.sqrt(1 - up * up), 0.3);
-  // The depth range of a cascade is about 2.2 shadow distances.
-  out.bias = -BIAS / (2.2 * knobs.distance);
+export function shadowFor(up, out) {
+  out.bias = BIAS;
+  out.offset = 0.5 + SOFT * Math.sqrt(Math.max(0, 1 - up * up)) * 0.8;
   return out;
 }
 

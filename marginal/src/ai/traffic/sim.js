@@ -86,6 +86,7 @@ export class Sim {
     this.avoid = new Map();
     /** Edges with something solid in the carriageway, found out the hard way. */
     this.walls = new Set();
+    this.suspects = new Set();
     this.stats = { spawned: 0, removed: 0, stuck: 0, rerouted: 0, vanished: 0, distance: 0, seconds: 0, horns: 0 };
     this.onRemove = () => {};
   }
@@ -130,9 +131,9 @@ export class Sim {
       lat: O, latTo: O, latRate: O, latR: O, goal: O, slides: false, prof: profile(), swerve: O, ghost: null,
       // what he does and why
       still: O, wait: O, reason: '', dwell: O, panic: O, halt: O, pull: O, horn: O, quiet: O, hazard: O, sounded: false, blinkL: false, blinkR: false, brakeLamp: false, ahead: null, lead: { gap: O, v: O, agent: null },
-      letUntil: O, letNext: O, hits: 0, tried: O, gone: false, counted: false,
+      letUntil: O, letNext: O, letting: null, hits: 0, tried: O, gone: false, counted: false,
       // what stands in his way
-      block: null, blockX: O, blockFor: O, tryAt: O, bypass: null, plan: profile(), clear: [], blocks: [], backs: 0, reverse: -Infinity, reverseEnd: O, push: O, wedges: 0, onRails: O,
+      block: null, blockX: O, blockFor: O, tryAt: O, bypass: null, plan: profile(), clear: [], blocks: [], backs: 0, reverse: -Infinity, reverseEnd: O, push: O, keep: O, wedges: 0, onRails: O,
       // his body, kept by the owner
       phys: null, body: null, box: { x: O, y: O, z: O, s: O, c: O, hl: O, hw: O }, off: O, yaw: O, away: O, back: false,
     };
@@ -246,33 +247,38 @@ export class Sim {
       if (m.to.bus.length) w *= 3;
     } else if (agent.large ? m.minRadius < 6 : m.minRadius < 4.2) w *= 0.05;
     if (m.back || Math.abs(m.turn) > 2.2) w *= 0.02;
+    if (m.to.used) for (const p of agent.segs) if (p.seg === m.to) w *= 1e-3;   // back to where he comes from: his own followers stand there
     if (m.ring && !m.out && agent.rounds > 2) w *= 0.1 ** (agent.rounds - 2);   // once round is enough
     if (agent.slow && net.rank[m.to.cls] < 2) w *= 0.001;                      // no three-wheeler on the motorway
     return w * (agent.bias ? agent.bias(m) : this.pull(m));
   }
 
-  /** Give up the way after the present lane and take another. @returns {boolean} */
+  /** Give up the way after the present lane and take another; where that lane leads one way only, after the next one. @returns {boolean} */
   reroute(agent) {
-    const i = agent.front;
-    const { seg, x0 } = agent.segs[i];
-    if (seg.kind !== 'lane') return false;
-    const next = agent.segs[i + 1]?.seg;
-    if (agent.holds.some((h) => h.gate.x0 >= x0 + seg.len - 0.01)) return false;
-    const move = this._choose(agent, seg, next);
-    if (!move) return false;
-    const old = agent.gates.find((g) => !g.ok);
-    this._cut(agent, i);
-    this._push(agent, move, agent.end);
-    this._extend(agent, agent.X + LOOK);
-    const now = agent.gates.find((g) => !g.ok);
-    if (old && now && now !== old) { now.came = old.came; now.stopped = old.stopped; }       // he has waited here all the same
-    this.stats.rerouted++;
-    return true;
+    if (agent.segs[agent.front].seg.kind !== 'lane' || agent.bypass) return false;
+    for (let i = agent.front, n = 0; i < agent.segs.length && n < 3; i += 2, n++) {
+      const { seg, x0 } = agent.segs[i];
+      const next = agent.segs[i + 1]?.seg;
+      for (const h of agent.holds) if (h.gate.x0 >= x0 + seg.len - 0.01) return false;
+      if (this.net.movesOf(seg).length < 2) continue;
+      const move = this._choose(agent, seg, next);
+      if (!move) continue;
+      const old = shut(agent);
+      this._cut(agent, i);
+      this._push(agent, move, agent.end);
+      this._extend(agent, agent.X + LOOK);
+      const now = shut(agent);
+      if (old && now && now !== old) { now.came = old.came; now.stopped = old.stopped; }       // he has waited here all the same
+      this.stats.rerouted++;
+      return true;
+    }
+    return false;
   }
 
   /** Something solid stands where this piece of road should be free: avoid it, and tell the owner, who can pass it on rails. */
   wall(seg) {
     const edge = seg.kind === 'lane' ? seg.edge : seg.to.edge;
+    if (!this.suspects.has(edge)) { this.suspects.add(edge); return; }          // once may be bad luck
     this.walls.add(edge);
     this.shun(edge, 900);
   }
@@ -318,7 +324,7 @@ export class Sim {
     if (agent.holds.length && !forced) return false;
     seg.track.at(agent.X - x0, P); next.track.at(s, Q);
     const lat = (P[0] - Q[0]) * -Q[3] + (P[1] - Q[1]) * Q[2] + agent.lat;
-    const prof = lineInto(this, agent, next, s, lat, forced ? agent.blockX - agent.X : agent.ahead ? agent.ahead.gap : 40);
+    const prof = lineInto(this, agent, next, s, lat, forced ? agent.blockX - agent.X : agent.ahead ? agent.ahead.gap : 40, forced ? 6 : 40);
     if (!prof) return false;
     const end = s + (prof.x1 - agent.X) + 2;
     if (!laneFree(this, agent, next, s - agent.L - 1.5, end, true, s, 3, forced && waited > 5)) {
@@ -495,12 +501,13 @@ export class Sim {
   _think(a, dt) {
     const v0 = this._speed(a);
     this._extend(a, a.X + LOOK + (a.v * a.v) / 3);
+    if (a.reverse > -Infinity) for (const o of this.agents) if (o.ahead?.agent === a && o.ahead.gap < 1.3 + o.v) a.reverse = -Infinity;      // somebody has come up
     ACC = a.v > v0 + 0.05 ? Math.max((v0 - a.v) / 0.7, -4) : a.accel * (1 - (a.v / Math.max(v0, 0.5)) ** 4);
     WHY = '';
 
     const lead = this._leader(a, 30 + a.v * 4);
     a.ahead = lead;
-    if (lead) limit(this.follow(a, lead.gap, lead.v, v0), 'leader');
+    if (lead) limit(this.follow(a, lead.gap, lead.v, v0, a.keep > this.time ? STAND + 5 : STAND), 'leader');      // `keep`: he made room
     if (a.finish < Infinity) {
       limit(this.halt(a, a.finish - a.X - 1), 'end');
       if (a.finish - a.X < 25 && a.v < 8) this._vanish(a);
@@ -550,6 +557,10 @@ export class Sim {
   /** Something stands in his way: how long has it, and is it time to drive round it? */
   _pass(a, dt) {
     const o = a.block;
+    if (a.bypass && a.still > 6 && WHY === 'leader' && Math.abs(a.lat) < 0.4) {      // somebody got between: give the other lane free again
+      a.bypass = null; a.slides = false; a.latTo = 0; a.goal = NaN;
+      unblock(a);
+    }
     if (!o || hyp(o.vx, o.vz) > 0.5) { a.blockFor = 0; if (a.blocks.length && !a.bypass) unblock(a); return; }
     let patience = o.person ? 6 : PATIENT;
     for (const g of a.gates) {                           // does it wait for a lamp, or for its turn?
@@ -562,6 +573,7 @@ export class Sim {
     a.blockFor += dt;
     const known = Math.max(a.blockFor, patience < SIGNED && o.since !== undefined ? this.time - o.since : 0);
     if (known < patience || WHY !== 'obstacle' || a.halt > 0 || a.reverse > -Infinity || this.time < a.tryAt || (a.bypass && a.still < 4)) return;
+    if (a.ahead && a.ahead.gap < a.blockX - a.X && !a.ahead.agent.bypass) return;      // it is his turn first
     a.tryAt = this.time + RETRY;
     if (this._around(a, a.blockFor - patience + (a.v < 0.5 ? PATIENT : 0)) || a.blockFor < 12 || a.v > 0.5) return;
     const { seg } = a.segs[a.front];
@@ -798,10 +810,10 @@ export class Sim {
     const { deny } = first ?? w;
     if (first !== w && !(first && (first.d > w.d || first.came === w.came))) return false;   // the last: he needs both at once
     if (deny === 'swept' && first.by === a.id) return false;                    // he waits for me to clear the line
-    if (o.halt > 0 || o.dwell > 0 || (o.v < 0.5 && (deny === 'room' || deny === 'zone' || deny === 'crossing' || deny === 'signal' || o.reason === 'obstacle'))) return false;
-    if (o.finish < w.d) return false;
     const mine = g.came >= 0 ? this.time - g.came : -1;
     const his = w.came >= 0 ? this.time - w.came : -1;
+    if (o.halt > 0 || o.dwell > 0 || (o.v < 0.5 && (deny === 'room' || deny === 'zone' || deny === 'crossing' || deny === 'signal' || o.reason === 'obstacle'))) return false;
+    if (o.finish < w.d) return false;
     if (A.cluster.allWay) {
       if (his < 0) return false;
       if (mine < 0) return true;
@@ -918,7 +930,7 @@ export class Sim {
           const vl = o.vx * p[2] + o.vz * p[3];
           const gap = d - 0.5;
           a.block = o; a.blockX = a.X + d;
-          const acc = this.follow(a, gap, Math.max(0, vl), v0, vl < 0.3 && !o.person ? (this.time - o.since > PATIENT ? 6 : Math.min(5.5, STAND + a.v * 0.5 + 2)) : STAND);
+          const acc = this.follow(a, gap, Math.max(0, vl), v0, vl < 0.3 && !o.person ? (this.time - o.since > PATIENT ? (a.big ? 11 : a.large ? 8 : 6) : Math.min(5.5, STAND + a.v * 0.5 + 2)) : STAND);
           limit(acc, 'obstacle');
           if (vl < -2 && gap < (a.v - vl) * 2.2 && !a.big) {                    // head-on: aside, to the right
             if (!a.bypass && !a.ghost && !this._beside(a)) { a.latTo = 1.3; a.swerve = 1.6; }

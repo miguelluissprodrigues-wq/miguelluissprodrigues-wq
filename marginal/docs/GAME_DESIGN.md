@@ -297,7 +297,7 @@ One cell = 16 × 20 px. On foot the E block is absent; unarmed, D2 is absent.
 
 | id | element | corner | x | y | w | h | shown |
 |---|---|---|---|---|---|---|---|
-| A | objective card | top-left | 24 | 24 | 320 | 56 (88 with timer/meter) | during a mission or activity |
+| A | objective card | top-left | 24 | 24 | 320 | 56 with a one-line objective, 76 with two lines; + 32 with the timer/meter row | during a mission or activity |
 | B | heading tape | top-centre | 470 | 20 | 340 | 28 | always in play |
 | B2 | heat row | top-centre | 589 | 56 | 102 | 14 (+ 6 for the search bar) | heat ≥ 1 |
 | C | tile map (200 × 200 map in an 8 px frame) | top-right | 1040 | 24 | 216 | 216 | always in play |
@@ -305,8 +305,8 @@ One cell = 16 × 20 px. On foot the E block is absent; unarmed, D2 is absent.
 | C3 | street plate | top-right | 1040 | 268 | 216 | 20 | when on or beside a named street |
 | C4 | clock and money | top-right | 1040 | 292 | 216 | 22 | always |
 | G | notification postcards | top-right | 1040 | 324, stacking down | 216 | 64 each, at most 3 | on `ui:notify` |
-| D | armour bar, health bar | bottom-left | 24 | 670 and 688 | 202 | 14 each | always (armour only when > 0) |
-| D2 | weapon chip / weapon strip | bottom-left | 242 | 664 | 96 (strip: up to 242) | 36 | armed / 1.5 s after switching |
+| D | armour bar, health bar | bottom-left | 24 | 664 and 682 | 202 | 14 each | always (armour only when > 0) |
+| D2 | weapon chip / weapon strip | bottom-left | 242 | 660 | 96 (strip: up to 242) | 36 | armed / 1.5 s after switching |
 | E | vehicle cluster | bottom-right | 1096 | 596 | 160 | 100 | in a vehicle |
 | E2 | station toast | bottom-right | 1056 | 564 | 200 | 24 | 3 s after the radio changes |
 | F | subtitles | bottom-centre | 280 | bottom edge at 664 | 720 | 28 or 56 | while a line is spoken |
@@ -640,8 +640,12 @@ the rest queue.
 
 ### 7.15 Phone
 
-A handset panel, 300 × 540 px, that slides up at the right (x 956, y 156). The home
-screen is a 3-column grid of azulejo-tile icons: Mapa, Missões, Contactos, Rádio,
+A handset panel, 300 × 450 px, that slides up at the right, below the tile map and
+its plates (x 956, y 246; bottom edge at the safe margin, y 696). While it is open the
+street plate, the clock and money line, the notification postcards, the station toast
+and the vehicle cluster are hidden (the phone's own status bar shows the clock and the
+money; speed stays readable on the heading tape's right end as small numerals). The
+home screen is a 3-column grid of azulejo-tile icons: Mapa, Missões, Contactos, Rádio,
 Câmara, Definições, Guardar. It is driven by the menu actions or tap; the game keeps
 running while it is open (it does not pause), and pointer lock is kept. `phone` or
 `back` closes it.

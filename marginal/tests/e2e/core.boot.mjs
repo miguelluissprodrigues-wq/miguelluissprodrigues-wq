@@ -64,6 +64,18 @@ for (const quality of ['low', 'medium', 'ultra']) {
     assert.deepEqual(chase, [true, true, true, true]);
   });
 }
+// A start at an anchor carries its height: the deck of the bridge, or the ground.
+for (const [at, options] of [['activity.bridge', {}], ['spawn.default', { page: 'index', manifest: [] }]]) {
+  await run({ task: 'core.boot', at, ...options }, async ({ game }) => {
+    const [start, anchor] = await game.eval((id) => {
+      const { ctx } = window.__game;
+      const { x, y, z, heading } = ctx.world.anchor(id);
+      return [{ ...ctx.game.start }, { x, z, heading, y }];
+    }, at);
+    assert.deepEqual(start, anchor);
+    if (at === 'activity.bridge') assert.ok(Math.abs(start.y - 19.5) < 1e-4);
+  });
+}
 // Any place name works; an unknown one is reported.
 await run({ task: 'core.boot', at: 'miradouro', time: 18.5, weather: 'rain' }, async ({ game }) => {
   const [x, z, clock, kind] = await game.eval(() => {

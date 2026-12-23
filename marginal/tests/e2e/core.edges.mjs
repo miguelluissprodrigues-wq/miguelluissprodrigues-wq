@@ -29,7 +29,7 @@ for (const test of [true, false]) {
 
 // Play, the menu entries and Resume run inside the key event: some browsers want that for the
 // pointer and for sound. No frame is drawn between the key and the check.
-await run({ task: 'core.edges', page: 'index' }, async ({ page, game }) => {
+await run({ task: 'core.edges', page: 'index', manifest: [] }, async ({ page, game }) => {
   const press = (code) => game.eval((c) => {
     const { ctx } = window.__game;
     const { pointer } = ctx.input;

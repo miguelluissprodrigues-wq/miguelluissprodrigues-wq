@@ -156,9 +156,10 @@ export class FarField {
         await ctx.scheduler.add(() => this._buildChunk(chunk, stale), { priority: 3, label: 'debugworld.far' });
       }
     };
+    const release = ctx.stream.hold('debugworld.far');
     this.loading = Promise.all([overview(), buildings()]).catch((error) => {
       if (!stale()) ctx.debug.error('debugworld', error, 'far field');
-    });
+    }).finally(release);
     return this.loading;
   }
 

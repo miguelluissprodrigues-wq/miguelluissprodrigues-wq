@@ -1,8 +1,8 @@
-/** The page as a player gets it: animation loop, scheduler in slices, interruptions, resize. */
+/** The page as a player gets it, without systems: animation loop, scheduler in slices, interruptions, resize. */
 import assert from 'node:assert/strict';
 import { run } from './lib/browser.mjs';
 
-await run({ task: 'core.live', page: 'index', test: false, viewport: { width: 480, height: 270 } }, async ({ page, game }) => {
+await run({ task: 'core.live', page: 'index', manifest: [], test: false, viewport: { width: 480, height: 270 } }, async ({ page, game }) => {
   assert.equal(await game.eval(() => window.__game.ctx.game.phase), 'title');
   await page.click('#card-menu li:first-child button');
   // Frames arrive by themselves; the rest of the world loads behind them.

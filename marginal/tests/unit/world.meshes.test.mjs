@@ -127,6 +127,41 @@ test('road deck: overlaps the bank by 5 m, abutments reach the ground, parapets 
   near(low, 18.6, 1e-3);
 });
 
+/** The fixture's road deck cut at the given x (or turned round), as records of one tile, or of two. */
+function cutDeck(cuts, { reversed = false, apart = false } = {}) {
+  const xs = [280, ...cuts, 320];
+  const { abutment, cut } = world.ids.deckEnd;
+  const pieces = xs.slice(1).map((x1, k) => {
+    const p = { x: [xs[k], x1], ends: [k ? cut : abutment, k < cuts.length ? cut : abutment] };
+    return reversed ? { x: p.x.reverse(), ends: p.ends.reverse() } : p;
+  });
+  const tile = (list) => ({
+    decks: {
+      count: list.length, kind: list.map(() => world.ids.deckKind.road), width: list.map(() => 9), edge: list.map(() => 12),
+      endA: list.map((p) => p.ends[0]), endB: list.map((p) => p.ends[1]), vertStart: [...list, 0].map((_, k) => 2 * k),
+      xz: Float32Array.from(list.flatMap((p) => [p.x[0], -250, p.x[1], -250])), y: Float32Array.from(list.flatMap(() => [19.5, 19.5])),
+    },
+  });
+  const built = apart ? pieces.map((p) => buildDeckMesh(tile([p]), 0, world)) : pieces.map((_, i) => buildDeckMesh(tile(pieces), i, world));
+  return built.map((m) => triangles(m, 'ends').filter(({ n, a, b, c }) => Math.abs(n[0]) > 0.99 && Math.min(a[1], b[1], c[1]) < 18)
+    .map(({ n, a, b, c }) => ({ x: a[0], n: Math.sign(n[0]), low: Math.min(a[1], b[1], c[1]), high: Math.max(a[1], b[1], c[1]) })));
+}
+
+test('an abutment wall stands at the foot of the bank wherever the deck is cut', () => {
+  const [whole] = cutDeck([]);
+  const wall = (list, n) => list.flat().filter((w) => w.n === n);
+  assert.deepEqual([...new Set(whole.map((w) => `${w.x} ${w.n}`))].sort(), ['290 1', '310 -1']);
+  for (const more of [{}, { reversed: true }, { apart: true }]) {
+    // 3 m: inside the abutment metres; 6 to 12 m: the bank is not at its foot yet; a second cut follows.
+    for (const cuts of [[283], [286], [288], [292], [314], [308], [286, 291], [286, 314]]) {
+      const got = cutDeck(cuts, more);
+      const where = JSON.stringify({ cuts, ...more });
+      for (const n of [1, -1]) assert.deepEqual(wall(got, n), wall([whole], n), where);
+      assert.equal(got.filter((l) => l.length).length, 2, where + ': built once, with the abutment');
+    }
+  }
+});
+
 test('footbridge: nothing at the cut, stairs down to the terrain at the other end', () => {
   for (const n of [0, 1]) {
     const { mesh } = deck('foot', n);

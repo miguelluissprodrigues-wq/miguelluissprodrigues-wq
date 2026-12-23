@@ -247,5 +247,9 @@ awake, 0.12 ms in Node, 0.1 ms in Chromium (its clock has 0.1 ms steps; 95th per
 - Two seams keep their edges: meshes split at 3000 triangles, and decks cut at quadrant lines.
 - `buildKerbMesh` for a whole quadrant is one slice (under 1.5 ms on the fixture, unknown on dense
   real tiles).
-- Uses `mitres` (`src/world/data/meshbuilder.js`) and `quadRect`, `rectDistance`, `tilesWithin`
-  (`src/world/stream.js`), which their owners do not document as public.
+## Tests
+
+`tests/unit/physics.*.test.mjs`, `tests/e2e/physics.world.mjs`. The rig — the real system, stream and
+scheduler in Node on a world from disk — is `tests/lib/physics-rig.mjs`: `rig({ at, settings, lod0, lod1, root,
+given }) → { ctx, world, physics, errors, R, go(x, z), tick(n, fixed, post), box(x, y, z, options), done() }`,
+`numbers(seed)`, `H` (the fixed step).

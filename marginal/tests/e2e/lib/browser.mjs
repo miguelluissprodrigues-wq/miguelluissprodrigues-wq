@@ -35,9 +35,8 @@ const TIMEOUT = 180000;
  * @param {boolean} [o.touch] emulate a touch phone
  * @param {boolean} [o.hosted] serve as the host does; `page: 'index'` inside the sandboxed frame
  * @param {Record<string, string>} [o.params] more query parameters
- * @param {string[]|null} [o.manifest] the systems `index.html` starts, instead of `src/systems.manifest.js`;
- *   default for the tasks `core.*` on `page: 'index'`, unless hosted: none, because they test core by
- *   itself; pass null for the real manifest
+ * @param {string[]|null} [o.manifest] the systems `index.html` starts, instead of those of
+ *   `src/systems.manifest.js` (the default, null); `[]`: none, to test core by itself
  * @param {Function|string} [o.init] runs in the page before any script
  * @param {Record<string, string>} [o.files] path → JavaScript served instead of the file on disk
  * @param {boolean} [o.wait] default true: await `__game.ready`
@@ -47,7 +46,7 @@ export async function launch(o) {
   const {
     task, sys = '', at, time, weather, quality = 'low', viewport = { width: 640, height: 360 }, page: which = 'harness',
     world = 'fixture', lang = 'en', test = true, touch = false, hosted = false, params = {}, init, files: given = {}, wait = true,
-    manifest = which === 'index' && !hosted && /^core\./.test(task) ? [] : null,
+    manifest = null,
   } = o;
   const files = manifest ? { 'src/systems.manifest.js': `export const MANIFEST = ${JSON.stringify(manifest)};`, ...given } : given;
   if (!/^[\w-]+\.[\w.-]+$/.test(task || '')) throw new Error("launch needs task: '<system-id>.<topic>'");

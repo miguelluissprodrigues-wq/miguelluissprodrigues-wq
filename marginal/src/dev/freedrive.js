@@ -118,14 +118,6 @@ export function standHeight(physics, world, x, z, y) {
   return physics.groundAt(x, z, floor < 0 ? ABOVE_SEA : floor + 2.5);
 }
 
-/** Height of the anchor that lies exactly at a point, or undefined. */
-function anchorHeight({ places: { anchors } }, x, z) {
-  for (let i = 0; i < anchors.count; i++) {
-    if (anchors.xz[2 * i] === x && anchors.xz[2 * i + 1] === z) return anchors.y[i];
-  }
-  return undefined;
-}
-
 const base = new Vector3();              // origin of the car in the current tick
 const com = new Vector3();
 const up = new Vector3();
@@ -412,8 +404,7 @@ export default function create(ctx) {
   }
 
   function spawn() {
-    // `start` has a height when it comes from the car (save, re-initialisation), not from an anchor.
-    const { x, z, heading, y = anchorHeight(ctx.world, x, z) } = ctx.game.start;
+    const { x, z, heading, y } = ctx.game.start;
     car = new BoxCar(ctx, { x, y: standOn(x, z, y), z, heading });
     physics.sync();
     visual = createVisual(ctx);

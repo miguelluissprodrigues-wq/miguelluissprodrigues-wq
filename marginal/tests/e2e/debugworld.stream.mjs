@@ -118,7 +118,11 @@ await run({ task: 'debugworld.stream', sys: 'debugworld', at: HOME.join(',') }, 
     await game.setQuality(tier);
     await game.step(1);
     await game.settle();
-    await game.cmd('debugworld.far');
+    // `settle` alone brings the far field too: the system holds the stream while it loads.
+    assert.deepEqual(await game.eval(() => {
+      const { stream, scene } = window.__game.ctx;
+      return [stream.holds, scene.getObjectByName('farBuildings').children.length > 0];
+    }), [[], true], tier);
     await game.step(1);
     await game.render();
     assert.deepEqual(await game.cmd('debugworld.check'), [], tier);

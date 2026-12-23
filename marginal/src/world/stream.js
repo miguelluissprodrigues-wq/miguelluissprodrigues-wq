@@ -1,6 +1,7 @@
 /**
  * Tile streaming: `ctx.stream` (DESIGN 4.8, rules S1–S9). Keeps two rings around a focus
  * point: active 500 m tiles (LOD1 ring) and their 250 m quadrants at LOD0. Three-free.
+ * Public exports besides the class: `rectDistance`, `quadRect`, `tilesWithin`.
  *
  * Emits, only from `update()`: `tile:enter { tile }`, `quad:lod { tile, q, lod, prevLod }`,
  * `tile:exit { tile }`. After `tile:enter` it queues the 1 m surface class grid as a job.
@@ -66,8 +67,11 @@ export function tilesWithin(world, x, z, radius, out = [], cell = (ix, iz) => ({
 }
 
 const rect = { x0: 0, z0: 0, x1: 0, z1: 0 };
-/** Jobs that build something of an LOD0 quadrant, or a whole tile that has one. */
-const isNear = (tile, q) => (q === null ? tile.qlod.includes(0) : tile.qlod[q] === 0);
+/**
+ * Jobs that stand between us and complete LOD0 quadrants: all those of a tile that has one. Its
+ * LOD1 counts too, because an LOD0 quadrant is shown only once the LOD1 of its tile is in (S5).
+ */
+const isNear = (tile) => tile.qlod.includes(0);
 
 export class TileStream {
   /**
@@ -104,6 +108,7 @@ export class TileStream {
     this._wanted = 0;                   // in-ring tiles that are not active yet
     this._wantedNear = 0;               // the same within the LOD0 radius
     this._ground = null;                // collider gate of `playable`: null, a token, 'done'
+    this._holds = new Set();            // { label } of every `hold` not released yet
   }
 
   /** Freeze or release event delivery. Core releases it when every `init` has resolved (S3). */
@@ -135,13 +140,32 @@ export class TileStream {
     return this.active.get(this.world.tileKey(ix, iz)) || null;
   }
 
-  /** True when no tile in the rings is pending and no tile job is queued (S7). */
+  /** True when no tile in the rings is pending, no tile job is queued and nobody holds (S7). */
   get ready() {
-    return !this._frozen && !this._dirty && this._wanted === 0 && this.scheduler.tileJobs() === 0;
+    return !this._frozen && !this._dirty && this._wanted === 0 && this._holds.size === 0 && this.scheduler.tileJobs() === 0;
   }
 
   /**
-   * Weaker gate for first play: LOD0 quadrants around the focus built, colliders in place (S7).
+   * Keep `ready` false, and `settle()` waiting, for work that is not a tile job, such as the
+   * far field. Release it in a `finally`: until then every teleport waits too.
+   * @param {string} label starts with the system id; see `holds`
+   * @returns {() => void} release; may be called more than once
+   */
+  hold(label) {
+    if (typeof label !== 'string' || !label) throw new TypeError('stream.hold needs a label');
+    const token = { label };
+    this._holds.add(token);
+    return () => { this._holds.delete(token); };
+  }
+
+  /** Labels of the holds in force. */
+  get holds() {
+    return Array.from(this._holds, (token) => token.label);
+  }
+
+  /**
+   * Weaker gate for first play: LOD0 quadrants around the focus and the LOD1 of their tiles
+   * built, colliders in place (S7). Does not wait for `hold`.
    * Holds until the focus is pinned to another place.
    */
   get playable() {
@@ -263,11 +287,15 @@ export class TileStream {
     return this.manual ? this.scheduler.drain(promise) : promise;
   }
 
-  /** Send every tile away (quality re-initialisation, dispose). Leaves the stream frozen. */
+  /**
+   * Send every tile away (quality re-initialisation, dispose) and drop every hold, since the
+   * systems go next. Leaves the stream frozen.
+   */
   reset() {
     for (const tile of [...this.active.values()]) this._exit(tile);
     this.scheduler.sweep();
     this._loads.clear();
+    this._holds.clear();
     this._frozen = true;
     this._dirty = true;
     this._ground = null;
@@ -326,10 +354,13 @@ export class TileStream {
     }
   }
 
+  /** Emits `quad:lod`, then cancels the jobs queued for the quadrant before it (S4). */
   _setLod(tile, q, lod) {
     const prevLod = tile.qlod[q];
+    const old = this.scheduler.quadJobs(tile, q);
     tile.qlod[q] = lod;
     this.events.emit('quad:lod', { tile, q, lod, prevLod });
+    this.scheduler.cancel(old);
   }
 
   _exit(tile) {

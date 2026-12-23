@@ -197,6 +197,109 @@ test('playable waits for LOD0 jobs and colliders only; settle syncs physics', as
   assert.equal(calls.at(-1), 'sync');
 });
 
+test('a quadrant that goes 0 → 1 → 0 between two yields completes one build', async () => {
+  const { stream, scheduler, events, camera } = rig(bigWorld());
+  scheduler.manual = false;
+  const log = [];
+  let turn = 0;
+  let wholeTiles = 0;
+  const settled = [];
+  events.on('tile:enter', ({ tile }) => {
+    if (tile.key === '13_14') scheduler.add(function* () { yield; yield; yield; wholeTiles++; }, { tile, priority: 2 });
+  });
+  events.on('quad:lod', ({ tile, q, lod }) => {
+    if (tile.key !== '13_14' || q !== 1 || lod !== 0) return;
+    const me = ++turn;
+    settled.push(scheduler.add(function* () {
+      try {
+        log.push('start ' + me);
+        yield;
+        yield;
+        yield;
+        log.push('done ' + me);
+        return me;
+      } finally {
+        log.push('clean ' + me);
+      }
+    }, { tile, q, priority: 1 }));
+  });
+  const move = (x) => { camera.x = x; stream.update(); };
+  camera.x = 200;                                  // 50 m from the quadrant that starts at x = 250
+  camera.z = 125;
+  stream.setFrozen(false);
+  for (let i = 0; i < 50 && !turn; i++) {
+    stream.update();
+    await new Promise((r) => { setTimeout(r, 0); });
+  }
+  assert.equal(turn, 1);
+  scheduler.run(0);
+  assert.deepEqual(log, ['start 1']);
+  move(10);                                        // 240 m: LOD1
+  assert.deepEqual(log, ['start 1', 'clean 1'], 'its finally block ran at once');
+  assert.equal(scheduler.tileJobs((t, q) => q === 1), 0);
+  move(200);
+  move(10);                                        // away again before the second one started
+  move(200);
+  while (scheduler.pending) scheduler.run(0);
+  assert.deepEqual(log, ['start 1', 'clean 1', 'start 3', 'done 3', 'clean 3']);
+  assert.deepEqual(await Promise.all(settled), [undefined, undefined, 3]);
+  assert.equal(wholeTiles, 1, 'the job of the whole tile is not touched');
+});
+
+test('playable waits for every job of a tile with LOD0 quadrants, also those for its LOD1 parts', async () => {
+  const { stream, scheduler, events } = rig(bigWorld());
+  scheduler.manual = false;
+  const open = new Map();
+  events.on('tile:enter', ({ tile }) => {
+    for (const q of [undefined, 3, 2, 1, 0]) {         // of 12_13 only quadrant 3 is near: its job comes first
+      const key = `${tile.key}.${q}`;
+      open.set(key, tile);
+      scheduler.add(function* () { yield; }, { tile, q, priority: 2 }).then(() => open.delete(key));   // done, or cancelled
+    }
+  });
+  stream.setFrozen(false);
+  stream.setFocus(100, 100);
+  for (let i = 0; i < 2000 && !stream.playable; i++) {
+    stream.update();
+    if (!stream.playable) scheduler.run(0);
+    await new Promise((r) => { setTimeout(r, 0); });
+  }
+  assert.ok(stream.playable);
+  const lod0 = (t) => t.qlod.includes(0);
+  assert.ok([...stream.active.values()].some((t) => lod0(t) && t.qlod.includes(1)), 'a tile with both');
+  assert.deepEqual([...open].filter(([, t]) => lod0(t)).map(([k]) => k), []);
+  assert.ok(open.size > 0, 'the tiles further out may still be building');
+});
+
+test('hold keeps settle waiting and ready false, until everybody has let go', async () => {
+  const { stream, scheduler } = rig(bigWorld());
+  stream.setFrozen(false);
+  stream.setFocus(100, 100);
+  await stream.settle();
+  const a = stream.hold('far.terrain');
+  const b = stream.hold('far.terrain');
+  assert.equal(stream.ready, false);
+  assert.equal(stream.playable, true, 'first play does not wait for the far field');
+  assert.deepEqual(stream.holds, ['far.terrain', 'far.terrain']);
+  let done = false;
+  const settled = stream.settle().then(() => { done = true; });
+  const later = () => new Promise((r) => { setTimeout(r, 5); });
+  a();
+  a();
+  await later();
+  assert.equal(done, false, 'releasing twice lets go of one');
+  // The holder may need the scheduler: settle keeps it running.
+  await scheduler.add(function* () { yield; }, { label: 'far.build' });
+  assert.equal(done, false);
+  b();
+  await settled;
+  assert.equal(stream.ready, true);
+  assert.throws(() => stream.hold(), TypeError);
+  stream.hold('gone');
+  stream.reset();
+  assert.deepEqual(stream.holds, [], 'the systems that held are disposed next');
+});
+
 test('on the fixture: data arrives, the class grid is built as a job, the missing tile is empty', async () => {
   const world = await loadFromDisk();
   const { stream, log, errors } = rig(world, { knobs: () => ({ lod0Radius: 300, lod1Radius: 900 }) });

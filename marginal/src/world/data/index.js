@@ -79,6 +79,13 @@ function classIds(classes) {
   return ids;
 }
 
+/** Flat index pairs of the manifest → `Set` of `'a_b'`. */
+function keySet(pairs) {
+  const set = new Set();
+  for (let i = 0; i < pairs.length; i += 2) set.add(pairs[i] + '_' + pairs[i + 1]);
+  return set;
+}
+
 function splitHeightPng(png, g) {
   if (png.width !== g.w || png.height !== g.h) throw new Error('height.png size');
   const n = g.w * g.h;
@@ -106,7 +113,13 @@ function addTiles(world, { baseUrl, fetchJson, tileCacheSize }) {
   const slots = tilesX * tilesZ;
   const hasFile = new Uint8Array(slots);
   for (let i = 0; i < m.tiles.length; i += 2) hasFile[m.tiles[i] + m.tiles[i + 1] * tilesX] = 1;
-  const inBounds = (ix, iz) => ix >= 0 && iz >= 0 && ix < tilesX && iz < tilesZ;
+  /** `ix_iz` of every tile with a file. */
+  world.tileSet = keySet(m.tiles);
+  // Keys split into strings and fractions would address no slot, or a wrong one: fail loudly.
+  const inBounds = (ix, iz) => {
+    if (!Number.isInteger(ix) || !Number.isInteger(iz)) throw new RangeError(`tile indices must be integers: ${String(ix)}, ${String(iz)}`);
+    return ix >= 0 && iz >= 0 && ix < tilesX && iz < tilesZ;
+  };
 
   const tiles = new Array(slots).fill(null);        // decoded TileData by slot
   const grids = new Array(slots).fill(null);        // 1 m class grid by slot
@@ -185,12 +198,16 @@ function addTiles(world, { baseUrl, fetchJson, tileCacheSize }) {
     evict();
   };
 
-  const gridOf = (slot) => grids[slot] || (tiles[slot] ? (grids[slot] = buildSurfaceGrid(tiles[slot], world)) : null);
+  // An EMPTY tile has no grid: `coverAt` is the answer everywhere in it.
+  const gridOf = (slot) => {
+    if (!grids[slot] && tiles[slot] && !tiles[slot].empty) grids[slot] = buildSurfaceGrid(tiles[slot], world);
+    return grids[slot];
+  };
   world.surfaceGrid = (ix, iz) => (inBounds(ix, iz) ? gridOf(ix + iz * tilesX) : null);
   world.surfaceGridJob = function* job(ix, iz) {
     const slot = slotOf(ix, iz);
     const tile = tiles[slot];
-    if (!tile || grids[slot]) return grids[slot];
+    if (!tile || tile.empty || grids[slot]) return grids[slot];
     const grid = yield* surfaceGridJob(tile, world);
     if (tiles[slot] === tile && !grids[slot]) grids[slot] = grid;
     return grid;
@@ -257,8 +274,8 @@ function once(load) {
 
 function addLazyFiles(world, { baseUrl, fetchJson, fetchBytes }) {
   const { manifest: m } = world;
-  const farFiles = new Set();
-  for (let i = 0; i < m.far.length; i += 2) farFiles.add(m.far[i] + '_' + m.far[i + 1]);
+  /** `cx_cz` of every far chunk with a file. */
+  world.farSet = keySet(m.far);
   const chunks = new Map();
 
   world.loadPaths = once(async () => {
@@ -269,15 +286,15 @@ function addLazyFiles(world, { baseUrl, fetchJson, fetchBytes }) {
   world.loadBackdrop = once(async () => decodeBackdrop(
     await decodePng(await fetchBytes(baseUrl + m.terrain.backdrop.file)), m,
   ));
-  world.hasFarChunk = (cx, cz) => farFiles.has(cx + '_' + cz);
+  world.hasFarChunk = (cx, cz) => world.farSet.has(cx + '_' + cz);
   world.loadFarChunk = (cx, cz) => {
-    if (!(cx >= 0 && cz >= 0 && cx < m.chunksX && cz < m.chunksZ)) {
+    if (!(Number.isInteger(cx) && Number.isInteger(cz) && cx >= 0 && cz >= 0 && cx < m.chunksX && cz < m.chunksZ)) {
       return Promise.reject(new RangeError(`far chunk ${cx}_${cz} is outside the world`));
     }
     const key = cx + '_' + cz;
     if (!chunks.has(key)) {
       chunks.set(key, once(async () => {
-        const j = farFiles.has(key) ? await fetchJson(`${baseUrl}far/f_${key}.json`) : null;
+        const j = world.farSet.has(key) ? await fetchJson(`${baseUrl}far/f_${key}.json`) : null;
         if (j && (j.v !== FORMAT || j.cx !== cx || j.cz !== cz)) throw new Error(`far chunk ${key}: wrong file`);
         return decodeFarChunk(j, cx, cz, world);
       }));

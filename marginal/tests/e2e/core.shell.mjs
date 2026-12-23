@@ -11,7 +11,7 @@ const words = {
 for (const lang of ['en', 'pt']) {
   const w = words[lang];
   await run({
-    task: 'core.shell', page: 'index', lang, viewport: big, wait: false, params: { sys: 'ignored' },
+    task: 'core.shell', page: 'index', manifest: [], lang, viewport: big, wait: false, params: { sys: 'ignored' },
     // Hold the game back so that the first paint can be looked at.
     init: () => {
       window.__labels = [];
@@ -86,7 +86,7 @@ for (const lang of ['en', 'pt']) {
 
 // A save brings "Continue" and the old position; `release()` empties the screen.
 await run({
-  task: 'core.shell', page: 'index',
+  task: 'core.shell', page: 'index', manifest: [],
   init: () => localStorage.setItem('marginal.save.auto', JSON.stringify({
     v: 1, t: 1, systems: { core: { v: 1, x: -200, z: -300, heading: 2 } },
   })),
@@ -110,7 +110,7 @@ await run({
 
 // Without WebGL: a card, not a blank page.
 const s = await launch({
-  task: 'core.shell', page: 'index', viewport: big, wait: false, lang: 'pt',
+  task: 'core.shell', page: 'index', manifest: [], viewport: big, wait: false, lang: 'pt',
   init: () => {
     const get = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function none(type, ...a) { return type === 'webgl2' ? null : get.call(this, type, ...a); };
@@ -126,7 +126,7 @@ try {
 
 // A phone in both orientations: everything on the card stays inside the screen.
 for (const viewport of [{ width: 390, height: 780 }, { width: 780, height: 360 }]) {
-  await run({ task: 'core.shell', page: 'index', touch: true, viewport }, async ({ game, shot }) => {
+  await run({ task: 'core.shell', page: 'index', manifest: [], touch: true, viewport }, async ({ game, shot }) => {
     await shot(`title-phone-${viewport.width}`);
     const out = await game.eval(() => [...document.querySelectorAll('#card h1, #card .title p, #card button, #card .credit')]
       .filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1; })

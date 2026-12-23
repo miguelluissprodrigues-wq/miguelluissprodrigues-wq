@@ -45,8 +45,13 @@ Verified in the real viewer's emulator, before the game existed (project rules, 
 It boots, plays, pauses, resumes and teleports there. Chromium logs one error, "Blocked pointer lock…",
 which the test ignores.
 
-**Not done yet:** the hosted smoke of DESIGN 10 (wave 1 exit, item 4) — this build in the viewer emulator
-and on the published page in Chrome, Safari and Firefox. The orchestrator runs it; record the results here.
+**Hosted smoke in the viewer emulator** (DESIGN 10, wave 1 exit, item 4), 2026-12-23: the walking
+skeleton on the fixture world as `data/`, with the two libraries copied beside the page under `npm/` and
+`data-cdn="npm/"` on the import-map script (temporary copy only). The title card painted, both buttons
+were reachable, the Play click started the game (box car on the ground, readout live), and the page logged
+no error: module loading through the import map, `RAPIER.init()` and WebGL2 all work in the viewer's frame.
+When the emulator runs without WebGL the game shows its own error card with a Reload button, as designed.
+Still open: the published page in Chrome, Safari and Firefox, and on a phone (needs a person).
 `physics.terrain` stays at `'world'` (one heightfield, about 31 MB) until a Low-tier phone shows otherwise.
 
 ## State of the build
@@ -76,9 +81,6 @@ The fixture is nearly empty: these numbers say nothing about the real town.
 
 **Known defects and gaps**
 
-- `npm test` and `node --test tests/unit/` fail on Node 22.24 before any test runs: Node takes the
-  directory for a module. Use `node --test "tests/unit/*.test.mjs"`. The `test` script in `package.json` needs
-  the same change.
 - No frame rate has been measured on a real GPU or phone.
 - The chase camera goes through buildings and trees.
 - Limits of each system: the last section of its document.
@@ -89,12 +91,14 @@ The fixture is nearly empty: these numbers say nothing about the real town.
   out of the manifest when they arrive.
 - How to hand `freedrive` a catalogue vehicle: `systems/freedrive.md`. Keep `driveInput`.
 - Read "How it follows the tile protocol" in `systems/debugworld.md` before writing a streamed renderer:
-  LOD0 has to wait for the LOD1 of its tile, `qlod` alone does not stop an old job, far terrain needs skirts
-  around every tile.
+  LOD0 has to wait for the LOD1 of its tile (queue that with priority 1), far terrain needs skirts around
+  every tile. Jobs queued with `{ tile, q }` are cancelled when the quadrant changes LOD: never tag a part of
+  a tile's LOD1 with `q`.
+- Far-field loads take `ctx.stream.hold('<id>.<what>')`, so that `settle()` waits for them.
 - LOD0 terrain has to use the 5 m nodes on Low too: kerbs, marks and colliders follow that surface.
 - Set the pose of an object that physics interpolates through the body only. Writing `rotation.y` of such an
   object goes wrong, because its Euler angles come from a quaternion.
 - To put something at an anchor pass its height too, `ctx.game.teleport(a.x, a.z, a.heading, a.y)`, or an
-  anchor on a bridge ends in the street below. `ctx.game.start` has no height yet when it is an anchor:
-  `freedrive` looks it up.
-- E2e tasks named `core.*` start `index.html` without systems; test the build in `game.*`.
+  anchor on a bridge ends in the street below. `ctx.game.start` carries the height of an anchor.
+- E2e tests on `page: 'index'` start the real manifest; `manifest: []` starts none. Test the build in `game.*`.
+- The rig for physics unit tests is `tests/lib/physics-rig.mjs`.

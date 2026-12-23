@@ -30,8 +30,7 @@ export default function create(ctx) {
         const key = tile.key + '.' + q;
         if (lod === 1) { root.remove(marks.get(key)); marks.delete(key); return; }
         ctx.scheduler.add(function* () {
-          yield;                                      // heavy work: yield every 2 ms …
-          if (tile.qlod[q] !== 0) return;             // … and check that the quadrant still wants it
+          yield;                                      // heavy work: yield every 2 ms
           const r = ctx.stream.quadRect(tile, q);
           const x = (r.x0 + r.x1) / 2; const z = (r.z0 + r.z1) / 2;
           const mesh = new Mesh(geometry, material);
@@ -103,8 +102,9 @@ A pause taken during a frame takes effect in the next one.
   sets it (`freedrive`, later `player`); it becomes the start position of the next session and of
   a re-initialisation. `subject()` reads it (default: the debug camera).
 - `start → { x, z, heading, y? }` — the start place, valid from `init` on. Spawn there on `game:ready`.
-  `y` is there when it comes from a subject that gave one (save, re-initialisation), not yet for a
-  start at an anchor.
+  `y` is there when the place is an anchor (its deck, or the ground) and when it comes from a subject
+  that gave one (save, re-initialisation); it is absent for `at=x,z`, a landmark, and a world without
+  `spawn.default`. Stand at `y` when it is given.
 - `phase` — `'loading' | 'title' | 'play' | 'failed'`. The harness has no title.
 - `progress(value 0…1, labelKey)` — loading display; `labelKey` is an i18n key.
 - `setQuality(tier) → Promise` — use this, not `ctx.config`. Remembers the choice and ends
@@ -148,11 +148,17 @@ Events emitted by core: `game:ready {}`, `game:progress { value, label }`, `game
 
 ### `ctx.scheduler`
 
-`add(generatorFn, { priority = 3, label, tile, q }) → Promise`. Lower priority first, then first
-come. Resolves with the return value, or `undefined` when cancelled; when the job throws, the
+`add(generatorFn, { priority = 3, label, tile, q }) → Promise`. Priorities: 0 colliders;
+1 LOD0 visuals, and the LOD1 of a tile within the LOD0 radius; 2 other LOD1 visuals; 3 background. Lower
+first, then first come. Resolves with the return value, or `undefined` when cancelled; when the job throws, the
 error is recorded under the first part of `label` and the promise rejects (ignoring it is fine).
 A plain function counts as a one-slice job. Never poll for an async result inside a job.
-Also: `pending`, `tileJobs(filter?) → count`, `flush()` (tests), `drain(promise, budgetMs?) → Promise`
+A job with `tile` is cancelled when the tile leaves. A job with `tile` and `q` is also cancelled **whenever
+that quadrant changes LOD**, right after the `quad:lod` handlers have run, so a quadrant that goes
+0 → 1 → 0 between two yields never completes two builds. Hence: give `q` only to work on that
+quadrant's LOD0, never to a part of the tile's LOD1. Cancelling runs `gen.return()`: dispose partial
+results in `finally`. A job that has not started yet is dropped without running anything.
+Also: `quadJobs(tile, q) → jobs` and `cancel(jobs)` (how the stream does it), `pending`, `tileJobs(filter?) → count`, `flush()` (tests), `drain(promise, budgetMs?) → Promise`
 (core: awaits a promise while running jobs where no frame loop does). Budget 4 ms per frame, 12 ms
 while `'loading'` is held.
 
@@ -164,11 +170,14 @@ while `'loading'` is held.
 | knob | low | medium | high | ultra |
 |---|---|---|---|---|
 | `lod0Radius`, `lod1Radius` (m) | 150, 500 | 300, 900 | 350, 1100 | 500, 1500 |
-| `terrainStep0`, `terrainStep1`, `terrainStepFar` (m) | 10, 25, 100 | 5, 10, 50 | 5, 10, 25 | 5, 10, 25 |
+| `terrainStep1`, `terrainStepFar` (m) | 25, 125 | 10, 50 | 10, 25 | 10, 25 |
 | `maxPixelRatio`, `maxPixels` | 1.5, 0.9 M | 1.25, 1.5 M | 1.5, 2.3 M | 2, 4.2 M |
 | `sceneTarget`, `samples` | false, 0 | true, 0 | true, 0 | true, 4 |
 | `shadowMapSize`, `shadowDistance` (m) | 0, 0 | 1024, 200 | 2048, 300 | 2048, 400 |
 | `spotLights`, `pointLights` | 0, 0 | 2, 2 | 4, 4 | 4, 4 |
+
+The LOD0 terrain step is no knob: it is the 5 m grid (`world.gridStep`) on every tier. Both steps
+divide the 500 m tile.
 
 Core settings keys: `core.quality`, `core.language`, `core.sensitivity` (1), `core.invertY` (false).
 
@@ -206,8 +215,32 @@ full render scale steps up (never to ultra), at most three windows. Dynamic rend
 
 `active` (Map key → tile), `focus`, `setFocus(x, z)`, `setFocus(null)`, `pinned`,
 `quadRect(tile, q) → { x0, z0, x1, z1 }`, `tileAt(x, z) → tile | null`, `playable`, `ready`,
-`settle() → Promise`. `playable` (near quadrants and colliders built) stays true until the focus is
-pinned to another place; unpinning keeps it. `tile = { ix, iz, key, x0, z0, x1, z1, data, alive, qlod }`.
+`settle() → Promise`, `hold(label) → release()`, `holds → string[]`.
+`tile = { ix, iz, key, x0, z0, x1, z1, data, alive, qlod }`.
+
+- **`ready`**: no tile pending, no tile job queued, no hold. **`settle()`** waits for it, then runs
+  `physics.sync()`.
+- **`hold('<id>.<what>')`** keeps `ready` false and `settle()` (so also a teleport, a re-initialisation and
+  every test) waiting for work that is no tile job, such as far-field files. The scheduler goes on
+  meanwhile. Release in a `finally`; releasing twice is harmless. A hold taken in `init` must not wait for
+  `game:ready`, which comes after `settle()` in tests and re-initialisations. `holds` lists the labels in
+  force: look there when `settle()` never ends. A re-initialisation drops all holds.
+  `const release = ctx.stream.hold('terrain.far'); loadFar().catch(report).finally(release);`
+- **`playable`**, the weaker gate of first play, does not wait for holds. Every tile job of the tiles that
+  hold LOD0 quadrants is done, their LOD1 included, and the colliders are in place. It stays true until
+  the focus is pinned to another place; unpinning keeps it.
+- **LOD0 waits for LOD1 (S5).** The tile mask has one bit per tile, so an LOD0 quadrant may be shown only
+  when the LOD1 of its whole tile is in the scene. Queue the LOD1 of such a tile with priority 1. In
+  `tile:enter` every quadrant is still at LOD1; tell by the distance, as `debugworld` does:
+  `rectDistance(focus.x, focus.z, tile.x0, tile.z0, tile.x1, tile.z1) <= ctx.config.knobs.lod0Radius ? 1 : 2`.
+
+Public exports of `src/world/stream.js`, pure functions:
+
+- `quadRect(tile, q, out?) → { x0, z0, x1, z1 }` — quadrant 0 NW, 1 NE, 2 SW, 3 SE; `tile` needs only
+  `x0, z0, x1, z1`.
+- `rectDistance(x, z, x0, z0, x1, z1) → metres` — from a point to a rectangle, 0 inside.
+- `tilesWithin(world, x, z, radius, out?, cell?) → [{ ix, iz, dist }]` — in-bounds tiles whose rectangle is
+  within `radius`, nearest first, then by `iz`, `ix`. `out` is refilled; `cell(ix, iz)` may supply the entries.
 
 Within one update all exits come first, then tiles enter nearest first, each followed by its
 `quad:lod` events. `quad:lod` to 0 may follow `tile:enter` at once. After `tile:enter` of a tile
@@ -269,13 +302,18 @@ new ShaderMaterial({
   outside the world), `texture`. Unknown channels throw.
 - `stats() → { calls, triangles, programs, textures, geometries, gpuMB }` of the last drawn frame; `calls`
   and `triangles` are `{ shadow, main, post, aux }`. `__game.stats()` adds `bodies` and `ms`. It walks the
-  scene: for tests and the overlay, not for every frame.
+  scene: for tests and the overlay, not for every frame. Stage `aux` = `requestSceneRender` and
+  `captureEnvironment`, draws that belong to no other stage.
 - `track(label, bytes)`, `untrack(label)`, `layers`, `width`, `height`, `pixelRatio`,
   `reversedDepth`.
 - `scene.background` is core's sky colour. An environment system with a sky dome sets
   `ctx.scene.background = null`; core then leaves it alone.
 
 `ctx.env` has the fields of DESIGN 4.4 and starts as a clear midday. Core reads it every frame.
+While `ctx.systems.environment` does not exist, the hemisphere light and core's own gradient sky
+(`uEnvMap`, `scene.environment`) take the brightness of `skyColor` with a twentieth of its colour, so that
+shadows are neutral. With an environment system the hemisphere light has `env.skyColor` itself, and the
+captured sky is the system's.
 
 ### `ctx.debug`
 
@@ -336,10 +374,8 @@ The overlay (Backquote or F3) shows all of this. On localhost it opens by itself
 `time`, `weather`, `quality` (low), `viewport` (640 × 360), `page` (`'harness'` | `'index'`), `world`
 (fixture), `lang` (en), `test` (true), `touch`, `hosted`, `params`, `init` (runs in the page before any
 script), `files` (repository path → JavaScript served instead), `manifest` (system ids that `index.html`
-starts instead of the real manifest). **Careful:** a task named `core.*` with `page: 'index'` that is not
-hosted starts no systems by default, because those tests check core by itself; `manifest: null` gives it
-the real manifest, as every other task gets, and `manifest: []` says none explicitly. Further options:
-`wait` (true).
+starts instead of the real manifest; default null: the real one, whatever the task is called; `[]`:
+none, for tests of core by itself), `wait` (true).
 
 Session: `page` (Playwright), `frame` (the game's frame), `game` (`step render settle teleport view
 setTime setWeather setQuality stats errors host cmd(name, …args) eval(fn, arg)`, all async),

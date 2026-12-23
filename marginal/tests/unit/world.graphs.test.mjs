@@ -268,6 +268,14 @@ test('route options: avoid flags, unknown ends', () => {
   assert.ok(!ids2(roads.route(1, 9)).includes(20));
   assert.throws(() => roads.route(0, 99), RangeError);
   assert.throws(() => roads.flagMask('nope'));
+  for (const bad of [-1, 1.5, NaN, Infinity, 23, { node: 1.5 }, { edge: 25, s: 0 }, { edge: 0.5, s: 0 }, { edge: 1, s: 2, dir: 2 }]) {
+    assert.throws(() => roads.route(bad, 0), RangeError, JSON.stringify(bad));
+    assert.throws(() => roads.route(0, bad), RangeError, JSON.stringify(bad));
+  }
+  for (const bad of [null, undefined, 'a', '3', {}, { node: '3' }, { edge: '1', s: 0 }, { edge: 1, s: NaN }, { x: NaN, z: 0 }, { x: 1 }, { x: 0, z: 0, heading: NaN }]) {
+    assert.throws(() => roads.route(bad, 0), TypeError, JSON.stringify(bad));
+    assert.throws(() => roads.route(0, bad), TypeError, JSON.stringify(bad));
+  }
 });
 
 test('circuit edges are used only when asked for', async () => {
@@ -295,16 +303,18 @@ test('pedestrian graph', async () => {
   assert.equal(world.paths, paths);
   assert.equal(paths.edges.count, C.PATH_EDGES.length);
   C.PATH_EDGES.forEach(([a, b, kind, more = {}], i) => {
+    const line = Array.from(paths.edges.xz.slice(2 * paths.edges.vertStart[i], 2 * paths.edges.vertStart[i + 1]), (v) => Math.round(v * 10) / 10);
+    assert.deepEqual(line, [C.PATH_NODES[a], ...(more.via ?? []), C.PATH_NODES[b]].flat());
     assert.deepEqual([paths.edges.a[i], paths.edges.b[i], classes.pathKind[paths.edges.kind[i]].name, paths.edges.ref[i]], [a, b, kind, more.ref ?? -1]);
     near(paths.edges.width[i], classes.pathKind[paths.edges.kind[i]].width, 1e-4);
     if (more.y) near(paths.heightAlong(i, 0), more.y[0], 1e-4);
     if (more.y) near(paths.heightAlong(i, 1e9), more.y[1], 1e-4);
   });
-  assert.deepEqual(ids2(paths.route(8, 23, byDistance)), [7, 9, 15, 19, 20, 21]);
-  assert.equal(paths.route(8, 0), null, 'separate components');
-  assert.ok(!ids2(paths.route(9, 14, { avoid: 1 << ids.pathKind.crossing })).includes(9), 'over the footbridge instead');
+  assert.deepEqual(ids2(paths.route(9, 25, byDistance)), [8, 10, 16, 21, 22, 23]);
+  assert.equal(paths.route(9, 0), null, 'separate components');
+  assert.deepEqual(ids2(paths.route(10, 15, { avoid: 1 << ids.pathKind.crossing })), [9, 6, 5, 7, 20, 18, 15], 'over the footbridge instead');
   near(paths.nearestEdge(-60, 160, { kindMask: 1 << ids.pathKind.path }).dist, 0);
   await world.loadTile(0, 1);
-  near(paths.walkHeightAlong(8, 10), world.heightAt(-90, 155.5) + 0.12, 1e-4, 'on the pavement');
-  near(paths.walkHeightAlong(6, 20), 6.2, 1e-4, 'on the footbridge');
+  near(paths.walkHeightAlong(9, 10), world.heightAt(-90, 155.1) + 0.12, 1e-4, 'on the pavement');
+  near(paths.walkHeightAlong(7, 20), 6.2, 1e-4, 'on the footbridge');
 });

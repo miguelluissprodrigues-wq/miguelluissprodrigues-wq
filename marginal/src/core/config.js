@@ -4,25 +4,28 @@
  */
 export const TIERS = ['low', 'medium', 'high', 'ultra'];
 
-/** Core-owned knobs per tier. Distances in metres. Appendix A.1, A.2, A.3, A.4. */
+/**
+ * Core-owned knobs per tier. Distances in metres. Appendix A.1, A.2, A.3, A.4. The LOD0 terrain
+ * step is no knob: it is the 5 m grid (`world.gridStep`) on every tier.
+ */
 export const TIER_KNOBS = {
   low: {
-    lod0Radius: 150, lod1Radius: 500, terrainStep0: 10, terrainStep1: 25, terrainStepFar: 100,
+    lod0Radius: 150, lod1Radius: 500, terrainStep1: 25, terrainStepFar: 125,
     maxPixelRatio: 1.5, maxPixels: 0.9e6, samples: 0, sceneTarget: false,
     shadowMapSize: 0, shadowDistance: 0, spotLights: 0, pointLights: 0,
   },
   medium: {
-    lod0Radius: 300, lod1Radius: 900, terrainStep0: 5, terrainStep1: 10, terrainStepFar: 50,
+    lod0Radius: 300, lod1Radius: 900, terrainStep1: 10, terrainStepFar: 50,
     maxPixelRatio: 1.25, maxPixels: 1.5e6, samples: 0, sceneTarget: true,
     shadowMapSize: 1024, shadowDistance: 200, spotLights: 2, pointLights: 2,
   },
   high: {
-    lod0Radius: 350, lod1Radius: 1100, terrainStep0: 5, terrainStep1: 10, terrainStepFar: 25,
+    lod0Radius: 350, lod1Radius: 1100, terrainStep1: 10, terrainStepFar: 25,
     maxPixelRatio: 1.5, maxPixels: 2.3e6, samples: 0, sceneTarget: true,
     shadowMapSize: 2048, shadowDistance: 300, spotLights: 4, pointLights: 4,
   },
   ultra: {
-    lod0Radius: 500, lod1Radius: 1500, terrainStep0: 5, terrainStep1: 10, terrainStepFar: 25,
+    lod0Radius: 500, lod1Radius: 1500, terrainStep1: 10, terrainStepFar: 25,
     maxPixelRatio: 2, maxPixels: 4.2e6, samples: 4, sceneTarget: true,
     shadowMapSize: 2048, shadowDistance: 400, spotLights: 4, pointLights: 4,
   },

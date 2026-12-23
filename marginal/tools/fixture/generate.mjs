@@ -145,6 +145,43 @@ function onEdge(edge, s, o = 0) {
   }
 }
 
+/** Distance of a point to a segment, metres. */
+function toSegment(x, z, [ax, az], [bx, bz]) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
+  return Math.hypot(x - ax - dx * t, z - az - dz * t);
+}
+
+const nodeEdges = (n) => C.EDGES.filter((e) => e.a === n || e.b === n);
+/** Half-width of the junction area of a node: the widest carriageway that meets there; 0 = no junction. */
+const junctionRadius = (n) => (nodeEdges(n).length >= 3 ? Math.max(...nodeEdges(n).map((e) => e.width)) / 2 : 0);
+
+/** Metres from a point to the nearest carriageway but `own`'s, or junction area; negative inside one. */
+function clearOfRoads(x, z, own) {
+  let d = Math.hypot(x - C.RING.x, z - C.RING.z) - C.RING_SURFACE.outer;       // the island counts as junction
+  C.EDGES.forEach((e, i) => {
+    if (i === own || e.level > 0) return;
+    const line = EDGE_LINES[i];
+    for (let k = 1; k < line.length; k++) d = Math.min(d, toSegment(x, z, line[k - 1], line[k]) - e.width / 2);
+  });
+  C.NODES.forEach((p, n) => { if (junctionRadius(n)) d = Math.min(d, Math.hypot(x - p[0], z - p[1]) - junctionRadius(n)); });
+  return d;
+}
+
+/** Place of the sign of a control record: `C.SIGNS`. */
+function signPlace(de, s) {
+  const e = de >> 1;
+  const back = de & 1;
+  const side = (C.EDGES[e].width / 2 + C.SIGNS.clearance) * (back ? -1 : 1);   // the driver's right
+  const length = lineLength(EDGE_LINES[e]);
+  for (let at = s; at >= 0 && at <= length; at += back ? C.SIGNS.step : -C.SIGNS.step) {
+    const c = onEdge(e, at, side);
+    if (clearOfRoads(c.x, c.z, e) >= C.SIGNS.clearance) return c;
+  }
+  throw new Error(`control on ${de}: no place for its sign`);
+}
+
 // ---- tile sections ------------------------------------------------------------------------
 
 /** Records per tile key and section: `{ q, sort, … }` in world decimetres until written. */
@@ -169,8 +206,7 @@ function addSurfaces() {
   for (let x = C.BEACH.x0; x <= C.BEACH.x1; x += C.BEACH.step) beach.push([x, C.shoreZ(x)]);
   add('sand', [...beach.map(([x, z]) => [x, z - C.BEACH.depth]), ...beach.slice().reverse()]);
   C.NODES.forEach(([x, z], n) => {
-    const at = C.EDGES.filter((e) => e.a === n || e.b === n);
-    if (at.length >= 3) add('asphalt', disc(x, z, Math.max(...at.map((e) => e.width)) / 2, 16));
+    if (junctionRadius(n)) add('asphalt', disc(x, z, junctionRadius(n), 16));
   });
   const { outer, inner, n } = C.RING_SURFACE;
   add('asphalt', disc(C.RING.x, C.RING.z, outer, n), [disc(C.RING.x, C.RING.z, inner, n)]);
@@ -400,9 +436,7 @@ function putPoint(section, cls, x, z, record) {
 function addPoints() {
   const props = [...C.PROPS];
   for (const [de, s, kind] of C.CONTROLS) {
-    const e = de >> 1;
-    const side = (C.EDGES[e].width / 2 + C.SIGN_CLEARANCE) * (de & 1 ? -1 : 1);     // the driver's right
-    const c = onEdge(e, s, side);
+    const c = signPlace(de, s);
     const travel = c.heading + (de & 1 ? 180 : 0);
     props.push({ type: kind === 'stop' ? 'signStop' : 'signGiveWay', x: c.x, z: c.z, heading: (qk(travel, 1) + 180 + 720) % 360 });
   }
@@ -525,7 +559,8 @@ function pathsJson() {
     v: 1,
     nodes: { xz: dm(C.PATH_NODES).flat() },
     edges: {
-      a: E.map((e) => e.a), b: E.map((e) => e.b), n: E.map(() => 0), xz: [], kind: E.map((e) => e.kind),
+      a: E.map((e) => e.a), b: E.map((e) => e.b), n: E.map((e) => (e.via || []).length),
+      xz: E.flatMap((e) => deltas(dm([C.PATH_NODES[e.a], ...(e.via || [])])).slice(2)), kind: E.map((e) => e.kind),
       width: E.map((e) => q10(classes.pathKind[e.kind].width)), ref: E.flatMap((e, i) => (e.ref === undefined ? [] : [i, e.ref])),
       yEdge: withY, y: withY.flatMap((i) => runDeltas(E[i].y.map(q10))),
     },

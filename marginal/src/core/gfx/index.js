@@ -13,6 +13,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { pixelRatio } from '../config.js';
 import { glsl, patchFogChunks } from './glsl.js';
 import { cloneMaterial, extendMaterial, extensionKeys, litMaterial, wetnessExtension } from './materials.js';
+import { plainSkyLight } from './env.js';
 import { EnvironmentCube } from './envcube.js';
 import { Lights } from './lights.js';
 import { TileMask } from './tilemask.js';
@@ -69,6 +70,7 @@ export class Gfx {
       return target;
     };
     this._background = new Color();
+    this._skyLight = new Color();
     this.scene.background = this._background;
 
     /** GLSL snippets. */
@@ -322,7 +324,8 @@ export class Gfx {
     this.renderer.toneMappingExposure = env.exposure;
     if (this._low) acesToneMap(env.skyColor, env.exposure, this._background);
     else this._background.copy(env.skyColor);
-    this.lights.update(env, u.uCamPos.value);
+    // Without an environment system there is only core's plain sky; see `plainSkyLight`.
+    this.lights.update(env, u.uCamPos.value, this.ctx.systems.environment ? env.skyColor : plainSkyLight(env.skyColor, this._skyLight));
   }
 
   /** Step 7: draw the frame. */

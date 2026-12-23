@@ -124,7 +124,7 @@ Mapped points at a junction are given to the best-ranked edge there, with `s` at
 |---|---|---|
 | `over` | 6 | road or rail deck over a road or the railway, 6.5 m clear |
 | `over_walk` | 6 | road or rail deck over an open footway, 3.5 m clear |
-| `footbridge` | 5 | foot deck, 3 m clear, no terrain change |
+| `footbridge` | 5 | foot deck, 5 m clear, no terrain change |
 | `underpass` | 3 | nothing; the pedestrian graph crosses at grade |
 | `at_grade` | – | equal levels; service roads and paths that meet the circuit, one path at the railway |
 

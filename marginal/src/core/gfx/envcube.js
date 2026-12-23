@@ -7,8 +7,10 @@ import {
   BackSide, Color, CubeCamera, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, PMREMGenerator,
   Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLCubeRenderTarget,
 } from 'three';
+import { plainSkyLight } from './env.js';
 
 const SIZE = 64;
+const ZENITH = new Color(0.78, 0.83, 0.9);          // of the default sky, relative to its horizon
 
 export class EnvironmentCube {
   constructor(renderer) {
@@ -68,8 +70,8 @@ void main() {
       this.gradient.frustumCulled = false;
     }
     const u = this.gradient.material.uniforms;
-    u.horizon.value.copy(env.skyColor);
-    u.zenith.value.copy(env.skyColor).multiply(new Color(0.35, 0.55, 0.9));
+    plainSkyLight(env.skyColor, u.horizon.value);
+    u.zenith.value.copy(u.horizon.value).multiply(ZENITH);
     u.ground.value.copy(env.ambientColor).multiplyScalar(0.5);
     u.sunDir.value.copy(env.key.dir);
     u.sunColor.value.copy(env.key.color).multiplyScalar(Math.min(env.key.intensity, 4) * 0.5);

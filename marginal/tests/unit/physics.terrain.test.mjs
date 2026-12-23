@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHeightField } from '../../src/world/data/heightfield.js';
-import { H, numbers, rig } from './physics.rig.test.mjs';
+import { H, numbers, rig } from '../lib/physics-rig.mjs';
 
 // The real world when it has been built; MARGINAL_WORLD points the test at another data root.
 const REAL = process.env.MARGINAL_WORLD || fileURLToPath(new URL('../../data/', import.meta.url));

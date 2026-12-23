@@ -33,6 +33,7 @@ In Node tests: `import { loadFromDisk, FIXTURE } from '../lib/node-world.mjs'`, 
 | `manifest`, `classes`, `bounds {xMin,xMax,zMin,zMax}` | as in the manifest |
 | `ids.<enum>.<name>` | id of a class; for flag enumerations the bit index (`1 << id`) |
 | `tileSize, tilesX, tilesZ, gridW, gridH, gridStep` | numbers |
+| `tileSet`, `farSet` | `Set` of the keys `'ix_iz'` and `'cx_cz'` that have a file. Read-only; `hasTile` and `hasFarChunk` ask the same |
 | `heightGrid: Uint16Array`, `coverGrid: Uint8Array` | index `i + j·gridW`; metres = `v·grid.scale + grid.offset` |
 | `toLocal(lat, lon) → {x, z}`, `toGeo(x, z) → {lat, lon}` | projection |
 
@@ -58,9 +59,10 @@ ctx.scheduler.add(() => world.surfaceGridJob(tile.ix, tile.iz), { priority: 0, t
 ```
 
 - `world.surfaceGridJob(ix, iz)` — generator; builds and installs the grid of a loaded tile
-  and returns it (null when the tile is not loaded).
+  and returns it (null when the tile is not loaded, or EMPTY).
 - `world.surfaceGrid(ix, iz)` — the `Uint8Array(tileSize²)`, cell (i, j) at
-  `i + j·tileSize`, building it now if needed; null when the tile is not loaded.
+  `i + j·tileSize`, building it now if needed; null when the tile is not loaded, or EMPTY.
+  An EMPTY tile never gets a grid: `surfaceAt` answers with `coverAt` there.
 - `buildSurfaceGrid(tileData, world)` / `surfaceGridJob(tileData, world)` — the same without
   the cache.
 
@@ -75,6 +77,9 @@ are allocation-free when `out` is passed.
 
 - An in-bounds tile without a file resolves to an EMPTY `TileData` (`empty: true`, every
   `count` 0) without a request; an out-of-bounds tile rejects with `RangeError`.
+- Tile and chunk indices are integers. Strings (from splitting a key) and fractions throw
+  `RangeError` in `hasTile`, `getTile`, `retainTile`, `releaseTile`, `surfaceGrid` and
+  `surfaceGridJob`, and reject in `loadTile` and `loadFarChunk`.
 - Concurrent calls share one request. A failed load rejects and can be retried.
 - The cache keeps `tileCacheSize` tiles, evicting the least recently used (`loadTile` and
   `surfaceAt` count as use). The stream should call `world.retainTile(ix, iz)` when a tile
@@ -151,7 +156,9 @@ if (world.roads.nearestEdge(x, z, near, hit)) speedLimit = world.roads.edges.spe
 **`route(from, to, opts)`** takes a node id, `{ node }`, `{ edge, s, dir? }` or
 `{ x, z, heading?, y? }`. It returns `{ edges: Uint32Array of directed edges, s0, s1, length
 (m), cost }` or null. The first edge is entered at `s0`, the last left at `s1`. Equal ends
-give an empty route. An unknown node or edge throws `RangeError`. Rules: one-way, turn
+give an empty route. Null means that there is no route. A node or edge that does not exist (also 1.5 or −1), or a
+`dir` other than 0, 1 and −1, throws `RangeError`; an end that is no id and no object, has no
+position or holds NaN throws `TypeError`. Rules: one-way, turn
 restrictions, no U-turn except at a dead end (`uTurns: true` lifts it), circuit edges only
 with `circuit: true`, edges with a flag in `avoid` (mask) never, except the start and target
 edges. Default cost is seconds at the speed limit × a class weight (+4 % per rank, private
@@ -203,7 +210,10 @@ index ranges. Buffers may be empty: test `indices.length` before creating a coll
   underside), `ends`, `parapet` (0.2 m thick, inside the width). Ends: `cut` nothing;
   `abutment` a cap, and unless it is a pier a wall across the lower way with two wing walls.
   The wall stands where the graded bank has reached the lower ground, at most
-  `deckAbutment + 2·gridStep` from the end, so it hides the slope the 5 m grid cannot avoid;
+  `deckAbutment + 2·gridStep` from the end, so it hides the slope the 5 m grid cannot avoid.
+  The search goes on past a `cut` end: along the next record of the same tile, or straight on
+  over the terrain when that is in another tile. The wall always belongs to the record with the
+  `abutment` end, so it can stand up to 15 m outside that record's quadrant;
   `stairs` a straight flight (0.17 × 0.30 m) continuing outwards from the deck end;
   `free` a cap, with a railing if the kind has a parapet. Piles are not built.
 - `buildMarkOutline(tileData, i, world, maxStep = 4)` — `Float32Array` of x, y, z triples on
@@ -216,6 +226,11 @@ const m = buildDeckMesh(tile.data, i, ctx.world);
 RAPIER.ColliderDesc.trimesh(m.positions, m.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES);
 ```
 
+- `mitres(points, closed)`, a public export of `src/world/data/meshbuilder.js` — `points` are x, z
+  pairs, `closed` = the last repeats the first. Returns a `Float64Array` of mx, mz pairs: vertex i
+  moved by `offset · (mx, mz)` lies on the line `offset` metres to the right, with mitred corners.
+  At corners sharper than about 130° of turn the mitre is cut short. Physics builds barriers with it.
+
 Also exported: `decodePng(bytes, { inflate? }) → { width, height, channels, data }`,
 `decodeTile`, `emptyTile`, `createRoadGraph`, `createPedGraph`, `RoadGraph`, `PedGraph`, `FORMAT`.
 
@@ -223,24 +238,50 @@ Also exported: `decodePng(bytes, { inflate? }) → { width, height, channels, da
 
 - `node tools/fixture/generate.mjs [dir]` writes the world of DATA_FORMAT 15 (default
   `tests/fixtures/world/`, committed). The content is in `tools/fixture/content.mjs`.
-- `node tests/lib/validate-world.mjs <data root>` checks DATA_FORMAT 13; exit code 0/1.
-  `validateWorld(root) → { ok, errors: [{ rule, file, message }], warnings, skipped, stats }`.
-  It shares no code with the loader. At most 20 errors are listed per rule. On the fixture,
-  four rules are skipped by name: tileSize multiples, 170 roundabout rings, the anchor list
-  of GAME_DESIGN 9, and the position of `meet` anchors.
+- `node tests/lib/validate-world.mjs <data root> [--all]` checks DATA_FORMAT 13; exit code 0/1.
+  `validateWorld(root, { all?, gameDesign? }) → { ok, errors: [{ rule, file, message }], warnings,
+  skipped, stats }`. It shares no code with the loader. At most 20 errors are listed per rule,
+  every one with `--all`; `stats.errorCount` counts them all.
+  - Rules of the real world — 170 roundabout rings, the anchor list of GAME_DESIGN 9, no `meet` anchor
+    on a garden — run only when `manifest.name` is `costa-do-sol`. A partial world skips what it has
+    nothing of: without road edges the ring count and the edges of road decks, without anchors the
+    anchor list. `skipped` names every rule left out, with the reason.
+  - `spawn`, `respawn` and `meet` anchors, in every world: not inside a solid building (a canopy is not
+    solid), and 2 m of clear ground (rule `13.7 clear ground`; 0.1 m of it is allowed for rounding).
+    Obstacles count when they reach into the 2 m above the anchor, so a deck and the street under it do
+    not disturb each other. The pipeline's validator has the first of the two rules only.
+  - Key order (rule `2.3 json`): every file, every section, every class entry. Unknown keys are ignored.
+  - Width and depth of the world are multiples of `tileSize`; its bounds need not be.
+  - A road deck cut inside its abutment metres: both pieces are exempt there from lying on the edge,
+    and both have to lie on the terrain.
+  - A `cut` end on the world border needs no matching piece; a junction signal at a ring node wins over
+    `roundabout`.
 - `node tests/lib/world-browser-check.mjs` loads the fixture in Chromium and compares with Node.
-- `node --test 'tests/unit/world.*.test.mjs'` runs the unit tests.
+- `node --test 'tests/unit/world.*.test.mjs'` runs the unit tests. The test of the committed fixture
+  compares the pixels of the PNG files and the bytes of the JSON files, because the deflate stream
+  (and with it `manifest.build`) depends on the zlib of the Node version. Damaged copies are made
+  under `tests/out/world/`. `world.fixture-places.test.mjs` checks that nothing solid stands on
+  carriageways, within 0.6 m of a path edge, on a crossing or around anchors, and that control
+  records, stop and give-way lines and crossings lie outside every junction.
 
 Readings taken where section 15 is ambiguous or contradicts another rule:
 
-1. Signs at control records stand 0.6 m outside the carriageway on the driver's right, not
-   "2.6 m right of the centreline" (that is inside the lane of every road wider than 4 m).
+1. The sign of a control record stands 0.6 m outside the carriageway of its approach on the driver's
+   right, at the record's `s`; the generator would move it back along the approach (steps of 0.5 m) to the
+   first place that is 0.6 m clear of every other carriageway and of every junction area: the asphalt disc
+   of a node of degree 3 or more, the roundabout with radius 15. Control records and signal stop lines lie
+   half the width of the widest road at the node plus 2 m before the node (rounded up to 0.1 m); the
+   painted line runs from there towards the node.
 2. Sea cells of the backdrop inside the world rectangle hold −5.00 m (section 6), not `H`.
-3. The retaining wall ends at `z = −350`; it touches the quadrant line and is not cut.
-4. The world bounds (−400…600) are not multiples of `tileSize`; the validator skips that.
-5. `meet.station` lies under the canopy of mass 9.
+3. The garden wall is a closed loop; the private slot of the villa is outside, south of it.
+4. Kerb slots stand beside Rua do Cais, off the carriageway: every fixture street is exactly as wide
+   as its lanes.
+5. `meet.station` lies under the canopy of mass 9 (a canopy is not solid).
 6. The annex of mass 1 uses the storey height of its kind, `villa`.
 7. `source` is `{ overture: "none", dem: "none" }`.
+8. Edge 12 (the bridge) paints no asphalt strip. Edges 11 and 13 do, up to the ends of edge 12.
+9. The `steps` edges are the flights `buildDeckMesh` builds at the footbridge, from the deck end to the
+   ground behind the last tread, rounded to 0.1 m.
 
 ## Known limits
 
@@ -249,6 +290,10 @@ Readings taken where section 15 is ambiguous or contradicts another rule:
   `yieldRight` (needs the crossing geometry), and that `yEdge` in `paths.json` lists exactly
   the edges on or leading up to a deck.
 - A pavement wider than the inside radius of its kerb is collapsed to what fits.
-- The stairs of a `foot` deck go outwards; the `steps` edges of `paths.json` in the fixture run
-  under the deck instead, so pedestrians on them do not follow the built flight.
+- An abutment wall that lies past a cut is built with its own record: while only one of the two
+  quadrants is at LOD0 it shows without the slab above it, or is missing under it.
+- `surfaceAt` decides each 1 m cell by its centre, so a strip of up to 0.5 m along the edge of a pavement
+  reads as the neighbouring class: the fixture's plane trees, 0.4 m from the kerb, get no `raise` and
+  stand 12 cm deep in the pavement.
+- In the fixture the footbridge clears the street by about 3 m only.
 - The loader has run on the fixture and on synthetic records only; the real `data/` did not exist yet.

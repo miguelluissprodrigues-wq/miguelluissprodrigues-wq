@@ -412,15 +412,25 @@ export class EdgeGraph {
   /** Normalise a route end to `{ node }` or `{ edge, s, dir }` (dir −1 = either). */
   _terminal(t, opts) {
     if (typeof t === 'number') t = { node: t };
+    if (!t || typeof t !== 'object') throw new TypeError('route: an end must be a node id or an object, not ' + String(t));
+    const index = (id, count, what) => {
+      if (typeof id !== 'number') throw new TypeError(`route: ${what} must be a number, not ${String(id)}`);
+      if (!(Number.isInteger(id) && id >= 0 && id < count)) throw new RangeError(`route: no ${what} ${id}`);
+    };
+    for (const k of ['s', 'x', 'z', 'y', 'heading']) {
+      if (t[k] !== undefined && !Number.isFinite(t[k])) throw new TypeError(`route: ${k} must be a finite number, not ${String(t[k])}`);
+    }
     if (t.node !== undefined) {
-      if (!(t.node >= 0 && t.node < this.nodes.count)) throw new RangeError('route: no node ' + t.node);
+      index(t.node, this.nodes.count, 'node');
       return { node: t.node, edge: -1, s: 0, dir: -1 };
     }
     if (t.edge !== undefined) {
-      if (!(t.edge >= 0 && t.edge < this.edges.count)) throw new RangeError('route: no edge ' + t.edge);
+      index(t.edge, this.edges.count, 'edge');
+      if (![undefined, -1, 0, 1].includes(t.dir)) throw new RangeError('route: dir must be 0 or 1, not ' + String(t.dir));
       const s = Math.min(Math.max(t.s ?? 0, 0), this.edges.length[t.edge]);
       return { node: -1, edge: t.edge, s, dir: t.dir ?? -1 };
     }
+    if (t.x === undefined || t.z === undefined) throw new TypeError('route: an end needs a node, an edge, or x and z');
     const hit = this.nearestEdge(t.x, t.z, this._snapOptions(t, opts));
     if (!hit) return null;
     return { node: -1, edge: hit.edge, s: hit.s, dir: t.heading === undefined ? -1 : hit.dir };
@@ -438,6 +448,8 @@ export class EdgeGraph {
    * @returns {{ edges: Uint32Array, s0: number, s1: number, length: number, cost: number }|null}
    *   directed edges in driving order; the first is entered at arc length s0 and the last
    *   left at s1 (both from node a of their edge); null when there is no route
+   * @throws {RangeError} when a node or an edge does not exist
+   * @throws {TypeError} when an end is malformed (wrong type, NaN, no position)
    */
   route(from, to, opts = {}) {
     const A = this._terminal(from, opts);

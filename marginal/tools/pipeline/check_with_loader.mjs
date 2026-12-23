@@ -9,11 +9,8 @@
  * `surfaceAt` run on every tile. Prints one line per part and exits 1 on a problem, 2
  * when the loader does not exist.
  *
- * Rules of the validator that only the complete real world can meet (170 roundabout rings,
- * the anchor list of GAME_DESIGN.md) count as problems only when manifest.name is
- * "costa-do-sol" and the root has road edges or anchors at all: a partial run without
- * them is noted, not failed, as common/validate.py does. Without road edges the same
- * holds for the edge that a road deck should name and for its cuts at road nodes.
+ * Every error of the validator counts as a problem. The validator itself leaves out the rules
+ * that do not apply to a partial or synthetic world; they are noted by name.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -21,10 +18,6 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const project = (path) => new URL('../../' + path, import.meta.url);
-const RINGS = (e) => e.rule === '13.6 roundabouts' && / roundabout rings$/.test(e.message);
-const DECKS = (e) => (e.rule === '13.8 references' && /^deck \d+: no edge -1$/.test(e.message))
-  || (e.rule === '13.5 decks' && /is on no quadrant line or road node$/.test(e.message));
-const ANCHORS = (e) => e.rule === '13.7 anchors' && /^anchor `.*` is missing$/.test(e.message);
 
 /**
  * @param {string} root data root
@@ -98,18 +91,10 @@ export async function checkWithLoader(root) {
 
   if (existsSync(project('tests/lib/validate-world.mjs'))) {
     const { validateWorld } = await import(project('tests/lib/validate-world.mjs'));
-    const r = validateWorld(resolve(root));
-    const real = m.name === 'costa-do-sol';
-    const waive = (e) => (RINGS(e) && !(real && m.counts.roadEdges)) || (DECKS(e) && !m.counts.roadEdges)
-      || (ANCHORS(e) && !(real && m.counts.anchors));
-    const counted = r.errors.filter((e) => !waive(e));
-    const waived = r.errors.length - counted.length;
-    // the validator lists at most 20 errors per rule: more than that hides others of the same rule
-    const hidden = r.stats.errorCount - r.errors.length;
-    for (const e of counted) problems.push(`validate-world [${e.rule}] ${e.file}: ${e.message}`);
-    notes.push(`validate-world: ${counted.length} errors, ${r.warnings.length} warnings, ${r.skipped.length} rules skipped`
-      + (waived ? `; ${waived} messages of real-world rules not applicable (${real ? 'PARTIAL DATA: no road edges or no anchors' : `world "${m.name}"`})` : '')
-      + (hidden ? `; ${hidden} more messages hidden by the limit of 20 per rule` : ''));
+    const r = validateWorld(resolve(root), { all: true });
+    for (const e of r.errors) problems.push(`validate-world [${e.rule}] ${e.file}: ${e.message}`);
+    notes.push(`validate-world: ${r.errors.length} errors, ${r.warnings.length} warnings, ${r.skipped.length} rules skipped`);
+    for (const s of r.skipped) notes.push(`skipped: ${s.rule} (${s.reason})`);
   } else notes.push('tests/lib/validate-world.mjs does not exist: not run');
   return { problems, notes };
 }

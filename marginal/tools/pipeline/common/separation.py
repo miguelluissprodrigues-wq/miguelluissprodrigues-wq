@@ -11,7 +11,7 @@ import shapely
 from . import geom, network
 
 ABUTMENT = 8.0                   # m added on each side of the lower corridor (case 6)
-CLEAR_ROAD, CLEAR_FOOT, CLEAR_FOOTBRIDGE = 6.5, 3.5, 3.0
+CLEAR_ROAD, CLEAR_FOOT, CLEAR_FOOTBRIDGE = 6.5, 3.5, 5.0
 RAIL_WIDTH, WALK_WIDTH = 4.0, 2.5
 ARM_EXTRA = 2.0                  # m past the lower corridor for side arms of a junction on a deck
 MERGE_GAP = 10.0                 # m: decks of one way closer than this become one

@@ -18,7 +18,7 @@ debug camera (`core.md`); commands run in the console as `__game.cmd['debugworld
 | `debugworld.list()` | all names |
 | `debugworld.check()` → string[] | breaches of S5: tiles or quadrants drawn twice or not at all, masks that do not match. `[]` when all is well |
 | `debugworld.count()` | `{ tiles, quads, meshes, geometries, vertices, trees, props }` in the scene now |
-| `debugworld.far()` → Promise | resolves when the overview picture and all far buildings are in. `stream.settle()` does not wait for them |
+| `debugworld.far()` → Promise | resolves when the overview picture and all far buildings are in. `stream.settle()` waits for them too (`stream.hold`) |
 
 The same functions are on the instance: `ctx.systems.debugworld.show/names/check/count`.
 
@@ -65,7 +65,7 @@ system). Emits none. Hook: `preRender`. No `serialize`, no translated strings, n
 
 Useful as a model for the real renderers.
 
-- `tile:enter` queues one job (priority 2) that builds the LOD1 terrain and buildings of the whole
+- `tile:enter` queues one job (priority 1 for a tile within the LOD0 radius, else 2) that builds the LOD1 terrain and buildings of the whole
   tile, one mesh each with the indices sorted by quadrant. When it is complete, mesh and `tileMask`
   bits change in the same slice. A quadrant is hidden by rewriting the index buffer: one draw call
   per tile whatever is hidden.
@@ -73,8 +73,8 @@ Useful as a model for the real renderers.
   trees and props as blocks in world-global instanced meshes. All appear together.
 - **LOD0 waits for LOD1.** The mask has one bit per tile, so until the LOD1 of a tile is complete
   the far field covers all of it, and an LOD0 quadrant shown then would be drawn over far terrain.
-- **A turn counter per quadrant.** `qlod[q]` alone cannot stop a job when the quadrant goes
-  0 → 1 → 0 between two yields: the old job would go on next to the new one.
+- **Old jobs.** Core cancels the jobs of a quadrant when it changes LOD. The turn counter per quadrant
+  is for rebuilds at the same LOD (`show('grid')`); a renderer without those needs none.
 - Far terrain has one patch per tile with skirts on all sides, and hides a tile by collapsing its
   vertices (vertex attribute `aTile`, texture fetch in the vertex shader). Skirts only around
   2.5 km chunks, or discarding by world position, leave cracks where a masked tile ends inside a chunk.

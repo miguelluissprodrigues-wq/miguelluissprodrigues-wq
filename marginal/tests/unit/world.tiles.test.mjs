@@ -256,6 +256,26 @@ test('the class grid equals a point-in-polygon test at every cell centre', () =>
   }
 });
 
+test('the sets of tiles and far chunks with a file; indices must be integers', async () => {
+  assert.deepEqual([...world.tileSet], ['0_0', '1_0', '0_1']);
+  assert.deepEqual([...world.farSet], ['0_0']);
+  for (const [ix, iz] of [['0', '0'], [0.5, 0], [NaN, 0], [0, undefined], [0, null]]) {
+    await assert.rejects(world.loadTile(ix, iz), RangeError);
+    for (const f of ['hasTile', 'getTile', 'retainTile', 'releaseTile', 'surfaceGrid']) assert.throws(() => world[f](ix, iz), RangeError, f);
+    assert.throws(() => world.surfaceGridJob(ix, iz).next(), RangeError);
+    await assert.rejects(world.loadFarChunk(ix, iz), RangeError);
+  }
+});
+
+test('an EMPTY tile gets no class grid', async () => {
+  const fresh = await loadFromDisk();
+  assert.ok((await fresh.loadTile(1, 1)).empty);
+  assert.deepEqual(fresh.surfaceGridJob(1, 1).next(), { value: null, done: true });
+  assert.equal(fresh.surfaceGrid(1, 1), null);
+  assert.equal(fresh.surfaceAt(350, 150), fresh.coverAt(350, 150));
+  assert.equal(fresh.surfaceGrid(1, 1), null, 'nor by asking for a surface');
+});
+
 test('surfaceAt falls back to the coarse cover until the tile is loaded', async () => {
   const fresh = await loadFromDisk();
   const { surface } = fresh.ids;

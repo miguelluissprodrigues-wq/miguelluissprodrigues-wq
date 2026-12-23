@@ -237,7 +237,6 @@ test('instances: one per record, headings and heights', () => {
   const all = tiles.flatMap((d) => [0, 1, 2, 3].flatMap((q) => propInstances(world, d, q).lamp?.matrices || []));
   for (let i = 0; i < all.length; i += 16) {
     const [x, y, z] = all.slice(i + 12, i + 15);
-    if (Math.abs(x - 20) < 0.1) continue;                  // exactly at the end of the pavement
     const want = x > 290 ? 19.5 : world.heightAt(x, z) + 0.12;
     assert.ok(Math.abs(y - want) < 0.02, `${x} ${y} ${want}`);
   }

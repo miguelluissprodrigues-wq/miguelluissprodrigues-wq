@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Object3D } from 'three';
-import { rig } from './physics.rig.test.mjs';
+import { rig } from '../lib/physics-rig.mjs';
 
 const close = (a, b, tol, what = '') => assert.ok(Math.abs(a - b) < tol, `${what} ${a} != ${b}`);
 

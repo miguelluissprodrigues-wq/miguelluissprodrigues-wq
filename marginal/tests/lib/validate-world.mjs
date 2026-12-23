@@ -3,12 +3,14 @@
  * alone: it decodes the files itself, in integer decimetres, and shares no code with the
  * loader or the generators. All sizes come from the manifest.
  *
- *   node tests/lib/validate-world.mjs <data root>
+ *   node tests/lib/validate-world.mjs <data root> [--all]
  *
  * `validateWorld(root)` returns `{ ok, errors, warnings, skipped, stats }`; an error is
  * `{ rule, file, message }`, rule ids start with the subsection they come from. At most 20
- * errors are listed per rule; `stats.errorCount` counts them all. Rules that only make
- * sense for the real world are listed in `skipped` when the data root is the fixture.
+ * errors are listed per rule (`--all`, option `all`: every one); `stats.errorCount` counts them
+ * all. Rules that do not apply are listed in `skipped`: those for the real world, which is the one
+ * named `costa-do-sol`, and those about roads or anchors in a partial world that has none.
+ * Obstacles near an anchor in a tile without a file are not looked for.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -17,6 +19,11 @@ import { fileURLToPath } from 'node:url';
 import { crc32, inflateSync } from 'node:zlib';
 
 const PER_RULE = 20;
+/** Clear ground around spawn, respawn and meet anchors: 2 m, less 0.1 m for the rounding of both positions; dm. */
+const CLEAR_GROUND = 20 - 1;
+/** Height above an anchor within which something is in the way, dm. */
+const HEADROOM = 20;
+const REAL_WORLD = 'costa-do-sol';
 const ENUMS = ['surface', 'buildingKind', 'roofType', 'palette', 'style', 'treeSpecies', 'propType', 'barrierType', 'markType',
   'deckKind', 'deckEnd', 'parkingKind', 'roadClass', 'control', 'signalKind', 'pathKind', 'zoneKind', 'landmarkKind',
   'facilityKind', 'anchorKind', 'meetType', 'edgeFlag', 'nodeFlag', 'bldFlag', 'crossingFlag', 'busStopFlag'];
@@ -41,6 +48,49 @@ const TILE_COLUMNS = {
   parking: { q: 'q', kind: 'u8', xz: 'u16', heading: ['u16', 0, 359], y: 'sparse' },
   decks: { q: 'q', kind: 'u8', width: ['u16', 10, 400], ends: ['u8', 0, 15], edge: 'i32', n: 'u16', xz: 'delta', y: 'delta' },
   rail: { q: 'q', track: 'u8', s0: 'u32', n: 'u16', xz: 'delta', y: 'delta' },
+};
+
+/** Documented key order of every object that is not a section of columns (2.3, 3.1, 7.1, 8.1, 9–12). */
+const ORDER = {
+  manifest: ['format', 'name', 'build', 'attribution', 'source', 'projection', 'world', 'tileSize', 'tilesX', 'tilesZ', 'chunkTiles',
+    'chunksX', 'chunksZ', 'grid', 'terrain', 'constants', 'tiles', 'far', 'counts', 'max', 'classes'],
+  source: ['overture', 'dem'],
+  projection: ['lat0', 'lon0', 'kx', 'kz'],
+  world: ['xMin', 'xMax', 'zMin', 'zMax'],
+  grid: ['step', 'w', 'h', 'scale', 'offset'],
+  terrain: ['height', 'overview', 'backdrop'],
+  'terrain.overview': ['file', 'w', 'h'],
+  'terrain.backdrop': ['file', 'w', 'h', 'xMin', 'zMin', 'size'],
+  constants: ['surfMargin', 'kerbHeight', 'deckAbutment', 'pierHeight', 'zonePointRadius', 'farMinArea', 'railGauge'],
+  max: ['tile', 'quad', 'quadProps', 'quadTrees', 'chunk'],
+  capacities: ['surf', 'surfRings', 'surfVerts', 'kerbs', 'kerbVerts', 'marks', 'bld', 'bldRings', 'bldVerts', 'trees', 'props', 'barriers',
+    'barrierVerts', 'parking', 'decks', 'deckVerts', 'rail', 'railVerts'],
+  'max.chunk': ['far', 'farVerts'],
+  roads: ['v', 'nodes', 'edges', 'names', 'turns', 'controls', 'signals', 'crossings', 'busStops', 'rail'],
+  paths: ['v', 'nodes', 'edges'],
+  places: ['v', 'zones', 'landmarks', 'facilities', 'anchors'],
+  chart: ['v', 'land', 'beach', 'depth'],
+  tile: ['v', 'ix', 'iz', ...Object.keys(TILE_COLUMNS)],
+  far: ['v', 'cx', 'cz', 'tiles'],                   // its columns follow, checked as a section
+};
+/** Keys of a class entry: the columns of its table in 3.2; `id name` where there is no table. */
+const CLASS_KEYS = {
+  surface: 'id name hard family layer mu muWet roll raise color',
+  buildingKind: 'id name floorH groundH solid windows roof',
+  roofType: 'id name pitch overhang parapet',
+  palette: 'id name wall trim roof',
+  style: 'id name bay glazing balconies shutters cornice',
+  treeSpecies: 'id name trunkR height crownR form evergreen solid',
+  propType: 'id name solid shape r h hx hy hz night ref',
+  barrierType: 'id name height thickness solid opaque',
+  markType: 'id name shape width dash gap double color',
+  deckKind: 'id name thickness parapet surface',
+  parkingKind: 'id name length width marked fill',
+  roadClass: 'id name rank width lanes widthOneWay lanesOneWay speed traffic gradeMax',
+  pathKind: 'id name width cost',
+  zoneKind: 'id name rank fallback',
+  landmarkKind: 'id name generic',
+  facilityKind: 'id name map',
 };
 
 // ---- integer geometry ---------------------------------------------------------------------
@@ -321,7 +371,8 @@ function imageSize(b) {
 
 /**
  * @param {string} root data root
- * @param {{ gameDesign?: string }} [opts] path of GAME_DESIGN.md for the anchor list
+ * @param {{ gameDesign?: string, all?: boolean }} [opts] path of GAME_DESIGN.md for the anchor
+ *   list; `all`: list every error, not only the first 20 of each rule
  */
 export function validateWorld(root, opts = {}) {
   const errors = [];
@@ -332,7 +383,7 @@ export function validateWorld(root, opts = {}) {
   const fail = (rule, file, message) => {
     errorCount++;
     perRule[rule] = (perRule[rule] || 0) + 1;
-    if (perRule[rule] <= PER_RULE) errors.push({ rule, file, message });
+    if (opts.all || perRule[rule] <= PER_RULE) errors.push({ rule, file, message });
   };
   const warn = (rule, file, message) => warnings.push({ rule, file, message });
   const stats = {};
@@ -372,21 +423,32 @@ export function validateWorld(root, opts = {}) {
     return j;
   };
 
+  /** The keys present stand in the documented order. Missing ones are reported elsewhere, unknown ones are ignored (2.3). */
+  const keyOrder = (file, name, object, order) => {
+    if (!object || typeof object !== 'object') return;
+    const got = Object.keys(object).filter((k) => order.includes(k));
+    const want = order.filter((k) => got.includes(k));
+    const i = got.findIndex((k, n) => k !== want[n]);
+    if (i >= 0) fail('2.3 json', file, `${name}: key "${got[i]}" stands where "${want[i]}" belongs`);
+  };
+
   const m = readJson('manifest.json');
   if (!m) return finish();
-  for (const k of ['format', 'name', 'build', 'attribution', 'source', 'projection', 'world', 'tileSize', 'tilesX', 'tilesZ', 'chunkTiles',
-    'chunksX', 'chunksZ', 'grid', 'terrain', 'constants', 'tiles', 'far', 'counts', 'max', 'classes']) {
+  for (const k of ORDER.manifest) {
     if (m[k] === undefined) {
       fail('13.2 manifest', 'manifest.json', 'missing key ' + k);
       return finish();
     }
   }
-  const real = m.name !== 'fixture';
-  const realOnly = (rule, check) => {
-    if (real) check();
-    else skipped.push({ rule, reason: 'real world only; this data root is the fixture' });
+  const real = m.name === REAL_WORLD;
+  /** Run the check of a rule of the real world; `part` = [records it is about, their name]. */
+  const realOnly = (rule, check, part = [1]) => {
+    if (!real) skipped.push({ rule, reason: `real world only; this data root is named "${m.name}"` });
+    else if (!part[0]) skipped.push({ rule, reason: 'this data root holds no ' + part[1] });
+    else check();
   };
 
+  checkManifestOrder();
   checkManifest();
   const { classes } = m;
   if (ENUMS.some((e) => !Array.isArray(classes[e]))) return finish();
@@ -419,20 +481,22 @@ export function validateWorld(root, opts = {}) {
   if (!roads || !paths || !places || !chart) return finish();
   for (const [path, j] of [['roads.json', roads], ['paths.json', paths], ['places.json', places], ['chart.json', chart]]) {
     if (j.v !== m.format) fail('2.3 version', path, `v is ${j.v}`);
+    keyOrder(path, 'top level', j, ORDER[path.slice(0, -5)]);
   }
 
   // ---- column checks shared by all files
 
-  /** Checks presence, order, integer type and range of the columns of one section. */
+  /** Checks presence, order (2.3), integer type and range of the columns of one section. */
   function columns(file, name, section, spec) {
     if (!section || typeof section !== 'object') {
       fail('13.4 columns', file, 'missing section ' + name);
       return false;
     }
     const got = Object.keys(section).filter((k) => spec[k]);
-    if (got.join() !== Object.keys(spec).join()) {
+    keyOrder(file, name, section, Object.keys(spec));
+    if (got.length !== Object.keys(spec).length) {
       fail('13.4 columns', file, `${name}: columns ${got.join()}, expected ${Object.keys(spec).join()}`);
-      if (got.length !== Object.keys(spec).length) return false;
+      return false;
     }
     let ok = true;
     for (const [k, s] of Object.entries(spec)) {
@@ -550,16 +614,29 @@ export function validateWorld(root, opts = {}) {
 
   // ---- 13.2
 
+  function checkManifestOrder() {
+    const f = 'manifest.json';
+    keyOrder(f, 'top level', m, ORDER.manifest);
+    for (const k of ['source', 'projection', 'world', 'grid', 'terrain', 'constants', 'max']) keyOrder(f, k, m[k], ORDER[k]);
+    for (const k of ['overview', 'backdrop']) keyOrder(f, 'terrain.' + k, m.terrain[k], ORDER['terrain.' + k]);
+    keyOrder(f, 'counts', m.counts, COUNTS);
+    for (const k of ['tile', 'quad']) keyOrder(f, 'max.' + k, m.max[k], ORDER.capacities);
+    keyOrder(f, 'max.chunk', m.max.chunk, ORDER['max.chunk']);
+    keyOrder(f, 'classes', m.classes, ENUMS);
+    for (const e of ENUMS) {
+      if (!Array.isArray(m.classes[e])) continue;
+      const order = (CLASS_KEYS[e] || 'id name').split(' ');
+      m.classes[e].forEach((c, i) => keyOrder(f, `classes.${e}[${i}]`, c, order));
+    }
+  }
+
   function checkManifest() {
     const bad = (msg) => fail('13.2 manifest', 'manifest.json', msg);
     if (m.format !== 1) bad('format is ' + m.format);
     const { xMin, xMax, zMin, zMax } = m.world;
     if (!(xMin < xMax && zMin < zMax)) bad('empty world rectangle');
-    if ([xMin, xMax, zMin, zMax].some((v) => v % m.tileSize)) {
-      // The fixture's own bounds (-400…600) are multiples of 100 only, although 13.2 asks for tileSize.
-      if (real) bad('world bounds are not multiples of tileSize');
-      else skipped.push({ rule: '13.2 bounds are multiples of tileSize', reason: 'contradicted by the fixture bounds of 15.1' });
-    }
+    // The size, not the bounds: the fixture lies at -400…600.
+    if ((xMax - xMin) % m.tileSize || (zMax - zMin) % m.tileSize) bad('width and depth of the world are not multiples of tileSize');
     const expect = {
       tilesX: (xMax - xMin) / m.tileSize, tilesZ: (zMax - zMin) / m.tileSize,
       chunksX: Math.ceil(m.tilesX / m.chunkTiles), chunksZ: Math.ceil(m.tilesZ / m.chunkTiles),
@@ -573,7 +650,7 @@ export function validateWorld(root, opts = {}) {
         if (i && !(a[i + 1] > a[i - 1] || (a[i + 1] === a[i - 1] && a[i] > a[i - 2]))) bad(`${k}: not sorted or duplicate at ${a[i]}_${a[i + 1]}`);
       }
     }
-    if (Object.keys(m.classes).join() !== ENUMS.join()) bad('classes: enumerations missing or out of order');
+    if (Object.keys(m.classes).sort().join() !== ENUMS.slice().sort().join()) bad('classes: enumerations missing or unknown');
     for (const e of ENUMS) {
       const list = m.classes[e];
       if (!Array.isArray(list)) continue;
@@ -844,7 +921,7 @@ export function validateWorld(root, opts = {}) {
       if (isEnd) continue;
       if ((v === K.signal) !== signalled.has(de)) bad('signal does not match the junction signals');
       const enters = !!(nf & NF.ring) && !(e.flags[de >> 1] & F.roundabout);
-      if ((v === K.roundabout) !== enters) bad('roundabout does not match the ring');
+      if ((v === K.roundabout) !== (enters && !signalled.has(de))) bad('roundabout does not match the ring');    // a junction signal there wins
       const others = arriving[n].filter((o) => o >> 1 !== de >> 1);
       const best = Math.min(Infinity, ...others.map(rank));
       if (v === K.free && deg >= 3 && !(e.flags[de >> 1] & F.roundabout) && best < rank(de)) bad('free although a better road arrives');
@@ -898,7 +975,7 @@ export function validateWorld(root, opts = {}) {
       const rings = new Set([...parent.keys()].map(root0)).size;
       stats.roundaboutRings = rings;
       if (rings < 170) fail('13.6 roundabouts', f, `${rings} roundabout rings`);
-    });
+    }, [E, 'road edges']);
     return { ...g, E, F, maxS, tracks, trackY: runs(rail.n, rail.y), trackLen };
   }
 
@@ -1000,7 +1077,7 @@ export function validateWorld(root, opts = {}) {
       if (!wanted.size) fail('13.7 anchors', f, 'no anchor ids found in GAME_DESIGN.md section 9');
       for (const w of wanted) if (!a.id.includes(w.slice(1, -1))) fail('13.7 anchors', f, `anchor ${w} is missing`);
       return undefined;
-    });
+    }, [a.id.length, 'anchors']);
     return { anchors: a, landmarks: l };
   }
 
@@ -1038,7 +1115,14 @@ export function validateWorld(root, opts = {}) {
     const decksAll = [];
     const riders = [];                              // props, slots with an explicit y
     let meets = [];
-    realOnly('13.7 no meet anchor on a garden or inside a footprint', () => {
+    /** Anchors where someone or something is put down: X, Z, height Y, all dm. */
+    const anchorY = new Map();
+    for (let i = 0; i + 1 < place.anchors.y.length; i += 2) anchorY.set(place.anchors.y[i], place.anchors.y[i + 1]);
+    const arrivals = place.anchors.id.map((name, i) => ({ name, i, X: place.anchors.xz[2 * i], Z: place.anchors.xz[2 * i + 1] }))
+      .filter(({ i }) => ['spawn', 'respawn', 'meet'].includes(classes.anchorKind[place.anchors.kind[i]]?.name))
+      .map((a) => ({ ...a, Y: anchorY.get(a.i) ?? 10 * heightAt(a.X, a.Z) }));
+    if (!road.E) skipped.push({ rule: '13.5, 13.8 edges and nodes of road decks', reason: 'this data root holds no road edges' });
+    realOnly('13.7 no meet anchor on a garden', () => {
       meets = place.anchors.id.map((_, i) => i).filter((i) => place.anchors.kind[i] === id('anchorKind', 'meet'));
     });
 
@@ -1055,10 +1139,11 @@ export function validateWorld(root, opts = {}) {
 
     function checkTile(t, ix, iz, f) {
       if (t.v !== m.format || t.ix !== ix || t.iz !== iz) fail('13.5 tile', f, 'v, ix or iz do not match');
-      if (Object.keys(t).filter((k) => TILE_COLUMNS[k]).join() !== Object.keys(TILE_COLUMNS).join()) {
-        fail('13.4 columns', f, 'sections missing or out of order');
+      if (Object.keys(TILE_COLUMNS).some((k) => !t[k])) {
+        fail('13.4 columns', f, 'sections missing');
         return;
       }
+      keyOrder(f, 'top level', t, ORDER.tile);
       if (/"[^"]*"/.test(text.get(f).replace(/"[A-Za-z0-9]+":/g, ''))) fail('13.1 strings', f, 'string value in a tile file');
       text.delete(f);
       for (const [name, spec] of Object.entries(TILE_COLUMNS)) if (!columns(f, name, t[name], spec)) return;
@@ -1248,11 +1333,8 @@ export function validateWorld(root, opts = {}) {
           M.main ||= main;
           M.parts.push({ f, i, r: rings[0].map(world) });
         }
-        for (const a of meets) {
-          const [X, Z] = [place.anchors.xz[2 * a] - x0, place.anchors.xz[2 * a + 1] - z0];
-          if (inPolygon(rings, X, Z)) fail('13.7 anchors', 'places.json', `${place.anchors.id[a]} lies inside a building`);
-        }
       });
+      checkArrivals(t, shape, x0, z0, f);
       for (const a of meets) {
         const [X, Z] = [place.anchors.xz[2 * a] - x0, place.anchors.xz[2 * a + 1] - z0];
         if (X < 0 || Z < 0 || X >= T || Z >= T) continue;
@@ -1281,23 +1363,26 @@ export function validateWorld(root, opts = {}) {
         const ends = [t.decks.ends[i] & 3, t.decks.ends[i] >> 2].map((v) => classes.deckEnd[v].name);
         const where = `deck ${i}`;
         const L = length(line);
+        /** Whether the first or last `metres10` dm lie on the terrain; ±5 cm, plus the rounding of the height raster. */
+        const onTerrain = (side, metres10) => {
+          for (let q = 0; q <= Math.min(metres10, L); q += 5) {
+            const s = side ? L - q : q;
+            const c = at(line, s);
+            const gap = valueAt(line, y, s) / 10 - heightAt(c.x, c.z);
+            if (Math.abs(gap) > 0.05 + m.grid.scale / 2 + 1e-6) {
+              fail('13.5 decks', f, `${where}: ${gap.toFixed(2)} m off the terrain ${q / 10} m into its abutment`);
+              return;
+            }
+          }
+        };
         decksAll.push({ line, y, half: t.decks.width[i] / 2 });
         ends.forEach((state, side) => {
           const p = side ? line[line.length - 1] : line[0];
-          if (state === 'abutment' && kind !== 'pier') {
-            for (let d = 0; d <= Math.min(m.constants.deckAbutment * 10, L); d += 5) {
-              const s = side ? L - d : d;
-              const c = at(line, s);
-              const gap = valueAt(line, y, s) / 10 - heightAt(c.x, c.z);
-              if (Math.abs(gap) > 0.05 + m.grid.scale / 2 + 1e-6) {     // ±5 cm, plus the rounding of the height raster
-                fail('13.5 decks', f, `${where}: ${gap.toFixed(2)} m off the terrain ${d / 10} m into its abutment`);
-                break;
-              }
-            }
-          }
+          if (state === 'abutment' && kind !== 'pier') onTerrain(side, m.constants.deckAbutment * 10);
           if (state === 'cut') {
             const [lx, lz] = side ? local[local.length - 1] : local[0];
-            if (lx % (T / 2) && lz % (T / 2) && !roadNode.has(p.join())) fail('13.5 decks', f, `${where}: cut end at ${p} is on no quadrant line or road node`);
+            if (lx % (T / 2) && lz % (T / 2) && !roadNode.has(p.join()) && road.E) fail('13.5 decks', f, `${where}: cut end at ${p} is on no quadrant line or road node`);
+            if (p[0] === W.x0 || p[0] === W.x1 || p[1] === W.z0 || p[1] === W.z1) return;     // the world ends here
             const key = [t.decks.kind[i], ...p, side ? y[y.length - 1] : y[0]].join();
             cutEnds.set(key, [...(cutEnds.get(key) || []), { f, where }]);
           }
@@ -1308,18 +1393,34 @@ export function validateWorld(root, opts = {}) {
           if (e !== -1) fail('13.5 decks', f, `${where}: edge on a ${kind} deck`);
           return;
         }
+        if (!road.E) return;
         if (e < 0 || e >= road.E) return void refCheck(false, f, `${where}: no edge ${e}`);
         if (!road.yOf.has(e)) return void fail('13.5 decks', f, `${where}: edge ${e} is no bridge`);
-        // On its edge with the edge's heights, apart from the abutment ends.
-        const skip = ends.map((s) => (s === 'abutment' ? m.constants.deckAbutment * 10 : 0));
+        // On its edge with the edge's heights, apart from the abutment metres beyond the end of the edge.
+        // A quadrant line may cut the deck inside those: the piece without the abutment then starts past
+        // the end of the edge too, on the terrain.
+        const way = road.lines[e];
+        const abutment = m.constants.deckAbutment * 10;
+        const skip = ends.map((state, side) => {
+          if (state === 'abutment') return abutment;
+          const p = side ? line[line.length - 1] : line[0];
+          const off = project(way, ...p).d;
+          if (state !== 'cut' || off <= 3 || off > abutment) return 0;
+          const [a, b] = [way[0], way[way.length - 1]];
+          const nearEnd = Math.hypot(p[0] - a[0], p[1] - a[1]) < Math.hypot(p[0] - b[0], p[1] - b[1]) ? a : b;
+          const hit = project(line, ...nearEnd);
+          const past = hit.d > 3 ? L + 1 : side ? L - hit.s : hit.s;        // L + 1: the piece ends before the edge begins
+          onTerrain(side, past);
+          return past;
+        });
         for (let s = skip[0]; s <= L - skip[1]; s += 10) {
           const c = at(line, s);
-          const h = project(road.lines[e], c.x, c.z);
+          const h = project(way, c.x, c.z);
           if (h.d > 3) {
             fail('13.8 geometry', f, `${where}: ${(h.d / 10).toFixed(2)} m off edge ${e}`);
             break;
           }
-          if (Math.abs(valueAt(road.lines[e], road.yOf.get(e), h.s) - valueAt(line, y, s)) > 1.5) {
+          if (Math.abs(valueAt(way, road.yOf.get(e), h.s) - valueAt(line, y, s)) > 1.5) {
             fail('13.8 geometry', f, `${where}: height differs from edge ${e}`);
             break;
           }
@@ -1336,6 +1437,74 @@ export function validateWorld(root, opts = {}) {
         if (line.some(([x, z]) => project(road.tracks[track], x, z).d > 2)) fail('13.8 geometry', f, `rail ${i}: off track ${track}`);
         return undefined;
       });
+    }
+
+    /**
+     * Spawn, respawn and meet anchors: outside solid buildings (a canopy is not solid), and 2 m of clear
+     * ground: nothing solid whose height range meets the 2 m above the anchor (so not what is on or under a deck).
+     */
+    function checkArrivals(t, shape, x0, z0, f) {
+      // A building belongs to the tile of its centroid and is at most 240 m long.
+      const near = arrivals.filter((a) => a.X > x0 - 2500 && a.X < x0 + T + 2500 && a.Z > z0 - 2500 && a.Z < z0 + T + 2500);
+      if (!near.length) return;
+      const heights = (name) => {
+        const own = new Map();
+        for (let i = 0; i + 1 < (t[name].y || []).length; i += 2) own.set(t[name].y[i], t[name].y[i + 1]);
+        return (i) => own.get(i) ?? 10 * heightAt(x0 + shape[name][i][0], z0 + shape[name][i][1]);
+      };
+      /** All lengths in dm; `d` = distance of the thing from the anchor. */
+      const test = (what, a, bottom, height, d) => {
+        if (d < CLEAR_GROUND && bottom < a.Y + HEADROOM && bottom + height > a.Y) {
+          fail('13.7 clear ground', f, `${a.name}: ${what} stands ${(d / 10).toFixed(2)} m away, 2 m of clear ground are needed`);
+        }
+      };
+      /** Distance to a rectangle of half extents hx, hz whose z axis points along `heading`. */
+      const toBox = ([bx, bz], hx, hz, heading, X, Z) => {
+        const [c, s] = [Math.cos((heading * Math.PI) / 180), Math.sin((heading * Math.PI) / 180)];
+        const [dx, dz] = [X - bx, Z - bz];
+        return Math.hypot(Math.max(0, Math.abs(dx * c + dz * s) - hx), Math.max(0, Math.abs(dx * s - dz * c) - hz));
+      };
+      const [propY, treeY, slotY] = ['props', 'trees', 'parking'].map(heights);
+      for (const a of near) {
+        const [X, Z] = [a.X - x0, a.Z - z0];
+        const far = (p) => Math.abs(p[0] - X) > 200 || Math.abs(p[1] - Z) > 200;
+        shape.bld.forEach((rings, i) => {
+          if (!classes.buildingKind[t.bld.kind[i]]?.solid) return;
+          const [bx0, bz0, bx1, bz1] = bounds(rings[0]);
+          if (X < bx0 - 20 || X > bx1 + 20 || Z < bz0 - 20 || Z > bz1 + 20) return;
+          if (inPolygon(rings, X, Z)) fail('13.7 anchors', 'places.json', `${a.name} lies inside a solid building`);
+          else {
+            const d = Math.min(...rings.flatMap((r) => r.map((p, k) => segDist(X, Z, p, r[(k + 1) % r.length]).d)));
+            test(`building ${i}`, a, t.bld.base[i], t.bld.height[i], d);
+          }
+        });
+        shape.props.forEach((p, i) => {
+          const k = classes.propType[t.props.type[i]];
+          if (!k?.solid || far(p)) return;
+          const box = k.shape === 'box';
+          const d = box ? toBox(p, 10 * k.hx, 10 * k.hz, t.props.heading[i], X, Z) : Math.hypot(p[0] - X, p[1] - Z) - 10 * k.r;
+          test(`prop ${i} (${k.name})`, a, propY(i), 10 * (box ? 2 * k.hy : k.h), Math.max(0, d));
+        });
+        shape.trees.forEach((p, i) => {
+          const k = classes.treeSpecies[t.trees.species[i]];
+          if (!k?.solid || far(p)) return;
+          const size = t.trees.scale[i] / 100;
+          test(`tree ${i} (${k.name})`, a, treeY(i), 10 * k.height * size, Math.max(0, Math.hypot(p[0] - X, p[1] - Z) - 10 * k.trunkR * size));
+        });
+        shape.parking.forEach((p, i) => {
+          const k = classes.parkingKind[t.parking.kind[i]];
+          if (!k || far(p)) return;
+          test(`parking slot ${i} (${k.name})`, a, slotY(i), HEADROOM, toBox(p, 5 * k.width, 5 * k.length, t.parking.heading[i], X, Z));
+        });
+        shape.barriers.forEach((line, i) => {
+          const k = classes.barrierType[t.barriers.type[i]];
+          if (!k?.solid) return;
+          const hit = project(line, X, Z);
+          if (hit.d > 20 + 5 * k.thickness) return;
+          const p = at(line, hit.s);
+          test(`barrier ${i} (${k.name})`, a, 10 * heightAt(x0 + p.x, z0 + p.z), t.barriers.height[i], Math.max(0, hit.d - 5 * k.thickness));
+        });
+      }
     }
 
     function checkMasses() {
@@ -1388,6 +1557,7 @@ export function validateWorld(root, opts = {}) {
       const j = readJson(f);
       if (!j) continue;
       if (j.v !== m.format || j.cx !== cx || j.cz !== cz) fail('13.7 far', f, 'v, cx or cz do not match');
+      keyOrder(f, 'top level', j, ORDER.far);
       if (/"[^"]*"/.test(text.get(f).replace(/"[A-Za-z0-9]+":/g, ''))) fail('13.1 strings', f, 'string value in a far file');
       if (!columns(f, 'far', j, { tiles: 'u16', n: ['u8', 3, 8], xz: 'i16', base: 'i16', height: ['u8', 2, 255], tone: 'u8', area: ['u16', m.constants.farMinArea, 65535] })) continue;
       const n = j.n.length;
@@ -1434,13 +1604,17 @@ export function validateWorld(root, opts = {}) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = process.argv[2];
+  const args = process.argv.slice(2);
+  const all = args.includes('--all');
+  const root = args.find((a) => a !== '--all');
   if (!root || !existsSync(root)) {
-    console.error('usage: node tests/lib/validate-world.mjs <data root>');
+    console.error('usage: node tests/lib/validate-world.mjs <data root> [--all]');
     process.exit(2);
   }
-  const r = validateWorld(resolve(root));
+  const r = validateWorld(resolve(root), { all });
   for (const e of r.errors) console.log(`ERROR   [${e.rule}] ${e.file}: ${e.message}`);
+  const hidden = r.stats.errorCount - r.errors.length;
+  if (hidden) console.log(`${hidden} more errors: run with --all`);
   for (const w of r.warnings) console.log(`WARNING [${w.rule}] ${w.file}: ${w.message}`);
   for (const s of r.skipped) console.log(`SKIPPED ${s.rule} (${s.reason})`);
   console.log(`${r.ok ? 'OK' : 'FAILED'}: ${r.stats.errorCount} errors, ${r.warnings.length} warnings, ${r.skipped.length} rules skipped, ${r.stats.files} files, ${r.stats.bytes} bytes`);

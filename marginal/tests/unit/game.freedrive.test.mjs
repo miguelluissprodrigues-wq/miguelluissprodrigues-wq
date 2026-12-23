@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOX, BoxCar, driveInput, roadSpot, standHeight } from '../../src/dev/freedrive.js';
-import { H, rig } from './physics.rig.test.mjs';
+import { H, rig } from '../lib/physics-rig.mjs';
 
 const EAST = Math.PI / 2;
 const kmh = (v) => v / 3.6;

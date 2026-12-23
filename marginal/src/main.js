@@ -316,7 +316,7 @@ function startSave(data, game) {
 
 function defaultStart({ world }) {
   const a = world.anchor('spawn.default');
-  if (a) return { x: a.x, z: a.z, heading: a.heading };
+  if (a) return { x: a.x, z: a.z, heading: a.heading, y: a.y };
   const { xMin, xMax, zMin, zMax } = world.bounds;
   return { x: (xMin + xMax) / 2, z: (zMin + zMax) / 2, heading: 0 };
 }
@@ -327,7 +327,7 @@ function parsePlace({ world, debug }, at) {
   const n = at.split(',').map(Number);
   if (n.length >= 2 && n.every(Number.isFinite)) return { x: n[0], z: n[1], heading: n[2] || 0 };
   const anchor = world.anchor(at);
-  if (anchor) return { x: anchor.x, z: anchor.z, heading: anchor.heading };
+  if (anchor) return { x: anchor.x, z: anchor.z, heading: anchor.heading, y: anchor.y };
   const { landmarks } = world.places;
   const i = landmarks.index ? landmarks.index.get(at) : landmarks.id.indexOf(at);
   if (i >= 0) return { x: landmarks.xz[2 * i], z: landmarks.xz[2 * i + 1], heading: 0 };

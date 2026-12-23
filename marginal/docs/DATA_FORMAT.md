@@ -182,7 +182,12 @@ as `qStart` (`Uint32Array(5)`), so a `quad:lod` handler touches only its own ran
   inside one quadrant (borders included). Both pieces of a cut share the identical cut
   vertex.
   A piece lying exactly on a quadrant line goes to the quadrant given by the formula
-  of 2.1 applied to its midpoint. Pieces shorter than 0.3 m are dropped.
+  of 2.1 applied to its midpoint. Pieces shorter than 0.3 m are dropped, and so is a
+  line that is shorter than that without any cut. When the dropped piece is the end of
+  a deck, its end state (7.10) passes to the neighbouring piece.
+- Tile records that reach outside the world rectangle are cut off at its border (points
+  and buildings outside it are dropped). A deck cut by the world border ends there
+  with state `cut` and has no matching piece.
 
 ### 2.8 Heights: stored or derived
 
@@ -335,12 +340,12 @@ string-keyed objects (it is small).
 | key | type | meaning |
 |---|---|---|
 | `format` | integer | version of this document: `1`. The loader refuses any other value. |
-| `name` | string | `"costa-do-sol"` or `"fixture"` |
+| `name` | string | `"costa-do-sol"` for the real world, `"fixture"` for the fixture; any other name is a test world. The rules of section 13 marked "real world" apply only to `costa-do-sol` |
 | `build` | string | 16 lower-case hex digits identifying the content (14) |
 | `attribution` | string | the map-data credit of DESIGN.md section 0, verbatim |
-| `source` | object | `{ "overture": "2026-12-16.0", "dem": "terrarium-z14" }`; informative |
+| `source` | object | `{ "overture": "2026-12-16.0", "dem": "terrarium-z14" }`; informative (the fixture writes `"none"` for both) |
 | `projection` | object | `{ lat0, lon0, kx, kz }`: `x = (lon − lon0)·kx`, `z = −(lat − lat0)·kz` |
-| `world` | object | `{ xMin, xMax, zMin, zMax }` in metres; multiples of `tileSize` |
+| `world` | object | `{ xMin, xMax, zMin, zMax }` in metres. The width `xMax − xMin` and the depth `zMax − zMin` are multiples of `tileSize`; the bounds themselves need not be (the fixture lies at −400…600) |
 | `tileSize` | integer | 500. A quadrant is `tileSize/2`. |
 | `tilesX`, `tilesZ` | integers | `(xMax − xMin)/tileSize`, `(zMax − zMin)/tileSize` |
 | `chunkTiles` | integer | tiles per chunk side: 5 |
@@ -614,7 +619,8 @@ means for this type (`none | signal | anchor`, 7.7). Unused dimensions are 0.
 
 **`barrierType`**. `height`: default the pipeline uses when nothing is mapped (the
 stored height is always explicit). `thickness`: collider and mesh thickness. `solid`:
-physics builds cuboids. `opaque`: blocks sight.
+physics builds a collider (one closed prism per polyline, DESIGN.md 6.3 R5). `opaque`:
+blocks sight.
 
 | id | name | height | thickness | solid | opaque |
 |---|---|---|---|---|---|
@@ -660,8 +666,9 @@ applies on the deck (`world.surfaceAt` reports what lies underneath, 7.10).
 **`deckEnd`** (state of one end of a deck record): 0 `cut` (the deck continues in
 another record; build nothing), 1 `abutment` (the polyline already runs
 `deckAbutment` metres into the terrain; the runtime builds the abutment wall),
-2 `stairs` (elevated end of a foot deck; the runtime builds stairs or a ramp down to
-the terrain), 3 `free` (open end: end cap and railing; pier heads).
+2 `stairs` (elevated end of a foot deck; the runtime builds a straight flight of
+stairs that continues the deck axis outwards and down to the terrain, 7.10), 3 `free`
+(open end: end cap and railing; pier heads).
 
 **`parkingKind`**. `length`, `width`: the bay. `marked`: the runtime paints bay lines
 around the slot (parking-bay markings are not mark records **[D 9]**). `fill`: default
@@ -1093,8 +1100,11 @@ Footprints are NOT clipped: vertices may lie outside the tile.
   ring connecting to that ring's first — is a party wall. Unused high bits are 0.
 - **[D 7]** The pipeline inserts vertices at the ends of every shared boundary, so an
   edge is either wholly shared (within 0.3 m of another footprint of the same mass)
-  or wholly free. On a party edge the runtime builds no façade, windows or eave; it
-  builds a blank wall there only above the neighbour's eave.
+  or wholly free. The 0.3 m is measured on the stored, rounded coordinates, from the
+  midpoint of the edge: a shared wall that rounding pushes beyond it is written as a
+  free edge by `assemble` (which fails if the gap exceeds 0.45 m). On a party edge the
+  runtime builds no façade, windows or eave; it builds a blank wall there only above
+  the neighbour's eave.
 - `mass`: fragments with the same value form one mass and have the same `kind` and
   `palette` and — annex records excepted — the same `floors`, `roof` and `style`. A
   record with flag `annex` has `floors` 1, roof `flat` and style `blank`. A mass may
@@ -1108,7 +1118,9 @@ Footprints are NOT clipped: vertices may lie outside the tile.
 - **[D 6]** A footprint whose bounding box exceeds 240 m in x or z is cut by the
   pipeline along the quadrant lines into fragments of the same mass, the cut edges
   being party walls, so no building reaches further than a streaming ring from the
-  quadrant that owns it.
+  quadrant that owns it. A fragment that still exceeds 240 m after that (a quadrant is
+  250 m wide) is cut again half way; no stored record has a bounding box above 240 m
+  (13.5).
 - **[D 8]** No seed is stored. Per-fragment variety derives from hashing the first
   vertex in world decimetres (`Math.round(xz[2·v]·10)`), per-mass variety from
   `mass`.
@@ -1157,6 +1169,10 @@ Example: `xz [1012,1166]`, `species 4`, `scale 115` → a plane tree at world
 - Front: a sign or signal head shows its face to drivers approaching against its
   heading (heading = the direction the face looks); a lamp's arm, a bench's sitter
   and a shelter's open side point along the heading; a boat's bow points along it.
+- No solid prop stands on a carriageway. The sign of a control record (8.4) stands
+  0.6 m outside the carriageway of its approach on the driver's right, clear of every
+  other carriageway and of the junction area (DESIGN.md 5.4); it need not stand at
+  the record's `s`.
 - `y` is present for props on a deck (lamps and signs on a bridge) and for floating
   props (boats: `y = 0`) **[D 17]**. Props on a raised pavement have no `y`: the
   renderer adds `surface.raise`.
@@ -1180,7 +1196,9 @@ is the terrain's.
 | `xz` | i16 | vertex ×2 | 0…5000 | tile-local dm (2.5) |
 
 The polyline is the centre line of the barrier; thickness comes from the type. A
-closed loop repeats its first vertex.
+closed loop repeats its first vertex; once cut at a tile border or quadrant line it is
+open pieces. No barrier crosses a carriageway: where a road passes through a wall, the
+wall is two records with a gap (DESIGN.md 5.4).
 
 Example: `type 0`, `height 18`, `n 3`, `xz [1285,1017, 0,−141, 113,−5]` → a 1.8 m wall
 from world (−371.5, −398.3) north to (−371.5, −412.4), then east to (−360.2, −412.9).
@@ -1217,6 +1235,19 @@ at world (−275.9, −453.2), nose towards 99° (just south of east), standing 
 - A deck cut at a quadrant line has `cut` at the cut ends (**[D 5]**); abutment walls,
   stairs and end caps are built only where `ends` says so. A `road` deck is also cut
   at every road node that lies on it, so one record carries exactly one edge.
+- At an `abutment` end the polyline runs `deckAbutment` metres past the end of the
+  span, on the graded terrain (13.5); for a `road` deck those metres lie beyond the
+  end of its edge, along the edge that follows. A quadrant line or tile border may cut
+  the deck inside those metres: then the short piece has the `abutment` end and the
+  piece with the span has a `cut` end that already lies past the end of its edge, on
+  the terrain. The runtime builds the abutment wall with the record that has the
+  `abutment` end; the wall may stand up to 15 m beyond that record, under the other
+  piece (DESIGN.md 5.9).
+- At a `stairs` end the runtime builds a straight flight that continues the deck axis
+  OUTWARDS, from the deck end down to the ground, in treads of 0.30 m and risers of
+  0.17 m, as wide as the deck; it never turns back under the deck. The `steps` edges
+  of `paths.json` follow that flight, from the deck end to the ground behind the last
+  tread (9).
 - `pier` decks are flat at `pierHeight`. **[D 11]** A pier mapped as a polygon is
   converted by the pipeline to centreline and width.
 - **[D 12]** Grip on a deck is that of `deckKind.surface`: `world.surfaceAt` knows
@@ -1374,7 +1405,7 @@ fraction), the authored circuit edges after all others.
 | column | type | per | range | meaning |
 |---|---|---|---|---|
 | `nodes.xz` | i32 | node ×2 | world rectangle | position, world dm, absolute |
-| `nodes.flags` | u8 | node | | `nodeFlag` bits: `worldEdge` (on the world border), `ring` (on a roundabout), `signal` (junction signal), `garage` (portal where a dropped service tunnel began) |
+| `nodes.flags` | u8 | node | | `nodeFlag` bits: `worldEdge` (on the world border), `ring` (on a roundabout), `signal` (junction signal), `garage` (portal where a dropped service tunnel began; set only where that leaves a dead end, never on a node of a through street) |
 | `a`, `b` | u32 | edge | < nodes, `a ≠ b` | end nodes; the edge runs from a to b (digitisation direction) |
 | `n` | u16 | edge | ≥ 0 | number of INTERIOR vertices |
 | `xz` | i32 | interior vertex ×2 | | deltas: each interior vertex is the difference to the vertex before it, the first one to node `a` |
@@ -1397,13 +1428,24 @@ fraction), the authored circuit edges after all others.
 - A one-way edge allows travel a→b only. A roundabout edge is one-way and runs
   anticlockwise seen from above.
 - **[D 13]** `ctlF`/`ctlR` resolve the rules of the road per approach, so the AI
-  looks up one value: `signal` where a junction signal governs the approach;
-  `roundabout` on every approach entering a ring; `stop` / `giveWay` where a control
-  record (8.4) applies; otherwise, at a node of degree ≥ 3, `free` when no other
-  approach has a better (lower) `roadClass.rank`, `giveWay` when one has, and
-  `yieldRight` when the best rank is shared with a crossing approach; `free` at a
-  degree-2 node and on ring edges; `end` at a dead end, a world-border node or a
-  garage portal; `noEntry` for the direction a one-way edge forbids.
+  looks up one value. For a directed edge arriving at a node the first rule that
+  applies decides:
+  1. `noEntry` for the direction a one-way edge forbids;
+  2. `end` at a dead end (degree 1), a world-border node or a garage portal;
+  3. `signal` where a junction signal governs the node — also at a node of a ring and
+     for a ring edge arriving there: a signal wins over `roundabout` and `free`;
+  4. `free` on a ring edge;
+  5. `roundabout` on every other approach entering a ring;
+  6. `stop` / `giveWay` where a control record (8.4) applies;
+  7. `free` at a degree-2 node;
+  8. otherwise, at a node of degree ≥ 3, by class: `free` when no other approach has
+     a better (lower) `roadClass.rank`, `giveWay` when one has, and `yieldRight` when
+     the best rank is shared with a crossing approach.
+
+  An "other approach" is another PERMITTED directed edge arriving at the node: a
+  one-way edge that only leaves it does not count. A "crossing approach" is another
+  such approach of the same best rank whose direction of arrival is more than 45°
+  away from head-on; directions are taken over the last 10 m of each edge.
 - `y` is present exactly for edges with flag `bridge` or `level ≠ 0`; for all others
   the road surface is `heightAt`. It is the same profile as the `decks` record that
   carries the edge.
@@ -1430,7 +1472,8 @@ at node a, the interior vertex and node b.
 ### 8.3 `names`, `turns`
 
 - `names`: array of strings; `names[0]` is `""`. Street names and station names
-  (public place names; DESIGN.md section 0).
+  (public place names; DESIGN.md section 0), each once, in the order of first use: by
+  the edges in id order, then by the stations (14).
 - `turns` (u32): flat pairs `[deFrom, deTo, …]`, sorted by `deFrom`, then `deTo`. A
   vehicle arriving on directed edge `deFrom` may not continue on `deTo` (which leaves
   the node where `deFrom` arrives). **[D 20]** A mapped restriction over more than
@@ -1452,7 +1495,8 @@ Sorted by `de`, then `s`.
 
 Every record is matched by the `ctl` value of its directed edge (`giveWay` or `stop`;
 for an approach to a ring the record is `giveWay` and the `ctl` is `roundabout`). The
-sign prop and the line mark are separate tile records at the same place.
+sign prop and the line mark are separate tile records: the line at the record's `s`,
+the sign beside the approach near it (7.7).
 
 Example: `de 18102`, `s 930`, `kind 2` → traffic on edge 9051 heading for node b gives
 way at a line 93.0 m from node a (2 m before the junction).
@@ -1467,8 +1511,10 @@ way at a line 93.0 m from node a (2 m before the junction).
 | `de` | u32 | approach | directed edge arriving at the signal |
 | `group` | u8 | approach | phase group: 0 or 1 |
 
-A junction signal lists every directed edge that may arrive at its node, each once;
-approaches along the axis of the best-ranked road are group 0, the others group 1.
+Signals are written in the order (`kind`, `ref`), the approaches of a signal in the
+order of `de` (14). A junction signal lists every directed edge that may arrive at
+its node, each once; approaches along the axis of the best-ranked road are group 0,
+the others group 1.
 The two groups are never green together. A crossing signal lists the one or two
 permitted directions of its crossing's edge in group 0; its pedestrians are group 2
 (green while group 0 is red). Timing is runtime (`traffic`). Signal heads in tiles
@@ -1519,6 +1565,9 @@ same lines cut into pieces for drawing, 7.11).
 | `stations.s` | u32 | station | stopping point (platform centre), dm along the track |
 | `stations.name` | u16 | station | index into `names` |
 
+Tracks are written in canonical order (14: by first vertex `z`, then `x`), stations in
+the order (`track`, `s`).
+
 Example: track 1 (the opposite track to the one of 7.11): `n 3`,
 `xz [59780,−8210, −7420,1630, −9950,2440]`, `y [62, −9, −12]` → (5978.0, −821.0)
 (5236.0, −658.0) (4241.0, −414.0) at 6.2, 5.3 and 4.1 m; station `track 1`,
@@ -1560,8 +1609,11 @@ RoadGraph {
 `crossings.edgeStart` and `busStops.edgeStart`: the records of edge e are
 `edgeStart[e] … edgeStart[e+1] − 1` (the columns are sorted by edge). `heightAlong`
 interpolates `y` linearly in arc length when `yStart[e] ≥ 0` and is `heightAt` of
-`pointAlong` otherwise. Method signatures beyond DESIGN.md 5.9 are documented by the
-loader task in `docs/systems/`.
+`pointAlong` otherwise. The loader adds `controls.deStart: Uint32Array(2E + 1)` (the
+control records of directed edge `de` are `deStart[de] … deStart[de + 1] − 1`). All
+methods, with their options, are documented in `docs/systems/world.md`. `route`
+returns null only when no route exists; an end that does not exist throws
+`RangeError` and a malformed one `TypeError` (DESIGN.md 5.9).
 
 ```js
 function decodeGraph(j) {                                   // shared by roads.json and paths.json
@@ -1611,7 +1663,7 @@ decimetres.
 | column | type | per | meaning |
 |---|---|---|---|
 | `nodes.xz` | i32 | node ×2 | world dm, absolute; nodes sorted by `Z`, then `X` |
-| `a`, `b`, `n`, `xz` | | edge | exactly as in 8.2; edges sorted by `(a, b)`, then canonically (14) |
+| `a`, `b`, `n`, `xz` | | edge | exactly as in 8.2. An edge is stored from its lower to its higher node id (`a < b`); edges sorted by `(a, b)`, then canonically (14) |
 | `kind` | u8 | edge | `pathKind` id |
 | `width` | u8 | edge | walkable width in dm (8…120) |
 | `ref` | sparse i32 | | `[edge, crossing index, …]` into `roads.json` `crossings`; present for every edge of kind `crossing`; default −1 |
@@ -1622,6 +1674,10 @@ decimetres.
 - An `underpass` edge is walked and drawn as an at-grade crossing (DESIGN.md 5.8
   case 3); it has a `ref` when it crosses a road and none when it crosses the railway.
 - Path edges are two-way.
+- A `steps` edge at the `stairs` end of a foot deck follows the flight the runtime
+  builds there (7.10): from the deck end straight outwards along the deck axis to the
+  ground behind the last tread, with `y` from the deck height down to the ground.
+- No path edge passes through a solid building.
 
 Example: path edge 20311: `a 15102`, `b 15103`, `n 1`, `xz [84, 3]`, `kind 0`,
 `width 18`; nodes 15102 and 15103 are at `[−4301, −4012]` and `[−4130, −4010]` →
@@ -1675,7 +1731,7 @@ are **integer metres**; coordinates are chunk-local (2.1).
 | `n` | u8 | mass | 3…8 | vertex count of the outline (one outer ring, no holes) |
 | `xz` | i16 | vertex ×2 | about −300…2800 | chunk-local metres; per ring first vertex absolute, then deltas; orientation, closure and start vertex as in 2.4 |
 | `base` | i16 | mass | | ground height, metres above sea level (rounded down) |
-| `height` | u8 | mass | 2…255 | metres from `base` to the top of the prism (eave plus half the roof rise) |
+| `height` | u8 | mass | 2…255 | metres from `base` to the top of the prism (eave plus half the roof rise): the rounded height of the top minus the stored `base`, so that `base + height` is the top to the nearest metre |
 | `tone` | u8 | mass | | `palette` id of the mass |
 | `area` | u16 | mass | 20…65535 | footprint area of the mass in m², clamped |
 
@@ -1741,12 +1797,13 @@ uses the same columns, with string columns for ids and names.
 | `name` | string | zone | the name shown on the HUD |
 | `kind` | u8 | zone | `zoneKind` id |
 | `label` | i32 | zone ×2 | label point (the division point), world dm |
-| `area` | u32 | zone | area of the full, unclipped division polygon in units of 100 m²; 0 for a point zone |
+| `area` | u32 | zone | area of the full, unclipped division polygon in units of 100 m²; 0 for a point zone, at least 1 for a zone with a polygon however small |
 | `rings` | u16 | zone | number of rings of this zone in `n`; 0 = a point zone (no polygon) |
 | `n` | i16 | ring | signed vertex count (2.4): positive starts a new polygon of the zone, negative is a hole of it |
 | `xz` | i32 | vertex ×2 | world dm, rings as in 2.4; polygons clipped to the world rectangle and simplified to 2 m |
 
-Zones are sorted by `kind`, then `name`, then `label`. `world.zoneAt(x, z)`, exactly:
+Zones are sorted by `kind`, then `name`, then `label` (`X`, then `Z`); the polygons of
+a zone by their first vertex (`z`, then `x`). `world.zoneAt(x, z)`, exactly:
 
 1. among zones with `rings > 0` whose kind is not `fallback` and whose polygons
    contain the point (even-odd over all rings of the zone): the one with the smallest
@@ -1808,7 +1865,9 @@ station lies to the west of that point.
 | `zone` | i16 | index into `zones` (the result of `zoneAt` at build time); −1 = none |
 | `y` | sparse i16 | `[anchor, dm above sea level, …]` for anchors on a deck; default `heightAt` |
 
-Sorted by `id`. Example: `id "spawn.default"`, `kind 0`, `type 0`, `xz [1850, −640]`,
+Sorted by `id`. A `spawn`, `respawn` or `meet` anchor has 2 m of clear ground around it
+and may lie under a canopy, never inside a solid building (DESIGN.md 5.7). Example:
+`id "spawn.default"`, `kind 0`, `type 0`, `xz [1850, −640]`,
 `heading 215`, `zone 3`, no `y` → the new-game start at (185.0, −64.0), facing
 south-west, in `zones.name[3]`, standing on the terrain.
 
@@ -1875,7 +1934,12 @@ most 400 KB.
 | `depth.n`, `depth.xz` | u16, i32 | line | contour polylines (2.5); a closed contour repeats its first vertex |
 
 Land rings are sorted by area descending, beaches by area descending, contours by
-`level` descending (−20 first), then canonically. Roads, railway and street names for
+`level` descending (−20 first), then canonically. A beach "at the shore" is a `sand` or
+`dune` surface polygon that comes within 40 m of a sea node and measures at least
+100 m²; islets below 25 m² and contours shorter than 20 m are left out. `assemble`
+derives all three sections from the land polygons, the `surf` records and the height
+grid; a `chart` stage may hand over better ones (`tools/pipeline/RECORDS.md`). Roads,
+railway and street names for
 the maps come from `roads.json`; buildings from the loaded tiles and, on the full map
 beyond them, from the far chunks (10).
 
@@ -1910,6 +1974,25 @@ them back and decoding them) and fails, writing nothing usable, when any rule is
 broken. The same checks run on the fixture in `tests/unit/`. Byte sizes: 1 KB = 1000
 bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
 
+There are two validators, which share no code with each other, with the encoder or
+with the loader: `tools/pipeline/common/validate.py`
+(`.venv/bin/python -m tools.pipeline.common.validate <data root>`), which `assemble`
+runs, and `tests/lib/validate-world.mjs` (`node tests/lib/validate-world.mjs
+<data root> [--all]`; `validateWorld(root, { all?, gameDesign? })`), which the unit
+tests and `tools/pipeline/check_with_loader.mjs` run. The second lists at most 20
+errors per rule, every one with `--all`, and names every rule it left out.
+
+- **Real world.** Rules marked "real world" apply only to a world whose
+  `manifest.name` is `costa-do-sol`. The fixture and every test world skip them.
+- **Partial worlds.** A world that has nothing of a kind skips the rules about it, so
+  that the output of a few pipeline stages can be validated without filtering: without
+  road edges, the roundabout count and every comparison of a `road` deck with its edge
+  (existence, flag, position, heights, cuts at road nodes); without anchors, the anchor
+  list of `docs/GAME_DESIGN.md`.
+- **Tolerances.** Stored values are rounded to 1 dm, so a rule stated in centimetres on
+  the unrounded world is checked on the stored values with the rounding added: for
+  abutment heights 0.05 m becomes 0.06 m (13.5).
+
 ### 13.1 Files and budgets (DESIGN.md Appendix A.9)
 
 - The data root holds exactly: `manifest.json`, the three `terrain/` files named in
@@ -1929,9 +2012,9 @@ bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
 
 ### 13.2 Manifest
 
-- `format = 1`; `world` bounds are multiples of `tileSize`; `tilesX`, `tilesZ`,
-  `chunksX`, `chunksZ`, `grid.w`, `grid.h` equal the formulas of 3.1; `xMin < xMax`,
-  `zMin < zMax`.
+- `format = 1`; the width and the depth of `world` are multiples of `tileSize` (its
+  bounds need not be); `tilesX`, `tilesZ`, `chunksX`, `chunksZ`, `grid.w`, `grid.h`
+  equal the formulas of 3.1; `xMin < xMax`, `zMin < zMax`.
 - `tiles` and `far` are sorted, without duplicates, in range, and equal the files
   present. `counts` and `max` equal what the files contain.
 - Every enumeration of 3.2 is present; `id` equals the index; names are unique within
@@ -1954,6 +2037,9 @@ bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
 
 ### 13.4 Columns and geometry (every JSON file)
 
+- **Key order** (rule `2.3 json`): in every file, every section and every class entry
+  the keys stand in the order this document lists them. Keys the document does not
+  know are ignored; a missing key is an error of its own.
 - Every column named in this document is present, is an array of integers (or of
   strings where stated) within its type's range, and has the length its neighbours
   imply: one entry per record for per-record columns; `Σ|n|` pairs in `xz`; `Σ n`
@@ -1969,7 +2055,10 @@ bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
 - Polylines: `n ≥ 2`; no zero-length segment; a repeated vertex only as the closing
   vertex of a loop.
 - Sparse columns: even length, indices strictly ascending and below the record count.
-- Sort orders stated in sections 7–12 hold.
+- Sort orders stated in sections 7–12 hold. Five orders are rules for the writer only
+  (14) and are not checked, because no reader depends on them: the order of `names`,
+  of signals and their approaches, of rail tracks and stations, of the polygons within
+  a zone, and `a < b` on path edges.
 
 ### 13.5 Tiles
 
@@ -1986,17 +2075,24 @@ bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
   and `style`; an annex has `floors` 1, roof `flat` and style `blank`; `floors = 0`
   exactly for kind `canopy`; `ref` is present exactly for records with flag
   `landmark` or `venue` (never both) and is a valid index; every
-  party edge has another footprint of the same mass within 0.3 m of its midpoint;
+  party edge has another footprint of the same mass within 0.3 m of its midpoint, on
+  the stored coordinates (7.5);
   no bounding box above 240 m.
 - `props`: `ref` only on types whose `propType.ref` is not `none`, and valid for it.
 - `decks`: `ends` uses defined ids; the centreline of an `abutment` end of a `road`,
-  `rail` or `foot` deck lies within ± 0.05 m of `heightAt` over its last
-  `deckAbutment` metres (`pier` decks are exempt: a pier is flat at `pierHeight` and
-  its landward end is an `abutment` wherever it meets the land); a `cut` end lies on a
-  quadrant line or tile border, or at a road node, and has a matching piece on the
-  other side; `pier` decks have
-  `y = pierHeight` throughout; a `road` deck's `edge` exists and carries flag
-  `bridge` or `level ≠ 0`.
+  `rail` or `foot` deck lies on the terrain over its last `deckAbutment` metres
+  (`pier` decks are exempt: a pier is flat at `pierHeight` and its landward end is an
+  `abutment` wherever it meets the land). The tolerance is ± 0.05 m on unrounded
+  heights. Deck heights are stored in whole decimetres and terrain heights in steps
+  of 0.02 m, so the check on the stored values allows 0.06 m against `heightAt`
+  along the centreline. Where a quadrant line or tile border cuts a deck inside its
+  abutment metres (7.10), the rule holds for those metres on BOTH pieces: on the
+  piece with the `abutment` end as far as it reaches, and on the other piece from its
+  `cut` end to the end of the edge. A `cut` end lies on a quadrant line or tile
+  border, or at a road node, and has a matching piece on the other side with the same
+  vertex and height — except on the world border, where the deck simply ends (2.7).
+  `pier` decks have `y = pierHeight` throughout; a `road` deck's `edge` exists and
+  carries flag `bridge` or `level ≠ 0`.
 - `rail`: `track` exists; `s0` matches the position of the first vertex on that track
   within 0.2 m.
 - Parking slots and props with a `y` lie on a deck (within its width) or on water.
@@ -2007,9 +2103,10 @@ bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
 - `a`, `b` valid and different; `lanesF ≥ 1`; `lanesB = 0` exactly with flag `oneway`;
   flag `roundabout` implies `oneway`; flag `narrow` implies `lanesF = lanesB = 1`.
 - `ctlF`, `ctlR` follow the rule of 8.2: `noEntry` exactly for the reverse of a
-  one-way edge; `signal` exactly for the approaches of junction signals; `roundabout`
-  exactly for non-ring approaches to a node with flag `ring`; `end` exactly at nodes
-  of degree 1 or with flag `worldEdge` or `garage`.
+  one-way edge; `end` exactly at nodes of degree 1 or with flag `worldEdge` or
+  `garage` (a flag that only dead-end portals carry, 8.2); `signal` exactly for the
+  other approaches of junction signals, ring nodes included; `roundabout` exactly for
+  non-ring approaches to a node with flag `ring` that no junction signal governs.
 - `yEdge` is ascending and lists exactly the edges with flag `bridge` or `level ≠ 0`;
   `y` has `Σ (n + 2)` values.
 - `names[0] = ""`; every `name` index is valid; names are unique.
@@ -2021,8 +2118,9 @@ bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
   arriving directed edges of its node; groups are 0 or 1; a crossing signal's
   crossing has flag `signal`, and each such crossing has exactly one signal.
 - `crossings`, `busStops`: edge exists, `s` within the edge, sorted.
-- Real world only (DESIGN.md 5.6): at least 170 roundabout rings and no two-way
-  roundabout edge.
+- Real world (DESIGN.md 5.6): at least 170 roundabout rings; skipped in a world
+  without road edges. Every world: no two-way roundabout edge (flag `roundabout`
+  implies `oneway`, above).
 - `rail`: track vertices inside the world rectangle; stations reference a track and
   an `s` within it.
 - `paths.json`: the same structural rules; every edge of kind `crossing` has a `ref`
@@ -2033,11 +2131,21 @@ bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
 - Anchor and landmark ids are unique and match `[a-z0-9_.]+`; an anchor id starts
   with its kind's name and a dot; `type ≠ 0` exactly for kind `meet`; `zone` is −1 or
   a valid index and equals `zoneAt` of the anchor. Real world: every anchor of
-  `docs/GAME_DESIGN.md` section 9 is present; no `meet` anchor lies on surface class
-  `garden` or inside a footprint.
+  `docs/GAME_DESIGN.md` section 9 is present (skipped in a world without anchors); no
+  `meet` anchor lies on surface class `garden`.
+- No `spawn`, `respawn` or `meet` anchor lies inside the footprint of a solid building.
+  A canopy is not solid (`buildingKind.solid`): an anchor may lie under one.
+- Every `spawn`, `respawn` and `meet` anchor has 2 m of clear ground (rule `13.7 clear
+  ground`): no solid prop, trunk, barrier, wall of a solid building or parking slot
+  within 2 m of it, measured to the surface of the thing (collider shape, trunk radius
+  × scale, half the barrier thickness, slot rectangle). Both positions are rounded to
+  1 dm, so the check on the stored values allows 0.1 m. Only what reaches into the 2 m
+  above the anchor counts, not what stands on or under another deck. Things in a tile
+  that is not part of the data are not looked for. `tests/lib/validate-world.mjs`
+  checks this rule; the pipeline's own validator gains it with the final assembly task.
 - A landmark's `name` is `""` exactly when its kind is `generic`.
 - Zones: `rings` sums to the length of `n`; a zone's first ring is not a hole;
-  `area = 0` exactly when `rings = 0`.
+  `area = 0` exactly when `rings = 0` (so a polygon zone has `area ≥ 1`).
 - Far chunks: `cx`, `cz` match the file name; `tiles` rows are sorted, lie in this
   chunk, and their ranges are consecutive from 0 and cover all records; `3 ≤ n ≤ 8`;
   `area ≥ farMinArea`, descending within a tile; `tone` valid.
@@ -2050,13 +2158,19 @@ bytes, 1 MB = 10⁶ bytes, 1 MiB = 2²⁰ bytes.
 - Every tile `rail` piece lies on its track; every `road` deck lies on its edge
   (within 0.3 m) and has the heights of that edge's `y`, apart from the `deckAbutment`
   metres beyond an `abutment` end, which lie on the neighbouring edge at terrain
-  height.
+  height. Where a quadrant line or tile border cuts the deck inside those metres, BOTH
+  pieces are exempt from the on-edge rule there: the piece with the `abutment` end
+  over its whole abutment length, and the other piece from its `cut` end, which lies
+  past the end of the edge, back to the end of the edge; those metres are checked
+  against the terrain instead (13.5). Skipped in a world without road edges.
 
 ## 14. Determinism
 
 Running the pipeline twice on the same inputs with the same `.venv` produces a
 byte-identical data root. A pipeline unit test assembles twice and compares
-`manifest.build`. Rules that make this hold:
+`manifest.build`. Identity is promised for one environment only: the deflate stream of
+a PNG, and through it `manifest.build`, depends on the zlib build that wrote it, while
+the decoded pixels do not. Rules that make this hold:
 
 1. **No ambient input:** no clock, no random numbers, no host name, no absolute path,
    no environment-dependent locale in any output. Procedural choices derive from
@@ -2069,17 +2183,24 @@ byte-identical data root. A pipeline unit test assembles twice and compares
    written to both pieces.
 4. **Canonical order of records.** Sections are ordered by the keys stated in
    sections 7–12 (tile sections: quadrant first). Records equal in those keys are
-   ordered by their first vertex (`z`, then `x`), then by vertex count, then by their
-   remaining integers in column order. Specifically:
+   ordered by their first vertex (`z`, then `x`), then by vertex count (for a polygon:
+   of all its rings together), then by their remaining integers in column order.
+   Specifically:
    `surf` (layer, class); `kerbs`, `barriers`, `decks` (quadrant, type or kind);
    `marks` (quadrant, edge, `s0`, type, `o0`); `bld` (quadrant, mass);
    `trees`, `props`, `parking` (quadrant, class column, `z`, `x`);
    `rail` (quadrant, track, `s0`).
+   In `roads.json`: `names` in the order of first use, by the edges in id order and
+   then by the stations; signals by (`kind`, `ref`) and the approaches of a signal by
+   `de`; rail tracks by first vertex; stations by (`track`, `s`). In `paths.json`:
+   every edge from its lower to its higher node id. In `places.json`: the polygons of
+   a zone by their first vertex.
 5. **Canonical rings:** orientation as in 2.4, start vertex = smallest `z`, then
    smallest `x`.
 6. **Ids:** mass ids number the masses by (tile `iz`, tile `ix` of the mass centroid,
-   centroid `Z`, centroid `X`). Node ids, edge ids and all record indices follow from
-   the sort orders above.
+   centroid `Z`, centroid `X`). The centroid of a mass is the area-weighted centroid
+   of its stored footprints, holes subtracted, rounded to 1 dm. Node ids, edge ids and
+   all record indices follow from the sort orders above.
 7. **JSON:** exactly the serialisation of 2.3 — fixed key order, integers in minimal
    form, UTF-8, no whitespace, no trailing newline. In `manifest.json` a fraction is
    written as the shortest decimal that reads back to the same double.
@@ -2103,6 +2224,20 @@ follows sections 13 and 14, and its `classes` object is the table of 3.2 verbati
 code written against the fixture runs on the real world. Everything below is in world
 metres. Street and zone names are invented.
 
+The generator is `node tools/fixture/generate.mjs [dir]`; its tables are
+`tools/fixture/content.mjs`, which tests import to compare decoded data with what was
+authored. It is deterministic. Because the PNG bytes, and with them `manifest.build`,
+depend on the zlib of the Node version that ran it (14), the test of the committed
+files compares the JSON files byte for byte, the PNG files by their decoded pixels,
+and `manifest.json` without `build`.
+
+Four rules hold throughout the fixture, and a unit test (`world.fixture-places`) checks
+them: nothing solid — post, sign, trunk, wall, building or parked car — stands on a
+carriageway; control records, stop lines, give-way lines and crossings lie outside
+every junction (15.3); nothing solid stands within 0.6 m of the centre line of a path
+edge, measured to its surface, or on a crossing; and every `spawn`, `respawn` and
+`meet` anchor has 2 m of clear ground around it (13.7).
+
 ### 15.1 Manifest values
 
 ```
@@ -2115,8 +2250,9 @@ terrain.backdrop { file "terrain/backdrop.png", w 64, h 64, xMin −3900, zMin �
 constants as the real world               tiles [0,0, 1,0, 0,1]     far [0,0]
 ```
 
-The origin is deliberately neither a corner nor the centre, and tile (1, 1) — the
-south-east — is open sea with no file, so the EMPTY TileData path is exercised.
+The origin is deliberately neither a corner nor the centre; the bounds are deliberately
+no multiples of `tileSize` (only the width and depth must be, 3.1); and tile (1, 1) —
+the south-east — is open sea with no file, so the EMPTY TileData path is exercised.
 Tiles: (0,0) `x −400…100, z −600…−100`; (1,0) `x 100…600`; (0,1) `z −100…400`.
 Quadrant lines: `x = −150`, `x = 350`, `z = −350`, `z = 150`.
 
@@ -2155,8 +2291,10 @@ Check values (tests allow ± 0.03 m against these; the R4 test itself compares
 
 `overview.png`: each pixel the `surface.color` of the cover class at its cell's
 north-west node. `backdrop.png`: 64 × 64 cells of 125 m; a cell centre inside the
-world takes `H`; outside it is land north of `z = −107.5` with height
-`20 + 150·max(0, sin(x/900))·min(1, (−107.5 − z)/1500)` and sea (−5.00 m) elsewhere.
+world takes `H` where it is land and is sea (−5.00 m, as section 6 demands of every
+sea pixel) where it is not; outside the world it is land north of `z = −107.5` with
+height `20 + 150·max(0, sin(x/900))·min(1, (−107.5 − z)/1500)` and sea (−5.00 m)
+elsewhere.
 
 ### 15.3 Roads (`roads.json`)
 
@@ -2215,12 +2353,17 @@ Records:
 
 - `turns [18, 16]`: no left turn from Estrada Alta eastbound (edge 9, a→b) into
   Caminho do Monte (edge 8, a→b).
-- `controls` (de, s in m, kind): (0, 226, giveWay) (3, 2, giveWay) (13, 2, giveWay)
-  (31, 2, giveWay) (32, 228, stop) (35, 2, stop) (42, 198, stop) (45, 2, giveWay)
-  (47, 2, giveWay) (49, 2, stop).
+- `controls` (de, s in m, kind): (0, 222.5, giveWay) (3, 5.5, giveWay)
+  (13, 5.2, giveWay) (31, 5.5, giveWay) (32, 224.5, stop) (35, 5.5, stop)
+  (42, 194.8, stop) (45, 5, giveWay) (47, 5.5, giveWay) (49, 5.5, stop). Every record
+  lies half the width of the widest road at its node plus 2 m back from the node,
+  measured along the approach: 2 m before the junction area, at least 2 m before the
+  carriageway of the crossing road or of the ring. A vehicle that stops with its nose at
+  the record's `s` is clear of the crossing road.
 - `signals`: 0 = junction at node 6, `de [14, 17, 18, 21]`, `group [1, 1, 0, 0]`;
   1 = crossing signal for crossing 1, `de [2, 3]`, `group [0, 0]`.
-- `crossings`: 0 = (edge 1, s 48, marked); 1 = (edge 1, s 148, marked + signal).
+- `crossings`: 0 = (edge 1, s 48, marked); 1 = (edge 1, s 148, marked + signal). Both
+  lie more than 30 m from the junctions at the ends of the edge.
 - `busStops`: 0 = (edge 1, s 110, shelter, right side); 1 = (edge 10, s 100, left).
 - `rail`: track 0 = (480, −600) (480, −450) (480, −300) with `y` 20.9, 17.3, 13.7;
   one station: track 0, s 260 (the platform centre, z = −340), name 10.
@@ -2255,7 +2398,7 @@ no union is taken, painter's order resolves overlaps.
 | plaza | beach square `−120…−70 × 195…235`; station forecourt `430…464 × −340…−288` |
 | parking | car park `−190…−130 × 195…235` |
 | pavement | the strip to the left of each kerb line below |
-| asphalt | strips of edges 0, 1, 6, 7, 9–20, 22–24; a 16-gon disc of the widest half-width at every node of degree ≥ 3; the roundabout carriageway as ONE polygon with a hole: outer 24-gon r 15, hole 24-gon r 9 |
+| asphalt | strips of edges 0, 1, 6, 7, 9–11, 13–20, 22–24 (not the bridge edge 12: under a deck only the lower way paints, so the bank and the street under the span carry no strip of the bridge; the strips of edges 11 and 13 reach to the ends of edge 12); a 16-gon disc of the widest half-width at every node of degree ≥ 3; the roundabout carriageway as ONE polygon with a hole: outer 24-gon r 15, hole 24-gon r 9 |
 | cobble | strip of edge 21 |
 
 Kerb lines (pavement on the left; cut at tile borders and quadrant lines):
@@ -2311,9 +2454,9 @@ Marks (before cutting; s and o in metres; every `markType` occurs):
 | laneDashed | 9 | 0…225 | 1.8 | |
 | edgeLine | 9 | 0…225 | −5.1 and 5.1 | |
 | centreSolid | 11, 12, 13 | 150…245, 0…30, 0…95 | 0 | |
-| stopLine | 9; 10; 7; 8 | 233…233.5; 6.5…7; 222.5…223; 5…5.5 | −1.7…5.2; −3.5…0; 0…3.2; −2.2…0 | 0; 1; 0; 1 |
-| stopLine | 16; 17; 21; 24 | 228…228.5; 1.5…2; 197.5…198; 1.5…2 | 0…3; −3…0; −2…2; −2…0 | 0; 1; 0; 1 |
-| giveWayLine | 0; 1; 6; 22; 15; 23 | 226…226.6; then 1.4…2 on each | 0…3.5; −3.5…0; −3.2…0; −2.5…0; −3…0; −2…0 | 0; 1; 1; 1; 1; 1 |
+| stopLine | 9; 10; 7; 8 | 232.7…233.2; 6.8…7.3; 222.7…223.2; 6.8…7.3 | −1.7…5.2; −3.5…0; 0…3.2; −2.2…0 | 0; 1; 0; 1 |
+| stopLine | 16; 17; 21; 24 | 224.5…225; 5…5.5; 194.8…195.3; 5…5.5 | 0…3; −3…0; −2…2; −2…0 | 0; 1; 0; 1 |
+| giveWayLine | 0; 1; 6; 22; 15; 23 | 222.5…223.1; 4.9…5.5; 4.6…5.2; 4.4…5; 4.9…5.5; 4.9…5.5 | 0…3.5; −3.5…0; −3.2…0; −2.5…0; −3…0; −2…0 | 0; 1; 1; 1; 1; 1 |
 | zebra | 1 | 46…50; 146…150 | −3.5…3.5 | 0 |
 | busBox | 1 | 104…116 | 0.5…3.5 | 0 |
 | arrowStraight, arrowStraightRight | 9 | 210 | 0; 3.5 | 0 |
@@ -2321,27 +2464,39 @@ Marks (before cutting; s and o in metres; every `markType` occurs):
 | arrowLeft | 7 | 200 | 1.6 | 0 |
 | arrowRight | 8 | 30 | −1.1 | 1 |
 
-Props (x, z, heading; "at a control" = 2.6 m right of the centreline at the record's
-`s`, facing the approaching traffic):
+The line of a control record begins at the record's `s` and runs from there towards the
+node. The stop lines on edges 9, 10, 7 and 8 belong to the junction signal at node 6
+and follow the same rule: they begin 7.3 m before the node (half of 10.5 m, plus 2 m,
+rounded up).
+
+Props (x, z, heading). "At a control" = 0.6 m outside the carriageway of the approach
+on the driver's right, facing the approaching traffic, at the record's `s`. (The
+generator would move a sign back along its approach in steps of 0.5 m to be 0.6 m clear
+of every other carriageway and junction area — the asphalt disc of a node of degree
+≥ 3; the roundabout, radius 15 — but every sign is clear at its record.) On Avenida da
+Costa the props stand on the kerb side of the north pavement and on the far side of the
+south one, so that the walking lines of 15.5 stay free:
 
 | type | where |
 |---|---|
-| lamp | (−130, 155.2, 180) (−70, 155.2, 180) (−10, 155.2, 180) (−100, 164.8, 0) (−40, 164.8, 0) (20, 164.8, 0); on the bridge (300, −254.2, 180) with `y` 19.5 |
+| lamp | (−130, 155.9, 180) (−70, 155.9, 180) (−10, 155.9, 180) (−106, 164.9, 0) (−46, 164.9, 0) (14, 164.9, 0); on the bridge (300, −254.2, 180) with `y` 19.5 |
 | lampDouble | (−160, 160, 0) |
-| signal | at node 6, one per approach: (−168, −244.2, 270) ref 0; (−152, −254, 90) ref 0; (−156.2, −242, 180) ref 1; (−164, −258, 0) ref 1 |
-| signalPed | (0, 155.8, 180) and (0, 164.2, 0), ref 6 (signal 1, group 2) |
-| signStop, signGiveWay | one at each control record of 15.3, by kind |
-| signCrossing | (−100, 155.8, 270) and (−100, 164.2, 90) |
+| signal | at node 6, one per approach: (−168, −244.2, 270) ref 0; (−152, −254, 90) ref 0; (−156.2, −242, 180) ref 1; (−164.6, −258, 0) ref 1 |
+| signalPed | (2.6, 155.9, 180) and (−2.6, 164.9, 0), beside the zebra; ref 6 (signal 1, group 2) |
+| signStop | one at each `stop` record of 15.3: (36.4, −255.5, 0) for de 35; (43.6, −244.5, 180) for de 32; (437.4, −255.5, 0) for de 49; (−154.8, −22.6, 90) for de 42 |
+| signGiveWay | one at each `giveWay` record: (−163.8, 142.8, 0) for de 13; (−177.5, 164.1, 270) for de 0; (−156.9, 177, 180) for de 45; (36.4, 154.5, 0) for de 31; (−142.5, 155.9, 90) for de 3; (42.6, 165.5, 180) for de 47 |
+| signCrossing | (−97.4, 155.9, 90) and (−102.6, 164.9, 270): on the driver's right, 0.6 m before the zebra |
 | busShelter, busStopPole | (−38, 165.5, 0); (−60, −254.3, 180) |
 | powerPole | (−162, −290, 0) (−183, −335, 0) (−216, −376, 0) |
-| recycling, hydrant | (−135, 200, 270); (−120, 155, 0) |
-| viewpoint | (300, −122, 180) and (−280, −480, 135) |
-| bin, bench | (−36, 165.8, 0) (−95, 196, 0); (−40, 165.8, 0) (−90, 230, 180) (−20, 90, 90) |
+| recycling, hydrant | (−135, 200, 270); (−120, 155.9, 0) |
+| viewpoint | (300, −122, 180) and (−280.9, −481.8, 135), 2 m beyond the end of the hill path |
+| bin, bench | (−35.2, 165.8, 0) (−96.2, 196, 0); (−42, 165.8, 0) (−90, 230, 180) (−20, 90, 90) |
 | bollard | (−118, 195, 0) (−106, 195, 0) (−94, 195, 0) (−82, 195, 0) |
 | table | (−103, 207, 0) (−103, 210, 0), ref = index of `venue.kiosk` |
 | boat | (−36, 300, 180) and (−44, 310, 0), `y` 0 |
 
-Trees: `plane` every 14 m from (−123, 155.5) to (−25, 155.5) (8); `datePalm` at
+Trees: `plane` every 14 m from (−123, 156.1) to (−25, 156.1) (8), between the walking
+line of the pavement (z = 155.1) and the kerb (z = 156.5); `datePalm` at
 (−115 + 9k, 232), k = 0…5; `umbrellaPine` at (−280 + 30·cos(36°·k), −480 +
 30·sin(36°·k)), k = 0…9, scale 80 + 5k %; `citrus` (−219, −333) (−199, −333)
 (−263, −375); `olive` (−219, −311) (−247, −359); `cypress` (432, −338) (432, −326)
@@ -2352,47 +2507,77 @@ Barriers:
 
 | type | height | line |
 |---|---|---|
-| gardenWall | 1.5 | (−222, −308) → (−222, −336) → (−196, −336) → (−196, −308) |
+| gardenWall | 1.5 | closed loop (−222, −308) → (−222, −336) → (−196, −336) → (−196, −308) → (−222, −308) |
 | fence | 1.8 | closed loop (375, −335) → (415, −335) → (415, −307) → (375, −307) → (375, −335) |
 | hedge | 1.2 | (−50, 60) → (20, 60) |
 | guardRail | 0.8 | (190, −254.5) → (280, −254.5); (190, −245.5) → (280, −245.5); (320, −254.5) → (410, −254.5), which crosses the quadrant line `x = 350` |
-| retainingWall | 2.5 | (−180, −310) → (−200, −350), which crosses `z = −350` |
-| wall | 2.0 | (10, 195) → (90, 195) |
+| retainingWall | 2.5 | (−180, −310) → (−198, −342) → (−212, −356), about 4 m west of the centreline of the hill road (edge 8); it crosses the quadrant line `z = −350` and is cut there at (−206, −350) |
+| wall | 2.0 | (10, 195) → (38, 195) and (42, 195) → (90, 195): the quay wall, with a 4 m gap through which the quay road (edge 23, 4 m wide) passes |
+
+After cutting at the quadrant lines the fixture holds 11 barrier records.
 
 Parking slots (x, z, heading):
 
 | kind | slots |
 |---|---|
 | bay | (−185.2 + 2.6k, 222, 0) and (−185.2 + 2.6k, 228, 180), k = 0…7 |
-| kerb | (−158, −200 + 6k, 0), k = 0…5 |
+| kerb | (44.1, −200 + 6k, 0), k = 0…5: beside Rua do Cais (edge 16), outside its carriageway, so both lanes stay free (every fixture street is exactly as wide as its lanes) |
 | taxi | (449, −300, 0) (449, −305.5, 0) |
-| private | (−199, −312, 90) |
+| private | (−199, −304.5, 90): the villa's slot, outside the garden wall |
 | kerb, on the bridge deck (test only) | (300, −253.4, 90) with `y` 19.5 |
 
 ### 15.5 Paths (`paths.json`)
 
 Nodes, sorted: 0 (−280, −480) · 1 (470, −420) · 2 (490, −420) · 3 (600, −420) ·
-4 (−230, −380) · 5 (475, −340) · 6 (445, −296) · 7 (−60, 140) · 8 (−136, 155.5) ·
-9 (−100, 155.5) · 10 (−60, 155.5) · 11 (0, 155.5) · 12 (20, 155.5) ·
-13 (−136, 164.3) · 14 (−100, 164.3) · 15 (−60, 164.3) · 16 (0, 164.3) ·
-17 (20, 164.3) · 18 (−60, 180) · 19 (−95, 190) · 20 (−40, 221) · 21 (−95, 235) ·
-22 (−95, 262) · 23 (−40, 320).
+4 (−230, −380) · 5 (475, −340) · 6 (445, −296) · 7 (−60, 134.9) · 8 (−60, 140) ·
+9 (−136, 155.1) · 10 (−100, 155.1) · 11 (−60, 155.1) · 12 (0, 155.1) ·
+13 (20, 155.1) · 14 (−136, 164.1) · 15 (−100, 164.1) · 16 (−60, 164.1) ·
+17 (0, 164.1) · 18 (20, 164.1) · 19 (−60, 180) · 20 (−60, 187.2) · 21 (−95, 190) ·
+22 (−40, 221) · 23 (−95, 235) · 24 (−95, 262) · 25 (−40, 320).
 
-Edges, sorted by (a, b), all straight, default widths of the kind:
+The walking lines of the avenue lie 0.6 m inside the far edge of the north pavement
+(z = 154.5…156.5) and 0.6 m behind the kerb of the south one (z = 163.5…165), on the
+side away from the props and trunks (15.4).
 
-| id | a–b | kind | | id | a–b | kind | | id | a–b | kind |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 0 | 0–4 | path | | 8 | 9–10 | pavement | | 16 | 15–16 | pavement |
-| 1 | 1–2 | underpass (under the railway; no ref) | | 9 | 9–14 | crossing, ref 0 | | 17 | 15–18 | steps, `y` 2.7 → 6.2 |
-| 2 | 1–5 | path | | 10 | 10–11 | pavement | | 18 | 16–17 | pavement |
-| 3 | 2–3 | path | | 11 | 11–12 | pavement | | 19 | 19–21 | plaza |
-| 4 | 5–6 | plaza | | 12 | 11–16 | crossing, ref 1 | | 20 | 20–21 | promenade |
-| 5 | 7–10 | steps, `y` 6.2 → 2.9 | | 13 | 13–14 | pavement | | 21 | 20–23 | path on the pier, `y` 1.2, 1.2 |
-| 6 | 7–18 | path on the footbridge, `y` 6.2, 6.2 | | 14 | 14–15 | pavement | | 22 | 21–22 | beach |
-| 7 | 8–9 | pavement | | 15 | 14–19 | path | | | | |
+Nodes 8 and 19 are the two ends of the footbridge deck; nodes 7 and 20 are the feet of
+its stairs, on the ground behind the last tread. The flights are the ones
+`buildDeckMesh` builds at the `stairs` ends (7.10): outwards along the deck axis, 17
+steps (5.1 m) to the north and 24 steps (7.2 m) to the south.
 
-So `ref = [9, 0, 12, 1]`, `yEdge = [5, 6, 17, 21]`, `y = [62, −33, 62, 0, 27, 35, 12, 0]`.
-The graph has three components (coast, station, hill); route tests stay inside one.
+Edges, sorted by (a, b), default widths of the kind; straight except edges 4, 6 and 18:
+
+| id | a–b | kind |
+|---|---|---|
+| 0 | 0–4 | path |
+| 1 | 1–2 | underpass (under the railway; no ref) |
+| 2 | 1–5 | path |
+| 3 | 2–3 | path |
+| 4 | 5–6 | plaza, via (475, −312), (452, −293): round the station building and the taxi rank |
+| 5 | 7–8 | steps: the north flight, `y` 3.3 → 6.2 |
+| 6 | 7–11 | path, via (−57, 134.9), (−57, 152.5): from the foot of the north flight beside the footbridge to the pavement |
+| 7 | 8–19 | path on the footbridge, `y` 6.2, 6.2 |
+| 8 | 9–10 | pavement |
+| 9 | 10–11 | pavement |
+| 10 | 10–15 | crossing, ref 0 |
+| 11 | 11–12 | pavement |
+| 12 | 12–13 | pavement |
+| 13 | 12–17 | crossing, ref 1 |
+| 14 | 14–15 | pavement |
+| 15 | 15–16 | pavement |
+| 16 | 15–21 | path |
+| 17 | 16–17 | pavement |
+| 18 | 16–20 | path, via (−57, 167.5), (−57, 187.2): from the pavement beside the footbridge to the foot of the south flight |
+| 19 | 17–18 | pavement |
+| 20 | 19–20 | steps: the south flight, `y` 6.2 → 2.0 |
+| 21 | 21–23 | plaza |
+| 22 | 22–23 | promenade |
+| 23 | 22–25 | path on the pier, `y` 1.2, 1.2 |
+| 24 | 23–24 | beach |
+
+So `ref = [10, 0, 13, 1]`, `yEdge = [5, 7, 20, 23]`,
+`y = [33, 29, 62, 0, 62, −42, 12, 0]`. The graph has three components (coast,
+station, hill); route tests stay inside one. A walker who crosses the avenue by the
+footbridge takes edges 6, 5, 7, 20, 18.
 
 ### 15.6 Places, far chunk, chart
 
@@ -2427,15 +2612,17 @@ Anchors (sorted by id; kind = prefix):
 | 0 | `activity.bridge` | none | 300, −250 | 90 | 1 | 19.5 (on the road deck) |
 | 1 | `meet.carpark` | carpark | −145, 205 | 0 | 2 | |
 | 2 | `meet.pier` | quay | −40, 300 | 180 | 3 | 1.2 (on the pier) |
-| 3 | `meet.station` | forecourt | 450, −310 | 90 | 1 | |
+| 3 | `meet.station` | forecourt | 450, −312 | 90 | 1 | |
 | 4 | `meet.viewpoint` | viewpoint | 300, −135 | 180 | 1 | |
 | 5 | `respawn.hospital` | none | −190, −242.5 | 0 | 4 | |
-| 6 | `respawn.police` | none | −110, 155.5 | 180 | 2 | |
+| 6 | `respawn.police` | none | −74, 155.5 | 180 | 2 | |
 | 7 | `spawn.default` | none | 445, −296 | 180 | 1 | |
 | 8 | `venue.kiosk` | none | −98, 208 | 0 | 2 | |
 
 `world.anchor('activity.bridge').y` is 19.5 while `heightAt(300, −250)` is 12.5: the
-test for explicit heights.
+test for explicit heights. `meet.station` lies under the canopy of mass 9, which is not
+solid, 2 m clear of the taxi slots; `respawn.police` stands on the pavement midway
+between two plane trees.
 
 Far chunk `far/f_0_0.json` (`xc0 = −400`, `zc0 = −600`): the 12 masses, each as the
 outline of its union in integer metres (mass 1 keeps its 8 vertices; mass 3 has no
@@ -2452,7 +2639,8 @@ south along the west border, east along `zs(x)`, north along `x = 92.5`, east al
 
 Covered: every tile section; holes in `surf` and `bld`; a mass spanning two tiles; an
 inserted party vertex; polylines cut at tile borders and quadrant lines; a closed
-kerb and a closed barrier; deck ends of all four kinds; sparse `y` on a prop, a slot
+kerb and two closed barriers; a wall with a gap for a road; deck ends of all four
+kinds; stairs with their `steps` path edges; sparse `y` on a prop, a slot
 and two anchors; `ref` of all three meanings; every `markType`, `control`,
 `pathKind`, `deckEnd`, `barrierType` and surface family; unequal lanes; a one-way
 street and a roundabout; a junction signal and a crossing signal; a turn restriction;
@@ -2462,7 +2650,15 @@ Not covered (tests for these use synthetic records): edge flags `tunnel`, `link`
 `garage`, `circuit`; node flag `garage`; road classes motorway, motorwayLink,
 unclassified, livingStreet, driveway, alley, circuit; deck kind `rail`; a zone with
 several polygons or a hole; more than one far chunk; buildings with more than 32
-vertices (a second `party` word).
+vertices (a second `party` word); a deck cut inside its abutment metres; a signal at
+a ring node.
+
+Where the fixture is not a model of the real data: the footbridge clears the street by
+about 3 m, not the 5 m of DESIGN.md 5.8; the crossing signal (signal 1) has pedestrian
+heads but neither vehicle heads nor stop lines, so a vehicle has to take its stopping
+place from the crossing record; only the two crossings of Avenida da Costa exist, none
+at a junction; and Rua do Monte, Estrada Alta and Rua do Cais have no pedestrian edges,
+although the first two have pavements.
 
 ## 16. Decisions that add to or differ from DESIGN.md
 
@@ -2475,15 +2671,15 @@ and 10).
 | D 2 | The cover channel is node-registered; `coverAt` returns the nearest node's class, not that of a 5 m cell. | 4 |
 | D 3 | The overview's file name comes from the manifest; `.webp` in the real world, `.png` in the fixture. | 5 |
 | D 4 | `backdrop.png` is cell-registered (heights at cell centres); sea pixels hold −5.00 m. | 6 |
-| D 5 | Every tile section except `surf` is sorted by quadrant with a `q` count table; polylines and line marks are cut at quadrant lines as well as tile borders; decks carry an end state per end (`deckEnd`). | 2.7, 7.10 |
-| D 6 | A footprint with a bounding box over 240 m is cut along quadrant lines into fragments of one mass. | 7.5 |
+| D 5 | Every tile section except `surf` is sorted by quadrant with a `q` count table; polylines and line marks are cut at quadrant lines as well as tile borders; decks carry an end state per end (`deckEnd`); the stairs of a `stairs` end go outwards along the deck axis. | 2.7, 7.10 |
+| D 6 | A footprint with a bounding box over 240 m is cut along quadrant lines into fragments of one mass, and a fragment still over 240 m again half way. | 7.5 |
 | D 7 | The pipeline splits footprint edges so each is wholly party or wholly free; a party edge gets a blank wall only above the neighbour's eave. | 7.5 |
 | D 8 | No `seed` is stored for buildings; variety is hashed from coordinates and `mass`. | 7.5 |
 | D 9 | Marks are stored without geometry, as regions in (edge, s, lateral offset) coordinates, and built by a shared three-free builder (`buildMarkOutline`); parking-bay lines derive from `parking` slots. | 7.4 |
 | D 10 | Buildings point at their landmark or venue (`ref`); landmarks carry no "footprint building ids" and no notes. | 7.5, 11.2 |
 | D 11 | Pier polygons become centreline-and-width decks. | 7.10 |
 | D 12 | Grip on a deck comes from `deckKind.surface`, not from `world.surfaceAt` (6.3 R10d must use the deck's kind when the wheel ray hits a deck collider). | 3.2, 7.10 |
-| D 13 | `roads.json` additionally holds: the resolved control per directed edge (`ctlF`, `ctlR`), the `oneway` flag bit, 13 road classes (service subclasses, motorway link and circuit are classes), synthetic crossing records at junctions, and a `rail` section with whole tracks and stations for the train and the maps. | 8 |
+| D 13 | `roads.json` additionally holds: the resolved control per directed edge (`ctlF`, `ctlR`; a junction signal wins over `roundabout`), the `oneway` flag bit, 13 road classes (service subclasses, motorway link and circuit are classes), synthetic crossing records at junctions, and a `rail` section with whole tracks and stations for the train and the maps. | 8 |
 | D 14 | `world.ids.<enum>.<name>` is added to the WorldData API; `manifest.classes` gains `deckEnd, parkingKind, control, signalKind, zoneKind, landmarkKind, facilityKind, anchorKind, meetType` and the flag enumerations `edgeFlag, nodeFlag, bldFlag, crossingFlag, busStopFlag`. `world.loadBackdrop()` is added. | 3 |
 | D 15 | Far chunks: chunk-local integer metres; the `tiles` table is flat with stride 4; records within a tile are sorted by area descending; masses under 20 m² are omitted; `tone` is the palette id; heights are integer metres. | 10 |
 | D 16 | `zoneAt` treats `county` zones as a fallback after the point zones. | 11.1 |

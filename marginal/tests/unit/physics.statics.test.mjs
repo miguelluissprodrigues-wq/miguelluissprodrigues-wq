@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rig } from './physics.rig.test.mjs';
+import { rig } from '../lib/physics-rig.mjs';
+import { BARRIERS } from '../../tools/fixture/content.mjs';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { barrierMesh, buildingGroups, buildingPrisms, splitMesh, MAX_TRIANGLES } from '../../src/physics/shapes.js';
 
@@ -195,7 +196,7 @@ test('colliders stand where the data says', async () => {
 
   // Lamp on the bridge: explicit y. Lamp on the pavement: 0.12 m higher than the terrain.
   near(top(300, -254.2).point.y, 19.5 + 8);
-  near(top(-130, 155.2).point.y, world.heightAt(-130, 155.2) + 0.12 + 8);
+  near(top(-130, 155.9).point.y, world.heightAt(-130, 155.9) + 0.12 + 8);
   near(top(-160, 160).point.y, world.heightAt(-160, 160) + 10);
   // Shelter: a box turned by its heading, 4 m wide and 1.4 m deep.
   near(top(-38 + 1.9, 165.5).point.y, world.heightAt(-38, 165.5) + 2.5, 0.15);
@@ -216,7 +217,20 @@ test('colliders stand where the data says', async () => {
   for (let x = 195; x < 280; x += 7) near(top(x, -254.5).point.y, world.heightAt(x, -254.5) + 0.8, 0.12);
   assert.equal(top(230, -254.5).tag.type, world.ids.barrierType.guardRail);
   assert.deepEqual(top(230, -254.5 - 0.2)?.tag, undefined);
-  for (let t = 0.05; t < 1; t += 0.1) near(top(-180 - 20 * t, -310 - 40 * t).point.y, world.heightAt(-180 - 20 * t, -310 - 40 * t) + 2.5, 0.15);
+  // The retaining wall, over its bend and its cut at z = -350.
+  const { line } = BARRIERS.find((b) => b.type === 'retainingWall');
+  for (let k = 1; k < line.length; k++) {
+    const [[ax, az], [bx, bz]] = [line[k - 1], line[k]];
+    for (let t = 0.05; t < 1; t += 0.1) {
+      const [x, z] = [ax + (bx - ax) * t, az + (bz - az) * t];
+      const hit = top(x, z);
+      assert.equal(hit.tag.type, world.ids.barrierType.retainingWall);
+      near(hit.point.y, world.heightAt(x, z) + 2.5, 0.15);
+    }
+  }
+  // The quay road goes through the gap in the quay wall.
+  assert.equal(top(37.5, 195).tag.source, 'barrier');
+  for (const x of [38.3, 40, 41.7]) assert.deepEqual(top(x, 195)?.tag, undefined);
   // Corners are closed: the outer corner point of the garden wall is inside a box.
   near(top(-222.1, -336.1).point.y, world.heightAt(-222, -336) + 1.5, 0.1);
 

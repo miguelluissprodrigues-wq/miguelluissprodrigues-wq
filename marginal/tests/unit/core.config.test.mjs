@@ -82,6 +82,14 @@ test('config: settings persist, quality change is announced, knobs follow', () =
   assert.equal(new Config({ storage: createStorage(open), events }).get('0', 'default'), 'default');
 });
 
+test('terrain steps match Appendix A.2 and divide a 500 m tile; the LOD0 step is no knob', () => {
+  assert.deepEqual(TIERS.map((t) => [TIER_KNOBS[t].terrainStep1, TIER_KNOBS[t].terrainStepFar]), [[25, 125], [10, 50], [10, 25], [10, 25]]);
+  for (const t of TIERS) {
+    assert.ok(!('terrainStep0' in TIER_KNOBS[t]), t);
+    for (const k of ['terrainStep1', 'terrainStepFar']) assert.equal(500 % TIER_KNOBS[t][k], 0, `${t} ${k}`);
+  }
+});
+
 test('tier table matches Appendix A.1, A.3 and A.4', () => {
   const rows = TIERS.map((t) => {
     const k = TIER_KNOBS[t];

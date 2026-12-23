@@ -128,60 +128,110 @@ export function buildDeckMesh(tileData, i, world) {
     mesh.quad(lift(o0), lift(o1), lift(i1), lift(i0), [0, 1, 0], u0, u1, 0, RAIL_T);
   }
 
-  /** Height of the surface and position at distance s along the centreline from end e. */
-  function sectionFrom(e, s) {
-    const S = e.k ? cum[n - 1] - s : s;
-    let k = 0;
-    while (k < n - 2 && cum[k + 1] < S) k++;
-    const t = (S - cum[k]) / (cum[k + 1] - cum[k]);
-    const r = right(k);
-    const x = pts[2 * k] + (pts[2 * k + 2] - pts[2 * k]) * t;
-    const z = pts[2 * k + 1] + (pts[2 * k + 3] - pts[2 * k + 1]) * t;
-    return { y: y[k] + (y[k + 1] - y[k]) * t, r, p: (o) => [x + r[0] * o, z + r[2] * o] };
+  /** Record of the tile that goes on where a `cut` end stops at (x, z), or null: `{ i, k }`, k = its end there. */
+  function continuation(x, z, seen) {
+    for (let j = 0; j < d.count; j++) {
+      if (d.kind[j] !== d.kind[i] || seen.has(j)) continue;
+      const first = d.vertStart[j];
+      const last = d.vertStart[j + 1] - 1;
+      for (const [k, v, state] of [[0, first, d.endA[j]], [1, last, d.endB[j]]]) {
+        if (world.classes.deckEnd[state].name !== 'cut') continue;
+        if (Math.abs(d.xz[2 * v] - x) < 0.02 && Math.abs(d.xz[2 * v + 1] - z) < 0.02) return { i: j, k };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The deck as seen from end e inwards, over cuts too: a bridge cut near its abutment has
+   * the foot of the bank in the next piece. Where that piece is in another tile, the
+   * centreline goes straight on to `reach` metres.
+   * @returns {{ limit: number, at: (s: number) => { y, dir, p } }} `limit` = how far an
+   *   abutment may reach in: `reach`, or the middle of a shorter deck; `at(s)` = height of the
+   *   surface, inward direction, and `p(o)`, the point `o` metres right of it
+   */
+  function inwards(e, reach) {
+    const X = [];
+    const Z = [];
+    const Y = [];
+    const S = [];
+    const add = (x, z, h) => {
+      const m0 = S.length - 1;
+      const l = m0 < 0 ? 0 : Math.hypot(x - X[m0], z - Z[m0]);
+      if (m0 >= 0 && l < 0.02) return;               // the vertex shared at a cut
+      X.push(x);
+      Z.push(z);
+      Y.push(h);
+      S.push(m0 < 0 ? 0 : S[m0] + l);
+    };
+    const seen = new Set();
+    let piece = { i, k: e.k ? 1 : 0 };
+    let open = true;                                 // the deck goes on beyond what is listed
+    while (piece && open && (S.length ? S[S.length - 1] : 0) < 2 * reach) {
+      seen.add(piece.i);
+      const a = d.vertStart[piece.i];
+      const b = d.vertStart[piece.i + 1] - 1;
+      for (let v = piece.k ? b : a; v >= a && v <= b; v += piece.k ? -1 : 1) add(d.xz[2 * v], d.xz[2 * v + 1], d.y[v]);
+      open = world.classes.deckEnd[(piece.k ? d.endA : d.endB)[piece.i]].name === 'cut';
+      piece = open ? continuation(X[X.length - 1], Z[Z.length - 1], seen) : null;
+    }
+    const at = (s) => {
+      let k = 0;
+      while (k < S.length - 2 && S[k + 1] < s) k++;
+      const l = S[k + 1] - S[k];
+      const t = (s - S[k]) / l;                      // above 1 beyond the last known vertex
+      const dx = (X[k + 1] - X[k]) / l;
+      const dz = (Z[k + 1] - Z[k]) / l;
+      const x = X[k] + dx * l * t;
+      const z = Z[k] + dz * l * t;
+      return { y: Y[k] + (Y[k + 1] - Y[k]) * t, dir: [dx, 0, dz], p: (o) => [x - dz * o, z + dx * o] };
+    };
+    return { limit: open ? reach : Math.min(reach, S[S.length - 1] / 2), at };
   }
 
   /**
    * Abutment: a wall across the way below, joined to the bank by two wing walls. The height
    * field cannot hold a vertical face, so the ground falls from bank to lower way within a
-   * cell or two; the wall stands at the foot of that slope and hides it.
+   * cell or two; the wall stands at the foot of that slope and hides it. It belongs to the
+   * record with the abutment end, also when it stands under the next piece of a cut deck.
    */
   function abutment(e) {
     const inner = world.manifest.constants.deckAbutment;
-    const total = cum[n - 1];
-    const limit = Math.min(inner + 2 * world.gridStep, total / 2);
+    const { limit, at } = inwards(e, inner + 2 * world.gridStep);
     if (limit <= inner) return;
     const depth = (s) => {
-      const c = sectionFrom(e, s);
+      const c = at(s);
       const p = c.p(0);
       return c.y - world.heightAt(p[0], p[1]);
     };
-    const deepest = depth(limit);
+    let deepest = 0;                                 // not simply at the limit: that may be the other bank
+    for (let s = inner; s < limit; s += 0.5) deepest = Math.max(deepest, depth(s));
+    deepest = Math.max(deepest, depth(limit));
     if (deepest <= T + 0.3) return;                 // the ground never falls away here
     let foot = inner;
     while (foot < limit && depth(foot) < 0.98 * deepest) foot = Math.min(limit, foot + 0.5);
     const ground = (s, o) => {
-      const p = sectionFrom(e, s).p(o);
+      const p = at(s).p(o);
       return world.heightAt(p[0], p[1]) - FOOTING;
     };
-    const front = sectionFrom(e, foot);
-    const facing = e.k ? [-front.r[2], 0, front.r[0]] : [front.r[2], 0, -front.r[0]];
+    const front = at(foot);
     const low = Math.min(ground(foot, -half), ground(foot, 0), ground(foot, half));
     const topY = front.y - T;
     const a = front.p(-half);
     const b = front.p(half);
-    mesh.quad([a[0], low, a[1]], [b[0], low, b[1]], [b[0], topY, b[1]], [a[0], topY, a[1]], facing, -half, half, low, topY);
+    mesh.quad([a[0], low, a[1]], [b[0], low, b[1]], [b[0], topY, b[1]], [a[0], topY, a[1]], front.dir, -half, half, low, topY);
     for (const side of [-1, 1]) {
       const steps = Math.ceil(foot / 2);
       for (let k = 0; k < steps; k++) {
         const s0 = (foot * k) / steps;
         const s1 = (foot * (k + 1)) / steps;
-        const c0 = sectionFrom(e, s0);
-        const c1 = sectionFrom(e, s1);
+        const c0 = at(s0);
+        const c1 = at(s1);
         const p0 = c0.p(side * half);
         const p1 = c1.p(side * half);
         const bottom = Math.min(ground(s0, side * half), ground(s1, side * half), c0.y - T, c1.y - T);
         mesh.quad([p0[0], bottom, p0[1]], [p1[0], bottom, p1[1]], [p1[0], c1.y - T, p1[1]], [p0[0], c0.y - T, p0[1]],
-          side > 0 ? c0.r : neg(c0.r), s0, s1, bottom, c0.y - T);
+          [-c0.dir[2] * side, 0, c0.dir[0] * side], s0, s1, bottom, c0.y - T);
       }
     }
   }

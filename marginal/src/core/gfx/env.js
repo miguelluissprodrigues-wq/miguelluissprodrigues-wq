@@ -9,6 +9,16 @@ export function skyDirection(a, e, out = new Vector3()) {
   return out.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
 }
 
+/**
+ * Light of core's stand-in sky, used until an environment system exists: the brightness of
+ * `skyColor` with a twentieth of its colour. The blue of a clear sky on its own, without the light
+ * that clouds and surroundings throw back, turns every shadow blue.
+ */
+export function plainSkyLight(skyColor, out = new Color()) {
+  const grey = 0.2126 * skyColor.r + 0.7152 * skyColor.g + 0.0722 * skyColor.b;
+  return out.setRGB(grey, grey, grey).lerp(skyColor, 0.05);
+}
+
 export function createEnv() {
   const rad = Math.PI / 180;
   const sunDir = skyDirection(215 * rad, 56 * rad);

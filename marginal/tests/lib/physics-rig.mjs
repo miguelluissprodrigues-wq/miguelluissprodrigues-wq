@@ -7,7 +7,7 @@ import create from '../../src/physics/index.js';
 import { EventBus } from '../../src/core/events.js';
 import { JobScheduler } from '../../src/core/scheduler.js';
 import { TileStream } from '../../src/world/stream.js';
-import { loadFromDisk } from '../lib/node-world.mjs';
+import { loadFromDisk } from './node-world.mjs';
 
 export const H = 1 / 60;
 

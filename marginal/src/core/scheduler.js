@@ -27,7 +27,8 @@ export class JobScheduler {
    * @param {number} [o.priority] 0 colliders, 1 LOD0 visuals, 2 LOD1 visuals, 3 background (default)
    * @param {string} [o.label] starts with the system id
    * @param {{ alive: boolean }} [o.tile] makes it a tile job, cancelled when the tile dies
-   * @param {number} [o.q] quadrant the job builds, 0..3
+   * @param {number} [o.q] quadrant the job builds, 0..3; with `tile`: cancelled when that
+   *   quadrant changes LOD, so give it only to work on the quadrant's own LOD
    * @returns {Promise<any>} the generator's return value; undefined when cancelled; rejects
    *   when it threw (the error is also recorded, so the promise may be ignored)
    */
@@ -63,6 +64,16 @@ export class JobScheduler {
   sweep() {
     if (!this._queue.some(isDead)) return;
     for (const job of this._queue.filter(isDead)) if (job !== this._current) this._cancel(job);
+  }
+
+  /** The jobs queued or half done for one quadrant, for `cancel`. */
+  quadJobs(tile, q) {
+    return this._queue.filter((job) => job.tile === tile && job.q === q);
+  }
+
+  /** Cancel jobs that `quadJobs` returned: `finally` blocks run now, their promises give undefined. */
+  cancel(jobs) {
+    for (const job of jobs) if (job !== this._current && this._queue.includes(job)) this._cancel(job);
   }
 
   /** Cancel every job. */

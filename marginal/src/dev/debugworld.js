@@ -13,6 +13,7 @@ import { FarField, patchGeometry } from './debugworld/far.js';
 import { SurfacePainter, allSea, patchArrays, patchSize, writePatch } from './debugworld/ground.js';
 import { Overlays } from './debugworld/overlays.js';
 import { InstancePool } from './debugworld/pool.js';
+import { rectDistance } from '../world/stream.js';
 import { TREE_FORMS, propInstances, propShape, treeInstances, treeShape } from './debugworld/shapes.js';
 import { buildDecals, buildSolids } from './debugworld/streetwork.js';
 import { Writer, pacer } from './debugworld/writer.js';
@@ -181,7 +182,10 @@ export default function create(ctx) {
     swap(rec);
   }
 
-  /** LOD0 of one quadrant. `turn` tells a second activation of the quadrant from the first. */
+  /**
+   * LOD0 of one quadrant. The scheduler cancels it when the quadrant changes LOD; `turn` tells it
+   * from a rebuild at the same LOD (`show('grid')`).
+   */
   function* quadJob(rec, q, turn) {
     const { world } = ctx;
     const { tile } = rec;
@@ -304,7 +308,10 @@ export default function create(ctx) {
     const rec = { tile, lod1: null, mask: -1, quads: [null, null, null, null], turn: [0, 0, 0, 0] };
     records.set(tile.key, rec);
     overlays.stamp++;
-    ctx.scheduler.add(() => tileJob(rec), { priority: 2, tile, label: 'debugworld.tile' });
+    // A tile that is about to have LOD0 quadrants goes first: they are shown only after its LOD1.
+    const { focus } = ctx.stream;
+    const near = rectDistance(focus.x, focus.z, tile.x0, tile.z0, tile.x1, tile.z1) <= ctx.config.knobs.lod0Radius;
+    ctx.scheduler.add(() => tileJob(rec), { priority: near ? 1 : 2, tile, label: 'debugworld.tile' });
   }
 
   function onLod({ tile, q, lod }) {

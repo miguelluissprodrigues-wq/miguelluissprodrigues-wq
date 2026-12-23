@@ -1127,6 +1127,7 @@ class Validator:
             twice = u[1:, 0][u[1:, 0] == u[:-1, 0]]
             r.err("tiles/* bld", f"records of one mass differ in {what}; mass", np.unique(twice))
         self.bldTree = shapely.STRtree(polys)
+        self.bldSolid = np.array([k["solid"] for k in m["classes"]["buildingKind"]], bool)[key[:, 0]]
         if party_pts:
             pts, own = np.concatenate(party_pts), np.concatenate(party_own)
             p, o = self.bldTree.query(shapely.points(pts), predicate="dwithin", distance=3.0 + 1e-6)
@@ -1448,16 +1449,16 @@ class Validator:
             bad = [k for k in mx if m["max"].get(k) != mx[k]]
             r.err(w, f"max.{', max.'.join(bad) or '(key order)'} differs from the files: "
                      f"{[m['max'].get(k) for k in bad]}, expected {[mx[k] for k in bad]}")
-        # meet anchors stand on public ground
+        # meet, spawn and respawn anchors stand outside solid buildings (a canopy is not solid), meet anchors on public ground
         if self.A:
-            meet = np.nonzero(self.A["kind"] == self.ident("anchorKind", "meet"))[0]
-            for i in meet.tolist():
+            meet, spawn, respawn = (self.ident("anchorKind", k) for k in ("meet", "spawn", "respawn"))
+            for i in np.nonzero(np.isin(self.A["kind"], (meet, spawn, respawn)))[0].tolist():
                 X, Z = self.A["xz"][2 * i:2 * i + 2]
-                if self.real and self.surface_at(X, Z) == self.ident("surface", "garden"):
+                if self.real and self.A["kind"][i] == meet and self.surface_at(X, Z) == self.ident("surface", "garden"):
                     r.err("places.json anchors", f"{self.A['id'][i]} stands on class garden", [i])
-                if self.real and self.bldTree is not None and \
-                        len(self.bldTree.query(shapely.points(X, Z), predicate="intersects")):
-                    r.err("places.json anchors", f"{self.A['id'][i]} stands inside a building", [i])
+                if self.bldTree is not None and \
+                        self.bldSolid[self.bldTree.query(shapely.points(X, Z), predicate="intersects")].any():
+                    r.err("places.json anchors", f"{self.A['id'][i]} stands inside a solid building", [i])
 
 
 def validate(root):

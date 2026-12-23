@@ -99,9 +99,15 @@ export const EDGES = [
 ];
 
 export const TURNS = [18, 16];
+/**
+ * A record, and the signal stop line of an approach, lies `setback` metres before the junction
+ * area: half the width of the widest road at the node + 2 m back from the node. The painted line
+ * runs from there towards the node.
+ */
+export const CONTROL_SETBACK = 2;
 export const CONTROLS = [                           // de, s, kind
-  [0, 226, 'giveWay'], [3, 2, 'giveWay'], [13, 2, 'giveWay'], [31, 2, 'giveWay'], [32, 228, 'stop'], [35, 2, 'stop'],
-  [42, 198, 'stop'], [45, 2, 'giveWay'], [47, 2, 'giveWay'], [49, 2, 'stop'],
+  [0, 222.5, 'giveWay'], [3, 5.5, 'giveWay'], [13, 5.2, 'giveWay'], [31, 5.5, 'giveWay'], [32, 224.5, 'stop'], [35, 5.5, 'stop'],
+  [42, 194.8, 'stop'], [45, 5, 'giveWay'], [47, 5.5, 'giveWay'], [49, 5.5, 'stop'],
 ];
 export const SIGNALS = [
   { kind: 'junction', ref: 6, de: [14, 17, 18, 21], group: [1, 1, 0, 0] },
@@ -128,7 +134,8 @@ export const SURFACES = {
   ballast: { rect: [[477.5, 482.5, -600, -300]] },
   plaza: { rect: [[-120, -70, 195, 235], [430, 464, -340, -288]] },
   parking: { rect: [[-190, -130, 195, 235]] },
-  asphalt: { strip: [0, 1, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24] },
+  // Not the bridge edge 12: under a deck only the lower way paints.
+  asphalt: { strip: [0, 1, 6, 7, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24] },
   cobble: { strip: [21] },
 };
 /** Beach: between shoreZ − 30 and shoreZ, sampled every 10 m. */
@@ -179,13 +186,13 @@ export const MARKS = [
   mark('centreDashed', 9, 0, 200, -1.7), mark('doubleSolid', 9, 200, 225, -1.7), mark('laneDashed', 9, 0, 225, 1.8),
   mark('edgeLine', 9, 0, 225, -5.1), mark('edgeLine', 9, 0, 225, 5.1),
   mark('centreSolid', 11, 150, 245, 0), mark('centreSolid', 12, 0, 30, 0), mark('centreSolid', 13, 0, 95, 0),
-  mark('stopLine', 9, 233, 233.5, -1.7, 5.2, 0), mark('stopLine', 10, 6.5, 7, -3.5, 0, 1),
-  mark('stopLine', 7, 222.5, 223, 0, 3.2, 0), mark('stopLine', 8, 5, 5.5, -2.2, 0, 1),
-  mark('stopLine', 16, 228, 228.5, 0, 3, 0), mark('stopLine', 17, 1.5, 2, -3, 0, 1),
-  mark('stopLine', 21, 197.5, 198, -2, 2, 0), mark('stopLine', 24, 1.5, 2, -2, 0, 1),
-  mark('giveWayLine', 0, 226, 226.6, 0, 3.5, 0), mark('giveWayLine', 1, 1.4, 2, -3.5, 0, 1),
-  mark('giveWayLine', 6, 1.4, 2, -3.2, 0, 1), mark('giveWayLine', 22, 1.4, 2, -2.5, 0, 1),
-  mark('giveWayLine', 15, 1.4, 2, -3, 0, 1), mark('giveWayLine', 23, 1.4, 2, -2, 0, 1),
+  mark('stopLine', 9, 232.7, 233.2, -1.7, 5.2, 0), mark('stopLine', 10, 6.8, 7.3, -3.5, 0, 1),
+  mark('stopLine', 7, 222.7, 223.2, 0, 3.2, 0), mark('stopLine', 8, 6.8, 7.3, -2.2, 0, 1),
+  mark('stopLine', 16, 224.5, 225, 0, 3, 0), mark('stopLine', 17, 5, 5.5, -3, 0, 1),
+  mark('stopLine', 21, 194.8, 195.3, -2, 2, 0), mark('stopLine', 24, 5, 5.5, -2, 0, 1),
+  mark('giveWayLine', 0, 222.5, 223.1, 0, 3.5, 0), mark('giveWayLine', 1, 4.9, 5.5, -3.5, 0, 1),
+  mark('giveWayLine', 6, 4.6, 5.2, -3.2, 0, 1), mark('giveWayLine', 22, 4.4, 5, -2.5, 0, 1),
+  mark('giveWayLine', 15, 4.9, 5.5, -3, 0, 1), mark('giveWayLine', 23, 4.9, 5.5, -2, 0, 1),
   mark('zebra', 1, 46, 50, -3.5, 3.5), mark('zebra', 1, 146, 150, -3.5, 3.5),
   mark('busBox', 1, 104, 116, 0.5, 3.5),
   mark('arrowStraight', 9, 210, 210, 0), mark('arrowStraightRight', 9, 210, 210, 3.5),
@@ -194,36 +201,41 @@ export const MARKS = [
 ];
 
 const prop = (type, x, z, heading, more = {}) => ({ type, x, z, heading, ...more });
+/**
+ * On the avenue the posts stand on the kerb side of the north pavement and on the far side of the
+ * south one, 0.6 m or more from the walking lines (z = 155.1 and 164.1), and off the two crossings.
+ */
 export const PROPS = [
-  prop('lamp', -130, 155.2, 180), prop('lamp', -70, 155.2, 180), prop('lamp', -10, 155.2, 180),
-  prop('lamp', -100, 164.8, 0), prop('lamp', -40, 164.8, 0), prop('lamp', 20, 164.8, 0),
+  prop('lamp', -130, 155.9, 180), prop('lamp', -70, 155.9, 180), prop('lamp', -10, 155.9, 180),
+  prop('lamp', -106, 164.9, 0), prop('lamp', -46, 164.9, 0), prop('lamp', 14, 164.9, 0),
   prop('lamp', 300, -254.2, 180, { y: 19.5 }),
   prop('lampDouble', -160, 160, 0),
   prop('signal', -168, -244.2, 270, { ref: 0 }), prop('signal', -152, -254, 90, { ref: 0 }),
-  prop('signal', -156.2, -242, 180, { ref: 1 }), prop('signal', -164, -258, 0, { ref: 1 }),
-  prop('signalPed', 0, 155.8, 180, { ref: 6 }), prop('signalPed', 0, 164.2, 0, { ref: 6 }),
-  prop('signCrossing', -100, 155.8, 270), prop('signCrossing', -100, 164.2, 90),
+  prop('signal', -155.9, -242, 180, { ref: 1 }), prop('signal', -164.6, -258, 0, { ref: 1 }),
+  prop('signalPed', 2.6, 155.9, 180, { ref: 6 }), prop('signalPed', -2.6, 164.9, 0, { ref: 6 }),
+  prop('signCrossing', -97.4, 155.9, 90), prop('signCrossing', -102.6, 164.9, 270),      // on the driver's right, before the zebra
   prop('busShelter', -38, 165.5, 0), prop('busStopPole', -60, -254.3, 180),
   prop('powerPole', -162, -290, 0), prop('powerPole', -183, -335, 0), prop('powerPole', -216, -376, 0),
-  prop('recycling', -135, 200, 270), prop('hydrant', -120, 155, 0),
-  prop('viewpoint', 300, -122, 180), prop('viewpoint', -280, -480, 135),
-  prop('bin', -36, 165.8, 0), prop('bin', -95, 196, 0),
-  prop('bench', -40, 165.8, 0), prop('bench', -90, 230, 180), prop('bench', -20, 90, 90),
+  prop('recycling', -135, 200, 270), prop('hydrant', -120, 155.9, 0),
+  prop('viewpoint', 300, -122, 180), prop('viewpoint', -280.9, -481.8, 135),
+  prop('bin', -35.2, 165.8, 0), prop('bin', -96.2, 196, 0),
+  prop('bench', -42, 165.8, 0), prop('bench', -90, 230, 180), prop('bench', -20, 90, 90),
   prop('bollard', -118, 195, 0), prop('bollard', -106, 195, 0), prop('bollard', -94, 195, 0), prop('bollard', -82, 195, 0),
   prop('table', -103, 207, 0, { anchor: 'venue.kiosk' }), prop('table', -103, 210, 0, { anchor: 'venue.kiosk' }),
   prop('boat', -36, 300, 180, { y: 0 }), prop('boat', -44, 310, 0, { y: 0 }),
 ];
 /**
- * Clearance of a control's sign from the carriageway edge. Reading: section 15.4 says
- * "2.6 m right of the centreline", which is right for the 4 m streets only; on wider roads
- * that point lies in the lane, so the sign stands 0.6 m outside the carriageway everywhere.
+ * A control's sign stands `clearance` metres outside the carriageway of its approach, on the
+ * driver's right, at the record's `s`; where that is closer than `clearance` to another
+ * carriageway or to a junction area, it moves back along the approach in steps of `step`
+ * to the first place that is clear of them all.
  */
-export const SIGN_CLEARANCE = 0.6;
+export const SIGNS = { clearance: 0.6, step: 0.5 };
 
 const tree = (species, x, z, scale = 100) => ({ species, x, z, scale });
 const range = (n, f) => Array.from({ length: n }, (_, k) => f(k));
 export const TREES = [
-  ...range(8, (k) => tree('plane', -123 + 14 * k, 155.5)),
+  ...range(8, (k) => tree('plane', -123 + 14 * k, 156.1)),        // between the walking line and the kerb
   ...range(6, (k) => tree('datePalm', -115 + 9 * k, 232)),
   ...range(10, (k) => tree('umbrellaPine', -280 + 30 * Math.cos((k * Math.PI) / 5), -480 + 30 * Math.sin((k * Math.PI) / 5), 80 + 5 * k)),
   tree('citrus', -219, -333), tree('citrus', -199, -333), tree('citrus', -263, -375),
@@ -234,37 +246,42 @@ export const TREES = [
 ];
 
 export const BARRIERS = [
-  { type: 'gardenWall', height: 1.5, line: [[-222, -308], [-222, -336], [-196, -336], [-196, -308]] },
+  { type: 'gardenWall', height: 1.5, line: [[-222, -308], [-222, -336], [-196, -336], [-196, -308], [-222, -308]] },
   { type: 'fence', height: 1.8, line: [[375, -335], [415, -335], [415, -307], [375, -307], [375, -335]] },
   { type: 'hedge', height: 1.2, line: [[-50, 60], [20, 60]] },
   { type: 'guardRail', height: 0.8, line: [[190, -254.5], [280, -254.5]] },
   { type: 'guardRail', height: 0.8, line: [[190, -245.5], [280, -245.5]] },
   { type: 'guardRail', height: 0.8, line: [[320, -254.5], [410, -254.5]] },
-  { type: 'retainingWall', height: 2.5, line: [[-180, -310], [-200, -350]] },
-  { type: 'wall', height: 2, line: [[10, 195], [90, 195]] },
+  { type: 'retainingWall', height: 2.5, line: [[-180, -310], [-198, -342], [-212, -356]] },
+  { type: 'wall', height: 2, line: [[10, 195], [38, 195]] },         // the quay road passes between the two
+  { type: 'wall', height: 2, line: [[42, 195], [90, 195]] },
 ];
 
 const slot = (kind, x, z, heading, more = {}) => ({ kind, x, z, heading, ...more });
 export const PARKING = [
   ...range(8, (k) => slot('bay', -185.2 + 2.6 * k, 222, 0)), ...range(8, (k) => slot('bay', -185.2 + 2.6 * k, 228, 180)),
-  ...range(6, (k) => slot('kerb', -158, -200 + 6 * k, 0)),
-  slot('taxi', 449, -300, 0), slot('taxi', 449, -305.5, 0), slot('private', -199, -312, 90),
+  ...range(6, (k) => slot('kerb', 44.1, -200 + 6 * k, 0)),          // beside Rua do Cais: both lanes stay free
+  slot('taxi', 449, -300, 0), slot('taxi', 449, -305.5, 0), slot('private', -199, -304.5, 90),
   slot('kerb', 300, -253.4, 90, { y: 19.5 }),
 ];
 
 // ---- 15.5 paths ---------------------------------------------------------------------------
 
+/** 7 → 8 and 19 → 20 are the flights that `buildDeckMesh` builds at the two ends of the footbridge. */
 export const PATH_NODES = [
-  [-280, -480], [470, -420], [490, -420], [600, -420], [-230, -380], [475, -340], [445, -296], [-60, 140],
-  [-136, 155.5], [-100, 155.5], [-60, 155.5], [0, 155.5], [20, 155.5], [-136, 164.3], [-100, 164.3], [-60, 164.3],
-  [0, 164.3], [20, 164.3], [-60, 180], [-95, 190], [-40, 221], [-95, 235], [-95, 262], [-40, 320],
+  [-280, -480], [470, -420], [490, -420], [600, -420], [-230, -380], [475, -340], [445, -296], [-60, 134.9], [-60, 140],
+  [-136, 155.1], [-100, 155.1], [-60, 155.1], [0, 155.1], [20, 155.1], [-136, 164.1], [-100, 164.1], [-60, 164.1],
+  [0, 164.1], [20, 164.1], [-60, 180], [-60, 187.2], [-95, 190], [-40, 221], [-95, 235], [-95, 262], [-40, 320],
 ];
-export const PATH_EDGES = [                         // a, b, kind, { ref, y }
-  [0, 4, 'path'], [1, 2, 'underpass'], [1, 5, 'path'], [2, 3, 'path'], [5, 6, 'plaza'], [7, 10, 'steps', { y: [6.2, 2.9] }],
-  [7, 18, 'path', { y: [6.2, 6.2] }], [8, 9, 'pavement'], [9, 10, 'pavement'], [9, 14, 'crossing', { ref: 0 }],
-  [10, 11, 'pavement'], [11, 12, 'pavement'], [11, 16, 'crossing', { ref: 1 }], [13, 14, 'pavement'], [14, 15, 'pavement'],
-  [14, 19, 'path'], [15, 16, 'pavement'], [15, 18, 'steps', { y: [2.7, 6.2] }], [16, 17, 'pavement'], [19, 21, 'plaza'],
-  [20, 21, 'promenade'], [20, 23, 'path', { y: [1.2, 1.2] }], [21, 22, 'beach'],
+export const PATH_EDGES = [                         // a, b, kind, { ref, y, via }
+  [0, 4, 'path'], [1, 2, 'underpass'], [1, 5, 'path'], [2, 3, 'path'],
+  [5, 6, 'plaza', { via: [[475, -312], [452, -293]] }],                 // round the station and the taxi rank
+  [7, 8, 'steps', { y: [3.3, 6.2] }], [7, 11, 'path', { via: [[-57, 134.9], [-57, 152.5]] }],
+  [8, 19, 'path', { y: [6.2, 6.2] }], [9, 10, 'pavement'], [10, 11, 'pavement'], [10, 15, 'crossing', { ref: 0 }],
+  [11, 12, 'pavement'], [12, 13, 'pavement'], [12, 17, 'crossing', { ref: 1 }], [14, 15, 'pavement'], [15, 16, 'pavement'],
+  [15, 21, 'path'], [16, 17, 'pavement'], [16, 20, 'path', { via: [[-57, 167.5], [-57, 187.2]] }], [17, 18, 'pavement'],
+  [19, 20, 'steps', { y: [6.2, 2] }], [21, 23, 'plaza'], [22, 23, 'promenade'], [22, 25, 'path', { y: [1.2, 1.2] }],
+  [23, 24, 'beach'],
 ];
 
 // ---- 15.6 places --------------------------------------------------------------------------
@@ -291,10 +308,10 @@ export const ANCHORS = [
   { id: 'activity.bridge', type: 'none', x: 300, z: -250, heading: 90, zone: 1, y: 19.5 },
   { id: 'meet.carpark', type: 'carpark', x: -145, z: 205, heading: 0, zone: 2 },
   { id: 'meet.pier', type: 'quay', x: -40, z: 300, heading: 180, zone: 3, y: 1.2 },
-  { id: 'meet.station', type: 'forecourt', x: 450, z: -310, heading: 90, zone: 1 },
+  { id: 'meet.station', type: 'forecourt', x: 450, z: -312, heading: 90, zone: 1 },
   { id: 'meet.viewpoint', type: 'viewpoint', x: 300, z: -135, heading: 180, zone: 1 },
   { id: 'respawn.hospital', type: 'none', x: -190, z: -242.5, heading: 0, zone: 4 },
-  { id: 'respawn.police', type: 'none', x: -110, z: 155.5, heading: 180, zone: 2 },
+  { id: 'respawn.police', type: 'none', x: -74, z: 155.5, heading: 180, zone: 2 },
   { id: 'spawn.default', type: 'none', x: 445, z: -296, heading: 180, zone: 1 },
   { id: 'venue.kiosk', type: 'none', x: -98, z: 208, heading: 0, zone: 2 },
 ];

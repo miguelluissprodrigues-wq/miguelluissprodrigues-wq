@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rig } from './physics.rig.test.mjs';
+import { rig } from '../lib/physics-rig.mjs';
 
 const close = (a, b, tol) => assert.ok(Math.abs(a - b) < tol, `${a} != ${b}`);
 

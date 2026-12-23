@@ -103,13 +103,16 @@ export class Lights {
     };
   }
 
-  /** Drive sun and hemisphere from `ctx.env` and give out the pool. Core, once per frame. */
-  update(env, cameraPosition) {
+  /**
+   * Drive sun and hemisphere from `ctx.env` and give out the pool. Core, once per frame.
+   * @param {import('three').Color} [skyLight] colour of the hemisphere light instead of `env.skyColor`
+   */
+  update(env, cameraPosition, skyLight = env.skyColor) {
     const { sun, hemi } = this;
     sun.position.copy(env.key.dir);
     sun.color.copy(env.key.color);
     sun.intensity = env.key.intensity;
-    hemi.color.copy(env.skyColor);
+    hemi.color.copy(skyLight);
     hemi.groundColor.copy(env.ambientColor);
     hemi.intensity = env.ambientIntensity;
     if (this._requests.size === 0 && !this._poolLit) return;

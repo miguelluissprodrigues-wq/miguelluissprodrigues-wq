@@ -1,0 +1,205 @@
+/**
+ * World-global batches of static geometry (DESIGN 7, performance rule 1): one BatchedMesh per
+ * material. Ranges of removed pieces are kept and used again for pieces that fit, so that the
+ * buffers are compacted rarely; when nothing fits they are compacted, a few pieces at a time, then grown.
+ */
+import { Box3, BatchedMesh, BufferAttribute, BufferGeometry, Sphere, Vector3 } from 'three';
+
+const ROUND = 256;                                  // vertices; reserved ranges are multiples of this
+const SLICE = 1.5;                                  // milliseconds of moving pieces between two yields
+const roundUp = (n, k) => Math.ceil(n / k) * k;
+
+function toGeometry(piece) {
+  const g = new BufferGeometry();
+  for (const [name, a] of Object.entries(piece.attributes)) g.setAttribute(name, new BufferAttribute(a.array, a.itemSize, a.normalized));
+  g.setIndex(new BufferAttribute(piece.index, 1));
+  const [x0, y0, z0, x1, y1, z1] = piece.box;
+  g.boundingBox = new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
+  g.boundingSphere = g.boundingBox.getBoundingSphere(new Sphere());
+  return g;
+}
+
+export class Batch {
+  /**
+   * @param {string} name
+   * @param {import('three').Material} material
+   * @param {{ pieces: number, vertices: number, indices: number, casts?: boolean }} o first capacities;
+   *   `casts`: draws in the shadow pass only
+   */
+  constructor(name, material, { pieces, vertices, indices, casts = false }) {
+    this.material = material;
+    this.mesh = new BatchedMesh(pieces, vertices, indices, material);
+    this.mesh.name = name;
+    this.mesh.sortObjects = false;
+    this.mesh.perObjectFrustumCulled = true;
+    this.mesh.frustumCulled = false;                // culled piece by piece; the whole surrounds the player
+    this.mesh.castShadow = casts;
+    this.mesh.receiveShadow = !casts;
+    if (casts) {
+      // The main pass has nothing to draw: no draw call is made for an empty batch.
+      this.mesh.onBeforeRender = () => { this.mesh._multiDrawCount = 0; };
+    }
+    this.pieces = pieces;
+    this.vertices = vertices;
+    this.indices = indices;
+    this.live = new Map();                          // instance id → piece
+    this.free = [];                                 // { geometry, vertices, indices }
+    this.gaps = false;
+    this.compactions = 0;
+    this.growths = 0;
+  }
+
+  /**
+   * Put a piece (from `Writer.take`) into the batch, invisible. A generator: it yields while it makes room; the
+   * batch can be drawn, added to and removed from in between.
+   * @returns {number|null} its id; null for an empty piece
+   */
+  * addSteps(piece) {
+    if (!piece) return null;
+    const v = roundUp(piece.vertices, ROUND);
+    const n = roundUp(piece.index.length, 2 * ROUND);
+    let best = this._hole(v, n);
+    if (best < 0) {
+      yield* this._room(v, n);
+      best = this._hole(v, n);                      // another job may have left one meanwhile
+    }
+    const g = toGeometry(piece);
+    let slot;
+    if (best >= 0) {
+      [slot] = this.free.splice(best, 1);
+      this.mesh.setGeometryAt(slot.geometry, g);
+    } else {
+      slot = { geometry: this.mesh.addGeometry(g, v, n), vertices: v, indices: n };
+    }
+    g.dispose();
+    if (this.live.size >= this.pieces) {
+      this.pieces = Math.ceil(this.pieces * 1.5);
+      this.mesh.setInstanceCount(this.pieces);
+    }
+    const id = this.mesh.addInstance(slot.geometry);
+    this.mesh.setVisibleAt(id, false);
+    this.live.set(id, { ...slot, triangles: piece.index.length / 3, visible: false });
+    return id;
+  }
+
+  /** The smallest free range that takes a piece without much waste, or -1. */
+  _hole(v, n) {
+    let best = -1;
+    this.free.forEach((f, k) => {
+      if (f.vertices < v || f.indices < n || f.vertices > 1.7 * v + 2048) return;
+      if (best < 0 || f.vertices < this.free[best].vertices) best = k;
+    });
+    return best;
+  }
+
+  /** Make room for v vertices and n indices at the end of the buffers. */
+  * _room(v, n) {
+    const { mesh } = this;
+    const fits = () => mesh._nextVertexStart + v <= this.vertices && mesh._nextIndexStart + n <= this.indices;
+    if (fits()) return;
+    if (this.free.length || this.gaps) {
+      yield;
+      this.gaps = true;                             // until done: a cancelled job leaves the rest to the next
+      for (const f of this.free) mesh.deleteGeometry(f.geometry);
+      this.free = [];
+      while (!this._compact(SLICE)) yield;
+      this.gaps = false;
+      this.compactions++;
+      if (fits()) return;
+      yield;
+      if (fits()) return;                           // another job made room meanwhile
+    }
+    if (mesh._nextVertexStart + v > this.vertices) this.vertices = roundUp(Math.max(this.vertices * 1.35, mesh._nextVertexStart + v), ROUND);
+    if (mesh._nextIndexStart + n > this.indices) this.indices = roundUp(Math.max(this.indices * 1.35, mesh._nextIndexStart + n), ROUND);
+    if (mesh._geometryInitialized && this.live.size) mesh.setGeometrySize(this.vertices, this.indices);
+    else this._reset();
+    this.growths++;
+  }
+
+  /**
+   * Move pieces towards the start of the buffers for up to `ms` milliseconds: `BatchedMesh.optimize()` in parts.
+   * It starts from the state it finds, so pieces may come and go between two calls.
+   * @returns {boolean} no gap is left
+   */
+  _compact(ms) {
+    const { mesh } = this;
+    const { geometry } = mesh;
+    const { index, attributes } = geometry;
+    const until = performance.now() + ms;
+    const used = mesh._geometryInfo.filter((g) => g.active).sort((a, b) => a.vertexStart - b.vertexStart);
+    let vertex = 0;
+    let first = 0;
+    for (const g of used) {
+      if (g.indexStart !== first || g.vertexStart !== vertex) {
+        if (performance.now() > until) return false;
+        const { indexStart, vertexStart, reservedIndexCount, reservedVertexCount } = g;
+        const { array } = index;
+        const by = vertex - vertexStart;
+        for (let j = 0; j < reservedIndexCount; j++) array[first + j] = array[indexStart + j] + by;              // downwards only
+        index.addUpdateRange(first, reservedIndexCount);
+        index.needsUpdate = true;
+        g.indexStart = first;
+        g.start = first;
+        if (by) {
+          for (const a of Object.values(attributes)) {
+            a.array.copyWithin(vertex * a.itemSize, vertexStart * a.itemSize, (vertexStart + reservedVertexCount) * a.itemSize);
+            a.addUpdateRange(vertex * a.itemSize, reservedVertexCount * a.itemSize);
+            a.needsUpdate = true;
+          }
+          g.vertexStart = vertex;
+        }
+        mesh._visibilityChanged = true;
+      }
+      vertex += g.reservedVertexCount;
+      first += g.reservedIndexCount;
+    }
+    mesh._nextVertexStart = vertex;
+    mesh._nextIndexStart = first;
+    return true;
+  }
+
+  /** Nothing is in use: start again with larger empty buffers. */
+  _reset() {
+    const { mesh } = this;
+    mesh.geometry.dispose();
+    mesh.geometry = new BufferGeometry();
+    mesh._geometryInitialized = false;
+    mesh._maxVertexCount = this.vertices;
+    mesh._maxIndexCount = this.indices;
+    mesh._nextVertexStart = 0;
+    mesh._nextIndexStart = 0;
+  }
+
+  show(id, on) {
+    if (id === null) return;
+    this.live.get(id).visible = on;
+    this.mesh.setVisibleAt(id, on);
+  }
+
+  remove(id) {
+    if (id === null) return;
+    const { geometry, vertices, indices } = this.live.get(id);
+    this.live.delete(id);
+    this.mesh.deleteInstance(id);
+    this.free.push({ geometry, vertices, indices });
+  }
+
+  /** @returns {{ pieces, visible, triangles, vertices, capacity, free, compactions, growths }} */
+  count() {
+    const out = { pieces: this.live.size, visible: 0, triangles: 0, vertices: 0, capacity: this.vertices, free: this.free.length, compactions: this.compactions, growths: this.growths };
+    for (const p of this.live.values()) {
+      out.vertices += p.vertices;
+      if (!p.visible) continue;
+      out.visible++;
+      out.triangles += p.triangles;
+    }
+    return out;
+  }
+
+  dispose() {
+    this.mesh.removeFromParent();
+    this.mesh.dispose();
+    this.live.clear();
+    this.free = [];
+  }
+}

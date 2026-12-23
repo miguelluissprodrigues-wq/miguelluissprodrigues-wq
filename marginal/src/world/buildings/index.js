@@ -1,0 +1,520 @@
+/**
+ * buildings: the footprints of the world data as architecture (DESIGN 6, 5.4 `bld`, 5.5, 7).
+ * Documentation: docs/systems/buildings.md.
+ *
+ * Public API: `pick(x, z)`, `look()`, `colour(mode)`, `check()`, `count()`; the same as debug
+ * commands `buildings.*`.
+ * Events consumed: tile:enter, quad:lod, tile:exit, game:ready, quality:change. Emits none.
+ * Tier knobs: `KNOBS` below, plus core's ring radii and `shadowDistance`.
+ */
+import { Group } from 'three';
+import { quadRect, rectDistance } from '../stream.js';
+import { Batch } from './batch.js';
+import { recordSteps } from './builder.js';
+import { FarBuildings } from './far.js';
+import { FootprintGrid, insideOuter, massIndex } from './footprint.js';
+import { debugColour, palettes } from './palette.js';
+import { farMaterial, solidMaterial, tables, wallMaterial } from './shaders.js';
+import { Writer, pacer } from './writer.js';
+
+/**
+ * near / mid: what is built at LOD0 / LOD1 (`Detail` in builder.js); shader: detail level of the near
+ * façades; farArea m², farBoxes, farRange m: far field (A.5); quads, tiles: how many of the fullest
+ * quadrants and tiles the first buffers hold (they grow when a place needs more).
+ */
+const KNOBS = {
+  low: {
+    near: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: true },
+    mid: { overhang: false, trim: false, balconies: false, chimneys: 0, clutter: false, posts: false },
+    shader: 1, farArea: 270, farBoxes: true, farRange: 3000, quads: 3, tiles: 6.5,
+  },
+  medium: {
+    near: { overhang: true, trim: true, balconies: false, chimneys: 2, clutter: true, posts: true },
+    mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false },
+    shader: 2, farArea: 80, farBoxes: false, farRange: Infinity, quads: 7, tiles: 13,
+  },
+  high: {
+    near: { overhang: true, trim: true, balconies: true, chimneys: 2, clutter: true, posts: true },
+    mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false },
+    shader: 2, farArea: 40, farBoxes: false, farRange: Infinity, quads: 8, tiles: 17,
+  },
+  ultra: {
+    near: { overhang: true, trim: true, balconies: true, chimneys: 2, clutter: true, posts: true },
+    mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: true, posts: true },
+    shader: 2, farArea: 20, farBoxes: false, farRange: Infinity, quads: 15, tiles: 28,
+  },
+};
+const PIECE = 8000;                                  // vertices after which a new piece of a batch begins
+const CELL = 125;                                   // metres: pieces are cut along this grid, for culling
+const CAST_BEYOND = 100;                            // casters stand within the shadow distance plus this (4.4)
+const STREET = 80;                                  // metres: how far a front looks for its street
+const MODES = ['kind', 'floors', 'mass', 'lod', 'style', 'roof', 'palette'];
+const LAYERS = ['wall', 'solid', 'shadow'];
+
+export default function create(ctx) {
+  const root = new Group();
+  root.name = 'buildings';
+  const records = new Map();                        // tile key → record
+  const indexes = new WeakMap();                    // TileData.bld → mass index
+  const grids = new WeakMap();                      // TileData.bld → FootprintGrid
+  let batches = null;                               // { nearWall, nearSolid, nearShadow, midWall, midSolid }
+  let materials = null;
+  let knobs = null;
+  let far = null;
+  let site = null;
+  let mode = null;                                  // debug colours
+  let landmarks = false;                            // debug: also draw what `landmarks` will draw
+  let worst = { ms: 0, slice: 0, key: '' };         // slowest job so far
+  const hit = {};
+  const near = { maxDist: STREET };
+
+  const massesOf = (bld) => {
+    let m = indexes.get(bld);
+    if (!m) indexes.set(bld, m = massIndex(bld));
+    return m;
+  };
+
+  /** Highest eave of the mass at a point, not counting `self`; looks into neighbouring tiles too. */
+  function eaveIn(bld) {
+    const { world } = ctx;
+    const search = (data, mass, x, z, self) => {
+      let eave = NaN;
+      for (const j of massesOf(data).get(mass) || []) {
+        if (j !== self && insideOuter(data, j, x, z)) eave = Number.isNaN(eave) ? data.eave[j] : Math.max(eave, data.eave[j]);
+      }
+      return eave;
+    };
+    return (mass, x, z, self) => {
+      const own = search(bld, mass, x, z, self);
+      if (!Number.isNaN(own)) return own;
+      const at = world.tileAt(x, z);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const [ix, iz] = [at.ix + dx, at.iz + dz];
+          if (ix < 0 || iz < 0 || ix >= world.tilesX || iz >= world.tilesZ) continue;
+          const t = world.getTile(ix, iz);
+          if (!t || t.bld === bld) continue;
+          const other = search(t.bld, mass, x, z, -1);
+          if (!Number.isNaN(other)) return other;
+        }
+      }
+      return NaN;
+    };
+  }
+
+  /** Highest eave of any other footprint at a point, in this tile or a loaded one beside it; NaN when there is none. */
+  function otherIn(bld) {
+    const { world } = ctx;
+    const canopy = world.ids.buildingKind.canopy;
+    const gridOf = (data) => {
+      let g = grids.get(data);
+      if (!g) grids.set(data, g = new FootprintGrid(data));
+      return g;
+    };
+    return (x, z, self, solid) => {
+      let eave = NaN;
+      const at = world.tileAt(x, z);
+      for (let k = 0; k < 9; k++) {
+        const [ix, iz] = [at.ix - 1 + (k % 3), at.iz - 1 + Math.floor(k / 3)];
+        if (ix < 0 || iz < 0 || ix >= world.tilesX || iz >= world.tilesZ) continue;
+        const t = world.getTile(ix, iz);
+        if (!t) continue;
+        gridOf(t.bld).at(x, z, (j) => {
+          if ((t.bld === bld && j === self) || (solid && t.bld.kind[j] === canopy)) return;
+          if (!(eave >= t.bld.eave[j])) eave = t.bld.eave[j];
+        });
+      }
+      return eave;
+    };
+  }
+
+  function debugTint(bld, lod) {
+    if (!mode) return null;
+    return (b, i) => {
+      if (mode === 'lod') return lod ? [235, 160, 60] : [90, 190, 110];
+      if (mode === 'floors') return debugColour(bld.floors[i] * 5 + 1);
+      return debugColour(mode === 'mass' ? bld.mass[i] : bld[mode][i] + 100);
+    };
+  }
+
+  const drawn = (bld, i) => landmarks || !(bld.flags[i] & site.skip);
+
+  // --- jobs ------------------------------------------------------------------------------
+
+  /** Build quadrant q of a tile into batches; returns the ids. Yields; `into` collects them for cleaning up. */
+  function* buildQuadrant(tile, q, lod, into) {
+    const { bld } = tile.data;
+    const detail = lod ? knobs.mid : knobs.near;
+    const targets = lod ? [batches.midWall, batches.midSolid, null] : [batches.nearWall, batches.nearSolid, batches.nearShadow];
+    const out = { wall: new Writer('wall'), solid: new Writer('solid'), shadow: targets[2] ? new Writer('shadow') : null };
+    const here = { ...site, eaveAt: eaveIn(bld), other: otherIn(bld), debug: debugTint(bld, lod) };
+    const cell = (i) => {
+      const v = bld.vertStart[bld.ringStart[i]];
+      return Math.floor((bld.xz[2 * v] - tile.x0) / CELL) + 64 * Math.floor((bld.xz[2 * v + 1] - tile.z0) / CELL);
+    };
+    const order = [];
+    for (let i = bld.qStart[q]; i < bld.qStart[q + 1]; i++) if (drawn(bld, i)) order.push([cell(i), i]);
+    order.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const due = pacer();
+    const flush = function* (k) {
+      yield;
+      const piece = out[LAYERS[k]].take();
+      yield;
+      const id = yield* targets[k].addSteps(piece);
+      if (id !== null) into[k].push(id);            // nothing yields between the two: `into` knows every piece
+    };
+    for (let j = 0; j < order.length; j++) {
+      const steps = recordSteps(out, here, bld, order[j][1], detail);
+      while (!steps.next().done) if (due()) yield;
+      const last = j === order.length - 1;
+      // LOD1 pieces are whole quadrants; near ones end with their cell when they are worth a piece.
+      const cut = !last && !lod && order[j + 1][0] !== order[j][0];
+      for (let k = 0; k < 3; k++) {
+        const w = out[LAYERS[k]];
+        if (!w) continue;
+        if (last || w.n > PIECE || (cut && w.n > PIECE / 6)) {
+          yield* flush(k);
+        }
+      }
+      if (due()) yield;
+    }
+  }
+
+  const noIds = () => [[], [], []];
+
+  function release(ids, lod) {
+    if (!ids) return;
+    const from = lod ? [batches.midWall, batches.midSolid] : [batches.nearWall, batches.nearSolid, batches.nearShadow];
+    from.forEach((batch, k) => ids[k].forEach((id) => batch.remove(id)));
+  }
+
+  function showIds(ids, lod, on) {
+    const from = lod ? [batches.midWall, batches.midSolid] : [batches.nearWall, batches.nearSolid];
+    from.forEach((batch, k) => ids[k].forEach((id) => batch.show(id, on)));
+  }
+
+  /** Time the slices of a job, for `count().worst`. */
+  function* timed(gen, key) {
+    let total = 0;
+    let slice = 0;
+    try {
+      for (;;) {
+        const t = performance.now();
+        const { done } = gen.next();
+        const d = performance.now() - t;
+        total += d;
+        slice = Math.max(slice, d);
+        if (done) break;
+        yield;
+      }
+    } finally {
+      gen.return();
+    }
+    if (total > worst.ms) worst = { ms: Math.round(total * 10) / 10, slice: Math.round(slice * 10) / 10, key };
+  }
+
+  /** LOD1 of a whole tile in four parts, then the hand-over from the far field (S5). */
+  function* tileJob(rec, turn) {
+    const parts = [noIds(), noIds(), noIds(), noIds()];
+    let kept = false;
+    try {
+      for (let q = 0; q < 4; q++) {
+        yield* buildQuadrant(rec.tile, q, 1, parts[q]);
+        yield;
+      }
+      if (turn !== rec.turn1) return;
+      const old = rec.lod1;
+      rec.lod1 = parts;                             // nothing yields from here on
+      kept = true;
+      if (old) for (const ids of old) release(ids, 1);
+      ctx.gfx.tileMask.set('buildings', rec.tile.ix, rec.tile.iz, true);
+      swap(rec);
+    } finally {
+      if (!kept) for (const ids of parts) release(ids, 1);
+    }
+  }
+
+  function* quadJob(rec, q, turn) {
+    const ids = noIds();
+    let kept = false;
+    try {
+      yield* buildQuadrant(rec.tile, q, 0, ids);
+      if (turn !== rec.turn[q] || rec.tile.qlod[q] !== 0) return;
+      release(rec.quads[q], 0);
+      rec.quads[q] = ids;
+      kept = true;
+      swap(rec);
+    } finally {
+      if (!kept) release(ids, 0);
+    }
+  }
+
+  // --- swaps -----------------------------------------------------------------------------
+
+  /** Every quadrant shows its LOD0 when that is built and wanted, else its LOD1; nothing before the LOD1 is in. */
+  function swap(rec) {
+    if (!rec.lod1) return;
+    for (let q = 0; q < 4; q++) {
+      if (rec.quads[q] && rec.tile.qlod[q] !== 0) dropQuad(rec, q);
+      const quad = rec.quads[q];
+      showIds(rec.lod1[q], 1, !quad);
+      if (quad) showIds(quad, 0, true);
+    }
+    casters(rec);
+  }
+
+  /** Shadow casters: shown LOD0 quadrants within the shadow distance plus 100 m of the focus. */
+  function casters(rec) {
+    if (!batches.nearShadow) return;
+    const reach = ctx.config.knobs.shadowDistance + CAST_BEYOND;
+    const { x, z } = ctx.stream.focus;
+    for (let q = 0; q < 4; q++) {
+      const quad = rec.quads[q];
+      if (!quad) continue;
+      const r = rec.rects[q];
+      const on = !!rec.lod1 && rectDistance(x, z, r.x0, r.z0, r.x1, r.z1) <= reach;
+      if (quad.casting === on) continue;
+      quad.casting = on;
+      for (const id of quad[2]) batches.nearShadow.show(id, on);
+    }
+  }
+
+  function dropQuad(rec, q) {
+    release(rec.quads[q], 0);
+    rec.quads[q] = null;
+  }
+
+  function queueTile(rec) {
+    const { tile } = rec;
+    const { focus } = ctx.stream;
+    const close = rectDistance(focus.x, focus.z, tile.x0, tile.z0, tile.x1, tile.z1) <= ctx.config.knobs.lod0Radius;
+    const turn = ++rec.turn1;
+    ctx.scheduler.add(() => timed(tileJob(rec, turn), tile.key + ' lod1'), { priority: close ? 1 : 2, tile, label: 'buildings.tile' });
+  }
+
+  function queueQuad(rec, q) {
+    const turn = ++rec.turn[q];
+    ctx.scheduler.add(() => timed(quadJob(rec, q, turn), `${rec.tile.key}.${q} lod0`), { priority: 1, tile: rec.tile, q, label: 'buildings.quad' });
+  }
+
+  // --- events ----------------------------------------------------------------------------
+
+  function onEnter({ tile }) {
+    const rec = {
+      tile, lod1: null, quads: [null, null, null, null], turn: [0, 0, 0, 0], turn1: 0,
+      rects: [0, 1, 2, 3].map((q) => quadRect(tile, q)),
+    };
+    records.set(tile.key, rec);
+    queueTile(rec);
+  }
+
+  function onLod({ tile, q, lod }) {
+    const rec = records.get(tile.key);
+    if (lod === 0) {
+      queueQuad(rec, q);
+      return;
+    }
+    rec.turn[q]++;
+    if (rec.lod1) swap(rec);
+    else dropQuad(rec, q);
+  }
+
+  function onExit({ tile }) {
+    const rec = records.get(tile.key);
+    if (!rec) return;
+    records.delete(tile.key);
+    ctx.gfx.tileMask.set('buildings', tile.ix, tile.iz, false);
+    for (let q = 0; q < 4; q++) dropQuad(rec, q);
+    if (rec.lod1) for (const ids of rec.lod1) release(ids, 1);
+  }
+
+  /** Build everything in the rings again; what is there stays until its successor is ready. */
+  function rebuild() {
+    for (const rec of records.values()) {
+      queueTile(rec);
+      for (let q = 0; q < 4; q++) if (rec.tile.qlod[q] === 0) queueQuad(rec, q);
+    }
+    far.debug = mode === 'lod' ? [20, 50, 200] : null;
+    far.load({ minArea: knobs.farArea, boxes: knobs.farBoxes, range: knobs.farRange });
+  }
+
+  // --- commands --------------------------------------------------------------------------
+
+  const settle = () => ctx.scheduler.drain(ctx.stream.settle());
+
+  /** Colour buildings by a property of their record, or null for the real look. */
+  async function colour(next = null) {
+    if (next !== null && !MODES.includes(next)) throw new RangeError(`buildings.colour: one of ${MODES.join(', ')} or null`);
+    mode = next;
+    rebuild();
+    await settle();
+    return mode;
+  }
+
+  /** Readable record of building i of a tile. */
+  function describe(tile, i) {
+    const { bld } = tile.data;
+    const { classes } = ctx.world;
+    const v = bld.vertStart[bld.ringStart[i]];
+    return {
+      tile: tile.key, index: i, mass: bld.mass[i], kind: classes.buildingKind[bld.kind[i]].name, floors: bld.floors[i],
+      roof: classes.roofType[bld.roof[i]].name, palette: classes.palette[bld.palette[i]].name, style: classes.style[bld.style[i]].name,
+      base: bld.base[i], eave: bld.eave[i], flags: classes.bldFlag.filter((f, k) => bld.flags[i] & (1 << k)).map((f) => f.name),
+      vertices: bld.vertStart[bld.ringStart[i + 1]] - v, x: bld.xz[2 * v], z: bld.xz[2 * v + 1], ref: bld.ref[i],
+    };
+  }
+
+  /** The building at a point of the map, among the active tiles. @returns {object|null} */
+  function pick(x, z) {
+    for (const { tile } of records.values()) {
+      const { bld } = tile.data;
+      for (let i = 0; i < bld.count; i++) if (insideOuter(bld, i, x, z)) return describe(tile, i);
+    }
+    return null;
+  }
+
+  /** The building in the middle of the picture, up to 600 m away. @returns {object|null} */
+  function look() {
+    const e = ctx.camera.matrixWorld.elements;
+    const [ox, oy, oz] = [e[12], e[13], e[14]];
+    const [dx, dy, dz] = [-e[8], -e[9], -e[10]];
+    for (let t = 0.5; t < 600; t += 0.5) {
+      const [x, y, z] = [ox + dx * t, oy + dy * t, oz + dz * t];
+      if (y < ctx.world.heightAt(x, z)) return null;
+      const found = pick(x, z);
+      if (found && y < found.eave + 1) return { ...found, distance: t };
+    }
+    return null;
+  }
+
+  /** Breaches of S5 in what is drawn now. Empty when all is well. */
+  function check() {
+    const bad = [];
+    const { world, stream, gfx } = ctx;
+    const visible = (ids, lod) => {
+      const from = lod ? [batches.midWall, batches.midSolid] : [batches.nearWall, batches.nearSolid];
+      const states = from.flatMap((batch, k) => ids[k].map((id) => batch.live.get(id).visible));
+      return states.length ? (states.every(Boolean) ? 1 : states.some(Boolean) ? 0.5 : 0) : null;
+    };
+    for (let iz = 0; iz < world.tilesZ; iz++) {
+      for (let ix = 0; ix < world.tilesX; ix++) {
+        const key = world.tileKey(ix, iz);
+        const rec = records.get(key);
+        if (!!rec !== stream.active.has(key)) bad.push(`${key}: record ${!!rec}, stream ${!rec}`);
+        if (gfx.tileMask.get('buildings', ix, iz) !== !!(rec && rec.lod1)) bad.push(`${key}: mask does not match`);
+        if (!rec) continue;
+        for (let q = 0; q < 4; q++) {
+          const quad = rec.quads[q];
+          if (quad && rec.tile.qlod[q] !== 0) bad.push(`${key}.${q}: stale LOD0`);
+          const v0 = quad ? visible(quad, 0) : null;
+          if (!rec.lod1) {
+            if (v0) bad.push(`${key}.${q}: LOD0 over the far field`);
+            continue;
+          }
+          const v1 = visible(rec.lod1[q], 1);
+          if (v1 !== null && v1 !== (quad ? 0 : 1)) bad.push(`${key}.${q}: LOD1 ${v1} with LOD0 ${!!quad}`);
+          if (v0 !== null && v0 !== 1) bad.push(`${key}.${q}: LOD0 not shown`);
+        }
+      }
+    }
+    return bad;
+  }
+
+  function count() {
+    const out = { tiles: 0, quads: 0, worst, far: far.count() };
+    for (const rec of records.values()) {
+      if (rec.lod1) out.tiles++;
+      for (const quad of rec.quads) if (quad) out.quads++;
+    }
+    for (const [name, batch] of Object.entries(batches)) if (batch) out[name] = batch.count();
+    return out;
+  }
+
+  function createBatches() {
+    const { max } = ctx.world.manifest;
+    const quad = max.quad.bldVerts * knobs.quads;
+    const tile = max.tile.bldVerts * knobs.tiles;
+    const pieces = 64;
+    // Vertices per footprint vertex, measured on the real world (docs/systems/buildings.md).
+    const rich = knobs.near.balconies ? 20 : knobs.near.trim ? 18 : 4.6;
+    const caps = (vertices, ratio) => ({ pieces, vertices: Math.ceil(vertices / 256) * 256, indices: Math.ceil((vertices * ratio) / 512) * 512 });
+    batches = {
+      nearWall: new Batch('buildings.near.wall', materials.wall, caps(quad * 6.2, 1.6)),
+      nearSolid: new Batch('buildings.near.solid', materials.solid, caps(quad * rich, 1.6)),
+      nearShadow: ctx.config.knobs.shadowDistance > 0
+        ? new Batch('buildings.near.shadow', materials.wall, { ...caps(quad * (knobs.near.balconies ? 15 : 14), 1.6), casts: true }) : null,
+      midWall: new Batch('buildings.mid.wall', materials.wallFar, caps(tile * 4.6, 1.6)),
+      midSolid: new Batch('buildings.mid.solid', materials.solidFar, caps(tile * (knobs.mid.overhang ? 4 : 2), 1.7)),
+    };
+    for (const b of Object.values(batches)) if (b) root.add(b.mesh);
+  }
+
+  // --- system ----------------------------------------------------------------------------
+
+  return {
+    id: 'buildings',
+
+    init() {
+      const { world, events, debug, config } = ctx;
+      knobs = KNOBS[config.quality];
+      const tab = tables(world);
+      const pal = palettes(world);
+      const flag = world.ids.bldFlag;
+      site = {
+        world, palettes: pal, skip: (1 << flag.landmark) | (1 << flag.venue),
+        street: (x, z) => (world.roads.nearestEdge(x, z, near, hit) ? hit : null),
+      };
+      materials = {
+        wall: wallMaterial(ctx, tab, knobs.shader), solid: solidMaterial(ctx, knobs.shader),
+        wallFar: wallMaterial(ctx, tab, 0), solidFar: solidMaterial(ctx, 0),
+      };
+      createBatches();
+      far = new FarBuildings(ctx, farMaterial(ctx), pal);
+      root.add(far.group);
+      ctx.scene.add(root);
+
+      events.on('tile:enter', onEnter);
+      events.on('quad:lod', onLod);
+      events.on('tile:exit', onExit);
+      events.on('game:ready', () => { far.load({ minArea: knobs.farArea, boxes: knobs.farBoxes, range: knobs.farRange }); });
+      events.on('quality:change', ({ quality, prev }) => {
+        if ((quality === 'low') !== (prev === 'low')) return;                      // core re-creates us then
+        knobs = KNOBS[quality];
+        rebuild();
+      });
+
+      debug.register('buildings.colour', colour);
+      debug.register('buildings.pick', pick);
+      debug.register('buildings.look', look);
+      debug.register('buildings.check', check);
+      debug.register('buildings.count', count);
+      debug.register('buildings.far', () => ctx.scheduler.drain(far.loading));
+      debug.register('buildings.landmarks', async (on = true) => {
+        landmarks = !!on;
+        rebuild();
+        await settle();
+        return landmarks;
+      });
+    },
+
+    preRender() {
+      for (const rec of records.values()) casters(rec);
+      far.update();
+    },
+
+    pick,
+    look,
+    colour,
+    check,
+    count,
+
+    dispose() {
+      for (const rec of [...records.values()]) onExit(rec);
+      for (const b of Object.values(batches)) if (b) b.dispose();
+      far.dispose();
+      for (const m of Object.values(materials)) m.dispose();
+      ctx.scene.remove(root);
+      root.clear();
+    },
+  };
+}

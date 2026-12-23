@@ -1,0 +1,117 @@
+# terrain — the ground
+
+`src/world/terrain/`. Draws the whole ground: near quadrants and tiles, far terrain, the hills outside the
+world, and every surface class (asphalt, calçada, sand, grass, …) painted on them. Contract: DESIGN 4.8, 6, 6.4,
+A.2, A.6. Receives shadows, never casts. Owns channel `terrain` (R) of `ctx.gfx.tileMask`; never beside `debugworld`.
+
+| file | content |
+|---|---|
+| `index.js` | the system: streaming, swaps, pools, commands. `KNOBS` at the top |
+| `grid.js` | patches with skirts, far chunks, backdrop rings (pure, Node) |
+| `maps.js` | class families, id packing, ring capacities (pure, Node) |
+| `painter.js` | canvases → coverage layers; `MapStore` |
+| `looks.js` | `LOOKS`: colours, detail, relief, roughness of the 26 classes. **Tune the look here** |
+| `detail.js` | 12 tileable detail layers drawn on the GPU at `init` |
+| `overview.js` | GPU passes that draw the land colours of the overview picture out over its sea |
+| `shader.js` | GLSL: `library` (one class at one place) and the materials |
+
+## API (`ctx.systems.terrain`)
+
+| call | result |
+|---|---|
+| `surfaceLook(name)` | `{ name, id, color, roughness, extension }`: how a class is painted. `color` = average, linear `Color`; `extension` goes into `ctx.gfx.extendMaterial` on a **white** `ctx.gfx.litMaterial`. `surfaceLook(null)`: a class per vertex, from the float attribute `aSurface` (a surface id, the same on all three corners of a triangle). Unknown name: `RangeError` |
+| `surfaceMaterial(name \| null, params?)` | a finished lit material with that extension; `params` for `litMaterial`. The caller disposes of it |
+| `check()` | breaches of S5 as strings, `[]` when all is well |
+| `count()` | tiles, quadrants, slots and map layers in use, `capacity`, and `paint`: ms of the last map |
+| `vertices(key, q)` | x, y, z of the 51 × 51 surface vertices of a shown LOD0 quadrant, or null |
+
+```js
+const top = terrain.surfaceMaterial('pavement');            // raised pavement: same setts as the ground beside it
+const deck = terrain.surfaceMaterial(null);                 // geometry carries aSurface
+```
+
+The pattern follows the WORLD position (x, z on level faces, the face itself on upright ones), so it runs on
+without a joint from the ground to anything drawn with it; no uvs are needed. It includes wet darkening: do **not** pass these
+materials to `ctx.gfx.registerMaterial`, it would be applied twice. Geometry must not be rotated inside a `BatchedMesh` or
+`InstancedMesh` (normals use `modelMatrix` only). Wheel tracks and grime need the surface maps and are not in it.
+After `quality:change` between medium, high and ultra the old materials keep working; ask again to get the
+new tier's variant.
+
+## Events, commands
+
+Consumes `tile:enter`, `quad:lod`, `tile:exit`, `quality:change`. Emits none. Hooks: `preRender`. No saved state, no strings.
+Holds `stream.hold('terrain.far')` until the overview picture and the backdrop are in.
+
+| command | effect |
+|---|---|
+| `terrain.showClasses(on = true)` | flat class colours of the manifest (then tone-mapped like everything) |
+| `terrain.tint(on)` | LOD0 green, LOD1 orange, far blue |
+| `terrain.wireframe(on)` | |
+| `terrain.atlas('map1024' \| 'map512' \| 'map256' \| 'ids' \| 'detail' \| false)` | all layers of a texture array on screen |
+| `terrain.sizes()` | `{ key, distance, size }` of every LOD0 quadrant with a map |
+| `terrain.overview()` | the overview picture in use, read back: `{ w, h, data }`, sRGB RGBA bytes (slow) |
+| `terrain.check()`, `terrain.count()`, `terrain.vertices(key, q)` | as above |
+
+## How it works
+
+- **Four draw calls**: one `BatchedMesh` each for LOD0, LOD1 and far, one mesh for the backdrop. LOD0 and LOD1 have fixed slots
+  of equal patches, reserved for the largest ring; a patch finds its map through its instance number (`uTerPatch`).
+- LOD0 is on the 5 m nodes with the R4 diagonal on **every** tier. An LOD1 tile is four parts, hidden one by one.
+- Far terrain: one geometry per 2.5 km chunk of patches with skirts per tile; masked tiles collapse in the vertex shader.
+- Backdrop: rings around the world, spacing growing outwards. The innermost ring shares every far-grid node of the border.
+- Ground that lies wholly deeper than 9 m under the sea is not drawn near the camera; all-sea tiles never in the far field; all-sea quads
+  of the backdrop neither. The `ocean` surface has to be opaque there.
+- **Coverage maps** as in DESIGN 6.4 (R road, G hardscape, B water, A sand; two opaque canvases, GPU merge, own mip chain
+  per layer), in three texture arrays of 1024², 512² and 256² layers. A map reaches 4 m (LOD1: 8 m) beyond its square so that filtering shows
+  no seam. The shader sharpens the border between the two strongest families to one pixel, measured across the edge.
+- **Additions to 6.4**, same formats:
+  - The value in a channel is coverage × a `LEVEL` per class, so that classes of one family (asphalt and cobble, pavement and
+    plaza) also meet in a crisp line, not on the 1 m grid. Wheel tracks are a shortfall of up to 6 % along the lanes.
+  - Id texture 256² per quadrant or tile (1 m and 2 m cells, 3 cells of gutter). R packs one class per hard family, G the
+    natural class (5 bits) and the family of the cell (3 bits). Each family holds the class of its nearest cell, because edges cross
+    cells whose centre lies on the other side.
+- Natural borders are ragged by noise (up to about 3 m); dirt tracks keep their width. Against roads and paved ground the
+  border wavers by 1 to 2 cm at the 1024² maps, always as one line: the noise moves it towards the same side from both sides.
+- Water classes are discarded in LOD0 only while `ctx.systems.ocean` exists, else painted flat; flat at LOD1.
+- Sand, rock and dune are wet below about 0.5 m above the sea, whatever polygon they belong to.
+- Slopes steeper than about 45° of natural classes turn into bedded rock.
+- From 0.35 to 0.95 of the LOD1 radius the colour fades into the overview picture. LOD1 and far triangles stand above the water
+  over cells that are sea in the picture, so at load the colours of the nearest land are drawn out over the sea there (by the
+  cover class of the nodes, some hundred metres far). Pools and streams more than two texels from the sea keep their blue.
+- A quadrant that finds no free layer of its map size takes the other one and is looked at again as soon as a layer is given back.
+- Samplers of its own in the near material: coverage ×2, ids, detail, overview = 5.
+
+## Knobs per tier
+
+| | low | medium | high | ultra |
+|---|---|---|---|---|
+| 1024² maps up to (+20 m hysteresis) | 100 m | 100 m | 150 m | 150 m |
+| detail layers | 256² | 512² | 512² | 512² |
+| normals, second octave, grime | no | yes | yes | yes |
+| puddles | no | no | yes | yes |
+| overview picture | half size | full | full | full |
+| backdrop spacing | 250 m | 250 m | 125 m | 125 m |
+| map and id memory reserved | 41 MB | 50 MB | 74 MB | 99 MB |
+
+Maps are reserved for the largest ring at `init`; staging canvases (8.4 MB each at 1024²) come on demand and are freed after 240 idle frames.
+
+## Known limits
+
+- Building footprints, kerbs, markings and grass blades are other systems' work: alone, the town looks like a paved plain.
+- Where three classes meet, the smallest can lose a sliver of up to about 25 cm; next to a third class of the same family
+  a hair-thin line of it may show.
+- Class pairs of equal level (gravel–pitch) would meet on the 1 m grid; see `LEVEL`.
+- Wave calçada appears on part of the plaza area, by noise, always in the same direction.
+- LOD1 maps have 2 m texels: beyond the LOD0 ring pavement edges are soft and a little beaded, most visible on Low.
+- Patterns are projected from above: they stretch on steep paved banks.
+- The maps and the overview are render targets: after a lost WebGL context they are empty until they are rebuilt.
+- No frame rate and no canvas time were measured on a real GPU.
+- Peaks of up to a few metres show at LOD1 and far where the coarser grid cuts banks and breakwaters.
+- One upload of a 1024² staging canvas is one scheduler slice and takes longer than 2 ms here in software GL.
+
+## Tests
+
+`tests/unit/terrain.{grid,maps}.test.mjs`; `node tests/e2e/run.mjs terrain`: `stream` (S5 after every scheduler slice, holes by ray
+march at four heights, mesh = collider, painted class = `surfaceAt`, leaks, tiers, disposal), `edges` (a line across a
+road's border changes class once, no sea-blue ground above the water, map sizes after hops), `look` (pictures, budgets,
+`surfaceLook`, real world when `data/` exists). Pictures: `tests/out/terrain/`.

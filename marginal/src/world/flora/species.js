@@ -1,0 +1,51 @@
+/**
+ * Plant types: the 14 placed species of `classes.treeSpecies`, the wild and garden shrubs of the
+ * scatter, and the clumps that stand for a piece of wood at a distance (three-free).
+ *
+ * A `type` is an index into `TYPES`; types 0…13 are the ids of `treeSpecies`.
+ */
+
+/** Variants per species: large trees that stand in rows get two. */
+const VARIANTS = {
+  umbrellaPine: 2, maritimePine: 2, datePalm: 2, plane: 2, jacaranda: 2, olive: 2, eucalyptus: 2, oak: 2,
+};
+
+/** Shrubs of the scatter, sizes at scale 1. */
+export const SHRUBS = [
+  { name: 'lentisk', height: 1.7, crownR: 1.5, trunkR: 0 },
+  { name: 'broom', height: 1.6, crownR: 1.0, trunkR: 0 },
+  { name: 'hedge', height: 1.3, crownR: 0.8, trunkR: 0 },
+  { name: 'oleander', height: 2.2, crownR: 1.3, trunkR: 0 },
+];
+
+/** Clumps: what grows in them, [species, share]; `size` = radius of the patch in metres. */
+export const CLUMPS = [
+  { name: 'clumpPine', size: 11, of: [['umbrellaPine', 5], ['maritimePine', 3]] },
+  { name: 'clumpGum', size: 11, of: [['eucalyptus', 6], ['maritimePine', 2]] },
+  { name: 'clumpOak', size: 11, of: [['oak', 5], ['maritimePine', 2], ['olive', 1]] },
+];
+
+/** How the shadow proxy of a form looks: bottom of the crown (share of the height), kind of cell. */
+const PROXY = {
+  umbrella: [0.74, 0], conifer: [0.3, 0], palm: [0.66, 1], round: [0.32, 0], spread: [0.48, 0], column: [0.05, 0], shrub: [0, 0],
+};
+
+/**
+ * @param {object[]} treeSpecies `world.classes.treeSpecies`
+ * @returns {{ types: object[], id: Record<string, number> }} `types[i]` = `{ name, height, crownR, trunkR,
+ *   form, variants, base }`; `base` = the first row of the type in the table of variants. Clumps have `of`.
+ */
+export function plantTypes(treeSpecies) {
+  const types = [];
+  let base = 0;
+  const add = (t) => {
+    types.push({ ...t, base });
+    base += t.variants;
+  };
+  for (const s of treeSpecies) {
+    add({ name: s.name, height: s.height, crownR: s.crownR, trunkR: s.trunkR, form: s.form, variants: VARIANTS[s.name] || 1, proxy: PROXY[s.form] });
+  }
+  for (const s of SHRUBS) add({ ...s, form: 'shrub', variants: 1, proxy: PROXY.shrub });
+  for (const c of CLUMPS) add({ ...c, form: 'clump', variants: 1 });
+  return { types, id: Object.fromEntries(types.map((t, i) => [t.name, i])), rows: base };
+}

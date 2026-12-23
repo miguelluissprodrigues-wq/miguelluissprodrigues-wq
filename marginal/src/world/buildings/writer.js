@@ -1,0 +1,107 @@
+/**
+ * Growing packed vertex buffers. Two layouts: walls (36 bytes) and solids (28 bytes), and bare
+ * positions for shadow casters. `take()` hands over the arrays with bounds and starts afresh.
+ */
+const LAYOUTS = {
+  wall: [
+    ['position', Float32Array, 3, false], ['normal', Int8Array, 4, true], ['aUv', Int16Array, 2, false],
+    ['aBay', Uint8Array, 4, false], ['aLook', Uint8Array, 4, false], ['aMore', Uint8Array, 4, false], ['aTint', Uint8Array, 4, true],
+  ],
+  solid: [
+    ['position', Float32Array, 3, false], ['normal', Int8Array, 4, true], ['aUv', Int16Array, 2, false],
+    ['aLook', Uint8Array, 4, false], ['aTint', Uint8Array, 4, true],
+  ],
+  shadow: [['position', Float32Array, 3, false]],
+};
+
+const clampCm = (v) => Math.max(-32768, Math.min(32767, Math.round(v * 100)));
+
+export class Writer {
+  /** @param {'wall'|'solid'|'shadow'} layout */
+  constructor(layout) {
+    this.layout = LAYOUTS[layout];
+    this.capacity = 4096;
+    this.n = 0;
+    this.indices = [];
+    this.data = this.layout.map(([, Type, size]) => new Type(this.capacity * size));
+    this.columns = Object.fromEntries(this.layout.map(([name], k) => [name, k]));
+  }
+
+  _grow() {
+    this.capacity *= 2;
+    this.data = this.data.map((old) => {
+      const next = new old.constructor(old.length * 2);
+      next.set(old);
+      return next;
+    });
+  }
+
+  /** One vertex. `u`, `v` in metres; the byte columns are `[a, b, c, d]`. @returns {number} its index */
+  vertex(x, y, z, normal, u, v, look, tint, bay, more) {
+    if (this.n === this.capacity) this._grow();
+    const { n, data, columns } = this;
+    data[0][3 * n] = x;
+    data[0][3 * n + 1] = y;
+    data[0][3 * n + 2] = z;
+    if (data.length > 1) {
+      for (let k = 0; k < 3; k++) data[1][4 * n + k] = Math.round(normal[k] * 127);
+      data[2][2 * n] = clampCm(u);
+      data[2][2 * n + 1] = clampCm(v);
+      for (let k = 0; k < 4; k++) {
+        data[columns.aLook][4 * n + k] = look[k];
+        data[columns.aTint][4 * n + k] = tint[k];
+        if (bay) {
+          data[columns.aBay][4 * n + k] = bay[k];
+          data[columns.aMore][4 * n + k] = more[k];
+        }
+      }
+    }
+    return this.n++;
+  }
+
+  /** Triangle by vertex index. */
+  triangle(a, b, c) {
+    this.indices.push(a, b, c);
+  }
+
+  /** Four corners in order as two triangles. */
+  quad(a, b, c, d) {
+    this.indices.push(a, b, c, a, c, d);
+  }
+
+  /** @returns {object|null} `{ attributes: { name: { array, itemSize, normalized } }, index, vertices, box, centre, radius }` */
+  take() {
+    if (!this.indices.length) {
+      this.n = 0;
+      return null;
+    }
+    const attributes = {};
+    this.layout.forEach(([name, , itemSize, normalized], k) => {
+      attributes[name] = { array: this.data[k].slice(0, this.n * itemSize), itemSize, normalized };
+    });
+    const index = this.n > 65535 ? Uint32Array.from(this.indices) : Uint16Array.from(this.indices);
+    const p = attributes.position.array;
+    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        box[k] = Math.min(box[k], p[i + k]);
+        box[k + 3] = Math.max(box[k + 3], p[i + k]);
+      }
+    }
+    const out = { attributes, index, vertices: this.n, box };
+    this.n = 0;
+    this.indices = [];
+    return out;
+  }
+}
+
+/** Returns true about every 1.5 ms: the moment for a job to yield. */
+export function pacer(ms = 1.5) {
+  let next = performance.now() + ms;
+  return () => {
+    const now = performance.now();
+    if (now < next) return false;
+    next = now + ms + 0.2;                          // the job resumes a little later
+    return true;
+  };
+}

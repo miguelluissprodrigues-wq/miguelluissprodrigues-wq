@@ -1,0 +1,324 @@
+/**
+ * From a `bld` record to something the builders can work with: rings, edges with their
+ * neighbours, storey heights, the front of the house, the wall panels and their window bays.
+ * No three, no DOM: runs in Node.
+ */
+import { hash32, mulberry32 } from '../../core/hash.js';
+
+const SINK = 0.8;                                   // walls start this far below the lowest ground
+const EDGE_MARGIN = 0.4;                            // no opening closer than this to the end of a wall
+const ROW_BAY = 7.2;                                // width of one house in a long row
+const GRID = 16;                                    // metres, cells of the search for neighbours
+const CLOSE = 0.35;                                 // metres: a neighbour nearer than this leaves no room for an eave
+const DOOR_DROP = 2.2;                              // metres a flight of steps climbs to a door
+const DOOR_SUNK = 0.5;                              // metres the ground may stand above the floor at a door
+const byte = (v) => Math.floor(v * 20 + 1e-6) / 20; // storey heights as the façade shader gets them
+const ROW_MIN = 14;                                 // walls longer than this are rows of houses
+
+/** Records of one tile by mass id. */
+export function massIndex(bld) {
+  const map = new Map();
+  for (let i = 0; i < bld.count; i++) {
+    const list = map.get(bld.mass[i]);
+    if (list) list.push(i);
+    else map.set(bld.mass[i], [i]);
+  }
+  return map;
+}
+
+/** Is (x, z) inside the outer ring of record i? */
+export function insideOuter(bld, i, x, z) {
+  const r = bld.ringStart[i];
+  const { xz } = bld;
+  let inside = false;
+  for (let v = bld.vertStart[r], e = bld.vertStart[r + 1], u = e - 1; v < e; u = v++) {
+    const zv = xz[2 * v + 1];
+    const zu = xz[2 * u + 1];
+    if (zv > z !== zu > z && x < ((xz[2 * u] - xz[2 * v]) * (z - zv)) / (zu - zv) + xz[2 * v]) inside = !inside;
+  }
+  return inside;
+}
+
+/** Records of one tile by place: `at(x, z, visit(i))` calls for every footprint over a point. */
+export class FootprintGrid {
+  constructor(bld) {
+    this.bld = bld;
+    this.cells = new Map();
+    const { xz } = bld;
+    for (let i = 0; i < bld.count; i++) {
+      let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let v = bld.vertStart[bld.ringStart[i]], e = bld.vertStart[bld.ringStart[i] + 1]; v < e; v++) {
+        x0 = Math.min(x0, xz[2 * v]);
+        x1 = Math.max(x1, xz[2 * v]);
+        z0 = Math.min(z0, xz[2 * v + 1]);
+        z1 = Math.max(z1, xz[2 * v + 1]);
+      }
+      for (let cx = Math.floor(x0 / GRID); cx <= Math.floor(x1 / GRID); cx++) {
+        for (let cz = Math.floor(z0 / GRID); cz <= Math.floor(z1 / GRID); cz++) {
+          const key = cx * 65536 + cz;
+          const list = this.cells.get(key);
+          if (list) list.push(i);
+          else this.cells.set(key, [i]);
+        }
+      }
+    }
+  }
+
+  at(x, z, visit) {
+    for (const i of this.cells.get(Math.floor(x / GRID) * 65536 + Math.floor(z / GRID)) || []) {
+      if (insideOuter(this.bld, i, x, z)) visit(i);
+    }
+  }
+}
+
+/** Hash of a building: its first vertex in world decimetres (DATA_FORMAT 7.5, D 8). */
+export function buildingSeed(bld, i) {
+  const v = bld.vertStart[bld.ringStart[i]];
+  return hash32(Math.round(bld.xz[2 * v] * 10), Math.round(bld.xz[2 * v + 1] * 10));
+}
+
+/**
+ * @typedef {object} Building
+ * @property {number} i record, `mass`, `seed` (of the footprint), `rnd()` a stream of its own
+ * @property {object} kind, roof, style class entries; `palette` the id
+ * @property {{shop,annex,blank}} is flags as booleans
+ * @property {number} base lowest ground, `eave`, `floors`, `floorH`, `groundH` (multiples of 5 cm, so that geometry
+ *   and façade shader agree); `floor0` = height of the ground floor
+ * @property {object[][]} rings edges per ring; `other` eave of the neighbour behind a party edge, `close` of one
+ *   that stands within 35 cm of a free edge, else NaN
+ */
+
+/**
+ * @param {object} world WorldData
+ * @param {object} bld `TileData.bld`
+ * @param {number} i
+ * @param {(mass: number, x: number, z: number, self: number) => number} eaveAt eave of the building of the same
+ *   mass at a point; NaN when none is known there
+ * @returns {Building}
+ */
+export function readBuilding(world, bld, i, eaveAt) {
+  const { classes, ids } = world;
+  const flags = bld.flags[i];
+  const has = (name) => (flags & (1 << ids.bldFlag[name])) !== 0;
+  const kind = classes.buildingKind[bld.kind[i]];
+  const seed = buildingSeed(bld, i);
+  const base = bld.base[i];
+  const eave = bld.eave[i];
+  const floors = Math.max(1, bld.floors[i]);
+  let { floorH, groundH } = has('annex') ? classes.buildingKind[ids.buildingKind.annex] : kind;
+  const stack = groundH + (floors - 1) * floorH;
+  if (eave - base < stack - 0.05) {                 // lower than its floors need: lower ceilings
+    const s = (eave - base) / stack;
+    floorH = byte(floorH * s);
+    groundH = byte(Math.max(eave - base - (floors - 1) * floorH, 0.05));           // the ground floor takes what rounding leaves
+  }
+  const rings = [];
+  let sx = 0;
+  let sz = 0;
+  let perimeter = 0;
+  for (let r = bld.ringStart[i]; r < bld.ringStart[i + 1]; r++) {
+    const from = bld.vertStart[r];
+    const n = bld.vertStart[r + 1] - from;
+    const ring = [];
+    for (let k = 0; k < n; k++) {
+      const v = from + k;
+      const w = from + ((k + 1) % n);
+      const p = [bld.xz[2 * v], bld.xz[2 * v + 1]];
+      const q = [bld.xz[2 * w], bld.xz[2 * w + 1]];
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (l < 1e-3) continue;
+      const dx = (q[0] - p[0]) / l;
+      const dz = (q[1] - p[1]) / l;
+      const e = { p, q, l, dx, dz, nx: -dz, nz: dx, party: !!bld.party[v], other: NaN, close: NaN };       // n outwards
+      const beside = (t) => eaveAt(bld.mass[i], p[0] + (q[0] - p[0]) * t + e.nx * CLOSE, p[1] + (q[1] - p[1]) * t + e.nz * CLOSE, i);
+      if (e.party) e.other = beside(0.5);
+      else {                                        // not touching, but too near for an eave between the two
+        const near = [0.15, 0.5, 0.85].map(beside).filter((y) => !Number.isNaN(y));
+        if (near.length > 1) e.close = Math.min(...near);
+      }
+      if (!rings.length) {
+        sx += ((p[0] + q[0]) / 2) * l;
+        sz += ((p[1] + q[1]) / 2) * l;
+        perimeter += l;
+      }
+      ring.push(e);
+    }
+    rings.push(ring);
+  }
+  return {
+    i, mass: bld.mass[i], seed, rnd: mulberry32(seed), kind, roof: classes.roofType[bld.roof[i]],
+    style: classes.style[bld.style[i]], palette: bld.palette[i],
+    is: { shop: has('shop'), annex: has('annex'), blank: has('blank') || has('annex') || bld.style[i] === ids.style.blank },
+    base, eave, floors, floorH, groundH, floor0: eave - groundH - (floors - 1) * floorH,
+    rings, cx: sx / perimeter, cz: sz / perimeter,
+  };
+}
+
+/** Bottom of the wall on an edge: below the ground, or the neighbour's eave on a party edge. */
+export function wallBottom(b, e) {
+  if (!e.party || Number.isNaN(e.other)) return b.base - SINK;            // unknown neighbour: a full blank wall
+  return e.other;
+}
+
+/** Height of the floor of storey k. */
+export const storeyFloor = (b, k) => (k ? b.floor0 + b.groundH + (k - 1) * b.floorH : b.floor0);
+
+/**
+ * The free edges of a building that are long enough for a door, best front first: the front faces the nearest street.
+ * @param {Building} b
+ * @param {(x: number, z: number) => { x, z } | null} street nearest point of a street
+ * @returns {object[]}
+ */
+export function rankFronts(b, street) {
+  const at = street(b.cx, b.cz);
+  const to = at && { x: at.x, z: at.z };
+  const ranked = [];
+  for (const e of b.rings[0]) {
+    if (e.party || e.l < 2.2) continue;
+    let score = Math.min(e.l, 9) * 0.05;
+    if (to) {
+      const x = to.x - (e.p[0] + e.q[0]) / 2;
+      const z = to.z - (e.p[1] + e.q[1]) / 2;
+      const d = Math.hypot(x, z) || 1;
+      score += (x * e.nx + z * e.nz) / d - d * 0.01;
+    }
+    ranked.push([score, e]);
+  }
+  return ranked.sort((p, q) => q[0] - p[0]).map(([, e]) => e);
+}
+
+/** The front of a building, or null. */
+export const findFront = (b, street) => rankFronts(b, street)[0] ?? null;
+
+/**
+ * Cut the free walls into panels and lay out the window bays. Bays never reach a corner:
+ * the outer `EDGE_MARGIN` of a panel is always plain wall.
+ * @param {Building} b
+ * @param {object} o
+ * @param {object|null} o.front from `findFront`
+ * @param {object[]} [o.fronts] from `rankFronts`: where to put the door when the front has no place for one
+ * @param {(x: number, z: number) => boolean} [o.taken] is there a building at this point?
+ * @param {(x: number, z: number) => number} o.ground terrain height
+ * @returns {object[]} panels `{ edge, p, q, l, n, bay, start, seed, front, low, door, garage, balcony, ground0, ground1 }`:
+ *   `n` bays of `bay` metres, the first beginning `start` metres after `p`; `low` storeys hidden by the
+ *   slope; `door` a bay or -1, in storey `low`; `doorGround` the terrain before it; `garage` a bay of the ground floor or -1; `balcony` = `{ period, phase, run }` or null
+ */
+export function wallPanels(b, { front, fronts = [], ground, taken = null }) {
+  const out = [];
+  const row = ['terrace', 'townhouse', 'house'].includes(b.kind.name) && !b.is.blank;
+  const openings = b.kind.windows && !b.is.blank && b.style.bay > 0;
+  for (const ring of b.rings) {
+    for (const e of ring) {
+      if (e.party) continue;
+      const parts = row && e.l > ROW_MIN ? Math.round(e.l / ROW_BAY) : 1;
+      for (let j = 0; j < parts; j++) {
+        const at = (t) => [e.p[0] + (e.q[0] - e.p[0]) * t, e.p[1] + (e.q[1] - e.p[1]) * t];
+        const p = j ? at(j / parts) : e.p;
+        const q = j < parts - 1 ? at((j + 1) / parts) : e.q;
+        const l = e.l / parts;
+        const seed = parts > 1 ? hash32(b.seed, Math.round(p[0] * 10), Math.round(p[1] * 10)) : b.seed;
+        const g0 = ground(p[0], p[1]);
+        const g1 = ground(q[0], q[1]);
+        const panel = {
+          edge: e, p, q, l, n: 0, bay: 3, start: 0, seed, parts, front: e === front, low: 0, door: -1, doorGround: 0, garage: -1,
+          balcony: null, ground0: g0, ground1: g1,
+        };
+        out.push(panel);
+        if (openings) layBays(b, panel);
+      }
+    }
+  }
+  if (openings) {
+    for (const w of out) if (w.front) placeDoor(b, w, ground, taken);
+    // The slope or a neighbour is in the way there: any other free wall, the best one first.
+    for (const e of out.some((w) => w.door >= 0) ? [] : fronts) {
+      if (e === front) continue;
+      const found = out.filter((w) => w.edge === e).some((w) => {
+        if (!w.n) layBays(b, w, true);
+        return placeDoor(b, w, ground, taken);
+      });
+      if (found) break;
+    }
+  }
+  return out;
+}
+
+/** Put the door into a bay of a panel: the preferred one, else the nearest where the ground is right. */
+function placeDoor(b, w, ground, taken) {
+  if (!w.n || w.low >= b.floors) return false;
+  const h = hash32(w.seed, 11);
+  const e = w.edge;
+  const want = b.floors > 2 ? w.n >> 1 : (h >>> 4) % w.n;
+  const floor = storeyFloor(b, w.low);
+  const bays = Array.from({ length: w.n }, (_, c) => c).sort((c, d) => Math.abs(c - want) - Math.abs(d - want) || c - d);
+  for (const c of bays) {
+    const a = w.start + (c + 0.5) * w.bay;
+    const x = w.p[0] + e.dx * a;
+    const z = w.p[1] + e.dz * a;
+    const y = ground(x + e.nx * 0.5, z + e.nz * 0.5);
+    if (floor - y > DOOR_DROP || y - floor > DOOR_SUNK || (taken && taken(x + e.nx * 0.6, z + e.nz * 0.6))) continue;
+    w.door = c;
+    w.doorGround = y;
+    if (!w.low && (b.kind.name === 'house' || b.kind.name === 'villa') && w.n > 1 && w.bay >= 2.7 && (h >>> 8) % 100 < 45) {
+      w.garage = c + 1 < w.n ? c + 1 : c - 1;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** `always`: also where chance would leave a plain wall. */
+function layBays(b, w, always = false) {
+  const { style } = b;
+  const space = w.l - 2 * EDGE_MARGIN;
+  const h = hash32(w.seed, 11);
+  let n = Math.floor(space / style.bay + 0.15);
+  if (n < 1 && space >= 1.3) n = 1;
+  if (n < 1) return;
+  // A house has windows where rooms are: some side walls stay plain.
+  if (!always && !w.front && b.floors < 3 && w.l < 7 && h % 5 === 0) return;
+  const bay = Math.floor(Math.min(space / n, style.bay * 1.4) * 20) / 20;
+  w.n = Math.min(n, 250);
+  w.bay = bay;
+  w.start = (w.l - w.n * bay) / 2;
+  const high = Math.max(w.ground0, w.ground1);
+  if (high > b.floor0 + 0.9) w.low = Math.min(b.floors, 1 + Math.floor((high - b.floor0 - 0.9) / b.floorH));
+  w.balcony = balconies(b, w, h);
+}
+
+/** Which columns of bays carry balconies: column c when `(c + phase) % period < run`. */
+function balconies(b, w, h) {
+  if (!b.style.balconies || b.floors < 2 || w.l < 4) return null;
+  const r = (h >>> 12) % 100;
+  const flats = b.kind.name === 'apartments' || b.kind.name === 'hotel';
+  if (!flats && !w.front) return null;
+  if (flats && !w.front && (w.l < 9 || r < 25)) return null;
+  if (b.style.name === 'azulejo') return { period: 1 + (r % 2), phase: 0, run: 1 };
+  if (b.style.name === 'villa') return r < 60 ? { period: 4, phase: r % 3, run: Math.min(2, w.n) } : null;
+  if (w.n < 3) return { period: 1, phase: 0, run: 1 };
+  return [
+    { period: 1, phase: 0, run: 1 }, { period: 2, phase: 0, run: 1 }, { period: 3, phase: 0, run: 2 },
+    { period: 4, phase: 0, run: 3 }, { period: 3, phase: 1, run: 2 },
+  ][r % 5];
+}
+
+/** Does column c of a panel have a balcony? The façade shader does the same sum. */
+export const hasBalcony = (p, c) => !!p && (c + p.phase) % p.period < p.run;
+
+/** Is (x, z) inside a polygon of `[x, z]` rings and at least `margin` from every edge? */
+export function insideRings(rings, x, z, margin = 0) {
+  let inside = false;
+  for (const ring of rings) {
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [ax, az] = ring[i];
+      const [bx, bz] = ring[j];
+      if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+      if (margin > 0) {
+        const l2 = (bx - ax) ** 2 + (bz - az) ** 2 || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l2));
+        if (Math.hypot(ax + (bx - ax) * t - x, az + (bz - az) * t - z) < margin) return false;
+      }
+    }
+  }
+  return inside;
+}

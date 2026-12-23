@@ -1,0 +1,16 @@
+{
+  "name": "marginal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MARGINAL — an original open-world driving and crime game set on the real Cascais–Estoril coast",
+  "scripts": {
+    "serve": "node tools/serve.mjs",
+    "test": "node --test tests/unit/",
+    "e2e": "node tests/e2e/run.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "three": "0.187.0"
+  }
+}

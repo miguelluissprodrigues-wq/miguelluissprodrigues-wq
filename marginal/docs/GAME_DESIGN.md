@@ -1,0 +1,721 @@
+# MARGINAL — Costa do Sol · Game design
+
+Everything here is original to this game. Names of people, companies, vehicles, radio
+stations and venues are invented; if a name here turns out to match something real,
+change it. Real things in the game are limited to geography and public landmarks, under
+the originality rules of `docs/DESIGN.md` section 0. This document is frozen before
+build wave 2; the HUD and screen mock-ups of section 7 are binding for the UI.
+
+Every player-facing string exists in English and in European Portuguese (pt-PT spelling
+and vocabulary). Proper names are not translated.
+
+## 1. Premise
+
+Early summer. **Tiago "Tico" Maré**, 27, steps off the train at Cascais after four years
+driving delivery trucks abroad. He grew up in the fishermen's quarter and was once the
+fastest kart kid on the coast, until the money ran out. He is back because the family
+trawler, the *Flor da Baía*, has been seized over a debt quietly bought up by
+**Vasco Quintela**, a developer who is buying the bay one berth, one licence and one old
+house at a time. Tico has one marketable talent: nobody on the Linha drives like him.
+He starts taking driving jobs to buy the boat back and ends up taking Quintela's
+operation apart.
+
+Tone: sun, salt, dry humour, small-town loyalties. A caper, not a bloodbath.
+
+## 2. Cast
+
+| who | role |
+|---|---|
+| **Tico Maré** | the player. Quiet, stubborn, funny when cornered. |
+| **Mestre Zé Maré** | his father, fisherman. Proud; disapproves of how Tico earns the money. Keeps the family's fishing-gear store on the quay. |
+| **Tia Graça** | aunt; runs *A Nortada*, a kiosk-tasca ("quiosque") with a few terrace tables on a public square by the bay. Gives the first jobs. |
+| **Bia Sardinha** | childhood friend, mechanic; works out of a shed in an industrial yard at Alcabideche. Repairs, resprays, upgrades, buys cars, sets time trials. |
+| **Nigel "o Inglês" Ashdown** | faded British yacht broker living on a boat at a marina pontoon. Fixer who knows everybody's secrets. |
+| **Íris Valadão** | runs the night races on the Marginal with her crew, *a Linha*. Rival, then ally. |
+| **Vasco Quintela** | developer, antagonist. Charming in public, patient, ruthless. Lives in a modern walled compound in the Quinta da Marinha area. |
+| **Hélder "Caixão" Caixeiro** | Quintela's driver and enforcer, former rally co-driver. Recurring chase opponent. |
+| **Inspetora Salomé Rocha** | detective who wants Quintela and is happy to use Tico to get him. |
+| **Dona Amélia** | elderly neighbour being squeezed out of her home; her thread is the heart of chapter 3. |
+
+Quintela's company and every other organisation in the story are invented. No real
+business, institution or residence is a target, an employer, a villain or a mission
+giver.
+
+## 3. Story missions
+
+Four chapters, twelve missions. Each mission is authored as data (steps, triggers,
+dialogue) for the mission runtime. Dialogue is short subtitled lines in English and
+European Portuguese. Every mission marker and meeting point is a public space or one of
+the invented venues of section 9, referenced by anchor id.
+
+**Chapter 1 — Maré Baixa (Low Tide)**
+
+1. **Regresso** — Arrive by train at golden hour. Walk from the station forecourt to the
+   square by the bay where *A Nortada* stands (on-foot tutorial: move, sprint, camera).
+   Take Tia Graça's tired van to the fishing quay, load crates at the family store, and
+   bring them back to the kiosk (driving tutorial: throttle, brake, handbrake, GPS).
+   Unlocks the safehouse (the Maré store on the quay) and saving.
+2. **Carga Fresca** — Deliver fish crates to three seafront drop points — a beach car
+   park, a lay-by on the Marginal and a square — where the cooks wait with their
+   trolleys, before the fish spoils: timer plus a cargo-care meter that drops with
+   impacts and hard cornering.
+3. **O Inglês** — Meet Nigel on the marina pontoon. Drive his "borrowed" classic
+   convertible to a viewpoint at Monte Estoril without a scratch while he talks; then
+   shake off two of Quintela's cars (first pursuit, no police).
+
+**Chapter 2 — Linha**
+
+4. **Noite na Marginal** — Qualify in Íris's night sprint along the Marginal, from a
+   seafront car park in Cascais to a beach car park at São João do Estoril, against
+   three drivers, with live traffic.
+5. **Oficina** — Fetch a project car for Bia from a lay-by on the hill road above
+   Malveira da Serra and bring it down the Guincho road intact to her yard; then set a
+   lap under her target time at the Autódromo.
+6. **Vista Mar** — Tail Caixão's SUV from the public gardens at Estoril to a viewpoint
+   car park above the coast without being noticed (stay inside a distance band; too
+   close or too far fails).
+7. **Papelada** — At night, slip on foot into Quintela's site cabin, an invented cabin
+   in a fenced yard on a vacant plot (guards with vision cones, no weapons needed),
+   take the land-registry folder, and get away by car with heat 2.
+
+**Chapter 3 — Costa do Sol**
+
+8. **Maré Viva** — Take three of Quintela's company vans from public car parks around
+   town and deliver each to Bia's yard before the clock runs out. Police attention
+   grows with each.
+9. **Estrada do Guincho** — Chase Quintela's courier out along the coast road and stop
+   the car before it reaches the car park at the Guincho dunes (pursuit with a damage
+   bar on the target).
+10. **Casa da Dona Amélia** — From a public square in the old town, drive Dona Amélia
+    and her whole life in a loaded van to the square at Alcabideche where her daughter
+    waits, gently, while Caixão's cars try to run you off the road.
+
+**Chapter 4 — Boca do Inferno**
+
+11. **Leilão** — Cross the whole map in rush hour, from the Guincho dunes car park to
+    the station forecourt at São Pedro do Estoril, to hand the bought-back debt papers
+    to the court clerk before her train leaves; then, wearing Rocha's wire, accept
+    Quintela's challenge: a two-car duel at the Autódromo.
+12. **Boca do Inferno** — Quintela runs with the ledger. A multi-stage chase from his
+    compound along the cliffs under heat 4, ending at the Boca do Inferno viewpoint.
+    Final choice: hand the ledger to Rocha or to Nigel (two short endings). The
+    *Flor da Baía* sails again either way.
+
+Missions 1–3 use only the verbs drive-to, deliver and escape and are built first.
+
+## 4. Side activities
+
+- **Táxi** — pick up fares at taxi ranks and squares, drive them to the public place
+  they ask for; pay depends on time and comfort.
+- **Estafeta** — scooter courier runs between public drop points against the clock.
+- **Volta de tuk-tuk** — drive tourists past landmark checkpoints smoothly (comfort
+  meter); they tip for views and complain about kerbs.
+- **Corridas de rua** — six street races that unlock after mission 4.
+- **Contra-relógio** — time trials: Autódromo laps, the Guincho hill road, old-town
+  sprint.
+- **Saltos** — ten marked stunt jumps.
+- **Azulejos** — sixty hand-painted tiles hidden around the map in public places; each
+  one found fills a square of a mural on the safehouse wall.
+- **Miradouros** — twelve viewpoints to discover; each becomes a postcard in the phone.
+- **Encomendas da Bia** — a list of specific car models she wants delivered undamaged.
+- **Street encounters** (random): return a snatched bag, give a stranded driver a push
+  start, take a lost tourist to a landmark, an impromptu race invitation at a red light.
+
+## 5. Systems
+
+**Heat ("Alerta")** — levels 0 to 5, shown as up to five blue siren-lamp pips (7.4).
+The system id is `heat`; it emits `heat:change { level, prev }`.
+
+| level | cause (examples) | response |
+|---|---|---|
+| 1 | reckless driving near a patrol, hitting a parked car, a punch | nearest patrol follows and orders you to stop; give up or leave their sight |
+| 2 | hit-and-run, stealing an occupied car, ignoring level 1 | two cars pursue, try to box you in |
+| 3 | hitting an officer's car repeatedly, weapon fired | more cars, PIT attempts, roadblocks on your route |
+| 4 | sustained mayhem | intervention vans, helicopter with searchlight |
+| 5 | story finale, extreme play | everything, closed roads |
+
+Heat has two states. **Seen**: at least one officer has sight of you; the pips blink.
+**Search**: nobody has sight; the pips glow steady, a search zone shows on the tile map
+and a search bar drains. Stay unseen until the bar is empty and heat returns to 0. A
+respray at Bia's yard or at one of the two roadside spray tents clears heat up to level
+2. Being stopped and surrounded at low speed for a few seconds, or pulled from the car,
+means **arrested**: restart on the public pavement outside the police station minus a
+fine and your weapons (7.11). Health zero means **knocked out**: restart outside the
+Hospital minus a bill (7.11). Heat is not saved; it is 0 after loading.
+
+**Health and harm** — 100 health, regenerates slowly up to 50. Food carts on squares
+and promenades (pastel de nata, bifana, grilled sardines) restore it. Vest pickup adds
+100 armour. Characters who are hit fall and fade; no blood.
+
+**Weapons** — fists, wooden bat, pistol, shotgun. Invented names, generic shapes.
+Switched with a simple inline strip (7.6). Bystanders are never mission targets.
+
+**Vehicles** — any unlocked car can be taken; occupied cars mean pulling the driver out
+(a crime if seen). Parked cars may be locked: a short break-in, sometimes an alarm.
+Damage: bodywork deforms, lights break, handling degrades, the engine smokes then
+fails; cars in deep water stall and sink. Fuel is not simulated.
+
+**Money (€)** — earned from missions, activities, cars sold to Bia (one a day),
+collectibles. Spent on repairs and resprays, upgrades (engine, tyres, brakes, colour),
+outfits (from the wardrobe trunk at a safehouse), fines and hospital bills, and three
+properties with garages, each an invented structure on vacant ground: the loft over the
+Maré store, a hillside garage at Monte Estoril and a boat shed on the marina
+hardstanding.
+
+**Phone** — in-game menu (7.15): Mapa (full map, waypoints, legend), Missões, Contactos
+(call Bia for your stored car, Nigel for jobs), Rádio, Câmara (photo mode), Definições,
+Guardar (only at a safehouse; autosave after missions).
+
+**Radio** — four generative stations composed in code, plus engine-only "off". The
+names are obviously invented and there are no presenters, real songs or jingles; a
+station is identified by a short synthesised chime and its name toast (7.7).
+
+| id | name | music |
+|---|---|---|
+| `paredao` | Emissora do Paredão | sunny synth-pop |
+| `cais7` | Cais 7 | slow plucked strings |
+| `guincho` | Posto do Guincho | electronic |
+| `boca` | Boca do Inferno FM | surf-rock drive |
+
+**World rhythm** — one game day is 48 real minutes. Traffic peaks 08:00–09:30 and
+17:30–19:30 and is sparse at night. Beaches fill 11:00–18:00 in clear weather;
+promenade joggers at dawn; old town busy in the evening. Church bells on the hour.
+A suburban train with a generic livery runs the Linha de Cascais. Summer weather:
+mostly clear, sea fog at Guincho some mornings, the odd overcast day and shower, steady
+north wind in the afternoon (the *nortada*).
+
+## 6. Vehicles (all invented)
+
+Vehicles have neutral ids and no maker names. The display names are uncommon Portuguese
+coastal, wind and nautical words; they live only in `src/content/names.js`.
+
+| id | display name | class |
+|---|---|---|
+| `city_a` | Calhau | city car |
+| `hatch_a` | Poente | hatchback, the car you see everywhere |
+| `sedan_a` | Enseada | saloon |
+| `estate_a` | Enseada SW | estate |
+| `suv_a` | Arriba | SUV |
+| `coupe_a` | Suão | sports coupé |
+| `super_a` | Lestada | supercar |
+| `classic_a` | Sotavento '72 | classic convertible |
+| `pickup_a` | Restinga | pickup |
+| `van_a` | Mareta | panel van (also the ambulance body) |
+| `minibus_a` | Mareta 12 | minibus |
+| `tuk_a` | Rebojo | tuk-tuk |
+| `bus_a` | Barlavento | city bus |
+| `scooter_a` | Zunido | scooter |
+| `moto_a` | Vazante R | motorcycle |
+
+Service variants: `taxi_a` (Enseada), `police_a` (Poente), `police_b` (Arriba),
+`ambulance_a` (Mareta), with generic liveries of our own.
+
+No body combines the identifying features of one real model. Plates read `CS·0000`
+(two letters, a middle dot, four digits), a format that cannot be a valid registration.
+
+## 7. HUD and screens
+
+Our own design, drawn from the place. Its signature elements are the **tile map**, the
+**heading tape** with the **heat row**, **postcards** and **paper slips**. There are no
+wheels of any kind, no star ratings, no corner radar and no full-screen result banners.
+
+### 7.1 Metrics, palette, lettering
+
+- **Design space:** 1280 × 720 CSS px. All positions and sizes below are in that space.
+  The HUD root is scaled by `s = clamp(min(w/1280, h/720), 0.6, 2)`; each block keeps
+  its corner (top-left, top-centre, top-right, bottom-left, bottom-centre,
+  bottom-right) and its margin × s. Safe margin 24 px, plus `env(safe-area-inset-*)`.
+- **Palette:**
+
+  | name | value | use |
+  |---|---|---|
+  | cobalt | `#1F4E8C` | tile-map frame, zone plate, waypoint, route, menu accents |
+  | cobalt light | `#8FB3E8` | small caps titles on dark |
+  | lamp blue | `#3B82F6` | heat pips, armour, police markers |
+  | terracotta | `#C4683F` | health, mission markers, buildings on maps, warnings |
+  | turquoise | `#2BA6A0` | money, activities |
+  | ochre | `#D9A441` | posters, beaches on maps |
+  | cream | `#F3EBD2` | sea on maps, postcards, paper |
+  | calçada black | `#1B1B1D` | panels (at 70–80 % opacity), text on paper |
+  | white | `#FFFFFF` | roads on maps, text on dark |
+
+- **Lettering:** road-sign lettering = "Barlow Condensed" 600/700, upper case for
+  labels, also used for all numerals; body text = "Barlow" 400/500. Fallback stack
+  `"Arial Narrow", "Roboto Condensed", system-ui, sans-serif`. Paper slips use
+  `ui-monospace, "Courier New", monospace` for their values.
+- **Numbers:** English `€1,250`, `1.2 km`; Portuguese `1 250 €`, `1,2 km`. Clock is
+  24-hour `18:04` in both.
+- **Motion:** transitions 150–300 ms ease-out. With `prefers-reduced-motion`, slides
+  become fades and blinking becomes a slow 1 Hz brightness pulse.
+- The HUD is DOM/CSS/SVG; the two maps are 2D canvases. Prompts show key or button
+  glyphs from `ctx.input.glyph(action)` for the device in use.
+
+### 7.2 HUD layout
+
+One cell = 16 × 20 px. On foot the E block is absent; unarmed, D2 is absent.
+
+```
+┌────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                │
+│  ┌─ A ──────────────┐       ┌─ B ────────────────┐              ┌─ C ───────┐  │
+│  │ CARGA FRESCA     │       │NO · · N · · NE ◆ E │              │           │  │
+│  │ Entrega as caixas│       └─────────▲──────────┘              │ tile map  │  │
+│  │ 02:41  CARGA ▓▓▓░│             B2 ● ● ●   1,2 km             │ 200 × 200 │  │
+│  └──────────────────┘                                           │           │  │
+│                                                                 │     ▲     │  │
+│                                                                 │           │  │
+│                                                                 │           │  │
+│                                                                 │           │  │
+│                                                                 │           │  │
+│                                                                 └───────────┘  │
+│                                                                 [C2 CASCAIS ]  │
+│                                                                 [C3 Av. Rei ]  │
+│                                                                 C4 18:04 1250€ │
+│                                                                                │
+│                                                                 ┌─ G ───────┐  │
+│                                                                 │ + 400 € ▧ │  │
+│                                                                 └───────────┘  │
+│                                                                                │
+│                                                                                │
+│                                                                                │
+│                                                                                │
+│                                                                                │
+│                                                                                │
+│                                                                                │
+│                                                                                │
+│                                                                                │
+│                                                                E2 ♪ Cais 7     │
+│                                  H  [F] Entrar                     ┌─ E ────┐  │
+│                  ┌─ F ──────────────────────────────────────┐      │3 ╭───╮‡│  │
+│                  │ TIA GRAÇA: Leva a carrinha ao cais.      │      │ ╱  87 ╲│  │
+│                  └──────────────────────────────────────────┘      │  km/h  │  │
+│  D ▣ ▬▬▬▬▬▬▬▬▬▬▬  D2 [pistol 12·48]                                └────────┘  │
+│    ♥ ▬▬▬▬▬▬▬▬▬▬▬                                                               │
+│                                                                                │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
+
+| id | element | corner | x | y | w | h | shown |
+|---|---|---|---|---|---|---|---|
+| A | objective card | top-left | 24 | 24 | 320 | 56 (88 with timer/meter) | during a mission or activity |
+| B | heading tape | top-centre | 470 | 20 | 340 | 28 | always in play |
+| B2 | heat row | top-centre | 589 | 56 | 102 | 14 (+ 6 for the search bar) | heat ≥ 1 |
+| C | tile map (200 × 200 map in an 8 px frame) | top-right | 1040 | 24 | 216 | 216 | always in play |
+| C2 | zone plate | top-right | 1040 | 244 | 216 | 22 | always |
+| C3 | street plate | top-right | 1040 | 268 | 216 | 20 | when on or beside a named street |
+| C4 | clock and money | top-right | 1040 | 292 | 216 | 22 | always |
+| G | notification postcards | top-right | 1040 | 324, stacking down | 216 | 64 each, at most 3 | on `ui:notify` |
+| D | armour bar, health bar | bottom-left | 24 | 670 and 688 | 202 | 14 each | always (armour only when > 0) |
+| D2 | weapon chip / weapon strip | bottom-left | 242 | 664 | 96 (strip: up to 242) | 36 | armed / 1.5 s after switching |
+| E | vehicle cluster | bottom-right | 1096 | 596 | 160 | 100 | in a vehicle |
+| E2 | station toast | bottom-right | 1056 | 564 | 200 | 24 | 3 s after the radio changes |
+| F | subtitles | bottom-centre | 280 | bottom edge at 664 | 720 | 28 or 56 | while a line is spoken |
+| H | context prompt | bottom-centre | centred on 640 | 568 (or 12 px above F) | fits content | 28 | while a prompt is active |
+
+During dialogue scenes and the result postcard the HUD other than F dims to 50 %.
+
+### 7.3 Objective card (A)
+
+```
+┌──────────────────────────────────────────┐
+▌ CARGA FRESCA                             │   11 px small caps, cobalt light
+▌ Entrega as caixas no largo               │   16 px white, at most 2 lines
+▌ 02:41                    CARGA ▓▓▓▓▓▓░░░ │   timer 22 px · meter 150 × 6 px
+└──────────────────────────────────────────┘
+```
+
+- Panel: calçada black at 78 %, 4 px terracotta left border, padding 12 px.
+- Line 1: mission or activity title. Line 2: the current objective.
+- Optional third row: a timer (left, `mm:ss`; turns terracotta and pulses each second
+  under 10 s) and/or one meter (right; a 10 px caps label and a 150 × 6 px bar).
+- When the objective changes, the old line is struck through for 600 ms, the new one
+  replaces it and the left border flashes white for 400 ms.
+- Outside missions and activities the card is hidden.
+
+### 7.4 Heading tape and heat row (B, B2)
+
+```
+        ┌──────────────────────────────────────────────────────────┐
+        │ ╷  ·  ╷  ·  ╷  ·  ╷  ·  ╷  ·  ╷  ·  ╷  ·  ╷  ·  ╷  ·  ╷  │   340 × 28
+        │ NO          N           NE     ◆     E        ⚑          │   120° visible
+        └────────────────────────────▲─────────────────────────────┘
+                              ◍   ◍   ◍                      1,2 km
+                              ▔▔▔▔▔▔▔▔▔                (distance to the
+                           heat row + search bar         active marker)
+```
+
+- **Tape:** a 340 × 28 px strip, calçada black at 70 %. It shows 120° of the compass
+  around the camera heading, 2.83 px per degree. Ticks every 5° (4 px) and every 15°
+  (8 px); letters every 45° in 13 px road-sign lettering — English N NE E SE S SW W NW,
+  Portuguese N NE E SE S SO O NO — with N in terracotta. A fixed white lubber line and
+  a small triangle under the strip mark the heading.
+- **Markers** slide along the bottom edge of the tape at their bearing: waypoint (cobalt
+  diamond ◆), mission (terracotta pennant ⚑), home (white house). A marker outside the
+  visible 120° sticks to that end of the tape with a small arrow. The distance to the
+  active marker (mission, else waypoint) is printed under the right end of the tape,
+  12 px.
+- **Heat row:** centred under the tape at y 56. One pip per heat level, so one to five
+  pips; each pip is a 14 × 14 px siren lamp (a blue dome on a short base), 8 px apart,
+  the row centred on x 640. The row is hidden at heat 0.
+  - **Seen** (police have sight of you): the pips blink at 2 Hz, odd and even pips in
+    alternate phases, lamp blue with an 8 px glow.
+  - **Search** (nobody has sight): all pips glow steady at 80 % brightness, and a
+    2 px search bar the width of the row, 4 px under it, drains from right to left
+    over the search time.
+  - A new pip pops in (scale 1.4 → 1 in 200 ms). When heat returns to 0 the row fades
+    out over 0.6 s.
+
+### 7.5 Tile map, plates, clock and money (C, C2, C3, C4)
+
+```
+╔═◜══════════▲═══════════◝═╗   216 × 216 outer; 8 px cobalt azulejo frame with a
+║ ░░░░░░░ land ░░░░░ ▒▒▒   ║   white inner line and a quarter-circle motif in each
+║ ░░ ▓▓ ░░ ═══════ road ══ ║   corner; the white ▲ on the frame points north
+║ ░░ ▓▓ ░░ ║ ░░ ▓▓▓ ░░░░░  ║
+║ ═════════╬══════ ◆ ════  ║   ▓ buildings (terracotta)   ═ roads (white)
+║ ░░░░░ ➤  ║ ░░░░░░░░░░░   ║   ➤ player (cobalt arrow)    ◆ waypoint
+║ ░░░░░░░░ ║ ░░░ ⚑ ░░░░░   ║   ⚑ mission                  ┄ GPS route (cobalt)
+║ ~~~~~~~~~~~~~~~~~~~~~~~  ║   ~ coast line (cobalt)
+║   sea (cream)  ‿‿‿ −5 ‿  ║   ‿ depth lines
+╚═◟══════════════════════◞═╝
+┌──────────────────────────┐
+│ CASCAIS                  │   C2 zone plate: white on cobalt, 14 px caps
+├──────────────────────────┤
+│ Avenida Rei Humberto II  │   C3 street plate: black on white, 13 px
+└──────────────────────────┘
+  18:04              1 250 €     C4 clock (left) and money (right), 18 px numerals
+```
+
+- **Panel:** a 200 × 200 px map inside an 8 px frame styled as a cobalt azulejo tile.
+  North-up by default; heading-up is a setting. In north-up the player arrow rotates;
+  in heading-up the map rotates and the north triangle travels round the frame.
+- **Scale:** on foot 1 px = 1.5 m (300 m across). In a vehicle 1 px = 2 m up to
+  50 km/h, widening linearly to 1 px = 4 m at 110 km/h, smoothed over 1 s.
+- **Colours** (nautical chart): sea cream with depth lines (1 px, cobalt at 40 %, at
+  −2, −5 and −10 m); coast drawn as a 1.5 px cobalt line; land pale `#E2E6D6`; beaches
+  ochre at 50 %; parks `#CBD8B4`; roads white with a 1 px `#B9B4A4` casing (main roads
+  4 px, others 2 px); railway a black-and-white dashed line; buildings terracotta.
+  No labels inside the tile map.
+- **Markers:** player = 14 px cobalt arrow with a white outline, always at the centre;
+  waypoint = cobalt diamond; mission = terracotta pennant; home = white house on a
+  cobalt disc; activity = turquoise ring; GPS route = 3 px cobalt line with white
+  casing under the markers. With heat: police units = 6 px lamp-blue dots, each with a
+  pale 60° wedge while it has sight of you; in search state the search zone is a dashed
+  cobalt circle with a light hatch. Markers outside the map stick to the inner edge of
+  the frame.
+- **Plates:** the zone plate shows `world.zoneAt`; the street plate shows the street
+  name, like the tiled street plaques of the town; both cross-fade (200 ms) on change.
+- **Clock and money:** 18 px road-sign numerals. Money counts up or down over 600 ms
+  when it changes and flashes turquoise (gain) or terracotta (loss).
+
+### 7.6 Health, armour and weapons (D, D2)
+
+```
+ ▣ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬      armour: 14 px shield icon + 180 × 6 px bar, lamp blue
+ ♥ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬░░░░░      health: 14 px heart icon + 180 × 6 px bar, terracotta
+
+ weapon chip (armed):          weapon strip (1.5 s after switching):
+ ┌────────────────┐            ┌──────┐┌──────┐┌──────┐┌──────┐
+ │ pistol 12 · 48 │            │ fist ││ bat  ││pistol││shotgn│   56 × 36 each
+ └────────────────┘            └──────┘└──────┘└▔▔▔▔▔▔┘└──────┘   current: cobalt
+      96 × 36                                                     underline
+```
+
+- Two slim horizontal bars, icons at x 24, bars at x 46. Track: black at 50 %. The
+  armour bar exists only while armour > 0. Lost health shows as a white segment that
+  drains in 400 ms. Under 25 health the bar pulses at 1 Hz. After 5 s at full health
+  with no threat both bars fade to 40 % opacity.
+- **Weapon chip:** only when a weapon other than fists is in hand: a white silhouette
+  and `clip · reserve` ammo in 16 px numerals (no numbers for the bat).
+- **Weapon strip:** pressing `weaponNext` (Q) or `weaponPrev` shows the owned weapons
+  as an inline row of chips in the fixed order fists, bat, pistol, shotgun, starting at
+  x 242, and moves the cobalt underline to the next one. The strip hides 1.5 s after
+  the last press. There is no wheel and time does not slow.
+
+### 7.7 Vehicle cluster and station toast (E, E2)
+
+```
+                 ┌──────────────────────┐
+                 │ ♪ Cais 7             │   E2 station toast, 200 × 24, 3 s
+                 └──────────────────────┘
+        ┌───┐      ╭───────────────╮      ‡    wrench icon: 18 px, top-right
+        │ 3 │    ╱                   ╲         gear: 20 px in a 26 × 26 square,
+        └───┘   │        87           │        top-left (R, N, 1–6)
+                │       km/h          │        speed: 56 px condensed numerals
+                ╵                     ╵        rev arc: 180°, radius 72, 3 px
+```
+
+- The cluster is a 160 × 100 px block. The rev arc is a thin half circle (radius
+  72 px, 3 px stroke) centred at the bottom middle of the block, filling clockwise from
+  the left with rpm; the last 12 % before the redline is terracotta, the rest white.
+- Speed: big condensed numerals (56 px) centred inside the arc, `km/h` in 11 px caps
+  under them.
+- Gear letter: top-left of the block.
+- Wrench icon: top-right, shown when vehicle health is under 0.6, blinking under 0.25.
+- **Station toast:** a small plate above the cluster with a note glyph and the station
+  name (or "Rádio desligado" / "Radio off"), shown for 3 s whenever the station
+  changes.
+
+### 7.8 Subtitles and context prompt (F, H)
+
+```
+                           ┌───┐
+                           │ F │ Entrar                      H: glyph plate + verb
+                           └───┘
+      ┌────────────────────────────────────────────────────┐
+      │ TIA GRAÇA  Leva a carrinha ao cais e volta inteiro. │  F: at most 2 lines
+      └────────────────────────────────────────────────────┘
+```
+
+- **Subtitles:** bottom-centre, at most 720 px wide and 2 lines, 18 px white on a
+  calçada-black plate at 60 %; the speaker's name in 12 px terracotta caps before the
+  line. The plate's bottom edge is at y 664.
+- **Context prompt:** centred just above the subtitles (at y 568, or 12 px above the
+  subtitle plate when it has two lines): a 28 px key or button glyph plate followed by
+  the verb in 16 px, for example `[F] Entrar` / `[F] Enter`, `[E] Falar` / `[E] Talk`.
+  Only one prompt shows at a time (the nearest target).
+
+### 7.9 Notifications (G)
+
+```
+                                   ┌───────────────────────────┬─────┐
+            slides in from the     │ Corridas de rua           │ ▧▧▧ │   216 × 64
+            right edge  ◀───────   │ desbloqueadas             │ ▧▧▧ │   stamp 28 × 34
+                                   └───────────────────────────┴─────┘
+```
+
+Small postcards that slide in from the right edge under the tile map (first at y 324,
+the next 8 px below). Cream card, 1 px `#B9B4A4` border, 13 px black text (at most
+2 lines), and a small perforated stamp on the right in the colour of the kind: info
+cobalt, mission terracotta, money turquoise (with the amount), warning black. Slide in
+250 ms, stay 5 s, slide out. At most 3 are visible; newer ones push older ones down;
+the rest queue.
+
+### 7.10 Mission result — the "postal"
+
+```
+          x 360                                                    x 920
+   y 480  ┌──────────────────────────┬────────────────────────────────┐
+          │                          │  ≋≋≋≋≋≋  ( CASCAIS )     ┌────┐ │
+          │   flat poster picture    │  ≋≋≋≋≋≋  ( 14·VI   )     │ ≈≈ │ │
+          │   of the mission place   │                          │selo│ │
+          │                          │   C U M P R I D A        └────┘ │
+          │   CARGA FRESCA           │  ──────────────────────────     │
+          │                          │  + 400 €                        │
+          │                          │  Desbloqueado: Corridas de rua  │
+   y 672  └──────────────────────────┴────────────────────────────────┘
+```
+
+- A postcard, 560 × 192 px at x 360, y 480, in the lower third of the screen. It slides up in 300 ms,
+  stays 6 s or until `confirm`, then slides away. The game is not paused and the rest
+  of the HUD dims to 50 %. It is never a full-screen banner.
+- Left half: a flat poster-style picture in the palette with the mission title in
+  road-sign caps. Right half, the address side: a cobalt stamp ("selo", 44 × 54 px)
+  top-right, wavy franking lines and a round postmark with the zone name and the game
+  date, the ink word `CUMPRIDA` / `COMPLETED` rotated −8°, then the reward lines
+  (money, unlocks).
+- Failure uses the same card in grey with the ink word `DEVOLVIDO` / `RETURNED`, one
+  line with the reason, and two choices: `Repetir` / `Retry` (`confirm`) and
+  `Sair` / `Leave` (`back`).
+
+### 7.11 Arrested and knocked out — paper slips
+
+```
+                    ┌──────────────────────────────────┐
+                    │  AUTO DE NOTÍCIA        N.º 0417 │
+                    │  ──────────────────────────────  │     300 × 180, off-white
+                    │  Local      Monte Estoril        │     paper, rotated 2°,
+                    │  Infração   Alerta 3             │     centred, y 420–600
+                    │  Coima      150 €                │
+                    │  Armas apreendidas   Sim         │
+                    │                 [Enter] Continuar│
+                    └──────────────────────────────────┘
+```
+
+- **Arrested:** the picture desaturates to greyscale over 0.8 s while time slows to
+  0.25, and a small paper slip appears: `AUTO DE NOTÍCIA` / `OFFENCE NOTICE`, with a
+  number, the zone, the heat level, the fine (`Coima` / `Fine`) and whether weapons
+  were taken. `confirm` fades the screen to cream for 400 ms and restarts the player
+  outside the police station.
+- **Knocked out:** the same, with a hospital discharge slip: `ALTA HOSPITALAR` /
+  `HOSPITAL DISCHARGE`, with the zone and the bill (`Conta` / `Bill`); the player
+  restarts outside the Hospital.
+- Nothing else is drawn over the scene: no banner, no large lettering.
+
+### 7.12 Pause menu
+
+```
+┌────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                │
+│    MARGINAL                                                                    │
+│    Costa do Sol                    (the game view, softly blurred, the         │
+│                                     camera slowly orbiting the player)         │
+│  ▸ CONTINUAR                                                                   │
+│    MAPA                                                                        │
+│    MISSÕES                                                                     │
+│    ESTATÍSTICAS                                                                │
+│    DEFINIÇÕES                                                                  │
+│    FOTOGRAFIA                                                                  │
+│    CRÉDITOS                                                                    │
+│    SAIR PARA O ECRÃ INICIAL                                                    │
+│                                                                                │
+│    Map data © OpenStreetMap contributors (ODbL), via Overture Maps …           │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- A left column in road-sign lettering: entries in 28 px caps, 44 px apart, starting at
+  x 64, y 200; the title at x 64, y 96; the map data credit in 11 px at the bottom
+  left. English: RESUME, MAP, MISSIONS, STATS, SETTINGS, PHOTO MODE, CREDITS, QUIT TO
+  TITLE. The selected entry has a white sign-arrow chevron on its left and a terracotta
+  underline.
+- Behind it the game view keeps rendering while paused: the camera orbits the player
+  (radius 12 m, height 6 m, 4° per second), the canvas is blurred 6 px and covered by
+  a calçada-black veil at 35 %. On the Low tier there is no blur, only the veil.
+- Settings: graphics tier, render scale, shadows, traffic density, sound volumes,
+  language (English / Português), controls, invert Y, sensitivity, tile map north-up or
+  heading-up. Credits include the map data credit.
+- Every entry works with the menu actions and with click or tap.
+
+### 7.13 Full map
+
+```
+┌────────────────────────────────────────────────────────────────────────────────┐
+│╔══════════════════════════════╗                                   ┌──────────┐ │
+│║ COSTA DO SOL                 ║        ░░░ land ░░░░░░░░░░░░░░    │ LEGENDA  │ │
+│║ Carta da costa · Cascais ao  ║    ░░░░░░ Alcabideche ░░░░░░░░░   │ ⚑ missão │ │
+│║ Estoril                      ║   ░░░░░░░░░░░░░░░ ═══════ ░░░░░   │ ◆ destino│ │
+│╚══════════════════════════════╝  ░░ Guincho ░░░░░ ║ ░░ Estoril ░  │ ⌂ casa   │ │
+│                                 ~~~~~~~ ░░░ Cascais ➤ ░░░░~~~~~   │ ○ ativ.  │ │
+│        ‿‿‿‿ −10 ‿‿‿‿                 ~~~~~~~~~~~~~~~~~            │ ◍ polícia│ │
+│                 ✛ cursor              ‿‿‿ −5 ‿‿‿                  └──────────┘ │
+│     ✵ compass rose                                    ├────┤ 1 km              │
+└─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┘
+```
+
+- Full screen, styled as a nautical chart and old tourist map of the coast: the same
+  colours as the tile map, plus a graduated chart border, a title cartouche (top-left),
+  a compass rose of our own drawing (bottom-left), a scale bar, depth figures on the
+  depth lines, place names (zones in spaced caps, beaches and capes in italics) and
+  names along the main roads. Generic landmark labels only ("Casino", "Hospital",
+  "Autódromo").
+- Three zoom levels: 16, 6 and 2 m per px; it opens centred on the player at 6 m per
+  px. The cursor (a cross) moves with look deltas, the stick, drag or touch; `confirm`
+  sets or clears the waypoint under it; `back` or `map` closes the map.
+- The legend panel (240 px, right) lists marker kinds and toggles each kind.
+- The game is paused while the map is open; pointer lock is kept.
+
+### 7.14 Loading and title
+
+```
+┌────────────────────────────────────────────────────────────────────────────────┐
+│                         ░░░░░░░░░  sun disc  ░░░░░░░░░                         │
+│                                                                                │
+│        M A R G I N A L              flat colour planes: sky, headland,         │
+│        Costa do Sol                 lighthouse, bay, a road curving along      │
+│                                     the sea wall                               │
+│  ▸ CONTINUAR                                                                   │
+│    NOVO JOGO                                                                   │
+│    DEFINIÇÕES                                                                  │
+│    CRÉDITOS                                                                    │
+│                                                                                │
+│  ∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿░░░░░░░░░░░░░░   A carregar o mapa…  62 %        │
+│  Dica: [C] olha para trás enquanto conduzes.                                   │
+│  Map data © OpenStreetMap contributors (ODbL), via Overture Maps Foundation …  │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Style:** a flat lithograph travel poster of our own: five or six flat inks from
+  the palette, a low sun disc, the bay with a headland and lighthouse, no gradients
+  finer than three steps, no photographic or comic-panel art. It is inline SVG in
+  `index.html`, visible before any script runs.
+- **Loading:** the title, a progress strip (a calçada wave pattern that fills from the
+  left, 560 × 8 px at x 64, y 600) with a status line and percentage, a rotating tip
+  (every 6 s), and the map data credit.
+- **Title:** the same poster; when loading ends the menu appears in road-sign
+  lettering at x 64, y 300: CONTINUAR / CONTINUE (only with a save), NOVO JOGO / NEW
+  GAME, DEFINIÇÕES / SETTINGS, CRÉDITOS / CREDITS. The first click or tap also grants
+  focus, audio and pointer lock (no key press reaches the game before it). When
+  storage is unavailable a line says that progress lasts for this session only.
+  Choosing an entry wipes the poster away to the left in 400 ms to reveal the game.
+
+### 7.15 Phone
+
+A handset panel, 300 × 540 px, that slides up at the right (x 956, y 156). The home
+screen is a 3-column grid of azulejo-tile icons: Mapa, Missões, Contactos, Rádio,
+Câmara, Definições, Guardar. It is driven by the menu actions or tap; the game keeps
+running while it is open (it does not pause), and pointer lock is kept. `phone` or
+`back` closes it.
+
+### 7.16 Photo mode
+
+Entered from the pause menu (FOTOGRAFIA) or from the phone (Câmara); the game is
+paused while it is open. Free camera, time-of-day and weather sliders, field of view,
+hide HUD. The host offers no downloads, so a shot is kept as a postcard in the
+phone's album for the session.
+
+### 7.17 Touch and small screens
+
+On touch devices the touch controls of `docs/DESIGN.md` 4.5 occupy the lower corners;
+their pause and map buttons (56 × 56 px) sit to the left of the tile map, at x 912 and
+x 976, y 24. While they are visible, the health and armour bars move to the top-left
+under the objective card (x 24, y 120 and 138), and the vehicle cluster moves up by
+168 px. In portrait orientation a card asks the player to rotate the device ("Roda o
+telemóvel" / "Rotate your phone").
+
+## 8. First ten minutes
+
+Train doors open at Cascais at 18:00 in June. The player walks from the station
+forecourt into warm low sun, finds the kiosk on the square, takes the van around the
+bay to the quay with the sea on the left and traffic on the Marginal, and parks back at
+the square as the street lamps come on. By then they have walked, driven, used the tile
+map, heard the radio and seen the sun go down behind the citadel.
+
+## 9. Places the story uses
+
+Fictional venues are never assigned to a real building. Each is an invented structure
+that the game adds on vacant public ground, at an anchor the data pipeline chooses near
+the hint below (no real building within 15 m, near a road). Mission markers and meeting
+points are public spaces. The casino, hospital, hotels, shopping centre and circuit
+appear only as generically labelled landmarks and are never a target, an employer or a
+villain; the circuit is used only as a venue for time trials and the duel.
+
+**Invented venues** (`venue` anchors)
+
+| anchor id | what the game adds | footprint (m) | where |
+|---|---|---|---|
+| `venue.nortada` | *A Nortada*: a kiosk with a counter, an awning and a few terrace tables | 4 × 6 kiosk, 8 × 6 terrace | a public square by the bay, Cascais |
+| `venue.mare_store` | the Maré family's fishing-gear store; the first safehouse (the loft is its upgrade) | 6 × 12 | the fishing quay, Cascais |
+| `venue.bia_yard` | Bia's workshop: a shed and a fenced yard | 12 × 18 shed in a 30 × 30 yard | an industrial yard at Alcabideche |
+| `venue.quintela` | Quintela's modern walled compound | 14 × 22 house in a 40 × 50 walled plot | empty land in the Quinta da Marinha area |
+| `venue.nigel_boat` | Nigel's boat | 4 × 12 | moored at a marina pontoon |
+| `venue.site_cabin` | Quintela's site cabin in a fenced yard (mission 7) | 3 × 8 cabin in a 20 × 20 yard | a vacant plot east of the old town |
+| `venue.spray_west`, `venue.spray_east` | roadside spray tents (respray) | 6 × 9 each | vacant ground beside the Guincho road; vacant ground at São João do Estoril |
+| `venue.garage_monte` | hillside garage (property) | 7 × 9 | vacant ground at Monte Estoril |
+| `venue.boat_shed` | boat shed with a garage (property) | 8 × 14 | the marina hardstanding |
+
+**Public meeting points** (`meet` anchors) and other anchors
+
+| anchor id | type | where | used by |
+|---|---|---|---|
+| `spawn.default`, `meet.station` | forecourt | Cascais station | new game, mission 1 |
+| `meet.fish_quay` | quay | the fishing quay, Cascais | mission 1 |
+| `meet.drop_beach` | carpark | a beach car park, Estoril | mission 2 |
+| `meet.drop_layby` | layby | a lay-by on the Marginal, Monte Estoril | mission 2 |
+| `meet.drop_square` | square | a square at São João do Estoril | mission 2 |
+| `meet.monte_view` | viewpoint | Monte Estoril | mission 3 |
+| `meet.sprint_start` | carpark | Cascais seafront | mission 4 |
+| `meet.sprint_finish` | carpark | a beach car park, São João do Estoril | mission 4 |
+| `meet.malveira_layby` | layby | the hill road above Malveira da Serra | mission 5 |
+| `activity.circuit_grid` | — | the start line of the Autódromo | missions 5 and 11, time trials |
+| `meet.estoril_gardens` | garden | the public gardens, Estoril | mission 6 |
+| `meet.coast_view` | viewpoint | a viewpoint car park above the coast road | mission 6 |
+| `meet.vans_1`, `meet.vans_2`, `meet.vans_3` | carpark | public car parks in Cascais, Estoril and Birre | mission 8 |
+| `meet.guincho_dunes` | carpark | the dunes car park, Guincho | missions 9 and 11 |
+| `meet.oldtown_square` | square | a square in the old town, Cascais | mission 10 |
+| `meet.alcabideche_square` | square | the square at Alcabideche | mission 10 |
+| `meet.sao_pedro_station` | forecourt | São Pedro do Estoril station | mission 11 |
+| `meet.boca` | viewpoint | Boca do Inferno | mission 12 |
+| `respawn.police` | — | public pavement outside the police station | arrest |
+| `respawn.hospital` | — | public pavement outside the Hospital | knock-out |
+
+Side activities use further `meet` and `activity` anchors of the same public types.

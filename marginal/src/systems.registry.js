@@ -1,0 +1,36 @@
+/**
+ * Every system id of DESIGN section 6 and its path, in the order of the section 6 table:
+ * the init and update order. Paths are relative to `src/`.
+ */
+export const REGISTRY = [
+  { id: 'physics', path: 'physics/index.js' },
+  { id: 'debugworld', path: 'dev/debugworld.js' },
+  { id: 'freedrive', path: 'dev/freedrive.js' },
+  { id: 'environment', path: 'env/index.js' },
+  { id: 'post', path: 'gfx/post.js' },
+  { id: 'terrain', path: 'world/terrain/index.js' },
+  { id: 'ocean', path: 'world/ocean/index.js' },
+  { id: 'buildings', path: 'world/buildings/index.js' },
+  { id: 'flora', path: 'world/flora/index.js' },
+  { id: 'vehicles', path: 'vehicles/index.js' },
+  { id: 'characters', path: 'characters/index.js' },
+  { id: 'streets', path: 'world/streets/index.js' },
+  { id: 'fx', path: 'fx/index.js' },
+  { id: 'player', path: 'player/index.js' },
+  { id: 'traffic', path: 'ai/traffic/index.js' },
+  { id: 'peds', path: 'ai/peds/index.js' },
+  { id: 'audio', path: 'audio/index.js' },
+  { id: 'ui', path: 'ui/index.js' },
+  { id: 'landmarks', path: 'world/landmarks/index.js' },
+  { id: 'heat', path: 'gameplay/heat.js' },
+  { id: 'police', path: 'ai/police/index.js' },
+  { id: 'combat', path: 'gameplay/combat/index.js' },
+  { id: 'missions', path: 'gameplay/missions/index.js' },
+  { id: 'activities', path: 'gameplay/activities/index.js' },
+  { id: 'economy', path: 'gameplay/economy/index.js' },
+  { id: 'save', path: 'gameplay/save.js' },
+  { id: 'nav', path: 'gameplay/nav.js' },
+  { id: 'map', path: 'ui/map/index.js' },
+  { id: 'phone', path: 'ui/phone/index.js' },
+  { id: 'radio', path: 'audio/radio/index.js' },
+];

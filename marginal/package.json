@@ -6,7 +6,7 @@
   "description": "MARGINAL — an original open-world driving and crime game set on the real Cascais–Estoril coast",
   "scripts": {
     "serve": "node tools/serve.mjs",
-    "test": "node --test tests/unit/",
+    "test": "node --test \"tests/unit/*.test.mjs\"",
     "e2e": "node tests/e2e/run.mjs"
   },
   "dependencies": {

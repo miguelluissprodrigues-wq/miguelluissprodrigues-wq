@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marginal Costa do Sol</title>
+<meta name="claude:search" content="Marginal Costa do Sol is an original open-world driving and action game on a 3D recreation of the Cascais and Estoril coast in Portugal. You walk and drive through real streets, beaches and landmarks, take missions, and deal with traffic, police, weather and a day and night cycle. A browser 3D game in the open-world sandbox genre.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1F4E8C">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23F3EBD2'/%3E%3Ccircle cx='22' cy='11' r='6' fill='%23C4683F'/%3E%3Cpath d='M0 17h32v15H0z' fill='%231F4E8C'/%3E%3Cpath d='M0 32C8 24 20 26 32 19v5c-9 5-16 3-22 8z' fill='%23F3EBD2'/%3E%3C/svg%3E">
+<script src="src/boot/importmap.js"></script>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="style" onload="this.onload=null;this.rel='stylesheet'" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&amp;family=Barlow:wght@400;500&amp;display=swap">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1F4E8C;overscroll-behavior:none;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#app{position:fixed;inset:0;overflow:hidden;background:#1F4E8C;
+  --sign:"Barlow Condensed","Arial Narrow","Roboto Condensed",system-ui,sans-serif;
+  --body:"Barlow","Arial Narrow","Roboto Condensed",system-ui,sans-serif}
+#game{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+#ui{position:absolute;inset:0;pointer-events:none}
+/* Design space 1280 x 720: inside #card 1em is 10 design pixels. */
+#card{position:absolute;inset:0;z-index:5;overflow:hidden;color:#fff;font:400 10px/1.3 var(--body);
+  font-size:clamp(4px,min(100vw/128,100vh/72),20px)}
+#card>svg{position:absolute;inset:0;width:100%;height:100%}
+#card .title{position:absolute;left:6.4em;top:7.6em;color:#1F4E8C;font-family:var(--sign)}
+#card h1{margin:0;font-size:9.6em;line-height:.9;font-weight:700;letter-spacing:.09em}
+#card .title p{margin:.12em 0 0 .08em;font-size:3.4em;line-height:1;font-weight:600;color:#C4683F;letter-spacing:.02em}
+#card-menu{position:absolute;left:6.4em;top:28em}
+#card .foot{position:absolute;left:0;bottom:0;box-sizing:border-box;width:66em;max-width:100%;min-height:13.6em;
+  padding:2.2em 3.6em calc(2em + env(safe-area-inset-bottom)) 6.4em;background:#163B6C;border-top-right-radius:4em}
+#card .strip svg{display:block;width:100%;height:.9em}
+#card .strip div{display:flex;justify-content:space-between;margin-bottom:.8em}
+#card-status,#card-percent{font-size:max(1.9em,11px);font-weight:500;white-space:nowrap}
+#card-percent{font-family:var(--sign);font-weight:700}
+#card .credit{margin:1.25em 0 0;font-size:max(1.2em,8px);line-height:1.35;opacity:.92;user-select:text;-webkit-user-select:text}
+#card.gone{transform:translateX(-102%);transition:transform .4s ease-in}
+@media (orientation:portrait){#card{font-size:clamp(4px,min(100vw/72,100vh/128),20px)}}
+@media (prefers-reduced-motion:reduce){#card.gone{transform:none;opacity:0;transition:opacity .3s}}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="game" tabindex="0" aria-label="Marginal Costa do Sol"></canvas>
+  <div id="ui"></div>
+  <div id="card">
+    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <!-- sky in three flat steps -->
+      <path fill="#F3EBD2" d="M0 0h1280v430H0z"/>
+      <path fill="#F0DDB0" d="M0 268c220-20 420 14 660-6s420-24 620-4v172H0z"/>
+      <path fill="#EBC987" d="M0 348c260-14 470 8 720-6s380-10 560 0v90H0z"/>
+      <circle cx="742" cy="330" r="86" fill="#C4683F"/>
+      <!-- sea -->
+      <path fill="#2BA6A0" d="M0 400h1280v320H0z"/>
+      <path fill="#F0DDB0" d="M664 410h156v7H664zm-26 22h208v6H638zm44 22h118v6H682zm-18 24h150v5H664zm40 25h74v5h-74z"/>
+      <path fill="#1F4E8C" d="M0 470c150-16 300 12 470 0s260-10 420 8 260 12 390 2v240H0z"/>
+      <path fill="#2BA6A0" d="M60 512h170v5H60zm210 26h120v5H270zM420 500h130v5H420zM90 560h90v5H90zm420 0h110v5H510z"/>
+      <!-- sails -->
+      <path fill="#F3EBD2" d="M420 408l0-58 34 54zm-6 0v-44l-22 41z"/>
+      <path fill="#1B1B1D" d="M384 411h78l-10 9h-58z"/>
+      <!-- far hills and headland -->
+      <path fill="#8FB3E8" d="M880 400c50-46 96-50 150-78 60-30 130-48 250-62v150H880z"/>
+      <path fill="#B98A4E" d="M812 424c20-20 50-16 66-34 30-10 48-34 92-34h310v90H812z"/>
+      <path fill="#1F4E8C" d="M812 424l66-34 18 34 40-44 22 44 60-40 20 40z" opacity=".28"/>
+      <!-- lighthouse -->
+      <path fill="#fff" d="M901 392l6-132h34l6 132z"/>
+      <path fill="#1F4E8C" d="M905.6 296h36.8l1.4 26h-39.6zM902.9 348h42.2l1.3 26h-44.8z"/>
+      <path fill="#1B1B1D" d="M899 252h50v9h-50z"/>
+      <path fill="#D9A441" d="M911 228h26v24h-26z"/>
+      <path fill="#C4683F" d="M906 228l18-20 18 20z"/>
+      <!-- white houses, terracotta roofs -->
+      <path fill="#fff" d="M968 330h58v62h-58zM1040 306h70v86h-70zM1122 322h52v70h-52zM1186 292h94v100h-94z"/>
+      <path fill="#F0DDB0" d="M1010 342h16v50h-16zM1092 318h18v74h-18zM1160 334h14v58h-14z"/>
+      <path fill="#C4683F" d="M960 332l37-24 37 24zM1032 308l43-28 43 28zM1115 324l33-22 33 22zM1178 294l54-32 48 28v4z"/>
+      <path fill="#1F4E8C" d="M982 346h9v13h-9zm20 0h9v13h-9zM1054 322h10v15h-10zm24 0h10v15h-10zm-24 28h10v15h-10zm24 0h10v15h-10zM1138 338h9v13h-9zM1204 308h11v16h-11zm28 0h11v16h-11zm28 0h11v16h-11zm-56 34h11v16h-11zm28 0h11v16h-11zm28 0h11v16h-11z"/>
+      <!-- sea wall and the road curving along it -->
+      <path fill="#F3EBD2" d="M1280 384c-90 4-190 8-240 26-66 24-38 56-120 92-100 44-250 62-330 218h690z"/>
+      <path fill="#B98A4E" d="M1040 410c-66 24-38 56-120 92-100 44-250 62-330 218h30c84-140 222-160 326-206 82-36 58-72 116-94z"/>
+      <path fill="#1B1B1D" d="M1280 398c-84 4-168 8-212 24-58 22-34 58-116 98-104 50-240 70-306 200h420c20-90 110-120 160-170 30-30 30-74 54-84z"/>
+      <path fill="none" stroke="#fff" stroke-width="7" stroke-dasharray="46 34" d="M856 720c40-104 150-130 214-184 50-42 34-84 84-104 34-14 80-18 126-20"/>
+      <!-- umbrella pine -->
+      <path fill="#1B1B1D" d="M1186 720c10-90 4-150-10-214l12-2c8 26 12 50 14 76 6-30 18-54 38-76l9 7c-26 34-38 70-40 116-1 34 1 62 5 93z"/>
+      <path fill="#21614F" d="M1070 508c4-40 52-50 72-54 14-28 70-34 92-14 32-8 46 12 46 16v62c-60 12-150 14-210-10z"/>
+      <path fill="#2BA6A0" d="M1086 488c20-22 48-22 66-28 22-24 58-22 76-8-34 0-46 10-58 18-34-2-56 6-84 18z" opacity=".55"/>
+    </svg>
+    <div class="title"><h1>MARGINAL</h1><p>Costa do Sol</p></div>
+    <div id="card-menu"></div>
+    <div class="foot">
+      <div class="strip">
+        <div><span id="card-status">A carregar… / Loading…</span><span id="card-percent"></span></div>
+        <svg viewBox="0 0 560 16" preserveAspectRatio="none" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="card-progress">
+          <defs>
+            <pattern id="calcada" width="40" height="16" patternUnits="userSpaceOnUse">
+              <path fill="#F3EBD2" d="M0 0h40v16H0z"/>
+              <path fill="#1B1B1D" d="M0 5c10-7 14-7 20 0s10 7 20 0v6c-10 7-14 7-20 0s-10-7-20 0z"/>
+            </pattern>
+          </defs>
+          <path fill="#F3EBD2" opacity=".28" d="M0 0h560v16H0z"/>
+          <rect id="card-bar" width="0" height="16" fill="url(#calcada)"/>
+        </svg>
+      </div>
+      <p class="credit">Map data © OpenStreetMap contributors (ODbL), via Overture Maps Foundation. Elevation: Mapzen Terrain Tiles on AWS (EU-DEM, SRTM, GMTED, ETOPO1).</p>
+    </div>
+  </div>
+</div>
+<script src="src/boot/start.js"></script>
+</body>
+</html>

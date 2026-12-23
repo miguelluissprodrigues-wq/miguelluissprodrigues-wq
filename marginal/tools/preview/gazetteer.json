@@ -1,0 +1,132 @@
+{
+ "cascais_bay": {
+  "x": 110,
+  "z": 230,
+  "what": "Cascais bay, Praia da Ribeira and the old town seafront"
+ },
+ "cascais_old_town": {
+  "x": -150,
+  "z": 250,
+  "what": "old town streets west of the bay"
+ },
+ "cascais_station": {
+  "x": 190,
+  "z": -120,
+  "what": "railway terminus, its forecourt and the Marginal roundabout"
+ },
+ "marina": {
+  "x": 230,
+  "z": 830,
+  "what": "marina, citadel and breakwater"
+ },
+ "santa_marta": {
+  "x": -130,
+  "z": 980,
+  "what": "Santa Marta lighthouse and cove"
+ },
+ "boca_do_inferno": {
+  "x": -930,
+  "z": 985,
+  "what": "sea arch on the cliff road"
+ },
+ "guia": {
+  "x": -2500,
+  "z": 500,
+  "what": "Guia lighthouse and fort"
+ },
+ "cabo_raso": {
+  "x": -5650,
+  "z": -1050,
+  "what": "Cabo Raso cape and fort"
+ },
+ "guincho": {
+  "x": -4550,
+  "z": -3600,
+  "what": "Guincho beach"
+ },
+ "cresmina": {
+  "x": -4750,
+  "z": -2850,
+  "what": "Cresmina beach and dunes"
+ },
+ "quinta_da_marinha": {
+  "x": -3060,
+  "z": -300,
+  "what": "golf course and villa estate"
+ },
+ "birre": {
+  "x": -2336,
+  "z": -1721,
+  "what": "villa suburb"
+ },
+ "monte_estoril": {
+  "x": 1160,
+  "z": -520,
+  "what": "Monte Estoril hillside, station and roundabout"
+ },
+ "estoril_gardens": {
+  "x": 1900,
+  "z": -560,
+  "what": "casino gardens"
+ },
+ "tamariz": {
+  "x": 1800,
+  "z": -330,
+  "what": "Tamariz beach and Estoril station"
+ },
+ "sao_joao": {
+  "x": 3000,
+  "z": -90,
+  "what": "Sao Joao do Estoril station and level crossing"
+ },
+ "sao_pedro": {
+  "x": 4400,
+  "z": 650,
+  "what": "Sao Pedro do Estoril station and the Marginal roundabout"
+ },
+ "a5_end": {
+  "x": -1900,
+  "z": -2560,
+  "what": "western end of the A5 motorway"
+ },
+ "a5_interchange": {
+  "x": 250,
+  "z": -2980,
+  "what": "motorway interchange north of Cascais"
+ },
+ "alcabideche": {
+  "x": 953,
+  "z": -3700,
+  "what": "Alcabideche"
+ },
+ "industrial": {
+  "x": 2715,
+  "z": -4325,
+  "what": "industrial area by Alcabideche"
+ },
+ "autodromo": {
+  "x": 2290,
+  "z": -5590,
+  "what": "racing circuit"
+ },
+ "roundabout_marginal": {
+  "x": 1229,
+  "z": -509,
+  "what": "roundabout on the Marginal at Monte Estoril"
+ },
+ "roundabout_birre": {
+  "x": -1290,
+  "z": -1870,
+  "what": "pair of roundabouts on the Birre road"
+ },
+ "malveira": {
+  "x": -2447,
+  "z": -5828,
+  "what": "Malveira da Serra, hill village"
+ },
+ "murches": {
+  "x": -1700,
+  "z": -3540,
+  "what": "Murches, village and villas"
+ }
+}

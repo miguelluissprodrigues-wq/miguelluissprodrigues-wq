@@ -1,0 +1,62 @@
+{
+ "rules": [
+  {
+   "name": "Avenida Marginal",
+   "classes": [
+    "primary"
+   ],
+   "oneway": true,
+   "width": 6.5,
+   "lanesF": 2,
+   "why": "The coast road (EN 6) has two lanes per direction; the map draws it as two one-way carriageways for its whole length inside the world, so each carries two lanes."
+  },
+  {
+   "name": "Avenida Marginal",
+   "classes": [
+    "primary"
+   ],
+   "oneway": false,
+   "width": 13.0,
+   "lanesF": 2,
+   "lanesB": 2,
+   "optional": true,
+   "why": "The same road where a map release draws it as one two-way line (none in release 2026-12-16.0)."
+  },
+  {
+   "segment": "415f136d-4e5d-405c-9109-ca5df7bd9c05",
+   "fit": false,
+   "why": "a 21 m2 kiosk footprint overlaps the line by a mapping offset; the seafront road keeps its lanes"
+  },
+  {
+   "segment": "48562833-0007-4e7d-bab4-e4d934d7c4f6",
+   "fit": false,
+   "why": "a 21 m2 kiosk footprint overlaps the line by a mapping offset; the seafront road keeps its lanes"
+  },
+  {
+   "segment": "553f94e9-321b-4a62-aa9a-28a7134edd85",
+   "fit": false,
+   "why": "a 21 m2 kiosk footprint overlaps the line by a mapping offset; the seafront road keeps its lanes"
+  },
+  {
+   "segment": "748e4f69-4424-451a-9804-d5e493306784",
+   "fit": false,
+   "why": "a 21 m2 kiosk footprint overlaps the line by a mapping offset; the seafront road keeps its lanes"
+  },
+  {
+   "segment": "57af8fab-2189-4662-828a-c394bcd8b72c",
+   "fit": false,
+   "why": "the footprint is the roof of the motorway toll plaza, which the lanes pass under"
+  },
+  {
+   "segment": "df24a21b-9cd8-46f0-9b46-a89d783f13e0",
+   "fit": false,
+   "why": "the footprint is the roof of the motorway toll plaza, which the lanes pass under"
+  },
+  {
+   "segment": "circuit_pit",
+   "lanesF": 1,
+   "optional": true,
+   "why": "The pit lane is driven in single file."
+  }
+ ]
+}

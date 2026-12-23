@@ -1,0 +1,363 @@
+# core — engine core, page shell, harness, test library
+
+Everything in `src/main.js`, `src/boot/`, `src/core/`, `src/world/stream.js` and
+`src/dev/{debugcam,debugground,overlay,gameapi}.js`. Core is not a registry system: it builds
+`ctx`, the single object every system receives, and drives the systems.
+
+Units: metres, seconds, radians. Headings are compass bearings (0 = north = −Z, clockwise).
+
+## How to write a system
+
+Put the module at its path in `src/systems.registry.js`, open
+`tests/harness/index.html?sys=<id>`, and you run alone with the core.
+
+```js
+/** Spinning marker on every LOD0 quadrant. Events consumed: quad:lod. Knobs: none. */
+import { BoxGeometry, Group, Mesh } from 'three';
+
+export default function create(ctx) {
+  const root = new Group();
+  root.name = 'fx';                                   // the system id; one root per system
+  const marks = new Map();
+  let geometry; let material;
+  return {
+    id: 'fx',
+    init() {                                          // may be async; earlier systems are in ctx.systems
+      geometry = new BoxGeometry(2, 2, 2);
+      material = ctx.gfx.registerMaterial(ctx.gfx.litMaterial({ color: 0xc4683f, roughness: 0.7 }));
+      ctx.scene.add(root);
+      ctx.events.on('quad:lod', ({ tile, q, lod }) => {
+        const key = tile.key + '.' + q;
+        if (lod === 1) { root.remove(marks.get(key)); marks.delete(key); return; }
+        ctx.scheduler.add(function* () {
+          yield;                                      // heavy work: yield every 2 ms …
+          if (tile.qlod[q] !== 0) return;             // … and check that the quadrant still wants it
+          const r = ctx.stream.quadRect(tile, q);
+          const x = (r.x0 + r.x1) / 2; const z = (r.z0 + r.z1) / 2;
+          const mesh = new Mesh(geometry, material);
+          mesh.position.set(x, ctx.world.heightAt(x, z) + 2, z);
+          marks.set(key, mesh);
+          root.add(mesh);
+        }, { priority: 1, label: 'fx.mark', tile, q });
+      });
+      ctx.debug.register('fx.count', () => marks.size);
+    },
+    update(dt) { for (const m of root.children) m.rotation.y += dt; },
+    dispose() { ctx.scene.remove(root); geometry.dispose(); material.dispose(); },
+  };
+}
+```
+
+(`root.remove(undefined)` is harmless; a job cancelled by the scheduler never gets that far.)
+
+**Hooks**, all optional: `init()`, `fixedUpdate(h)`, `step()` (physics only), `postPhysics(h)`,
+`update(dt)`, `lateUpdate(dt)`, `frame(rdt)`, `preRender(dt)`, `serialize()`,
+`deserialize(data)`, `dispose()`. Order in a frame (DESIGN 4.2, unit-tested in
+`core.loop.test.mjs`): input → stream → [n × (fixedUpdate, physics.step, postPhysics)] → update
+→ lateUpdate → frame → camera matrices → preRender → uniforms and lights → render → scheduler.
+The part from the fixed steps to `lateUpdate` is skipped while paused; `preRender` then gets 0.
+A pause taken during a frame takes effect in the next one.
+
+- `ctx.systems[id]` is set when that system's `init` has resolved. Null-check peers.
+- **`init` and the scheduler.** `init` may await its own `ctx.scheduler.add(…)` jobs: core runs jobs
+  while an asynchronous `init` is pending, also with `test=1`. Such jobs run before later systems
+  exist and before any tile. Everything that needs tiles comes later: never await
+  `ctx.stream.settle()`, `ctx.game.teleport()` or `game:ready` in `init`; the stream is frozen until
+  every `init` has resolved, so the boot would wait for itself for ever.
+- A failing `import` or `init` is recorded in `ctx.debug.errors`; the system is absent. A hook
+  that throws three times in a row disables all hooks of its system; its instance stays in
+  `ctx.systems`.
+- Handlers registered through your `ctx.events`, at any time, belong to your system and are removed
+  for you after `dispose()` or a failed `init`. For that, each system's `ctx` is an object of its own
+  that inherits everything from the shared one and has its own `events` view of the one bus. Use the
+  `ctx` you were given; do not compare it, spread it or assign to its members.
+- `ctx.systems.audio` must expose its `AudioContext` as **`context`**: core calls `context.suspend()`
+  when the page is hidden and `context.resume()` when the player resumes. It is optional until then.
+- `dispose()` really is called: a quality change across the Low boundary re-creates every system
+  (`create` → `init` → `deserialize` → `game:ready` again).
+
+## `ctx`
+
+| member | what |
+|---|---|
+| `game` | pause, teleport, quality, saves, screens (below) |
+| `canvas`, `uiRoot` | `#game`, `#ui` (`pointer-events: none`; set `auto` on your own elements) |
+| `renderer`, `scene`, `camera` | three objects; reconfigured by core only |
+| `events`, `scheduler`, `config`, `time`, `input`, `stream`, `assets`, `storage`, `i18n`, `rng`, `gfx`, `env`, `debug` | below |
+| `world` | WorldData, `docs/systems/world.md` |
+| `systems` | id → system instance |
+| `t` | `ctx.i18n.t`, callable on its own |
+| `flags` | `{ test, dev, mobile, touch }`; `dev` = served from localhost |
+
+### `ctx.game`
+
+- `pause(reason) → release()` — reasons `'menu' 'map' 'photo' 'blur' 'hidden' 'loading'`, others
+  throw. Reference-counted; `release` may be called twice. `isPausedFor(reason) → boolean`.
+- `teleport(x, z, heading = 0, y?) → Promise` — S9. Pauses, streams, emits `game:teleport`, resumes.
+  `y` is the height to stand at, in the payload as given: pass `anchor.y` along with an anchor, or
+  one on a bridge ends in the street below. Default: the ground height.
+  If a second teleport starts meanwhile, only the last one emits.
+- `cameraOwner`, `setCameraOwner(id)` — default `'debugcam'`. Owners write position, quaternion
+  and `fov`; core updates the projection.
+- `setSubject(fn)` — `() => ({ x, z, heading, y? })`: where the player is. Whoever controls the player
+  sets it (`freedrive`, later `player`); it becomes the start position of the next session and of
+  a re-initialisation. `subject()` reads it (default: the debug camera).
+- `start → { x, z, heading, y? }` — the start place, valid from `init` on. Spawn there on `game:ready`.
+  `y` is there when it comes from a subject that gave one (save, re-initialisation), not yet for a
+  start at an anchor.
+- `phase` — `'loading' | 'title' | 'play' | 'failed'`. The harness has no title.
+- `progress(value 0…1, labelKey)` — loading display; `labelKey` is an i18n key.
+- `setQuality(tier) → Promise` — use this, not `ctx.config`. Remembers the choice and ends
+  auto-tiering. Crossing Low runs `reinit()`; other changes only emit `quality:change`. An unknown
+  tier rejects and changes nothing.
+- `reinit() → Promise` — dispose and create all systems, state kept through save parts.
+- `buildSave()`, `applySave(save)`, `loadSave() → save | null`, `autosave() → boolean`.
+- `play()` — leaves the title; call inside a click or key handler. `hideCard()` wipes the poster,
+  `showCard()` brings it back. `covered` — while true the scene is not drawn.
+- `resumeInterrupted()` — releases the pauses of `core:interrupted`; call it from the click.
+- `toggleFullscreen() → Promise<boolean>`, `focusCanvas()`.
+- `shell` — core's screens until `ui` exists:
+  - **`shell.line(id) → { set(text), remove() }`**: a line of text at the top left of the game, for
+    a readout; hidden under the title and while a menu or overlay is open. `const speed = ctx.game.shell.line('freedrive'); speed.set('83 km/h');`
+  - `shell.release()`: call in `ui.init`. The title, pause and resume screens and their input
+    handling are gone from then on. `ui` must then, itself: show the title menu when
+    `game.phase === 'title'` (push the `'menu'` context) and call `game.play()` + `hideCard()`;
+    open its pause menu on the `pause` action and on `input:lock { locked: false, expected: false }`;
+    show "click to resume" on `core:interrupted`. Play and Resume must run inside a browser event:
+    for clicks that is natural, for keys use `input:key` (see `ctx.input`), not `pressed('confirm')`
+    in `frame`, or some browsers refuse the pointer and the sound. The poster's progress strip and the error cards
+    stay with core.
+
+### `ctx.events`
+
+`on(type, fn) → off`, `once(type, fn) → off`, `emit(type, payload)`. Synchronous, in
+subscription order; a handler that throws is recorded and does not stop the others.
+
+Events emitted by core: `game:ready {}`, `game:progress { value, label }`, `game:pause { reason }`,
+`game:resume {}`, `game:teleport { x, y, z, heading }`, `quality:change { quality, prev }`,
+`i18n:change {}`, `gfx:resize { w, h, pixelRatio }`, `input:context { context, prev }`,
+`input:lock { locked, expected }`, `input:device { device }`, `input:key { code }`, `tile:enter { tile }`,
+`quad:lod { tile, q, lod, prevLod }`, `tile:exit { tile }`, `ui:notify { text, kind: 'warning' }`
+(unreadable save part), and core's own `core:play {}` (Play was chosen),
+`core:interrupted { reason: 'blur' | 'hidden' }`, `config:change { key, value, prev }`.
+
+### `ctx.time`
+
+`{ now, dt, realNow, realDt, frame, scale, paused, alpha, clock, day }` as in DESIGN 4.3. Only
+`scale` (anyone), `clock` and `day` (environment) are written outside core.
+
+### `ctx.scheduler`
+
+`add(generatorFn, { priority = 3, label, tile, q }) → Promise`. Lower priority first, then first
+come. Resolves with the return value, or `undefined` when cancelled; when the job throws, the
+error is recorded under the first part of `label` and the promise rejects (ignoring it is fine).
+A plain function counts as a one-slice job. Never poll for an async result inside a job.
+Also: `pending`, `tileJobs(filter?) → count`, `flush()` (tests), `drain(promise, budgetMs?) → Promise`
+(core: awaits a promise while running jobs where no frame loop does). Budget 4 ms per frame, 12 ms
+while `'loading'` is held.
+
+### `ctx.config`
+
+`quality`, `knobs` (the current row of `TIER_KNOBS`), `renderScale`,
+`get(key, fallback)`, `set(key, value)` (persisted; keys `'<id>.<key>'`).
+
+| knob | low | medium | high | ultra |
+|---|---|---|---|---|
+| `lod0Radius`, `lod1Radius` (m) | 150, 500 | 300, 900 | 350, 1100 | 500, 1500 |
+| `terrainStep0`, `terrainStep1`, `terrainStepFar` (m) | 10, 25, 100 | 5, 10, 50 | 5, 10, 25 | 5, 10, 25 |
+| `maxPixelRatio`, `maxPixels` | 1.5, 0.9 M | 1.25, 1.5 M | 1.5, 2.3 M | 2, 4.2 M |
+| `sceneTarget`, `samples` | false, 0 | true, 0 | true, 0 | true, 4 |
+| `shadowMapSize`, `shadowDistance` (m) | 0, 0 | 1024, 200 | 2048, 300 | 2048, 400 |
+| `spotLights`, `pointLights` | 0, 0 | 2, 2 | 4, 4 | 4, 4 |
+
+Core settings keys: `core.quality`, `core.language`, `core.sensitivity` (1), `core.invertY` (false).
+
+Auto-tiering looks at 5 s windows of play: mean frame above 28 ms steps down, below 17.6 ms at
+full render scale steps up (never to ultra), at most three windows. Dynamic render scale looks at
+2 s windows: above 19.5 ms −0.1, two calm windows +0.1, with a doubling wait after a failed step up.
+
+### `ctx.input`
+
+- `axis(name)`, `down(name)`, `pressed(name)`, `released(name)`, `look { dx, dy }`, `context`,
+  `base`, `device`, `pointerLocked`, `glyph(action)`; actions and bindings: DESIGN 4.5 and
+  `src/core/input/bindings.js`. Unknown names throw, and so do `pressed` and `released` of an axis.
+- **Keys that need a user gesture** (pointer lock, sound, fullscreen from a menu entry): event
+  `input:key { code }` is emitted inside the browser's keydown event, after the usual filters (no
+  repeats, no modifiers, no form fields). `does(code, action) → boolean` tells what the key means in
+  the current context; `consume(code)` after acting on it, so that `pressed` does not report it again:
+  `ctx.events.on('input:key', ({ code }) => { if (menuOpen && ctx.input.does(code, 'confirm')) { ctx.input.consume(code); play(); } })`.
+  Gamepad and touch input arrive through `pressed` as usual.
+- `setBase('foot' | 'vehicle')`, `push('menu' | 'map' | 'phone' | 'photo' | 'dialog') → pop`
+  (pops may come in any order), `releaseAll()`.
+- `requestLock() → Promise<boolean>` (inside a click handler, never throws), `releaseLock()` (an
+  unlock you ask for: `expected: true`).
+- `setPrompt('interact' | 'enterExit', active)` — tell core that a prompt is on screen; on foot the
+  touch button appears only then.
+- An overlay closes on `pressed('back')` and on its own key: `map` in the map, `phone` in the
+  phone, `pause` in the menu. These actions exist in those contexts.
+- `photo` context (not specified in DESIGN): move, look, `jump`/`crouch` = up/down (LB/RB on a
+  pad), `confirm` Enter, `back`.
+- While the pointer is free and has not been refused, the first canvas click only takes the
+  pointer: it is not an `attack`.
+- Touch button corner: `--touch-pause-right` and `--touch-map-right` on `#ui` move the pause and
+  map buttons (default 88 px and 24 px from the right) when `ui` places its tile map there.
+
+### `ctx.stream`
+
+`active` (Map key → tile), `focus`, `setFocus(x, z)`, `setFocus(null)`, `pinned`,
+`quadRect(tile, q) → { x0, z0, x1, z1 }`, `tileAt(x, z) → tile | null`, `playable`, `ready`,
+`settle() → Promise`. `playable` (near quadrants and colliders built) stays true until the focus is
+pinned to another place; unpinning keeps it. `tile = { ix, iz, key, x0, z0, x1, z1, data, alive, qlod }`.
+
+Within one update all exits come first, then tiles enter nearest first, each followed by its
+`quad:lod` events. `quad:lod` to 0 may follow `tile:enter` at once. After `tile:enter` of a tile
+with data core queues `core.surfaceGrid` (priority 0). Active tiles are retained in the loader's
+cache. A tile file that fails three times is recorded as an error and delivered EMPTY.
+`physics` contributes `ensureAround(x, z, r)` and `sync()`; both are optional.
+
+### `ctx.assets`, `ctx.storage`, `ctx.i18n`, `ctx.rng`
+
+- `assets.url(path)`, `json(path)`, `bytes(path)`, `bitmap(path)`. Paths are relative to the
+  repository root, except that `terrain/…`, `tiles/…` and `far/…` (as the data manifest writes
+  them) resolve against the data root, so
+  `ctx.assets.bitmap(ctx.world.manifest.terrain.overview.file)` works. `dataRoot` reads it.
+- `storage.available`, `get(key)`, `set(key, value) → persisted?`, `remove(key)`. Values are JSON;
+  the `marginal.` prefix is optional.
+- `i18n.register(id, { en, pt })` (nested objects become dotted keys), `t(key, vars)`,
+  `number(value, digits)`, `lang`, `setLanguage(lang)`, `has(key)`, `missing()`. `missing()` also
+  lists keys that were asked for and never registered (`'?:…'`).
+- `rng.stream(...keys) → { next(), range(a, b), int(a, b), chance(p), pick(list), weighted(weights),
+  gauss(mean, dev), shuffle(list) }`, `rng.value(...keys)` in [0, 1), `rng.hash(...keys)`; keys are
+  integers or strings. Pure functions in `src/core/hash.js`. A value depends only on seed and keys.
+
+### `ctx.gfx`
+
+- `litMaterial(params)` — Lambert on Low; Standard otherwise; Physical when a parameter needs it
+  (`clearcoat`, `transmission`, `sheen`, `ior`, …).
+- `extendMaterial(material, ext) → material` — DESIGN 4.4. Extensions apply in key order. A key may
+  be used once per material. `roughnessFactor` and `metalnessFactor` can be changed in
+  `fragmentColor` inside `#ifdef STANDARD`. Each `replace` target must still be present, so include
+  the chunk again in your code if another extension may need it. The depth variant is in
+  `material.userData.depthMaterial`; `vertexTransform` must then not use normals.
+- `cloneMaterial(m)`, `registerMaterial(m) → m` (wetness: darker and glossier, more on flat faces).
+- `uniforms` — the list of DESIGN 4.4. `glsl.fogPars` declares the uniforms `glsl.fog` needs;
+  `glsl.farPlane` is the last statement of a vertex shader:
+
+```js
+new ShaderMaterial({
+  uniforms: { uFogColor: u.uFogColor, uFogDensity: u.uFogDensity, uCamPos: u.uCamPos },   // u = ctx.gfx.uniforms
+  fragmentShader: `${glsl.fogPars} varying vec3 worldPos; void main() { vec3 color = vec3(1.0);
+    ${glsl.fog} gl_FragColor = vec4(color, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`, …
+```
+
+- **Fog.** Core rewrites three's fog chunks once at boot: fog is mixed before tone mapping, in
+  linear light, by true distance — the same formula as `glsl.fog` on every tier. Leave
+  `ShaderMaterial.fog` false and use `glsl.fog`.
+- `lights.sun`, `lights.hemi`, `lights.pool`; `lights.request({ kind: 'spot' | 'point', priority })
+  → { lit, set({ position, direction, color, intensity, distance, angle }), release() }`. Vectors and
+  colours are copied. Intensity in candela, `angle` = half cone.
+- `setRenderPipeline(fn | null)`, `sceneRT` (null on Low; a new object after a change of samples:
+  re-read it on `gfx:resize` and `quality:change`), `renderScene()`.
+- `requestSceneRender({ camera, target, label, face, before, after })` — from `preRender`, every
+  frame it is needed.
+- `captureEnvironment(object3D)` — for the environment system: renders its sky (linear output,
+  around the origin) into `uEnvMap` and, except on Low, refreshes `scene.environment`.
+- `tileMask.set('terrain' | 'buildings' | 'flora', ix, iz, on)`, `get(channel, ix, iz) → boolean` (false
+  outside the world), `texture`. Unknown channels throw.
+- `stats() → { calls, triangles, programs, textures, geometries, gpuMB }` of the last drawn frame; `calls`
+  and `triangles` are `{ shadow, main, post, aux }`. `__game.stats()` adds `bodies` and `ms`. It walks the
+  scene: for tests and the overlay, not for every frame.
+- `track(label, bytes)`, `untrack(label)`, `layers`, `width`, `height`, `pixelRatio`,
+  `reversedDepth`.
+- `scene.background` is core's sky colour. An environment system with a sky dome sets
+  `ctx.scene.background = null`; core then leaves it alone.
+
+`ctx.env` has the fields of DESIGN 4.4 and starts as a clear midday. Core reads it every frame.
+
+### `ctx.debug`
+
+`errors` (`{ id, where, message, stack, count }`), `error(id, error, where)`,
+`register('<id>.<name>', fn)`, `host`, and `cam`: `follow(object3D | null, { distance, height,
+pitch })`, `following`, `place(x, z, heading)`, `set({ x, y, z, yaw, pitch })`, `pose`.
+Free flight: move, look, Shift × 6, Space up, C down; foot context. Chase mode: look orbits, and
+`lookBack` works in the vehicle context.
+
+## Persistence
+
+`{ v: 1, t, systems: { [id]: { v, … } } }`. A part needs an integer `v`. `deserialize` migrates old
+versions and throws on one it does not know; the part is then skipped with one `ui:notify`. Core's
+own part is the start position `{ v, x, z, heading, y? }`. Core autosaves on page hide until a system `save` exists. The
+harness never reads or writes saves or settings.
+
+## Pages and parameters
+
+Boot scripts: `src/boot/importmap.js`, then `src/boot/start.js` (`data-mode="game" | "harness"`),
+which imports `src/main.js`. Parameters work on localhost only:
+
+| parameter | page | meaning |
+|---|---|---|
+| `world` | both | `data`, `fixture`; default: `data/` if it exists, else the fixture |
+| `quality` | both | tier; also fixes pixel ratio 1 and stops auto-tiering |
+| `seed`, `lang` | both | world seed, a number (0 counts; default 20260); `en`, `pt` |
+| `ground` | both | `1`/`0`: the plain debug ground; default on only when no system is loaded |
+| `test=1` | both | no animation loop, scheduler only in `settle()`/`flush()`, no blur or hidden pause |
+| `sys` | harness | comma-separated system ids, nothing else is imported |
+| `at` | harness | `x,z`, `x,z,heading`, an anchor id or a landmark id |
+| `time`, `weather` | harness | hours; weather kind |
+
+`node tools/serve.mjs [--port 8080] [--hosted]` serves the repository. It answers 204 for a missing
+`data/manifest.json` so that the check for real data logs no error.
+
+## `window.__game`
+
+`ready`, `ctx`, `step(n = 1, dt = 1/60)`, `render()` (runs `preRender(0)` first), `settle()`,
+`teleport(x, z, heading, y?)`, `view({ x, y, z, yaw, pitch })` (makes `debugcam` the owner; `view(null)`
+gives the camera back), `setTime(h)`, `setWeather(kind)`, `setQuality(tier)`, `stats()`, `errors`,
+`host`, `cmd`. After `view` call `settle()`, `step(1)`, `render()`.
+
+`setTime` and `setWeather` write `ctx.time.clock` / `ctx.env` and call
+`ctx.systems.environment.setTime(h)` / `.setWeather(kind)` when they exist.
+
+`stats().calls` and `.triangles` have a fourth entry `aux`: requested scene renders and captures.
+`gpuMB` counts tracked targets and geometry of the scene, not small textures.
+
+`host.fullscreen` is `document.fullscreenEnabled` at Play, not a real request (Play must not force
+fullscreen); `toggleFullscreen()` replaces it with the outcome.
+
+The overlay (Backquote or F3) shows all of this. On localhost it opens by itself on an error.
+
+## E2E library
+
+`tests/e2e/lib/browser.mjs`: `run(options, async (session) => …)` launches, checks and always closes;
+`launch(options)` leaves closing to you. Options: `task` (`'<id>.<topic>'`, required), `sys`, `at`,
+`time`, `weather`, `quality` (low), `viewport` (640 × 360), `page` (`'harness'` | `'index'`), `world`
+(fixture), `lang` (en), `test` (true), `touch`, `hosted`, `params`, `init` (runs in the page before any
+script), `files` (repository path → JavaScript served instead), `manifest` (system ids that `index.html`
+starts instead of the real manifest). **Careful:** a task named `core.*` with `page: 'index'` that is not
+hosted starts no systems by default, because those tests check core by itself; `manifest: null` gives it
+the real manifest, as every other task gets, and `manifest: []` says none explicitly. Further options:
+`wait` (true).
+
+Session: `page` (Playwright), `frame` (the game's frame), `game` (`step render settle teleport view
+setTime setWeather setQuality stats errors host cmd(name, …args) eval(fn, arg)`, all async),
+`shot(name)` → `tests/out/<id>/<name>.png`, `problems`, `origin`, `close()` (throws on any page
+error, console error or `__game.errors` entry), `abort()` (closes without checking).
+
+`lib/recorder.mjs`: `recorderSource(id, extra)` — a system that logs hooks and events to
+`window.__log`; inject it with `files`. Run tests with `node tests/e2e/run.mjs [prefix…]`.
+
+## Known limits
+
+- The light pool keeps the size of the tier it was built for until the next boot or `reinit()`:
+  medium ↔ high ↔ ultra changes the shadow map and targets but not the number of pool lights,
+  because light counts are compiled into every lit shader.
+- Teleports in play show the frozen last view while loading; there is no fade.
+- `glyph()` returns text only.
+- The test of the hosted page (`core.hosted-sim`) ignores exactly one console error: Chromium's
+  "Blocked pointer lock…", which it logs whenever a sandboxed frame asks for the pointer. The game has
+  to ask, because other hosts allow it.
+- Gamepad input gives no user activation: audio and pointer lock wait for a click or key.
+- No frame rate has been measured on a real GPU. Auto-tiering and render scale are tested as logic.

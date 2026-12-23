@@ -1396,8 +1396,10 @@ after splitting at level/flag `between` boundaries:
    a carriageway-wide passage out of the building.
 3. Pedestrian tunnels: no geometry; `paths.json` edge kind `underpass`, drawn as an
    at-grade crossing of the road or rail.
-4. Bridge spans with nothing crossing beneath: plain graded terrain, no deck.
-5. Footbridges over a way: deck kind `foot` over the `is_bridge` span, 3 m clear,
+4. Bridge spans with nothing crossing beneath: plain graded terrain, no deck — except
+   a span over the sea (one case: the avenue across the Santa Marta cove), which gets a
+   `road` deck and the `bridge` flag.
+5. Footbridges over a way: deck kind `foot` over the `is_bridge` span, 5 m clear,
    runtime stairs/ramps, no terrain change.
 6. Drivable or rail crossings (about 44 sites): deck = the `is_bridge` span of the
    upper way (or the part of the upper way over a tunnel span), extended to at least
@@ -1963,7 +1965,9 @@ lives in `src/content/`.
 
 ## 9. Testing and debugging
 
-- **Unit tests** (`tests/unit/<system-id>.<topic>.test.mjs`, `node --test`): pure
+- **Unit tests** (`tests/unit/<system-id>.<topic>.test.mjs`, run with
+  `node --test "tests/unit/*.test.mjs"` or `npm test`; Node 22 does not accept a
+  directory argument): pure
   logic — data decoding, graphs and routing, physics invariants (Rapier runs in Node),
   mission state machines, and the repository checks named in this document (import
   specifiers, `localStorage` use, `data-cdn`, i18n completeness, src file count).

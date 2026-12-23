@@ -22,7 +22,8 @@ appears far away never has its near model built. Unknown types throw a `RangeErr
 | `deform(localPoint, localDir, amount)` | dent: `localDir` is the direction of the push, into the body; `amount` its depth in metres (below 2 mm ignored, one dent at most 0.32, sum at one place at most 0.32). Radius 0.28 + 1.3 × amount, at most 0.75 m. The last 24 dents are kept and shown on every level but `box`. Only the level in view is rebuilt at once, the others when `lod` picks them |
 | `setOccupants(mask)` | bit i shows the built-in dummy on seat i (every seat of the catalogue, at most 16). Default none. Inside closed bodies they are drawn on the `near` level only |
 | `lod(distance)` | metres to the camera, at most once a frame, from `preRender`: picks the level (kept 10 % longer than chosen), shadow casting, visibility, blur of the wheels, the daytime lamps (lit until 20 s after the wheels last turned), asks the core pool for lamps and draws one face of the reflection cube. Call it every frame |
-| `level` | 0 near, 1 mid, 2 far, 3 box. One single visual within `hero` metres is drawn with a finer `near` and mirrors its street: the first to come so near, until it leaves the range or another one has been much nearer (0.6 of its distance) for 2 s. `level` stays 0 |
+| `level` | 0 near, 1 mid, 2 far, 3 box. The one single visual that the camera follows is drawn with a finer `near` and mirrors its street (see "The followed car"); its `level` is 0 |
+| `followed` | `false`. Set it to `true` on the vehicle that is driven, if you know which one it is: within the range it is then the followed one at once, whatever the camera looks at. Not needed for the chase camera |
 | `bounds` | `Box3`, local, mirrors included; from the table in `bounds.js`, the same at every level and tier |
 | `dispose()` | frees what is its own. Shared geometry stays |
 
@@ -82,7 +83,7 @@ than the lamps, because a matt road lit at their height stays black.
 
 | | low | medium | high | ultra |
 |---|---|---|---|---|
-| `hero`: finer model for one single visual within (m) | — | — | 11 | 16 |
+| `hero`: finer model for the followed visual, within so many chase distances (2.6 m + 1.2 × length) | — | — | 2.2 | 2.6 |
 | `near` / `mid` / `far` / `box` up to (m) | — / 15 / 70 / 320 | 14 / 50 / 220 / 550 | 27 / 75 / 320 / 800 | 35 / 110 / 450 / 1100 |
 | `cube`: reflection cube of that vehicle, pixels per face | — | — | 256 | 256 |
 | `spot`: real head lamps within (m) | none | 35 | 45 | 45 |
@@ -94,6 +95,14 @@ The contact shadow rises to 0.8–0.85 where the shadow map gives none: far away
 Knobs are read at `lod` and `update`, so changes between medium, high and ultra need nothing. Crossing Low
 needs new visuals (`ctx.game.reinit()` does that).
 
+## The followed car (`followed.js`)
+
+Once a frame every single visual within reach says how well it fits: its distance plus six times the metres between the middle of its body and the
+axis of the view; a middle outside the picture or behind the eye cannot be chosen; the eye inside the body (bonnet, driver's seat) wins. The best
+one of the frame before has the finest model and the reflection cube. Another one takes over only after it has been better by a tenth, or some
+other one has, for 2 s without a break. The range grows with the vehicle: on High 17 m for the hatchback, 38 m for the bus, which covers the chase camera
+at full speed in its far view (1.92 chase distances); the owner keeps it to 1.15 times the range. One `lod` call a frame and visual, `ctx.camera` up to date.
+
 ## Cost
 
 Two draw calls for a vehicle at `near` (solid; blended), one at the other levels (two for the convertible at `mid`, the
@@ -102,8 +111,8 @@ within 60 m.
 
 | level | triangles, cars and vans | minibus, bus | three-wheeler | two-wheelers | service variants |
 |---|---|---|---|---|---|
-| hero | 32 600–40 800 | 41 300, 47 700 | 22 500 | 7 900–8 500 | up to 44 900 |
-| near | 12 900–15 600 | 16 300, 15 700 | 11 500 | 5 200–5 700 | up to 15 800 |
+| hero | 31 800–40 700 | 40 000, 47 000 | 21 900 | 7 600–8 100 | up to 40 300 |
+| near | 12 600–15 700 | 16 100, 15 500 | 11 100 | 5 000–5 500 | up to 16 400 |
 | mid | 3 600–4 000 | 4 300–4 500 | 3 400 | 1 400–1 600 | up to 4 200 |
 | far | 530–750 | 610–770 | 660 | 450–480 | up to 710 |
 | box | 74–86 | 86 | 86 | 38 | 86 |
@@ -133,7 +142,13 @@ that needs no dents should live in the batch there.
 - **Materials** (`material.js`; the GLSL is in `surfaces.js`). Two programs: `solid` for near models, neither blended nor with `discard`,
   so that a phone's GPU skips hidden fragments; and a blended one for coarse models in one call and for the second call of near ones. What a
   surface is made of is a vertex attribute; paint, dirt, lamps, wheel pose, seats, plate and damage are instance attributes (24 floats, all used).
-  12 attribute slots and 6 samplers are active, shadow and environment maps included; no float texture is required on Low or medium.
+  12 attribute slots and 7 samplers are active, shadow and environment maps included; no float texture is required on Low or medium.
+- **Draped parts** (`drape.js`). On `near` and `hero`, panel gaps, stripes, lettering, chrome lines, grilles and intakes are laid on the finished triangles of the
+  shell, the bumpers and the arch lips below them: `b.chunk().skin` marks those, `drape` (metres above; option of `patch` and `ribbon`) what is laid. A face stays
+  whole where the skin is flat to 1 mm, else it is cut along the skin's edges, and takes the skin's normals. Bands lie 2 mm up, gaps 4, lettering 6. It adds about half to the
+  time a `near` or `hero` model takes to build. A part more than 35 mm from its skin is dropped: subdivide it, or give `off`.
+- **Hand-over.** Over the last quarter of the `near` range windows darken to the opaque glass of `mid` (`uVehNear`), except on open vehicles and the followed car; the wheels of `mid` have
+  their spokes from the shader, by number and width in the shade of the style.
 - **Two calls.** Near models are sorted solid first; from `split` on: contact shadow, lettering and panel gaps, discs of fast wheels, light on the road,
   see-through glass. Coarse ones: contact shadow, solid, lettering, opaque glass; behind `split` the light on the road and see-through glass.
 - **Render order.** The body is drawn at 15, before the sea (`layers.WATER`), and writes depth: wheels standing in shallow water are seen through
@@ -153,7 +168,7 @@ that needs no dents should live in the batch there.
   the three-wheeler cast their `mid` model.
 - Damage copies the positions and normals of a level the first time it is needed (about 330 KB for `near`, 670 KB for the followed car, where one dent costs 0.5 ms in Node against 0.3). Measured in the
   browser on the SUV with 24 dents: crossing a bumper step 9–21 ms, one more dent 6 ms, `lod` to a stale level 7 ms.
-- Low: Lambert; the sky's reflection is added from `uEnvMap` in the shader; glass is opaque except the
+- Low: Lambert; the shader adds a reflection of sky and street that grows as a panel turns away, and lets the same image lighten and darken the paint; glass is opaque except the
   windscreens of open vehicles.
 - The front wheel, fork and handlebar of two-wheelers turn about a raked axis (`RAKE`).
 
@@ -188,12 +203,15 @@ camera, 60° vertical field: 178 px/m at 2233 × 1030, 402 px/m if 2 000 pixels 
 - Doors, bonnets and windows do not open; no wipers in motion; glass cracks but does not fall out.
 - `box` levels neither dent nor scratch their shape, only their paint.
 - Side and rear windows of the panel van's load area and the rear doors' windows are opaque.
-- The lettering uses the system's sans-serif font, stretched into fixed cells.
+- The lettering uses the system's sans-serif font, stretched into fixed cells; a Q with a long tail is smaller than its neighbours.
+- Dents move the points of gaps and lettering like those of the skin, but between the points the two may part by some millimetres.
 
 ## Tests
 
-`tests/unit/vehiclevisual.catalogue.test.mjs`, `tests/unit/vehiclevisual.models.test.mjs`;
+`tests/unit/vehiclevisual.catalogue.test.mjs`, `tests/unit/vehiclevisual.models.test.mjs`,
+`tests/unit/vehiclevisual.followed.test.mjs`, `tests/unit/vehiclevisual.drape.test.mjs`;
 `tests/e2e/vehiclevisual.sheets.mjs` (all 19 under the real sky at noon, late afternoon, night, rain: `sheet-*.png`; samplers and programs),
+`tests/e2e/vehiclevisual.close.mjs` (empty borders in the lettering, the followed car in a queue and at speed, near beside mid at 27 m, twelve cars from a few metres: `lettering.png`, `handover-*.png`, `close-*.png`),
 `tests/e2e/vehiclevisual.scenes.mjs` (three streets of the real map on High, a phone on High, Low: `scene-*.png`; needs `data/`),
 `tests/e2e/vehiclevisual.turntable.mjs` (pictures `day-*.png`, `mid-*.png`, `far.png`, `night.png`; each wheel by itself),
 `tests/e2e/vehiclevisual.sea.mjs` (sea behind windows, single and batched; wheels in shallow water; `sea-*.png`),

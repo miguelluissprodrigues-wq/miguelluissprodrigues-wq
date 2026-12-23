@@ -93,7 +93,7 @@ export function* drapeChunk(c, skin, put, target) {
     if (++done % 8 === 0) yield;
     const at = ids.map((i) => [c.pos[3 * i], c.pos[3 * i + 1], c.pos[3 * i + 2], c.uv[3 * i], c.uv[3 * i + 1], c.uv[3 * i + 2]]);
     const list = target(s);
-    for (const piece of lay(at, 2, skin, c.drape, skin.near(at))) {
+    for (const piece of lay(at, 3, skin, c.drape, skin.near(at))) {
       const made = piece.corners().map((q) => put(s, q));
       for (let i = 1; i + 1 < made.length; i++) if (made[0] !== made[i] && made[i] !== made[i + 1] && made[0] !== made[i + 1]) list.push(made[0], made[i], made[i + 1]);
     }

@@ -518,16 +518,19 @@ export const FRAGMENT_LOW = /* glsl */`
       vec3 R = reflect(normalize(vGfxWorldPos - cameraPosition), inverseTransformDirection(vehN, viewMatrix));
       float rough = vehCoat > 0.0 ? vehCoatRough : vehRough;
       vec3 seen = vehStreet(R, rough);
-      // Lambert alone leaves a panel in one tone. A lacquered side darkens towards the ground and takes a broad sheen of the sky
-      // where it leans upwards; that is most of what the eye reads as paint.
-      vec3 world = inverseTransformDirection(vehN, viewMatrix);
+      // Lambert alone leaves a panel in one tone. A lacquered body is dark towards the ground and mirrors more and more of its
+      // surroundings the further a panel turns away from the eye; that, and a broad sheen of the sun, is what reads as paint.
+      vec3 share = vec3(0.08 + 0.75 * vehF) * max(vehCoat, vehM == 3 ? 1.0 : 0.0);
       if (vehCoat > 0.0 && vehM < 2) {
-        float lean = smoothstep(-0.5, 0.75, world.y);
-        diffuseColor.rgb *= mix(0.62, 1.08, lean) * mix(0.78, 1.0, smoothstep(0.15, 0.75, vVehLocal.y));
-        vec3 sheen = textureLod(uEnvMap, normalize(vec3(R.x, abs(R.y) + 0.25, R.z)), 4.0).rgb;
-        vehGlow += sheen * (0.05 + 0.13 * lean * lean) * vehCoat;
+        vec3 world = inverseTransformDirection(vehN, viewMatrix);
+        float away = 1.0 - clamp(dot(vehN, normalize(vViewPosition)), 0.0, 1.0);
+        share = vec3(0.07 + 0.62 * pow(away, 2.4)) * vehCoat;
+        // The mirror image also lightens and darkens the paint itself: contrast without the haze that adding light would bring.
+        const vec3 grey = vec3(0.3, 0.5, 0.2);
+        float tone = dot(seen, grey) / max(dot(textureLod(uEnvMap, vec3(0.0, 1.0, 0.0), 5.0).rgb, grey), 1e-3);
+        diffuseColor.rgb *= mix(0.55, 1.45, smoothstep(0.1, 1.5, tone)) * mix(0.7, 1.05, smoothstep(-0.5, 0.7, world.y)) * mix(0.75, 1.0, smoothstep(0.15, 0.7, vVehLocal.y));
+        vehGlow += uSunColor * uSunIntensity * pow(max(dot(R, uSunDir), 0.0), 18.0) * step(0.0, uSunDir.y) * 0.035 * vehCoat;
       }
-      vec3 share = vec3(0.13 + 0.75 * vehF) * max(vehCoat, vehM == 3 ? 1.0 : 0.0);
       if (vehMetal > 0.05) share += diffuseColor.rgb * vehMetal * (vehCoat > 0.0 ? 0.75 : 1.0);
       float glint = pow(max(dot(R, uSunDir), 0.0), vehCoat > 0.0 || vehM == 3 ? 700.0 : 60.0) * step(0.0, uSunDir.y);
       vehGlow += (seen * share + uSunColor * uSunIntensity * glint * (0.6 * max(vehCoat, vehMirror) + diffuseColor.rgb * vehMetal)) / (vehM == 3 ? diffuseColor.a : 1.0);

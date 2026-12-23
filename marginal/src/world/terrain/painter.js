@@ -28,6 +28,9 @@ void main() {
 /** Rows of a strip: 128 of the 1024² maps (31 m), 64 of the smaller ones, which cover more ground a row. */
 const stripOf = (size) => (size > 512 ? 128 : 64);
 
+/** Vertices of outlines (and 40 for each) that are drawn in one go. */
+const LOAD = 600;
+
 /** Wheel tracks: stroke width in metres and factor · 255; together at most 6 % (`WEAR_DEPTH` in shader.js). */
 const WEAR = [[1.05, 247], [0.6, 248]];
 
@@ -91,14 +94,24 @@ class Sheet {
     this.tail = new WebGLRenderTarget(size >> this.last, size >> this.last, {
       depthBuffer: false, generateMipmaps: true, minFilter: NearestMipmapNearestFilter, magFilter: NearestFilter, colorSpace: NoColorSpace,
     });
+    /** Takes a pixel of a canvas and so makes the browser draw what it has only noted down: `flush`. */
+    const sink = document.createElement('canvas');
+    sink.width = 1;
+    sink.height = 1;
+    this.sink = sink.getContext('2d', { alpha: false });
     this.label = `terrain.sheet.${size}.${Sheet.count++}`;
     ctx.gfx.track(this.label, (2 * size * this.strip * 16) / 3);
+  }
+
+  /** Browsers put off drawing on a canvas until its pixels are needed. This is that need, without a read back to the page. */
+  flush(pen) {
+    this.sink.drawImage(pen.canvas, 0, 0, 1, 1, 0, 0, 1, 1);
   }
 
   dispose() {
     for (const t of this.textures) t.dispose();
     this.tail.dispose();
-    for (const { canvas } of this.pens) {            // iOS counts canvases until they are empty
+    for (const { canvas } of [...this.pens, this.sink]) {            // iOS counts canvases until they are empty
       canvas.width = 0;
       canvas.height = 0;
     }
@@ -186,7 +199,6 @@ export class Painter {
   * paint(tile, x0, z0, span, margin, store, layer) {
     const { size } = store;
     const sheet = this._sheet(size);
-    const [one, two] = sheet.pens;
     const [ox, oz] = [x0, z0].map((from) => toTexel(0, from, span, margin, size));
     const k = toTexel(1, 0, span, margin, size) - toTexel(0, 0, span, margin, size);
     const wx = x0 - margin;
@@ -216,7 +228,8 @@ export class Painter {
       for (let p = 0; p < s.count; p++) {
         const b = 4 * p;
         if (s.bbox[b] > wx + extent || s.bbox[b + 2] < wx || s.bbox[b + 1] > wz + extent || s.bbox[b + 3] < wz) continue;
-        shapes.push({ path: outline(s, p), fill: this.fill[s.cls[p]], from: s.bbox[b + 1] - 0.2, to: s.bbox[b + 3] + 0.2 });
+        const load = 40 + s.vertStart[s.ringStart[p + 1]] - s.vertStart[s.ringStart[p]];
+        shapes.push({ path: outline(s, p), load, fill: this.fill[s.cls[p]], from: s.bbox[b + 1] - 0.2, to: s.bbox[b + 3] + 0.2 });
         if (due() && pause('paint')) {
           yield;
           resume();
@@ -247,35 +260,41 @@ export class Painter {
           pen.lineWidth = 0.1;                      // closes hairlines between abutting polygons
           pen.lineJoin = 'round';
         }
-        for (const { path, fill, from, to } of shapes) {
-          if (from > top + tall || to < top) continue;
-          one.fillStyle = fill[0];
-          one.strokeStyle = fill[0];
-          one.fill(path, 'evenodd');
-          one.stroke(path);
-          two.fillStyle = fill[1];
-          two.strokeStyle = fill[1];
-          two.fill(path, 'evenodd');
-          two.stroke(path);
-          if (due() && pause('paint')) {
+        // Each canvas has its own steps: what was noted down is drawn as soon as it is worth a slice.
+        for (let c = 0; c < 2; c++) {
+          const pen = sheet.pens[c];
+          let noted = 0;
+          for (const { path, load, fill, from, to } of shapes) {
+            if (from > top + tall || to < top) continue;
+            pen.fillStyle = fill[c];
+            pen.strokeStyle = fill[c];
+            pen.fill(path, 'evenodd');
+            pen.stroke(path);
+            noted += load;
+            if (noted < LOAD) continue;
+            noted = 0;
+            sheet.flush(pen);
+            if (due() && pause('paint')) {
+              yield;
+              resume();
+            }
+          }
+          if (c === 0 && tracks && tracks[row]) {
+            pen.save();
+            pen.globalCompositeOperation = 'multiply';
+            pen.lineCap = 'butt';
+            for (const [width, value] of WEAR) {
+              pen.lineWidth = width;
+              pen.strokeStyle = `rgb(${value},255,255)`;
+              pen.stroke(tracks[row]);
+            }
+            pen.restore();
+          }
+          sheet.flush(pen);
+          if (pause('paint', 0.3)) {
             yield;
             resume();
           }
-        }
-        if (tracks && tracks[row]) {
-          one.save();
-          one.globalCompositeOperation = 'multiply';
-          one.lineCap = 'butt';
-          for (const [width, value] of WEAR) {
-            one.lineWidth = width;
-            one.strokeStyle = `rgb(${value},255,255)`;
-            one.stroke(tracks[row]);
-          }
-          one.restore();
-        }
-        if (pause('paint', 0.3)) {                   // browsers draw a canvas when it is uploaded: that step is the long one
-          yield;
-          resume();
         }
         const { renderer } = this.ctx;
         for (const texture of sheet.textures) {    // at most 0.5 MB each

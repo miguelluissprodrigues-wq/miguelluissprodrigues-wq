@@ -3,7 +3,8 @@
  * docs/systems/vehicles.md). Models come from `visual/index.js`, or a box stand-in.
  *
  * Emits `vehicle:spawn { vehicle }`, `vehicle:despawn { vehicle }`, `vehicle:wrecked { vehicle }`,
- * `vehicle:impact { vehicle, other, impulse, point, normal }`. Consumes `impact` of the physics bus.
+ * `vehicle:impact { vehicle, other, impulse, point, normal }`. Consumes `impact` of the physics bus,
+ * `player:enterVehicle` and `player:exitVehicle` (which vehicle the player drives: `vehicle.followed`).
  * Tier knobs: none of its own (the visual has them): physics is the same on every tier.
  * Debug: `vehicles.spawn|despawn|list|state|drive|follow|driveTo|progress|telemetry|stats`.
  */
@@ -142,6 +143,8 @@ export default function create(ctx) {
       }
       off = physics.events.on('impact', onImpact);
       ground = new SolidGround(ctx);
+      ctx.events.on('player:enterVehicle', ({ vehicle }) => { if (vehicle?.alive) vehicle.followed = true; });
+      ctx.events.on('player:exitVehicle', ({ vehicle }) => { if (vehicle?.alive) vehicle.followed = false; });
       registerCommands();
     },
 

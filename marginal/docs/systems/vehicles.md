@@ -44,7 +44,7 @@ Fields: `id` (number, unique), `type`, `spec`, `tuning`, `mass`, `body`, `object
 
 - **`setInput({ throttle, brake, steer, handbrake, horn, lights })`** — absent fields keep their value.
   Throttle −1…1: negative asks for reverse, and brakes above 1 m/s; positive brakes a car that rolls back
-  faster than 1 m/s. Without a reverse gear (`reverse: 0`) the rider pushes back at up to 1 m/s, `gear` 0.
+  faster than 1 m/s. Without a reverse gear (`reverse: 0`) the rider pushes back at up to 2.4 m/s (8.6 km/h), `gear` 0.
   Steer of exactly −1, 0 or 1 counts as keys and is rate-limited; any value between passes through (and
   so does ±1 for 0.4 s after such a value).
   `lights`: `undefined` = head lamps at night while occupied or moving; `true`/`false`; or
@@ -53,6 +53,10 @@ Fields: `id` (number, unique), `type`, `spec`, `tuning`, `mass`, `body`, `object
   touching: 0…n), steerAngle (+ right), health 0…1, wrecked, inWater, upsideDown }` as in the contract, plus
   `throttle` (as filtered, negative in reverse), `brake`, `horn`, `lean` (two wheels, + right), `stalled` (drowned),
   `fallen` (two wheels, on its side). `slip` is `(ω·r − v) / max(|v|, 3)`.
+- **`followed`** (get, set): the player drives this one, so its model keeps the finest level and mirrors the street whatever the camera
+  does. Set by `vehicles` itself on `player:enterVehicle` / `player:exitVehicle` (`{ vehicle }`), and by `freedrive`; anybody else who gives the player a vehicle sets it.
+- **`ghost`** (get, set): goes through everything static but the terrain (walls, posts, trees), stands on decks and pavements all the same, and
+  is solid for other vehicles. For the traffic, where the map has something in a lane.
 - `setPose(x, y, z, heading)` — standing still, upright, engine on, dry; `y` undefined = ground; ends rails;
   calls `sync()`. Damage stays. `setSpeed(v)`. `forward` → unit vector of the nose (allocates).
 - `despawn()` — deferred to the end of the tick, twice is harmless. While paused it happens in the same frame.
@@ -97,7 +101,7 @@ gear. Do that only where `vehicles.solidAt` is true at the vehicle and both its 
   `2·mass·9.81/60` only, at most once per pair per 0.25 s. Landing hard on the ground counts.
 - Characters give no impulse, so no `vehicle:impact`: use `contact:start` of the physics bus (R8).
 
-Consumed: `impact` of `physics.events`. Nothing is saved. Everything is gone after a re-initialisation.
+Consumed: `impact` of `physics.events`; `player:enterVehicle`, `player:exitVehicle`. Nothing is saved. Everything is gone after a re-initialisation.
 
 ## Model
 
@@ -184,7 +188,7 @@ At `init` the geometry of all models is queued with `warmVehicleVisuals` (backgr
   is not seen.
 - The classic has weak stability control on purpose: full throttle and full lock held together make it slide out after some 3 s.
 - The scripted driver follows lanes to about 1.5 m, 2 m with the bus, up to 6 m in the tightest junctions; it cannot free itself
-  once stuck. It ignores bridge parapets: on the ramp at (2230, −340) it scrapes along one.
+  once stuck. It ignores bridge parapets.
 - Beyond the world rectangle there is no ground; whoever drives keeps the vehicle inside.
 - Damage looks at the impulse only, not at what was hit.
 

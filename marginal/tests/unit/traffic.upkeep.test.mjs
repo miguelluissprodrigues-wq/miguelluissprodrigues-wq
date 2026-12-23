@@ -71,3 +71,16 @@ test('nonsense is refused at the call', async () => {
   prey.vehicle.despawn(); r.run(0.2); assert.equal(await run, false, 'his target is gone'); assert.equal(d.order, 'idle');
   d.release(); assert.equal(await d.driveTo({ x: 0, z: 0 }), false); r.end();
 });
+
+test('a scripted driver who keeps to the law goes round what stands in his lane, and sees parked cars', async () => {
+  const r = await trafficRig({ at: AT }); const { traffic, vehicles, world } = r; traffic.density(0); traffic.clearArea(...AT, 600);
+  const p = world.roads.lanePoint(22, 0, 20, [0, 0, 0]); const q = world.roads.lanePoint(22, 0, 100, [0, 0, 0]); const m = world.roads.lanePoint(22, 0, 58, [0, 0, 0]);
+  const van = vehicles.spawn('van_a', { x: m[0], z: m[1], heading: m[2], parked: true }); van.owner = 'test';
+  const d = traffic.spawnScripted('hatch_a', { x: p[0], z: p[1], heading: p[2] }); let there = null; d.driveTo({ x: q[0], z: q[1] }).then((ok) => { there = ok; });
+  let hits = 0; r.ctx.events.on('vehicle:impact', () => { hits++; });
+  for (let i = 0; i < 40 && there === null; i++) { r.run(1); await null; }
+  assert.equal(there, true, 'he arrives'); assert.equal(hits, 0, 'without a scratch'); assert.ok(van.alive);
+  const parked = traffic._parking.order.find((o) => o.full && o.item);
+  if (parked) { const out = []; traffic._parking.boxes(parked.slot.x, parked.slot.z, 5, out); assert.ok(out.some((b) => b.x === parked.slot.x && b.hw > 0.3)); }
+  r.end();
+});

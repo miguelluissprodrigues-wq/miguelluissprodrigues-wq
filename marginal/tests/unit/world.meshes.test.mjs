@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadFromDisk } from '../lib/node-world.mjs';
-import { buildKerbMesh, buildDeckMesh, buildMarkOutline } from '../../src/world/data/index.js';
+import { buildKerbMesh, buildDeckMesh, buildMarkOutline, standingRaise } from '../../src/world/data/index.js';
 
 const world = await loadFromDisk();
 const { classes } = world;
@@ -37,7 +37,42 @@ function triangles(mesh, group) {
   return out;
 }
 
-test('kerb mesh: the raised top faces up, 12 cm above the terrain everywhere', () => {
+/** Along and across the nearest marked crossing: metres from its middle line and from the edge of the carriageway. */
+function crossingAt(x, z) {
+  const { crossings, edges } = world.roads;
+  let best = { along: Infinity, across: Infinity };
+  for (let i = 0; i < crossings.edge.length; i++) {
+    if (!(crossings.flags[i] & 1)) continue;
+    const [cx, cz, h] = world.roads.pointAlong(crossings.edge[i], crossings.s[i]);
+    const along = Math.abs((x - cx) * Math.sin(h) - (z - cz) * Math.cos(h));
+    const across = Math.abs((x - cx) * Math.cos(h) + (z - cz) * Math.sin(h)) - edges.width[crossings.edge[i]] / 2;
+    if (across < 3 && along < best.along) best = { along, across };
+  }
+  return best;
+}
+
+test('kerbs are lowered to 2.5 cm across a zebra, with a slope of 0.6 m at either side, and nowhere else', () => {
+  let low = 0; let slopes = 0;
+  for (const t of tiles) {
+    for (let q = 0; q < 4; q++) {
+      const { positions: p, uvs, indices, groups: { top } } = buildKerbMesh(t, q, world);
+      for (const i of new Set(indices.slice(top.start, top.start + top.count))) {
+        const h = p[3 * i + 1] - world.heightAt(p[3 * i], p[3 * i + 2]);
+        const { along } = crossingAt(p[3 * i], p[3 * i + 2]);
+        const want = uvs[2 * i + 1] > 0 || along >= 2.6 ? RAISE : along <= 2 ? 0.025 : 0.025 + ((along - 2) / 0.6) * (RAISE - 0.025);
+        near(h, want, 0.002, `at ${p[3 * i]}, ${p[3 * i + 2]}`);
+        if (want === 0.025) low++;
+        else if (uvs[2 * i + 1] === 0 && Math.abs(along - 2.6) < 0.01) slopes++;
+      }
+    }
+  }
+  assert.ok(low >= 4 && slopes >= 4, `${low} low, ${slopes} ends of slopes`);
+  // What stands there reaches down into the slope.
+  near(standingRaise(world, 0, 155.5), 0.025, 1e-6);
+  near(standingRaise(world, 6, 155.5), RAISE, 1e-6);
+});
+
+test('kerb mesh: the raised top faces up, 12 cm above the terrain away from crossings', () => {
   let area = 0;
   for (const t of tiles) {
     for (let q = 0; q < 4; q++) {
@@ -45,6 +80,7 @@ test('kerb mesh: the raised top faces up, 12 cm above the terrain everywhere', (
       for (const { a, b, c, n, area: s } of triangles(mesh, 'top')) {
         assert.ok(n[1] > 0.9, 'upward');
         area += s;
+        if ([a, b, c].some((p) => crossingAt(p[0], p[2]).along < 2.6)) continue;
         for (const [u, v] of [[0, 0], [1, 0], [0, 1], [0.5, 0], [0, 0.5], [0.5, 0.5], [0.33, 0.33]]) {
           const p = a.map((x, k) => x + (b[k] - x) * u + (c[k] - x) * v);
           near(p[1] - RAISE, world.heightAt(p[0], p[2]), 0.05, `at ${p[0]}, ${p[2]}`);

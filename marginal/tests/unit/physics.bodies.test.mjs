@@ -29,7 +29,11 @@ test('groundAt: street under the deck, deck from above, pavement, bare terrain',
   assert.equal(physics.groundAt(250, -300), world.heightAt(250, -300));
   assert.equal(physics.groundAt(250, -300, -50), world.heightAt(250, -300), 'from below the terrain');
   await r.go(0, 155);
-  close(physics.groundAt(0, 155.5), world.heightAt(0, 155.5) + 0.12, 0.001);
+  close(physics.groundAt(6, 155.5), world.heightAt(6, 155.5) + 0.12, 0.001);
+  // At the zebra (x = 0) the kerb edge (z = 156.5) is lowered and the pavement, 2 m wide, slopes up from it.
+  close(physics.groundAt(0, 156.45), world.heightAt(0, 156.45) + 0.0274, 0.002);
+  close(physics.groundAt(0, 155.5), world.heightAt(0, 155.5) + 0.0725, 0.002);
+  close(physics.groundAt(-2.3, 156.49), world.heightAt(-2.3, 156.49) + 0.0725, 0.003);
   close(physics.groundAt(0, 160), world.heightAt(0, 160), 0.001);
   close(physics.groundAt(-40, 300, 3), 1.2, 0.001);
   assert.throws(() => physics.groundAt(NaN, 0), TypeError);
@@ -41,8 +45,8 @@ test('wheel rays see the kerb, a vehicle body does not', async () => {
   await r.go(0, 160);
   const { world, physics, R } = r;
   const { mask, body, VEHICLE } = physics.GROUPS;
-  const ground = world.heightAt(0, 155.5);
-  const hit = physics.raycast({ x: 0, y: ground + 1, z: 155.5 }, { x: 0, y: -1, z: 0 }, 2, mask.wheel);
+  const ground = world.heightAt(6, 155.5);
+  const hit = physics.raycast({ x: 6, y: ground + 1, z: 155.5 }, { x: 0, y: -1, z: 0 }, 2, mask.wheel);
   close(hit.point.y, ground + 0.12, 0.005);
   assert.equal(hit.tag.source, 'kerb');
   // A low box of the chassis group swept across the kerb line (z = 156.5) meets nothing.

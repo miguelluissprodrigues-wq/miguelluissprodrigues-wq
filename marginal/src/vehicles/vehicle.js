@@ -21,6 +21,8 @@ const UNDERSIDE = 0.32;                // of the chassis collider, m (R10a: at l
 const DROOP = 0.3;                     // hub to the start of its ray at rest, m
 const HOLD_SPEED = 0.6;                // m/s: below it a vehicle without throttle holds itself
 const STEP_RATE = 1.2;                 // m/s at which the spring takes up a step of the ground
+const PADDLE = 2.4;                    // m/s backwards without a reverse gear, the rider's feet on the ground
+const PADDLE_PUSH = 1.5;               // m/s² that he starts it with
 const BACK_G = 0.45;                   // share of its side acceleration that full lock gives up in reverse
 const STILL = 0.03;                    // m/s, rad/s: at rest
 const REST_TICKS = 40;                 // at rest that long: sleep
@@ -195,6 +197,7 @@ export class Vehicle {
     this.drivetrain = new Drivetrain(spec, tuning);
     this.drag = dragForTopSpeed(spec, tuning, this.mass);
 
+    this._ghost = false;
     this._steer = 0;                   // filtered steering input
     this._analogue = 0;                // s for which steering counts as an analogue stick
     this._throttle = 0;
@@ -218,6 +221,33 @@ export class Vehicle {
   get driver() { return this.seats[0].occupant; }
 
   set driver(who) { this.setOccupant(0, who); }
+
+  /**
+   * Does it go through walls, posts and trees? Its wheels still stand on decks, pavements and ground, and other vehicles are
+   * still solid. For a driver of the traffic whose lane something of the map stands in.
+   */
+  get ghost() { return this._ghost; }
+
+  set ghost(on) {
+    if (this._ghost === Boolean(on) || !this.body) return;
+    this._ghost = Boolean(on);
+    const { GROUPS } = this.sys.physics;
+    const { collision, solver } = GROUPS.body.vehicle;
+    const without = this._ghost ? ~GROUPS.STATIC : ~0;
+    for (let i = 0; i < this.body.numColliders(); i++) {
+      const c = this.body.collider(i);
+      c.setCollisionGroups((collision & without) >>> 0);
+      c.setSolverGroups((solver & without) >>> 0);
+    }
+  }
+
+  /**
+   * Is this the vehicle the player drives? Its model then keeps its finest level and mirrors the street, whatever the camera
+   * does and however many others are near. `vehicles` sets it on `player:enterVehicle` and `player:exitVehicle`.
+   */
+  get followed() { return Boolean(this.visual?.followed); }
+
+  set followed(on) { if (this.visual) this.visual.followed = Boolean(on); }
 
   /**
    * Seat somebody, or empty the seat with null. `'dummy'` shows the visual's built-in figure.
@@ -495,8 +525,8 @@ export class Vehicle {
     turning /= this.driven;
     let torque = drivetrain.tick(h, gas, back, speed, turning, grounded > 0);
     if (back) {
-      const most = spec.reverse > 0 ? tuning.reverseMax : 1;
-      torque = spec.reverse > 0 ? torque : -gas * this.mass * 0.8 * dims.wheelRadius;        // no gear: feet on the ground
+      const most = spec.reverse > 0 ? tuning.reverseMax : PADDLE;
+      torque = spec.reverse > 0 ? torque : -gas * this.mass * PADDLE_PUSH * dims.wheelRadius;        // no gear: feet on the ground
       torque *= clamp(most + speed, 0, 1);
     }
     torque *= state.health < 0.6 ? 0.45 + 0.55 * (state.health / 0.6) : 1;

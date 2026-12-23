@@ -11,7 +11,7 @@ import {
   GLSL3, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera, PlaneGeometry, RepeatWrapping,
   Scene, ShaderMaterial, WebGLArrayRenderTarget, WebGLRenderTarget,
 } from 'three';
-import { SETT_SPAN, SLOPE, SURFACE, VERTEX } from './draw.js';
+import { SETT_SPAN, SETT_STEP, SLOPE, SURFACE, VERTEX } from './draw.js';
 import { LAYERS, bytes, layerSize, layout } from './layers.js';
 
 export { LAYERS };
@@ -19,7 +19,7 @@ export { LAYERS };
 /** Largest anisotropy of the layers (8: roads and walls are seen at grazing angles). */
 const ANISOTROPY = { low: 2, medium: 8, high: 8, ultra: 8 };
 
-/** ctx → { low, lib, users } */
+/** `ctx.gfx` → `low` → { lib, users }. Every system has a `ctx` of its own, but all of them have one `gfx`. */
 const libraries = new WeakMap();
 
 const constant = (name) => 'MAT_' + name.toUpperCase();
@@ -33,11 +33,18 @@ uniform highp sampler2DArray uMatlib;
 ${LAYERS.map((l) => `const float ${constant(l.name)} = ${index[l.name].toFixed(1)};`).join('\n')}
 const float MAT_SIZE = ${size.toFixed(1)};
 const float MAT_SETT = ${SETT_SPAN.toFixed(6)};
+const float MAT_SETT_STEP = ${SETT_STEP.toFixed(1)};
 // One layer; uv in repeats. matTexGrad may stand inside a branch.
 vec4 matTex(float layer, vec2 uv) { return texture(uMatlib, vec3(uv, layer)); }
 vec4 matTexGrad(float layer, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(uMatlib, vec3(uv, layer), dx, dy); }
 // Slope of the relief from a read.
 vec2 matSlope(vec4 t) { return (t.ba - 0.5) * 2.0; }
+// Centre of the calcada stone at uv, in repeats: bit for bit the same all over a stone (medium and up).
+vec2 matSettCentre(vec2 uv) {
+  vec2 texel = floor(uv * MAT_SIZE);
+  vec4 t = texelFetch(uMatlib, ivec3(ivec2(mod(texel, MAT_SIZE)), int(MAT_SETTS)), 0);
+  return (texel + 0.5 + (floor(t.rg * 255.0 + 0.5) - 128.0) / MAT_SETT_STEP) / MAT_SIZE;
+}
 // Roughness for relief that the mip chain has smoothed away, so that it dulls instead of sparkling.
 // bump: factor the slopes are used with; texels: texels of the layer across one pixel.
 float matRough(float rough, float bump, float texels) {
@@ -56,7 +63,6 @@ function build(ctx, low) {
     wrapS: RepeatWrapping, wrapT: RepeatWrapping, anisotropy: ANISOTROPY[ctx.config.quality],
   });
   target.texture.name = 'matlib';
-  ctx.gfx.track('matlib', bytes(low));
   let gone = false;
 
   function* draw() {
@@ -107,13 +113,12 @@ function build(ctx, low) {
     glsl: glslOf({ index }, size),
     /** Number of a layer in the texture; on Low a wall layer is `stains`. */
     layer(name) {
-      if (!(name in index)) throw new RangeError('matlib: no layer ' + name);
+      if (!Object.hasOwn(index, name)) throw new RangeError('matlib: no layer ' + name);
       return index[name];
     },
     ready: ctx.scheduler.add(draw, { priority: 3, label: 'matlib' }),
     dispose() {
       gone = true;
-      ctx.gfx.untrack('matlib');
       target.dispose();
     },
   };
@@ -127,10 +132,18 @@ function build(ctx, low) {
  */
 export function acquireMatlib(ctx) {
   const low = ctx.config.quality === 'low';
-  let mine = libraries.get(ctx);
-  if (!mine) libraries.set(ctx, mine = new Map());
+  let mine = libraries.get(ctx.gfx);
+  if (!mine) libraries.set(ctx.gfx, mine = new Map());
+  // The two forms may live side by side while the tier crosses Low; the entry says what all of it takes.
+  const report = () => {
+    if (mine.size) ctx.gfx.track('matlib', [...mine.keys()].reduce((sum, l) => sum + bytes(l), 0));
+    else ctx.gfx.untrack('matlib');
+  };
   let entry = mine.get(low);
-  if (!entry) mine.set(low, entry = { lib: build(ctx, low), users: 0 });
+  if (!entry) {
+    mine.set(low, entry = { lib: build(ctx, low), users: 0 });
+    report();
+  }
   entry.users++;
   let held = true;
   const { dispose, ...lib } = entry.lib;
@@ -142,6 +155,7 @@ export function acquireMatlib(ctx) {
       if (--entry.users > 0) return;
       mine.delete(low);
       dispose();
+      report();
     },
   };
 }

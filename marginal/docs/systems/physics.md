@@ -155,7 +155,8 @@ colliders. Raw Rapier calls have no such guard: test `isAlive(body)` before them
 
 | `source` | `type` |
 |---|---|
-| `terrain`, `building`, `kerb` | −1 |
+| `terrain`, `building`, `kerb`, `column` (under a bridge) | −1 |
+| `prop` with −1 | a mast of the railway |
 | `deck` | `deckKind` id, also as `deck` (R10d) |
 | `barrier`, `prop`, `tree` | `barrierType`, `propType`, `treeSpecies` id |
 

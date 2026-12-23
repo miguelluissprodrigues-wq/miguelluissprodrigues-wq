@@ -178,7 +178,6 @@ ${TINT}${LEAF_SAMPLE}${LEAF_LIGHT}`,
       vec4 b = textureGrad(uBark, vec3(at, floor(vFloraUv.z + 0.5)), gx, gy);
       leaf = vec4(b.rg, 0.0, 1.0);
       relief = b.ba * 2.0 - 1.0;
-      relief *= 1.35;
     } else {
       vec2 grid = vec2(${ATLAS_COLS}.0, ${ATLAS_ROWS}.0);
       vec2 cell = floraAt(at, vFloraUv.z);

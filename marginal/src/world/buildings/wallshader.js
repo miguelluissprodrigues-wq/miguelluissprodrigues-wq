@@ -8,7 +8,7 @@
  * Texture units of its own: `uMatlib` (surfaces, src/gfx/matlib), `uBldPict` (tile designs and rooms), `uBldSigns`, `uEnvMap`.
  */
 import { ACCENTS } from './palette.js';
-import { OPENING, ROOM_GLSL, openingGlsl, STONE_STYLES } from './openings.js';
+import { OPENING, ROOM_GLSL, openingGlsl, SHOP_GLSL, STONE_STYLES } from './openings.js';
 import { ROOM, ROOM_BACK, SIGNS, TILE_DESIGNS, TRADES } from './pictures.js';
 
 /** Bits of `aLook.z` of a wall. */
@@ -56,7 +56,7 @@ varying vec2 vB; varying vec3 vWallN; flat varying vec4 vBay; flat varying vec4 
 uniform vec4 uWindow[${world.classes.style.length}]; uniform vec4 uTrim[${world.classes.palette.length}]; uniform vec4 uAccent[${ACCENTS.length}];
 uniform float uNight; uniform samplerCube uEnvMap; uniform vec3 uSunDir; uniform vec3 uKeyDir; uniform vec3 uKeyColor; uniform vec3 uSkyColor; uniform float uTime;
 uniform sampler2DArray uBldPict; uniform vec4 uKit;
-${tex.lib.glsl}${HASH}${openingGlsl(style)}${ROOM_GLSL}${SIGN_GLSL}
+${tex.lib.glsl}${HASH}${openingGlsl(style)}${SHOP_GLSL}${ROOM_GLSL}${SIGN_GLSL}
 vec2 bDx; vec2 bDy;                                     // screen derivatives of vB, taken once, before any branch
 vec2 bTilt = vec2(0.0);                                 // slope of the wall: along it, upwards
 vec3 bInk(float k) { return k < 0.5 ? vec3(0.030, 0.095, 0.33) : k < 1.5 ? vec3(0.05, 0.19, 0.42) : k < 2.5 ? vec3(0.045, 0.19, 0.12) : k < 3.5 ? vec3(0.42, 0.24, 0.05) : vec3(0.17, 0.08, 0.17); }
@@ -153,6 +153,8 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   float bLevel = bUp + bGh - vB.y;                    // height above the ground floor
   float bCol = floor(vB.x / bW);
   float bX = vB.x - (bCol + 0.5) * bW;
+  bShopAt(bShop ? vMore.w : 0.0, vLook.w, bN, bSeed, bTrade, bCol);                        // the shop this bay belongs to
+  bool bTrading = oBays > 0.5 && bK < 0.5 && bCol >= 0.0 && bCol < bN;
   vec3 bN3 = normalize(vWallN);
   vec3 bT = vec3(bN3.z, 0.0, -bN3.x);
   vec3 bView = normalize(vGfxWorldPos - cameraPosition);
@@ -296,22 +298,37 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
     bTilt = vec2(0.0);
     glassColour = vTint.rgb * mix(0.10, 0.24, bCell);
     bRough = 0.4;
+    // The door: two leaves of glass in a frame of their own, across the posts of the wall, as wide and high as openingAt says.
+    if (vLook.w < 254.5 && bK == bLow) {
+      vec2 d = vec2(bF > 2.5 ? 0.85 : 0.525, min(2.2, bH - 0.4) * 0.5);
+      vec2 p = vec2(vB.x - (vLook.w + 0.5) * bW, bY - d.y);
+      float whole = bRect(p - vec2(0.0, 0.05), d + vec2(0.1, 0.05), bPx);
+      float leafs = d.x > 0.7 ? 1.0 : 0.0;
+      float bars = max(bBand(abs(p.x) - d.x + 0.03, 0.035, bPx.x), max(bBand(p.y - d.y + 0.03, 0.035, bPx.y), bBand(p.y + d.y - 0.06, 0.07, bPx.y)));
+      bars = max(bars, leafs * bBand(p.x, 0.035, bPx.x));
+      bars = max(bars, 1.0 - bRect(p, d, bPx));
+      float pull = bRect(vec2(leafs > 0.5 ? abs(p.x) - 0.10 : p.x - d.x + 0.13, p.y + d.y - 1.05), vec2(0.016, 0.30), bPx);
+      wall = mix(wall, mix(vec3(0.055, 0.06, 0.065), vec3(0.62), pull), whole);
+      glass = mix(glass, (1.0 - bars) * (1.0 - pull), whole);
+      glassColour = mix(glassColour, vec3(0.035, 0.04, 0.045), whole);
+      bRough = mix(bRough, 0.32, whole);
+      bMetal = pull * whole;
+    }
     float group = floor(bCol / 4.0);
     float room = bHash(vec2(group + bSeed, bK * 1.7 + bSeed));                 // offices of four bays
     bLit = step(room, 0.3 * uNight) * (0.45 + 0.4 * room);
-    bInside = ${ROOM.OFFICE}.0;
+    #if DETAIL > 2
+      bInside = ${ROOM.OFFICE}.0;                      // on Medium only shops have rooms
+    #endif
     bAt = vec2(vB.x - (group + 0.5) * 4.0 * bW, bY);
     bBox = vec3(2.0 * bW, bH - 0.1, 4.2);
   } else if (!bBlank && bN > 0.5 && bCol >= 0.0 && bCol < bN && vB.y > 0.0 && bLevel > 0.0 && bK >= bLow) {
     vec4 win = uWindow[int(bStyle + 0.5)];
     float period = floor(vMore.y / 16.0), phase = mod(floor(vMore.y / 4.0), 4.0), run = mod(vMore.y, 4.0);
-    bRule(win.x, win.y, win.z, win.w, bStyle, bSeed, bW, bH, bF, bCol, bK, bLow, vLook.w, vMore.w, bShop ? 1.0 : 0.0, period, phase, run);
+    bRule(win.x, win.y, win.z, win.w, bStyle, bSeed, bW, bH, bF, bCol, bK, bLow, vLook.w, bShop ? 0.0 : vMore.w, bTrading ? 1.0 : 0.0, period, phase, run);
     bool balcony = oKind == ${OPENING.BALCONY}.0, door = oKind == ${OPENING.DOOR}.0, garage = oKind == ${OPENING.GARAGE}.0, shop = oKind == ${OPENING.SHOP}.0;
-    // The shops of a panel lie on both sides of the house door; the middle bay of each is its door.
-    float run0 = shop && vLook.w < 254.5 && bCol > vLook.w ? vLook.w + 1.0 : 0.0;
-    float runN = (vLook.w < 254.5 && bCol < vLook.w ? vLook.w : bN) - run0;
-    float trade = mod(bTrade + (run0 > 0.5 ? 17.0 : 0.0), ${TRADES.length}.0);
-    bool entry = shop && bCol == run0 + floor(runN * 0.5);
+    float run0 = oRun, runN = oBays, trade = oTrade;
+    bool entry = shop && bCol == oEntry;
     if (entry) { oH += oSill - 0.02; oSill = 0.02; oW = min(oW, 1.5); }
     vec2 size = vec2(oW, oH);
     float sill = oSill, frame = oFrame;
@@ -479,7 +496,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
       bVeil = curtain;
       // Some floors are asleep, some full of people.
       float awake = bF > 1.5 ? 0.35 + 1.1 * bHash(vec2(bK * 5.3 + 1.0, bSeed)) : 1.0;
-      bLit = shop ? step(bHash(vec2(run0 + 3.0, bSeed)), 0.82) * smoothstep(0.1, 0.4, uNight) : step(fract(bCell2 * 7.31), 0.42 * uNight * awake) * (0.35 + 0.95 * fract(bCell * 3.7) * fract(bCell * 3.7));
+      bLit = shop ? oOpen * smoothstep(0.1, 0.4, uNight) : step(fract(bCell2 * 7.31), 0.42 * uNight * awake) * (0.35 + 0.95 * fract(bCell * 3.7) * fract(bCell * 3.7));
       if (door) bLit = 0.5 * uNight;
       #if DETAIL > 2
         bInside = shop ? -2.0 - trade : door ? -1.0 : bRoomAt(bSeed, bK, bCol);
@@ -511,7 +528,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
       wall = mix(wall, ink, letters);
       bRough = mix(bRough, 0.45, max(board, letters));
       bTilt *= 1.0 - board;
-      float on = smoothstep(0.1, 0.45, uNight) * step(bHash(vec2(run0 + 3.0, bSeed)), 0.82);
+      float on = smoothstep(0.1, 0.4, uNight) * oOpen;
       bBoard = on * (kind > 2.5 ? ground * 0.55 * board * (1.0 - letters) : kind < 0.5 ? wall * vec3(0.075, 0.055, 0.035) * smoothstep(0.55, 0.0, abs(p.y)) * smoothstep(half0 + 0.3, half0 - 0.5, abs(p.x)) : (trade == 16.0 ? vec3(0.45, 1.0, 0.6) : ink) * 0.85 * letters);
     }
     #if DETAIL > 2
@@ -535,7 +552,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
 
   // Lamps in windows too small to tell apart: their mean.
   float bMean = smoothstep(0.4, 1.0, max(bPx.x / bW, bPx.y / bFh));
-  bLit = mix(bLit, ${is('glass')} ? 0.13 * uNight : bShop && bK < 0.5 ? 0.9 * uNight : 0.27 * uNight, bMean);
+  bLit = mix(bLit, ${is('glass')} ? 0.13 * uNight : bTrading ? 0.9 * oOpen * uNight : 0.27 * uNight, bMean);
   #if DETAIL > 1
     float bSeen = smoothstep(55.0, 42.0, distance(vGfxWorldPos, cameraPosition));   // rooms are drawn nearer than this
     if (glass > 0.001 && bSeen > 0.0 && bInside > -1.5 && bInside < -0.5) bSeen = 0.0;
@@ -576,7 +593,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
     #endif
     vec3 inside = lamp * bLit * mix(0.85, 0.60, bVeil);
     #if DETAIL == 1 || DETAIL == 0
-      inside *= bInside < -1.5 || (bShop && bK < 0.5) ? 0.26 + 0.50 * smoothstep(0.95, 1.05, bAt.y) * (0.7 + 0.3 * smoothstep(1.2, 2.6, bAt.y)) : 0.55 + 0.45 * clamp(bAt.y / 2.4, 0.0, 1.0);      // a counter; brighter towards the lamp
+      inside *= bInside < -1.5 || bTrading ? 0.26 + 0.50 * smoothstep(0.95, 1.05, bAt.y) * (0.7 + 0.3 * smoothstep(1.2, 2.6, bAt.y)) : 0.55 + 0.45 * clamp(bAt.y / 2.4, 0.0, 1.0);      // a counter; brighter towards the lamp
     #endif
     #if DETAIL > 1
       if (bSeen > 0.0) {

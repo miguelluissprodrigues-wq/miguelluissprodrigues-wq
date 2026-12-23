@@ -6,6 +6,11 @@ import { LAYERS } from './layers.js';
 
 export const VERTEX = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
+/** Steps a texel is divided into for the way to the centre of a sett. */
+export const SETT_STEP = 8;
+/** The way to a sett's centre in repeats, from the values stored in `setts`: `(rg − 0.5) · SETT_SPAN`, to a sixteenth of a texel. */
+export const SETT_SPAN = 255 / SETT_STEP / 512;
+
 const id = (name) => LAYERS.findIndex((l) => l.name === name);
 
 export const SURFACE = `
@@ -14,6 +19,7 @@ precision highp int;
 out vec4 outColor;
 uniform int uLayer;
 uniform float uSize;
+const float SETT_STEP = ${SETT_STEP.toFixed(1)};
 
 uvec3 pcg(uvec3 v) {
   v = v * 1664525u + 1013904223u;
@@ -426,7 +432,10 @@ void main() {
   if (uLayer == ${id('setts')}) {
     vec2 w = uv + 0.0035 * vec2(noise(uv * 24.0, 24, 5) - 0.5, noise(uv * 24.0, 24, 6) - 0.5);
     Cell a = cells(w, 44, 0.42, 4);
-    outColor = vec4(clamp(0.5 + s.xy * 0.55, 0.0, 1.0), s.z, smoothstep(0.03, 0.2, a.f2 - a.f1));
+    // The centre lies on a grid of eighths of a texel, and so does every texel: the way between them is a whole number of steps.
+    vec2 texel = floor(gl_FragCoord.xy) + 0.5;
+    vec2 steps = floor((w + a.to / 44.0) * uSize * SETT_STEP + 0.5) - texel * SETT_STEP;
+    outColor = vec4((clamp(steps, -128.0, 127.0) + 128.0) / 255.0, s.z, smoothstep(0.03, 0.2, a.f2 - a.f1));
     return;
   }
   float h = clamp((s.x + 2.0) / 8.0, 0.0, 1.0) * 255.0;
@@ -452,6 +461,3 @@ void main() {
   vec2 d = vec2(height(p + ivec2(1, 0)) - height(p - ivec2(1, 0)), height(p + ivec2(0, 1)) - height(p - ivec2(0, 1))) * uSize / 512.0;
   outColor = vec4(t.ba, clamp(0.5 + 0.25 * d, 0.0, 1.0));
 }`;
-
-/** Offset (metres of the tile = 1) of a sett's centre from the values stored in `setts`: `(rg − 0.5) · SETT_SPAN`. */
-export const SETT_SPAN = 1 / 0.55 / 44;

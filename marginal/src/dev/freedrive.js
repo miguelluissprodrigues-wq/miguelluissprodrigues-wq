@@ -3,7 +3,7 @@
  * the `vehicle` input context, with core's chase camera and a small readout, and a few parked cars and people round the
  * place it starts at. Leaves the manifest when `player` lands. API and numbers: docs/systems/freedrive.md.
  *
- * Exports for tests and later drivers: `driveInput`, `roadSpot`, `standHeight`, `framing`.
+ * Exports for tests and later drivers: `driveInput`, `roadSpot`, `freeSpot`, `standHeight`, `framing`.
  * Consumes `game:ready` (spawns the vehicle), `game:teleport` (moves it), `i18n:change`. Emits nothing.
  * Owns the input base context. Tier knobs: `SCENE`.
  */
@@ -135,6 +135,22 @@ export function framing(dims, view = 0) {
   return { distance: (2.6 + 1.2 * dims.length) * c.far, height: 0.35 + 0.72 * dims.height, pitch: c.pitch };
 }
 
+/**
+ * `roadSpot` moved along the street to where no vehicle stands or comes by, within some 60 m; the spot itself when all is taken.
+ * @param {(x: number, z: number) => boolean} free
+ */
+export function freeSpot(world, x, z, heading, y, free) {
+  const first = roadSpot(world, x, z, heading, y);
+  if (!first || free(first.x, first.z)) return first;
+  for (let d = 10; d <= 60; d += 10) {
+    for (const side of [-d, d]) {
+      const spot = roadSpot(world, first.x + Math.sin(first.heading) * side, first.z - Math.cos(first.heading) * side, first.heading, first.y);
+      if (spot && Math.cos(spot.heading - first.heading) > 0.5 && free(spot.x, spot.z)) return spot;
+    }
+  }
+  return first;
+}
+
 const at = new Vector3();              // of the car, read once per use
 const forward = new Vector3();
 const up = new Vector3();
@@ -193,11 +209,22 @@ export default function create(ctx) {
     if (following()) chase();
   }
 
+  /** Room for the car at a point of the road, with the traffic that is about to be there? */
+  function clear(x, z) {
+    const { traffic, vehicles } = ctx.systems;
+    const r = car.spec.dims.length / 2 + 5;
+    if (vehicles.nearest(x, z, r, (v) => v !== car)) return false;
+    return !traffic || !traffic.carsNear(x, z, r + 14).some((c) => {
+      const ahead = (x - c.x) * Math.sin(c.heading) - (z - c.z) * Math.cos(c.heading);
+      return Math.hypot(x - c.x, z - c.z) < r + c.length / 2 + Math.max(0, ahead > 0 ? c.speed : 0);
+    });
+  }
+
   /** Back to the nearest road, upright, standing and repaired. */
   function reset({ heading, sunk = false } = {}) {
     if (!car || next || returning) return;
     const p = car.body.translation(at);
-    const spot = roadSpot(ctx.world, p.x, p.z, heading ?? headingOf(), sunk ? undefined : p.y) || { ...ctx.game.start };
+    const spot = freeSpot(ctx.world, p.x, p.z, heading ?? headingOf(), sunk ? undefined : p.y, clear) || { ...ctx.game.start };
     if (Math.hypot(spot.x - p.x, spot.z - p.z) <= FAR_RESET) {
       place(spot.x, spot.z, spot.heading, spot.y);
       return;
@@ -228,6 +255,7 @@ export default function create(ctx) {
   function spawn({ type, color, seed, pose }) {
     const { x, z, heading, y } = pose;
     car = ctx.systems.vehicles.spawn(type, { x, y: standOn(x, z, y), z, heading, color, seed: seed ?? 3 });
+    car.followed = true;
     physics.sync();
     seat();
     lamps = undefined;
@@ -305,6 +333,7 @@ export default function create(ctx) {
         if (u < 0.55) slots.push({ x: sx, z: sz, y: p.y[i], heading: p.heading[i], kind: kinds[p.kind[i]], u: u / 0.55, d: d * (0.6 + 0.8 * u) });
       }
     }
+    if (ctx.systems.traffic) slots.length = 0;            // it parks its own
     slots.sort((a, b) => a.d - b.d || a.x - b.x);
     for (const s of slots) {
       if (parked.length >= want.cars) break;
@@ -445,6 +474,7 @@ export default function create(ctx) {
     fixedUpdate(h) {
       if (!car || next) return;
       rescue(h);
+      if (car.owner === 'traffic.driver') return;         // a driver under orders has the wheel
       driveInput(ctx.input, car.state.speed, input);
       input.horn = ctx.input.down('horn');
       input.lights = lamps;

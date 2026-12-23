@@ -5,7 +5,7 @@
 import { hash32 } from '../../core/hash.js';
 import { box, frameAt, rgba, sheet, solidPoly } from './details.js';
 import { hasBalcony, insideRings, storeyFloor } from './footprint.js';
-import { openingAt, OPENING, shopRuns } from './openings.js';
+import { openingAt, OPENING } from './openings.js';
 import { ACCENTS } from './palette.js';
 import { ICONS, TRADES } from './pictures.js';
 import { growRings, minAreaRect, roofHeight } from './roofs.js';
@@ -131,8 +131,7 @@ export function apron(out, b, panels, world, soft, taken, street, skirts = true)
 export function hangingSigns(out, b, w) {
   const h = hash32(w.seed, 121);
   const e = w.edge;
-  shopRuns(w).forEach(([c0, n], k) => {
-    const trade = (b.trade + (c0 ? 17 : 0)) % TRADES.length;
+  w.shops.forEach(({ c0, n, trade }, k) => {
     const chemist = TRADES[trade].icon === 'cross';
     if (!chemist && (h >>> k) % 5 > 2) return;
     const col = (h >>> (4 + k)) % 2 ? c0 : c0 + n;

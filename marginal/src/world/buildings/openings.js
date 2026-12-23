@@ -6,6 +6,7 @@
 import { hash32 } from '../../core/hash.js';
 import { accentOf } from './palette.js';
 import { hasBalcony, storeyFloor } from './footprint.js';
+import { TRADES } from './pictures.js';
 
 /** Window width, height, sill height and stone frame width (metres) by style name. */
 export const WINDOWS = {
@@ -59,7 +60,7 @@ void bRule(float ww, float wh, float ws, float wf, float style, float seed, floa
  * What fills bay `col` of storey `storey`.
  * @param {string} style name @param {number} seed byte (0…255) of the panel
  * @param {{ bay: number, height: number, floors: number, col: number, storey: number, low: number, door: number,
- *   garage: number, shop: boolean, balcony: object|null }} o `height`: of the storey; door, garage: bays or -1
+ *   garage: number, shop: boolean, balcony: object|null }} o `height`: of the storey; door, garage: bays or -1; shop: the bay belongs to a shop (`shopAt`)
  * @returns {{ kind: number, w: number, h: number, sill: number, frame: number, shutter: number, shut: boolean, box: boolean }}
  */
 export function openingAt(style, seed, { bay, height, floors, col, storey, low, door, garage, shop, balcony }) {
@@ -90,11 +91,11 @@ export function openingAt(style, seed, { bay, height, floors, col, storey, low, 
 
 /**
  * Every opening of the panels of a building, with its place in the world.
- * @param {object} b `Building` @param {object[]} panels `wallPanels` @param {Set<object>} shops panels with shop fronts
+ * @param {object} b `Building` @param {object[]} panels `wallPanels`; which bays are shops: `placeShops`
  * @returns {object[]} `openingAt` plus `{ panel, col, storey, x, y, z (centre on the wall), nx, nz, floor (height of its storey),
  *   seed, accent }`
  */
-export function openingsOf(b, panels, shops) {
+export function openingsOf(b, panels) {
   const out = [];
   if (b.style.name === 'glass') return out;         // a curtain wall has no openings of its own, but may have a door: `doorsOf`
   for (const w of panels) {
@@ -103,7 +104,7 @@ export function openingsOf(b, panels, shops) {
     for (let storey = w.low; storey < b.floors; storey++) {
       const height = storey ? b.floorH : b.groundH;
       const floor = storeyFloor(b, storey);
-      for (let col = 0; col < w.n; col++) out.push(placed(b, w, seed, col, storey, height, floor, shops.has(w)));
+      for (let col = 0; col < w.n; col++) out.push(placed(b, w, seed, col, storey, height, floor, !storey && !!shopAt(w, col)));
     }
   }
   return out;
@@ -122,13 +123,14 @@ function placed(b, w, seed, col, storey, height, floor, shop) {
 /**
  * The doors of a building: house doors, garages, one for every shop, and the door of a shed.
  * @returns {object[]} `{ kind: 'door' | 'garage' | 'shop' | 'shed', x, y, z, nx, nz, width, height, storey, ground, leaves }`:
- *   (x, y, z) the middle of the threshold on the face of the wall, (nx, nz) out of the house, `ground` the terrain before it
+ *   (x, y, z) the middle of the threshold on the face of the wall, (nx, nz) out of the house, `ground` the terrain before it,
+ *   `leaves` 1 or 2
  */
 export function doorList(b, panels, shops, shed, ground) {
   const out = [];
-  const add = (kind, p, y, w, h, storey, e) => out.push({
+  const add = (kind, p, y, w, h, storey, e, leaves = w > 1.4 && kind !== 'garage' ? 2 : 1) => out.push({
     kind, x: p[0], y, z: p[1], nx: e.nx, nz: e.nz, width: w, height: h, storey,
-    ground: ground(p[0] + e.nx * 0.5, p[1] + e.nz * 0.5), leaves: w > 1.4 && kind !== 'garage' ? 2 : 1,
+    ground: ground(p[0] + e.nx * 0.5, p[1] + e.nz * 0.5), leaves,
   });
   const at = (w, a) => [w.p[0] + w.edge.dx * a, w.p[1] + w.edge.dz * a];
   for (const w of panels) {
@@ -140,21 +142,88 @@ export function doorList(b, panels, shops, shed, ground) {
       add(kind, at(w, w.start + (col + 0.5) * w.bay), storeyFloor(b, storey), o.w, o.h, storey, w.edge);
     }
     if (shops.has(w)) {
-      for (const [c0, n] of shopRuns(w)) add('shop', at(w, w.start + (c0 + shopDoor(n) + 0.5) * w.bay), b.floor0, Math.min(1.1, w.bay - 0.5), Math.min(2.4, b.groundH - 0.87), 0, w.edge);
+      for (const s of w.shops) add('shop', at(w, w.start + (s.door + 0.5) * w.bay), b.floor0, Math.min(1.5, w.bay - 0.45), Math.min(2.4, b.groundH - 0.87), 0, w.edge, 2);
     }
   }
   if (shed) add(shed.garage ? 'garage' : 'shed', shed.at, shed.y, shed.w, shed.h, 0, shed.edge);
   return out;
 }
 
-/** The shops of a panel: runs of bays on both sides of the house door, `[first bay, bays]`. */
+/** Where a panel may have shops: runs of bays on both sides of the house door, `[first bay, bays]`. */
 export function shopRuns(w) {
   if (w.door < 0) return [[0, w.n]];
   return [[0, w.door], [w.door + 1, w.n - w.door - 1]].filter(([, n]) => n > 0);
 }
 
-/** The bay of a run of n that holds the door of the shop; the façade shader does the same. */
-export const shopDoor = (n) => n >> 1;
+const CHEMIST = TRADES.findIndex((t) => t.word === 'FARMÁCIA');
+const SECOND = 17;                                  // the second shop of a panel has the trade this many places on
+const REACH = 7;                                    // bays between the middle of a run and the door of its shop: four bits
+const STEPS = 1.02;                                 // metres of steps before the door of a shop
+const LEVEL = [-0.2, 0.2];                          // metres from the ground up to a threshold that needs no step
+const SUNK = -0.3;                                  // the ground may stand this much above the floor
+
+/** Trade of the second shop of a panel; a chemist only where the data has one, and that is the first. The façade shader does the same. */
+export function secondTrade(trade) {
+  const t = (trade + SECOND) % TRADES.length;
+  return t === CHEMIST ? t + 1 : t;
+}
+
+/** Is this shop still open at night? `seed` of the panel. A sum of whole numbers, so that every GPU agrees with it. */
+export const shopOpen = (seed, second) => ((seed & 255) * 37 + (second ? 91 : 0)) % 256 < 210;
+
+/**
+ * The shops of a panel. A shop needs a door people can reach: level with the pavement, or up to a metre above it with steps.
+ * Its door is in the bay that fits best, nearest to the middle of the run; a run without such a bay has windows like the rest of the house.
+ * Sets `w.shops` = `[{ c0, n, door, ground, second, trade, open }]` (first bay, bays, bay of the door, terrain before it) and returns it.
+ */
+export function placeShops(b, w, ground, taken) {
+  const e = w.edge;
+  w.shops = [];
+  for (const [c0, n] of shopRuns(w)) {
+    const mid = c0 + (n >> 1);
+    let best = null;
+    for (let c = Math.max(c0, mid - REACH); c <= Math.min(c0 + n - 1, mid + REACH); c++) {
+      const a = w.start + (c + 0.5) * w.bay;
+      const [x, z] = [w.p[0] + e.dx * a, w.p[1] + e.dz * a];
+      const y = ground(x + e.nx * 0.5, z + e.nz * 0.5);
+      const up = b.floor0 - y;
+      if (up < SUNK || up > STEPS || (taken && taken(x + e.nx * 0.6, z + e.nz * 0.6))) continue;
+      const cost = (up >= LEVEL[0] && up <= LEVEL[1] ? 0 : 1 + Math.abs(up)) + 0.02 * Math.abs(c - mid);
+      if (!best || cost < best.cost) best = { cost, door: c, ground: y };
+    }
+    if (!best) continue;
+    const second = w.shops.length > 0;
+    w.shops.push({ c0, n, door: best.door, ground: best.ground, second, trade: second ? secondTrade(b.trade) : b.trade, open: shopOpen(w.seed, second) });
+  }
+  return w.shops;
+}
+
+/** The shop a bay of the ground floor belongs to, or null. */
+export const shopAt = (w, col) => (w.shops ? w.shops.find((s) => col >= s.c0 && col < s.c0 + s.n) ?? null : null);
+
+/** The shops of a panel as the byte the façade shader reads: four bits for the run before the house door, four for the one behind it; 0 no shop, else 8 + bays from the middle to its door. */
+export function shopByte(w) {
+  let byte = 0;
+  for (const s of w.shops || []) byte |= (8 + s.door - s.c0 - (s.n >> 1)) << (w.door >= 0 && s.c0 > w.door ? 4 : 0);
+  return byte;
+}
+
+/** GLSL twin of `shopAt`, scalars only: sets oRun (first bay), oBays (0: no shop), oEntry (bay of its door), oTrade, oOpen (1: lit at night). `door` 255: none. */
+export const SHOP_GLSL = `
+float oRun; float oBays; float oEntry; float oTrade; float oOpen;
+void bShopAt(float code, float door, float bays, float seed, float trade, float col) {
+  float right = door < 254.5 && col > door ? 1.0 : 0.0;
+  float first = mod(code, 16.0);
+  float mine = right > 0.5 ? floor(code / 16.0) : first;
+  float second = right > 0.5 && first > 0.5 ? 1.0 : 0.0;
+  oRun = right > 0.5 ? door + 1.0 : 0.0;
+  oBays = (door < 254.5 && right < 0.5 ? door : bays) - oRun;
+  oEntry = oRun + floor(oBays * 0.5) + mine - 8.0;
+  oTrade = second > 0.5 ? mod(trade + ${SECOND}.0, ${TRADES.length}.0) : trade;
+  if (second > 0.5 && oTrade == ${CHEMIST}.0) oTrade = ${CHEMIST + 1}.0;
+  oOpen = mod(seed * 37.0 + second * 91.0, 256.0) < 209.5 ? 1.0 : 0.0;
+  if (mine < 0.5 || col == door) oBays = 0.0;
+}`;
 
 /**
  * Door, or garage door, of a shed: on the wall that looks at the street, where the ground is level with the floor.

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { rig } from '../lib/physics-rig.mjs';
 import { BARRIERS } from '../../tools/fixture/content.mjs';
 import RAPIER from '@dimforge/rapier3d-compat';
+import { columnsOf } from '../../src/world/data/deckcolumns.js';
+import { mastsOf } from '../../src/world/data/masts.js';
 import { barrierMesh, buildingGroups, buildingPrisms, splitMesh, MAX_TRIANGLES } from '../../src/physics/shapes.js';
 
 const DOWN = { x: 0, y: -1, z: 0 };
@@ -154,6 +156,7 @@ test('every solid record of the LOD0 quadrants gets its collider, nothing else d
     const d = world.getTile(ix, iz);
     const c = world.classes;
     add('deck', d.decks.count);
+    for (let i = 0; i < d.decks.count; i++) add('column', columnsOf(world, d.decks, i).length);
     for (let i = 0; i < d.props.count; i++) if (c.propType[d.props.type[i]].solid) add('prop');
     for (let i = 0; i < d.trees.count; i++) if (c.treeSpecies[d.trees.species[i]].solid) add('tree');
     for (let i = 0; i < d.barriers.count; i++) add('barrier');
@@ -162,6 +165,8 @@ test('every solid record of the LOD0 quadrants gets its collider, nothing else d
       if (d.kerbs.qStart[q + 1] > d.kerbs.qStart[q]) add('kerb');
     }
   }
+  add('prop', mastsOf(world).filter((m) => { const t = world.tileAt(m.x, m.z); return world.getTile(t.ix, t.iz); }).length);
+  if (!expected.column) delete expected.column;
   const found = {};
   physics.world.forEachCollider((c) => {
     const tag = physics.tagOf(c);
@@ -235,8 +240,8 @@ test('colliders stand where the data says', async () => {
   near(top(-222.1, -336.1).point.y, world.heightAt(-222, -336) + 1.5, 0.1);
 
   // Pavement.
-  const kerb = physics.raycast({ x: 0, y: 80, z: 155.5 }, DOWN, 200, KERB);
-  near(kerb.point.y, world.heightAt(0, 155.5) + 0.12);
+  const kerb = physics.raycast({ x: 6, y: 80, z: 155.5 }, DOWN, 200, KERB);
+  near(kerb.point.y, world.heightAt(6, 155.5) + 0.12);
   assert.equal(kerb.tag.source, 'kerb');
   assert.equal(classes.deckKind[deck.tag.deck].surface, 'asphalt');
   r.done();

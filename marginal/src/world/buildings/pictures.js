@@ -308,12 +308,13 @@ export const TRADES = [
   ['BRINQUEDOS', 'GROCER', 'flower'], ['LAVANDARIA', 'PHARMACY', 'flower'], ['LIVRARIA', 'GROCER', 'book'], ['PAPELARIA', 'GROCER', 'book'],
   ['TABACARIA', 'GROCER', 'book'], ['FLORISTA', 'GROCER', 'flower'], ['CABELEIREIRO', 'PHARMACY', 'scissors'], ['BARBEARIA', 'PHARMACY', 'scissors'],
   ['FERRAGENS', 'GROCER', 'key'], ['DROGARIA', 'GROCER', 'key'], ['ARTESANATO', 'GROCER', 'flower'], ['ANTIGUIDADES', 'BOUTIQUE', 'clock'],
-  ['CLÍNICA DENTÁRIA', 'PHARMACY', 'cross'], ['SALÃO DE CHÁ', 'CAFE', 'cup'],
+  ['CLÍNICA DENTÁRIA', 'PHARMACY', 'tooth'], ['SALÃO DE CHÁ', 'CAFE', 'cup'],
 ].map(([word, roomName, icon]) => ({ word, room: ROOM[roomName], icon }));
-export const ICONS = ['cup', 'bread', 'fish', 'glass', 'plate', 'cone', 'cross', 'eye', 'flower', 'scissors', 'clock', 'book', 'key'];
+/** By cell of the atlas, eight a row; null: the digits stand there. The cross is the chemist's alone. */
+export const ICONS = ['cup', 'bread', 'fish', 'glass', 'plate', 'cone', 'cross', 'eye', 'flower', 'scissors', 'clock', 'book', 'key', null, null, null, 'tooth'];
 
-/** The atlas in units of its width: 2 columns of 20 words (8 : 1), then two rows of icons (1 : 1, 8 a row), the last three cells hold the digits. */
-export const SIGNS = { width: 1024, height: 1536, rows: 20, row: 64, icon: 128, digits: 640 };
+/** The atlas in units of its width: 2 columns of 20 words (8 : 1), then rows of icons (1 : 1, 8 a row); the last three cells of the second row hold the digits. */
+export const SIGNS = { width: 1024, height: 1664, rows: 20, row: 64, icon: 128, digits: 640 };
 const FACES = [
   ['600', '"Barlow Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif'], ['700', 'Georgia, "Times New Roman", serif'],
   ['800', 'system-ui, "Helvetica Neue", Arial, sans-serif'], ['italic 700', 'Georgia, "Times New Roman", serif'],
@@ -332,6 +333,7 @@ const ICON = {
   scissors(g) { g.lineWidth = 9; for (const s of [-1, 1]) { g.beginPath(); g.moveTo(-10 * s, -46); g.lineTo(14 * s, 18); g.stroke(); g.lineWidth = 7; g.beginPath(); g.arc(20 * s, 32, 12, 0, 7); g.stroke(); g.lineWidth = 9; } },
   clock(g) { g.lineWidth = 8; g.beginPath(); g.arc(0, 0, 40, 0, 7); g.stroke(); g.lineWidth = 7; g.beginPath(); g.moveTo(0, -26); g.lineTo(0, 0); g.lineTo(18, 10); g.stroke(); },
   book(g) { for (const s of [-1, 1]) { g.beginPath(); g.moveTo(3 * s, -26); g.quadraticCurveTo(24 * s, -40, 46 * s, -30); g.lineTo(46 * s, 28); g.quadraticCurveTo(24 * s, 18, 3 * s, 34); g.fill(); } },
+  tooth(g) { g.beginPath(); g.moveTo(0, -30); g.bezierCurveTo(-22, -50, -48, -34, -38, 2); g.bezierCurveTo(-34, 22, -32, 46, -20, 46); g.bezierCurveTo(-10, 46, -12, 12, 0, 12); g.bezierCurveTo(12, 12, 10, 46, 20, 46); g.bezierCurveTo(32, 46, 34, 22, 38, 2); g.bezierCurveTo(48, -34, 22, -50, 0, -30); g.fill(); },
   key(g) { g.lineWidth = 11; g.beginPath(); g.arc(-24, 0, 16, 0, 7); g.stroke(); g.fillRect(-8, -5, 56, 10); g.fillRect(26, 0, 8, 20); g.fillRect(40, 0, 8, 16); },
 };
 
@@ -358,6 +360,7 @@ export function drawSigns(canvas) {
   });
   const layer = canvas.ownerDocument ? canvas.ownerDocument.createElement('canvas') : null;
   ICONS.forEach((name, k) => {                      // each on a sheet of its own: some cut holes
+    if (!name) return;
     layer.width = 128 * s;
     layer.height = 128 * s;
     const c = layer.getContext('2d');

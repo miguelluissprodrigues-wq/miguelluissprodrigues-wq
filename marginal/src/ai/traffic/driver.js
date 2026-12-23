@@ -7,6 +7,7 @@ import { Track, boxesOverlap } from './track.js';
 import { drive, measure } from './wheelman.js';
 
 const REPLAN = 1.6;                    // s between two looks at a moving target
+const ASIDE = [-0.6, 0.5, -1.2, -1.8, -2.6, -3.4];          // m beside his line that he tries, + right
 const SIGHT = 32;                      // m within which he steers straight for it
 const P = { x: 0, y: 0, z: 0 };
 const D = [0, 0, 0, 0];
@@ -95,6 +96,9 @@ export class Driver {
     this.since = Infinity;
     this.stuck = 0;
     this.backing = 0;
+    /** s that something standing has shut his way; X up to which he stays beside his line. */
+    this.shut = 0;
+    this.aside = -Infinity;
     this._done = null;
     const { dims } = vehicle.spec;
     this.a = {
@@ -190,6 +194,7 @@ export class Driver {
     try { way = routeTrack(world, from, to, top) ?? routeTrack(world, { x: b.x, z: b.z, y: b.y }, to, top); } catch { return false; }
     if (!way) return false;
     this.way = way;
+    this.aside = -Infinity;                              // X starts anew
     this.fast = limit;
     const { a } = this;
     a.segs = [{ seg: { track: way.track, len: way.track.len }, x0: 0 }];
@@ -266,6 +271,7 @@ export class Driver {
     // ---- who is in the way: past him if there is space, behind him if not
     const boxes = sys.boxes(a.body.x, a.body.z, 45, this.vehicle);
     const reach = Math.min(40, 8 + a.v * 1.6);
+    let blocker = null;
     const free = (lat) => {
       for (let d = 1; d < reach; d += 2) {
         sys.sim.point(a, a.X + d, D, a.lat + (lat - a.lat) * Math.min(1, d / 9));
@@ -273,15 +279,26 @@ export class Driver {
         for (const o of boxes) {
           const when = Math.min(d / Math.max(a.v, 2), 1.5);
           HIM.x = o.x + o.vx * when; HIM.z = o.z + o.vz * when; HIM.s = Math.sin(o.heading); HIM.c = Math.cos(o.heading); HIM.hl = o.hl; HIM.hw = o.hw;
-          if (boxesOverlap(ME, HIM)) return d;
+          if (boxesOverlap(ME, HIM)) { blocker = o; return d; }
         }
       }
       return Infinity;
     };
     if (boxes.length) {
       const here = free(0);
-      if (here === Infinity) a.latTo = 0;
-      else if (!hot) { stop(here - 1.5); a.latTo = 0; } else {
+      if (here === Infinity) { if (hot || a.X > this.aside) a.latTo = 0; } else if (!hot) {
+        // Parked, broken down, left standing: round it, slowly, on the side that needs the least room. Who drives is followed.
+        const still = !blocker.agent && !blocker.person && Math.hypot(blocker.vx, blocker.vz) < 0.5;
+        const side = still ? ASIDE.find((l) => free(l) === Infinity) : undefined;
+        if (side !== undefined) {
+          a.latTo = side; this.aside = a.X + a.L + 4;
+          acc = Math.min(acc, clamp((4.5 - a.v) / 0.6, -4, 2));
+        } else {
+          stop(here - 1.5);
+          if (still && here < 7 && a.v < 0.3) this.shut += h; else if (a.v > 1) this.shut = 0;
+          if (this.shut > 4) { this.shut = -6; this.backing = 2.2; this.turn = 0.001; }      // too close to turn out
+        }
+      } else {
         let best = here; let lat = 0;
         for (const l of [-1.3, 1.3, -2.6, -3.6, 2.4]) { const d = free(l); if (d > best + 3) { best = d; lat = l; if (d === Infinity) break; } }
         a.latTo = lat;
@@ -315,7 +332,7 @@ export class Driver {
     if (this.backing > 0) {
       this.backing -= h;
       vehicle.setInput({ throttle: -0.7, brake: 0, steer: this.turn, handbrake: 0 });
-      if (this.backing <= 0) { this.way = null; this.since = Infinity; }
+      if (this.backing <= 0) { this.way = null; this.since = Infinity; this.aside = -Infinity; }
       return true;
     }
     this.stuck = Math.abs(vehicle.state.speed) < 0.5 && vehicle.input.throttle > 0.2 ? this.stuck + h : Math.max(0, this.stuck - h);

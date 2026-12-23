@@ -79,11 +79,21 @@ export function buildDeckMesh(tileData, i, world) {
     for (const side of [-1, 1]) {
       for (let k = 0; k < n - 1; k++) {
         const r = right(k);
-        rail(P(k, side * half, 0), P(k + 1, side * half, 0), P(k, side * (half - RAIL_T), 0), P(k + 1, side * (half - RAIL_T), 0),
-          side > 0 ? r : neg(r), cum[k], cum[k + 1]);
+        const line = [P(k, side * half, 0), P(k + 1, side * half, 0), P(k, side * (half - RAIL_T), 0), P(k + 1, side * (half - RAIL_T), 0)];
+        for (const [a, b] of closed(line, cum[k + 1] - cum[k])) {
+          const cut = (p, q, t) => p.map((v, c) => v + (q[c] - v) * t);
+          const [o0, o1] = [cut(line[0], line[1], a), cut(line[0], line[1], b)];
+          const [i0, i1] = [cut(line[2], line[3], a), cut(line[2], line[3], b)];
+          const at = (t) => cum[k] + (cum[k + 1] - cum[k]) * t;
+          rail(o0, o1, i0, i1, side > 0 ? r : neg(r), at(a), at(b));
+          const lift = (p) => [p[0], p[1] + kind.parapet, p[2]];
+          const along = [r[2], 0, -r[0]];
+          if (a > 0) mesh.quad(o0, i0, lift(i0), lift(o0), neg(along), 0, RAIL_T, 0, kind.parapet);
+          if (b < 1) mesh.quad(o1, i1, lift(i1), lift(o1), along, 0, RAIL_T, 0, kind.parapet);
+        }
       }
       ends.forEach((e, s) => {
-        if (states[s] === 'cut' || states[s] === 'stairs') return;
+        if (states[s] === 'cut' || states[s] === 'stairs' || onStreet(e.at(0, side * (half - RAIL_T / 2), 0))) return;
         mesh.quad(e.at(0, side * half, 0), e.at(0, side * (half - RAIL_T), 0), e.at(0, side * (half - RAIL_T), kind.parapet),
           e.at(0, side * half, kind.parapet), e.out, 0, RAIL_T, 0, kind.parapet);
       });
@@ -117,6 +127,30 @@ export function buildDeckMesh(tileData, i, world) {
     const out = [r[2] * s, 0, -r[0] * s];
     const at = (a, o, h) => [pts[2 * k] + out[0] * a + r[0] * o, y[k] + h, pts[2 * k + 1] + out[2] * a + r[2] * o];
     return { k, out, side: r, at };
+  }
+
+  /**
+   * Would a parapet stand in the carriageway of a street at this height? So it is where a bridge forks, or where its street
+   * widens on the bank: the parapet of one arm must not shut the other.
+   */
+  function onStreet([x, h, z]) {
+    if (kind.name !== 'road' || !world.roads?.nearestEdge) return false;
+    const hit = world.roads.nearestEdge(x, z, { y: h, maxDist: 8 });
+    return Boolean(hit) && hit.dist < world.roads.edges.width[hit.edge] / 2 + (d.edge && hit.edge !== d.edge[i] ? 0.1 : -0.3) && Math.abs(world.roads.heightAlong(hit.edge, hit.s) - h) < 1.2;
+  }
+
+  /** The stretches of a parapet, as shares `[from, to]` of its length, that stand beside the street and not in it. */
+  function closed([o0, o1, i0, i1], length) {
+    const n = Math.max(1, Math.ceil(length));
+    const free = (t) => !onStreet([0, 1, 2].map((c) => (o0[c] + i0[c] + (o1[c] + i1[c] - o0[c] - i0[c]) * t) / 2));
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      if (!free((k + 0.5) / n)) continue;
+      const last = out[out.length - 1];
+      if (last && last[1] === k / n) last[1] = (k + 1) / n;
+      else out.push([k / n, (k + 1) / n]);
+    }
+    return out;
   }
 
   /** Double-sided-looking thin wall along an edge: outer face, inner face, top. */

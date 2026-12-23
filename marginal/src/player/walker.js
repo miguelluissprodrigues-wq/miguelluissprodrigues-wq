@@ -1,0 +1,397 @@
+/**
+ * The player's body on foot: a kinematic capsule moved with physics' character controller (DESIGN 6.3 R11), at 60 Hz.
+ * Walks, runs, sprints, jumps, falls, wades, swims, climbs ledges, is thrown. Knows nothing of input, animation or vehicles:
+ * `tick(h, command)` moves it, `phase`, `speed`, `turn` and `lift` say what to show, `events` what happened. No renderer needed.
+ *
+ * He goes where he faces: the heading turns quickly to the wanted direction and the speed gives way in sharp turns, so the
+ * feet never slide sideways. Only `strafe` commands (aiming, the last steps to a door) move him without turning.
+ */
+import { angleTo, clamp, headingOf, share, toward } from './util.js';
+
+/** Every number of the movement; measured results are in docs/systems/player.md. m, s, rad. */
+export const GAIT = {
+  walk: 1.5, run: 3.8, sprint: 6.4, crouch: 1.1, aim: 1.9,
+  accel: 13, brake: 19, air: 3.5,           // m/s²
+  turnSlow: 15, turnFast: 8.5,              // rad/s, standing and at a sprint
+  gravity: 14,                              // stronger than on Earth: a jump of a person is over in half a second
+  jump: 4.3,                                // m/s upwards: 0.66 m
+  windUp: 0.085,                            // s from the button to leaving the ground: the legs bend first
+  buffer: 0.13, coyote: 0.1,                // s: a jump asked for shortly before landing, or just after an edge
+  fallShown: 0.13,                          // s in the air until it is called falling
+  terminal: 45,
+  hardLanding: 7.6,                         // m/s: a landing that is shown
+  hurtLanding: 9.6, hurtPer: 10,            // m/s from which it hurts (a drop of 3.3 m), health per m/s beyond
+  swim: 1.5, swimFast: 2.5, swimAccel: 3.5,
+  float: 1.22,                              // m of him below the surface when he swims
+  swimFrom: 1.08, swimTo: 0.92,             // m of water at which he starts and stops
+  basin: 0.6, wade: 1.4,                    // pools and ponds: their floor below the rim (docs/systems/ocean.md), speed in them
+  ledge: 1.35, ledgeWater: 2.4,             // m: what he climbs on foot, and from the water (above his feet when he swims)
+  skid: 7,                                  // m/s² that stop a body that slides along the ground
+};
+const OFFSET = 0.02;                        // the controller rides this far above the ground
+const SEAM = 0.05;                          // m that a move is lifted to get over a seam of the ground
+const STAIR = 0.36;                         // m down that is still a step, not a fall
+const STEEP = 0.68;                         // upward part of the normal of ground that still holds him: 47°
+const STEP = 0.03;                          // m in one tick, steeper than any slope: a step
+
+const P = { x: 0, y: 0, z: 0 };
+const D = { x: 0, y: 0, z: 0 };
+const N = [0, 1, 0];
+const TRY = { x: 0, y: 0, z: 0 };
+const DOWN = { x: 0, y: -1, z: 0 };
+const UP = { x: 0, y: 1, z: 0 };
+const A = { x: 0, y: 0, z: 0 };
+
+export class Walker {
+  /**
+   * @param {object} o
+   * @param {object} o.physics the physics system @param {object} o.world ctx.world
+   * @param {(x: number, z: number) => number} [o.seaAt] height of the sea surface; default 0
+   * @param {number} [o.height] 1.75 m @param {any} [o.entity] for the tag of the body
+   */
+  constructor({ physics, world, seaAt = () => 0, height = 1.75, entity = null }) {
+    Object.assign(this, { physics, world, seaAt, height, entity });
+    this.body = null;
+    this.x = 0; this.y = 0; this.z = 0;
+    this.heading = 0;
+    /** What he does: 'ground' | 'air' | 'swim' | 'climb' | 'thrown'. */
+    this.phase = 'ground';
+    /** m/s over the ground as it really was, smoothed over a few ticks; rad/s, + to the right. */
+    this.speed = 0; this.turn = 0;
+    /** m to add to the drawn height: smooths steps, sinks into pools. */
+    this.lift = 0;
+    this.grounded = true;
+    /** Deep enough to slow him: 0…1. */
+    this.wet = 0;
+    /** Filled by `tick`, emptied by the owner: `{ type: 'jump' | 'land' | 'fall' | 'splash' | 'climb' | 'climbed' | 'stand', speed? }`. */
+    this.events = [];
+    this.v = 0;                              // m/s along the heading
+    this.vx = 0; this.vz = 0; this.vy = 0;
+    this.wish = 0; this.windUp = -1; this.airTime = 0; this.jumped = false; this.step = 0; this.sunk = 0; this.idle = 0;
+    this.climb = null; this.rest = 0; this.reach = 0; this.gap = 0;
+    this.out = { x: 0, y: 0, z: 0, grounded: false };
+    this.R = physics.RAPIER;
+    this.ball = new this.R.Ball(0.22);
+    this.shape = new this.R.Capsule(Math.max(height / 2 - 0.45, 0.2), 0.27);     // for "is there room": a little smaller than he is
+  }
+
+  /** Put him somewhere, standing, with a body of his own. `y`: his feet. */
+  place(x, y, z, heading = this.heading) {
+    const { physics } = this;
+    if (physics.isAlive(this.body)) physics.setPose(this.body, { x, y: y + OFFSET, z, heading });
+    else this.body = physics.createCharacterBody(this.height, { x, y: y + OFFSET, z, heading, entity: this.entity });
+    this.x = x; this.y = y; this.z = z; this.heading = heading;
+    this.phase = 'ground'; this.grounded = true; this.climb = null;
+    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.step = this.sunk = this.lift = 0;
+    this.windUp = -1; this.wish = 0; this.airTime = 0; this.jumped = false; this.idle = 0; this.wet = 0;
+    this.events.length = 0;
+    return this.body;
+  }
+
+  /** Take the body out of the world (in a vehicle he has none). */
+  remove() {
+    if (this.physics.isAlive(this.body)) this.physics.removeBody(this.body);
+    this.body = null;
+  }
+
+  /** Is there room for him with his feet at this point? `exclude`: a body that does not count. */
+  room(x, y, z, exclude) {
+    const { physics } = this;
+    const { STATIC, TERRAIN, VEHICLE, PROP } = physics.GROUPS;
+    A.x = x; A.y = y + this.height / 2 + 0.14; A.z = z;                         // feet 0.3 m up: a kerb or slope does not count
+    return !physics.shapeCast(this.shape, A, null, UP, 0.02, STATIC | TERRAIN | VEHICLE | PROP, exclude ? { exclude } : undefined);
+  }
+
+  /** Throw him: velocity in m/s. He slides to a stop; `events` gets `rest` once he lies still. */
+  throw(vx, vy, vz) {
+    this.phase = 'thrown'; this.climb = null; this.windUp = -1;
+    this.vx = vx; this.vy = vy; this.vz = vz; this.v = 0; this.rest = 0; this.grounded = false; this.airTime = 0;
+  }
+
+  /** From lying to standing. */
+  stand() { if (this.phase === 'thrown') { this.phase = 'ground'; this.grounded = true; this.vx = this.vz = this.vy = this.v = 0; } }
+
+  /**
+   * One fixed step.
+   * @param {number} h s
+   * @param {{ dx: number, dz: number, push: number, sprint?: boolean, crouch?: boolean, jump?: boolean, face?: number|null,
+   *   strafe?: number, pushX?: number, pushZ?: number }} c `dx`, `dz`: wanted direction, unit; `push` 0…1 of the stick; `face`: heading to hold;
+   *   `strafe`: m/s straight in that direction without turning first; `pushX`, `pushZ`: m by which something solid moves him in this tick
+   */
+  tick(h, c) {
+    this.body.translation(P);
+    this.x = P.x; this.y = P.y - OFFSET; this.z = P.z;
+    const before = this.heading;
+    this.wish = c.jump ? GAIT.buffer : this.wish - h;
+    if (this.phase === 'climb') this._climb(h);
+    else {
+      this._water();
+      if (this.phase === 'swim') this._swim(h, c);
+      else if (this.phase === 'thrown') this._slide(h, c);
+      else this._walk(h, c);
+    }
+    this.turn += (angleTo(before, this.heading) / h - this.turn) * 0.35;
+    // Steps fade out of the picture; a pool takes him in.
+    this.step *= Math.exp(-15 * h);
+    this.sunk += ((this._pool ? -GAIT.basin : 0) - this.sunk) * share(9, h);
+    this.lift = this.step + this.sunk - OFFSET;
+    this.body.setNextKinematicRotation(this.physics.headingQuat(this.heading));
+  }
+
+  /** How deep the water is, and whether that is swimming or wading. */
+  _water() {
+    const { world } = this;
+    this._pool = false;
+    this.wet = 0;
+    const land = world.heightAt(this.x, this.z);
+    if (land < 0) {
+      const level = this.seaAt(this.x, this.z);
+      this.level = level;
+      const below = level - this.y;                                             // of his feet
+      if (this.phase === 'swim') return;
+      if (below > GAIT.swimFrom) {
+        // A deck under his feet that the waves wash over is no sea to swim in.
+        const ground = this.physics.groundAt(this.x, this.z, this.y + 0.6);
+        if (level - ground > GAIT.swimFrom) {
+          if (this.phase === 'thrown') return;
+          this.events.push({ type: 'splash', speed: Math.max(0, -this.vy) });
+          this.phase = 'swim'; this.vx = Math.sin(this.heading) * this.v; this.vz = -Math.cos(this.heading) * this.v; this.windUp = -1;
+          return;
+        }
+      }
+      this.wet = clamp((below - 0.15) / (GAIT.swimFrom - 0.15), 0, 1);
+      return;
+    }
+    const id = world.surfaceAt(this.x, this.z);
+    const { pool, water } = world.ids.surface;
+    if ((id === pool || id === water) && this.grounded && Math.abs(this.y - land) < 0.4) { this._pool = true; this.wet = 0.6; }
+  }
+
+  /** The speed that the command asks for. */
+  _wanted(c) {
+    if (!(c.push > 0.05)) return 0;
+    let v;
+    if (c.crouch) v = GAIT.crouch * Math.min(1, c.push * 1.4);
+    else if (c.push < 0.55) v = GAIT.walk * Math.max(0.5, c.push / 0.55);
+    else v = GAIT.walk + (GAIT.run - GAIT.walk) * Math.min(1, (c.push - 0.55) / 0.35);
+    if (c.sprint && !c.crouch && c.push > 0.5) v = GAIT.sprint;
+    if (this._pool) v = Math.min(v, GAIT.wade);
+    else if (this.wet > 0) v *= 1 - 0.68 * this.wet;
+    return v;
+  }
+
+  _face(want, h) {
+    const d = angleTo(this.heading, want);
+    const most = GAIT.turnSlow + (GAIT.turnFast - GAIT.turnSlow) * clamp(this.v / GAIT.sprint, 0, 1);
+    this.heading = angleTo(0, this.heading + clamp(d * share(16, h), -most * h, most * h));
+    return d;
+  }
+
+  _walk(h, c) {
+    const wasGround = this.phase === 'ground';
+    const moves = c.push > 0.05;
+    let want = this._wanted(c);
+    if (c.strafe !== undefined || Number.isFinite(c.face)) {                     // sideways and backwards too
+      if (Number.isFinite(c.face)) this._face(c.face, h);
+      want = c.strafe !== undefined ? c.strafe : Math.min(want, GAIT.aim);
+      const k = (wasGround ? GAIT.accel * 1.6 : GAIT.air) * h;
+      this.vx = toward(this.vx, moves ? c.dx * want : 0, k); this.vz = toward(this.vz, moves ? c.dz * want : 0, k);
+      this.v = Math.hypot(this.vx, this.vz);
+    } else if (wasGround) {
+      let d = 0;
+      if (moves) d = this._face(headingOf(c.dx, c.dz), h);
+      // Round first, then go: at a right angle he keeps a third of the speed, backwards he stops.
+      const give = clamp(0.35 + 0.65 * Math.cos(d) + (Math.abs(d) < 0.6 ? 0.15 : 0), 0, 1);
+      if (want > 0) want *= give;
+      this.v = toward(this.v, want, (want > this.v ? GAIT.accel : GAIT.brake) * h);
+      this.vx = Math.sin(this.heading) * this.v; this.vz = -Math.cos(this.heading) * this.v;
+    } else {
+      if (moves) {
+        this.vx = toward(this.vx, c.dx * Math.max(want, 1.5), GAIT.air * h); this.vz = toward(this.vz, c.dz * Math.max(want, 1.5), GAIT.air * h);
+        const d = angleTo(this.heading, headingOf(c.dx, c.dz));
+        this.heading += d * share(3, h);
+      }
+      this.v = Math.hypot(this.vx, this.vz);
+    }
+
+    // ---- up and down
+    if (this.wish > 0 && this.windUp < 0 && !this._pool && this.wet < 0.7 && (this.grounded || (this.airTime < GAIT.coyote && !this.jumped))) {
+      this.wish = 0;
+      if (this._ledge(GAIT.ledge)) return;
+      this.windUp = GAIT.windUp;
+      this.events.push({ type: 'jump' });
+    }
+    if (this.windUp >= 0) {
+      this.windUp -= h;
+      if (this.windUp < 0) { this.vy = GAIT.jump; this.jumped = true; this.grounded = false; }
+    }
+    const up = this.vy > 0;
+    const shoved = c.pushX || c.pushZ;
+    if (this.grounded && !up && this.v < 0.02 && !shoved) {
+      // Nobody creeps down a slope on which he stands. Now and then: is the ground still there?
+      this.idle += 1;
+      if (this.idle % 10 !== 1) { this._settle(0, h); this.body.setNextKinematicTranslation(P); return; }
+      const g = this.physics.groundAt(this.x, this.z, this.y + 0.3);
+      if (Math.abs(g - this.y) < 0.12 && this.idle > 1) { this._settle(0, h); this.body.setNextKinematicTranslation(P); return; }
+    } else this.idle = 0;
+    if (!this.grounded) this.vy = Math.max(this.vy - GAIT.gravity * h, -GAIT.terminal);
+    else if (!up) this.vy = 0;
+    D.x = this.vx * h + (c.pushX || 0); D.z = this.vz * h + (c.pushZ || 0);
+    D.y = this.grounded && !up ? -Math.max(0.02, this.v * h * 0.6, Math.min(this.gap, 0.075)) : this.vy * h;
+    this.gap = 0;
+    const { out } = this;
+    this._move(D, this.grounded && !up);
+    if (up && out.y < D.y * 0.4) this.vy = 0;                                    // his head
+
+    // ---- what became of it
+    const went = Math.hypot(out.x, out.z);
+    if (this.grounded && out.grounded && !up && Math.abs(out.y) > STEP && Math.abs(out.y) > went * 1.05) this.step = clamp(this.step - out.y + Math.sign(out.y) * went * 0.4, -0.5, 0.5);
+    const real = went / h;
+    if (!shoved && real < this.v - 0.4) {                                        // a wall: he does not run against it
+      this.v += (Math.max(real, 0.5 * GAIT.walk * (moves ? 1 : 0)) - this.v) * 0.2;
+      if (!this.grounded) { this.vx = out.x / h; this.vz = out.z / h; }
+    }
+    this._settle(shoved ? this.v : real, h);
+    if (this.grounded && !out.grounded && !up) {                                 // the edge of a step, or of a roof?
+      A.x = P.x + out.x; A.z = P.z + out.z;
+      const y = P.y + out.y - OFFSET;
+      const gap = y - this.physics.groundAt(A.x, A.z, y + 0.25);
+      if (gap > -0.25 && gap < STAIR && (y - gap > this.world.heightAt(A.x, A.z) + 0.05 || this.world.normalAt(A.x, A.z, N)[1] > STEEP)) { this.gap = Math.max(gap, 0); out.grounded = true; }
+    }
+    if (out.grounded && !up) {
+      if (!this.grounded) {
+        const speed = -this.vy;
+        if (this.phase === 'air' || speed > 3) this.events.push({ type: 'land', speed });
+        this.v = Math.max(0, this.vx * Math.sin(this.heading) - this.vz * Math.cos(this.heading));
+      }
+      this.grounded = true; this.jumped = false; this.airTime = 0; this.vy = 0; this.phase = 'ground';
+    } else {
+      this.grounded = false;
+      this.airTime += h;
+      if (this.phase === 'ground' && (this.jumped || this.airTime > GAIT.fallShown)) {
+        this.phase = 'air';
+        if (!this.jumped) this.events.push({ type: 'fall' });
+      }
+    }
+  }
+
+  /**
+   * One move of the controller. On the seams between the triangles of the ground it sometimes stops dead for a tick, or for good:
+   * then the same way is tried a few centimetres higher, and taken when nothing is in it.
+   */
+  _move(d, ground) {
+    const { out, physics } = this;
+    physics.moveCharacter(this.body, d, out);
+    const want = Math.hypot(d.x, d.z);
+    if (!ground || want < 0.008 || Math.hypot(out.x, out.z) > want * 0.7) return;
+    const { x, y, z } = out;
+    TRY.x = d.x; TRY.y = SEAM; TRY.z = d.z;
+    physics.moveCharacter(this.body, TRY, out);
+    if (Math.hypot(out.x, out.z) < Math.hypot(x, z) + want * 0.3) {               // no: something is there
+      out.x = x; out.y = y; out.z = z;
+      this.body.translation(A);
+      A.x += x; A.y += y; A.z += z;
+      this.body.setNextKinematicTranslation(A);
+      out.grounded = true;
+      return;
+    }
+    out.grounded = true;
+    this.body.translation(A);                                                   // the lift itself is not wanted, the next tick finds the ground
+    out.y = Math.min(out.y, 0.002);
+    A.x += out.x; A.y += out.y; A.z += out.z;
+    this.body.setNextKinematicTranslation(A);
+  }
+
+  _settle(real, h) { this.speed += (real - this.speed) * share(22, h); if (this.speed < 0.02) this.speed = 0; }
+
+  _swim(h, c) {
+    const ground = this.physics.groundAt(this.x, this.z, this.y + 1.3);
+    if (this.world.heightAt(this.x, this.z) >= 0 || this.level - ground < GAIT.swimTo) {
+      this.phase = 'ground'; this.grounded = this.y - ground < 0.3; this.v = Math.hypot(this.vx, this.vz); this.vy = 0;
+      this.events.push({ type: 'stand' });
+      this._walk(h, c);
+      return;
+    }
+    const moves = c.push > 0.05;
+    if (this.wish > 0 && moves) { this.wish = 0; if (this._ledge(GAIT.ledgeWater)) return; }
+    if (moves) this._face(headingOf(c.dx, c.dz), h * 0.35);
+    const want = moves ? (c.sprint ? GAIT.swimFast : GAIT.swim) * Math.min(1, c.push * 1.2) : 0;
+    this.v = toward(this.v, want, GAIT.swimAccel * h);
+    this.vx = Math.sin(this.heading) * this.v; this.vz = -Math.cos(this.heading) * this.v;
+    // Down with the plunge, up like a cork that is damped.
+    const error = this.level - GAIT.float - this.y;
+    this.vy += (clamp(error * 3, -1.2, 2.2) - this.vy) * share(3.2, h);
+    D.x = this.vx * h + (c.pushX || 0); D.y = this.vy * h; D.z = this.vz * h + (c.pushZ || 0);
+    this.physics.moveCharacter(this.body, D, this.out);
+    this.grounded = false;
+    this._settle(Math.hypot(this.out.x, this.out.z) / h, h);
+    // Against a quay or a boat: out of the water without having to know a button.
+    this.reach = moves ? this.reach + h : 0;
+    if (this.reach > 0.4) { this.reach = 0; this._ledge(GAIT.ledgeWater); }
+  }
+
+  _slide(h, c) {
+    if (this.world.heightAt(this.x, this.z) < 0 && this.level - this.y > GAIT.swimFrom) {
+      this.events.push({ type: 'splash', speed: Math.max(0, -this.vy) });
+      this.phase = 'swim'; this.v = 0;
+      return;
+    }
+    this.vy = Math.max(this.vy - GAIT.gravity * h, -GAIT.terminal);
+    const v = Math.hypot(this.vx, this.vz);
+    if (this.grounded && v > 0) { const k = Math.max(0, v - GAIT.skid * h) / v; this.vx *= k; this.vz *= k; }
+    D.x = this.vx * h + (c.pushX || 0); D.y = this.vy * h; D.z = this.vz * h + (c.pushZ || 0);
+    this.physics.moveCharacter(this.body, D, this.out);
+    const real = Math.hypot(this.out.x, this.out.z) / h;
+    if (real < v * 0.5) { this.vx = this.out.x / h; this.vz = this.out.z / h; }  // against a wall
+    if (this.out.grounded && this.vy <= 0) {
+      if (!this.grounded && this.vy < -3) this.events.push({ type: 'land', speed: -this.vy });
+      this.vy = 0; this.grounded = true;
+    } else if (this.vy < 0) this.grounded = false;
+    this._settle(real, h);
+    this.rest = this.grounded && real < 0.3 ? this.rest + h : 0;
+  }
+
+  /** Something to climb in front of him, at most `most` metres above his feet? Begins the climb. */
+  _ledge(most) {
+    const { physics } = this;
+    const { STATIC, TERRAIN } = physics.GROUPS;
+    const fx = Math.sin(this.heading); const fz = -Math.cos(this.heading);
+    A.x = this.x; A.z = this.z;
+    let far = Infinity;
+    for (const y of [0.45, 0.8, 1.2, 1.7, 2.15]) {
+      if (y > most) break;
+      A.y = this.y + y;
+      const hit = physics.shapeCast(this.ball, A, null, { x: fx, y: 0, z: fz }, 0.75, STATIC | TERRAIN);
+      if (hit && hit.tag.source !== 'prop' && hit.tag.source !== 'tree' && Math.abs(hit.normal.y) < 0.5) far = Math.min(far, hit.distance);
+    }
+    if (far === Infinity) return false;
+    for (const deep of [0.62, 0.45]) {
+      const x = this.x + fx * (far + deep); const z = this.z + fz * (far + deep);
+      A.x = x; A.z = z; A.y = this.y + most + 0.15;
+      const top = physics.raycast(A, DOWN, most - 0.2, STATIC | TERRAIN);
+      if (!top || top.distance < 0.02 || top.normal.y < 0.7) continue;
+      const y = A.y - top.distance;
+      if (y - this.y < 0.36 || !this.room(x, y, z) || !this.room(this.x, y, this.z)) continue;
+      const rise = y - this.y;
+      this.climb = { t: 0, d: 0.3 + 0.22 * rise, x0: this.x, y0: this.y, z0: this.z, x, y, z };
+      this.phase = 'climb'; this.windUp = -1; this.v = 0; this.vy = 0; this.speed = 0;
+      this.events.push({ type: 'climb', rise });
+      return true;
+    }
+    return false;
+  }
+
+  _climb(h) {
+    const c = this.climb;
+    c.t = Math.min(c.t + h, c.d);
+    const k = c.t / c.d;
+    const up = clamp(k / 0.65, 0, 1); const on = clamp((k - 0.45) / 0.55, 0, 1);
+    D.x = c.x0 + (c.x - c.x0) * on * on * (3 - 2 * on);
+    D.z = c.z0 + (c.z - c.z0) * on * on * (3 - 2 * on);
+    D.y = c.y0 + (c.y - c.y0) * (1 - (1 - up) * (1 - up)) + OFFSET;
+    this.body.setNextKinematicTranslation(D);
+    if (k < 1) return;
+    this.climb = null; this.phase = 'ground'; this.grounded = true; this.jumped = false; this.airTime = 0; this.idle = 0;
+    this.events.push({ type: 'climbed' });
+  }
+}

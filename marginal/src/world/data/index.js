@@ -21,6 +21,7 @@ export { buildSurfaceGrid, surfaceGridJob } from './surfacegrid.js';
 export { createRoadGraph, RoadGraph } from './roads.js';
 export { createPedGraph, PedGraph } from './paths.js';
 export { buildKerbMesh } from './kerbmesh.js';
+export { kerbDrop, standingRaise } from './kerbdrop.js';
 export { buildDeckMesh } from './deckmesh.js';
 export { buildMarkOutline } from './markoutline.js';
 

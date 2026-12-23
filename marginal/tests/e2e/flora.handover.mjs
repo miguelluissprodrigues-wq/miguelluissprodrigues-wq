@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { run } from './lib/browser.mjs';
 
-const TREES = ['plane', 'umbrellaPine', 'datePalm', 'olive'];
+const TREES = ['plane', 'umbrellaPine', 'datePalm', 'fanPalm', 'olive'];
 
 await run({ task: 'flora.handover', sys: 'flora', quality: 'high', params: { ground: '0' }, viewport: { width: 640, height: 640 } }, async ({ game, shot }) => {
   await game.settle();

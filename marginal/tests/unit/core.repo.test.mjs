@@ -82,7 +82,7 @@ test('forbidden platform features are absent', () => {
 test('index.html: import map first, no data-cdn, title and search description, credit', async () => {
   const html = await readFile(join(ROOT, 'index.html'), 'utf8');
   assert.ok(!html.includes('data-cdn'));
-  assert.match(html, /<title>Marginal Costa do Sol<\/title>\s*<meta name="claude:search" content="Marginal Costa do Sol is an original/);
+  assert.match(html, /<title>Cascais City<\/title>\s*<meta name="claude:search" content="Cascais City is an original/);
   assert.match(html, /Map data © OpenStreetMap contributors \(ODbL\), via Overture Maps Foundation\. Elevation:\s+Mapzen Terrain Tiles on AWS \(EU-DEM, SRTM, GMTED, ETOPO1\)\./);
   assert.ok(html.includes('viewport-fit=cover'));
   for (const page of [html, await readFile(join(ROOT, 'tests/harness/index.html'), 'utf8')]) {

@@ -126,10 +126,11 @@ export class Kit {
   /**
    * @param {object} ctx @param {import('three').Material} material `kitMaterial`
    * @param {{ value: import('three').Vector4 }} uniform `uKit`
-   * @param {(x: number, z: number, r: number) => object[]} housesNear `[{ key, layout() → { b, panels, shops } }]`
+   * @param {(x: number, z: number, r: number) => object[]} housesNear `[{ key, layout() → { b, panels } }]`
+   * @param {(camera: object) => boolean} [distant] cameras of shadow maps that need no surrounds, as for `Batch`
    */
-  constructor(ctx, material, uniform, palettes, housesNear) {
-    Object.assign(this, { ctx, material, uniform, palettes, housesNear });
+  constructor(ctx, material, uniform, palettes, housesNear, distant = () => false) {
+    Object.assign(this, { ctx, material, uniform, palettes, housesNear, distant });
     this.group = new Group();
     this.group.name = 'buildings.kit';
     this.meshes = [surroundUnit(), shutterUnit(), rollerUnit()].map((g, k) => this._mesh(g, k, 64));
@@ -155,7 +156,7 @@ export class Kit {
     mesh.castShadow = k < 2;                        // roller boxes lie too flat to be worth a call
     mesh.userData = { all: 0, casting: 0 };
     // The nearest ones come first: only they are drawn into the shadow map.
-    mesh.onBeforeShadow = () => { mesh.count = mesh.userData.casting; };
+    mesh.onBeforeShadow = (...a) => { mesh.count = this.distant(a[3]) ? 0 : mesh.userData.casting; };
     mesh.onAfterShadow = () => { mesh.count = mesh.userData.all; };
     this.group.add(mesh);
     return mesh;
@@ -202,8 +203,8 @@ export class Kit {
         seen.add(house.key);
         let made = cache.get(house.key);
         if (!made) {
-          const { b, panels, shops } = house.layout();
-          made = b.is.blank ? [[], [], []] : instancesOf(openingsOf(b, panels, shops), b.style.name, palettes[b.palette].trim, b.seed & 255);
+          const { b, panels } = house.layout();
+          made = b.is.blank ? [[], [], []] : instancesOf(openingsOf(b, panels), b.style.name, palettes[b.palette].trim, b.seed & 255);
           cache.set(house.key, made);
         }
         for (let k = 0; k < 3; k++) {

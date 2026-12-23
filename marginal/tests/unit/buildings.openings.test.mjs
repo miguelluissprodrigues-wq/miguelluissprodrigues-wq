@@ -3,13 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { loadFromDisk } from '../lib/node-world.mjs';
-import { doorList, openingAt, openingGlsl, OPENING, openingsOf, roomAt, ROOM_GLSL, shedDoor, shopRuns, WINDOWS } from '../../src/world/buildings/openings.js';
+import {
+  doorList, openingAt, openingGlsl, OPENING, openingsOf, placeShops, roomAt, ROOM_GLSL, secondTrade, shopAt, shopByte, SHOP_GLSL, shopRuns, WINDOWS,
+} from '../../src/world/buildings/openings.js';
 import { instancesOf, rollerUnit, shutterUnit, surroundUnit } from '../../src/world/buildings/kit.js';
 import { placeFinder, tradeOf } from '../../src/world/buildings/character.js';
 import { layoutRecord, recordSteps } from '../../src/world/buildings/builder.js';
 import { FootprintGrid, massIndex, insideOuter } from '../../src/world/buildings/footprint.js';
 import { palettes } from '../../src/world/buildings/palette.js';
 import { ICONS, ROOM_PAINTERS, ROOMS, TILE_DESIGNS, TILE_PAINTERS, TRADES } from '../../src/world/buildings/pictures.js';
+import { steps } from '../../src/world/buildings/details.js';
 import { SOLID } from '../../src/world/buildings/shaders.js';
 import { softClasses } from '../../src/world/buildings/furnish.js';
 import { Writer } from '../../src/world/buildings/writer.js';
@@ -20,8 +23,8 @@ const world = await loadFromDisk();
 function asJs(source, name, globals = []) {
   const body = source.replace(/float (o\w+;)/g, 'let $1')
     .replace(/(?:void|float) (\w+)\(([^)]*)\)/g, (_, n, args) => `function ${n}(${args.replace(/float /g, '')})`).replace(/float (\w+ =)/g, 'let $1');
-  return new Function('fract', 'mod', 'min', 'max', `${body}; return (...a) => { const r = ${name}(...a); return ${globals.length ? `({ ${globals.join(', ')} })` : 'r'}; };`)(
-    (v) => v - Math.floor(v), (a, b) => a - b * Math.floor(a / b), Math.min, Math.max);
+  return new Function('fract', 'mod', 'min', 'max', 'floor', `${body}; return (...a) => { const r = ${name}(...a); return ${globals.length ? `({ ${globals.join(', ')} })` : 'r'}; };`)(
+    (v) => v - Math.floor(v), (a, b) => a - b * Math.floor(a / b), Math.min, Math.max, Math.floor);
 }
 
 test('the façade shader and openingAt fill every bay alike', () => {
@@ -69,6 +72,50 @@ test('the shader and roomAt choose the same room', () => {
     all.add(roomAt(s, k, c));
   }
   assert.equal(all.size, 3);
+});
+
+test('the shops of a panel: the shader reads from the bytes what placeShops decided', () => {
+  const rule = asJs(SHOP_GLSL, 'bShopAt', ['oRun', 'oBays', 'oEntry', 'oTrade', 'oOpen']);
+  const b = { floor0: 0 };
+  const seen = { none: 0, first: 0, second: 0, closed: 0, moved: 0 };
+  let runs = 0;
+  for (let k = 0; k < 6000; k++) {
+    const r = (j) => (Math.imul(k * 31 + j * 977 + 7, 2654435761) >>> 8) % 1000 / 1000;
+    const n = 1 + Math.floor(r(1) * (k % 5 ? 9 : 60));
+    const door = r(2) < 0.6 ? Math.floor(r(3) * n) : -1;
+    const w = { n, bay: 3, start: 0.4, door, p: [0, 0], edge: { dx: 1, dz: 0, nx: 0, nz: 1 }, seed: Math.floor(r(4) * 256) };
+    b.trade = k % TRADES.length;
+    const [tilt, up] = [(r(5) - 0.5) * 0.3, (r(6) - 0.5) * 3];
+    const ground = (x) => up + tilt * (x - 1.5 * n) + 0.2 * Math.sin(x);
+    placeShops(b, w, ground, null);
+    const code = shopByte(w);
+    assert.ok(code >= 0 && code < 256);
+    for (const s of w.shops) {
+      const y = ground(0.4 + (s.door + 0.5) * 3);
+      assert.ok(-y >= -0.3 && -y <= 1.02 && Math.abs(s.ground - y) < 1e-9, `door ${-y} m above the ground`);
+      if (s.door !== s.c0 + (s.n >> 1)) seen.moved++;
+      if (!s.open) seen.closed++;
+      runs++;
+    }
+    for (let col = 0; col < n; col++) {
+      const g = rule(code, door < 0 ? 255 : door, n, w.seed, b.trade, col);
+      const s = shopAt(w, col);
+      const label = JSON.stringify({ n, door, col, shops: w.shops });
+      assert.equal(g.oBays > 0.5, !!s, label);
+      seen[s ? (s.second ? 'second' : 'first') : 'none']++;
+      if (s) assert.deepEqual([g.oRun, g.oBays, g.oEntry, g.oTrade, g.oOpen], [s.c0, s.n, s.door, s.trade, s.open ? 1 : 0], label);
+    }
+  }
+  for (const [what, count] of Object.entries(seen)) assert.ok(count > 100, `${what}: ${count}`);
+  assert.ok(Math.abs(seen.closed / runs - 0.18) < 0.04, `${seen.closed} of ${runs} shops are dark at night`);
+});
+
+test('a second shop is never a chemist, and nobody else hangs out the green cross', () => {
+  for (let t = 0; t < TRADES.length; t++) {
+    const s = TRADES[secondTrade(t)];
+    assert.ok(s && s.word !== 'FARMÁCIA' && secondTrade(t) !== t, TRADES[t].word);
+  }
+  assert.deepEqual(TRADES.filter((t) => t.icon === 'cross').map((t) => t.word), ['FARMÁCIA']);
 });
 
 test('pictures: every trade has a room and an icon, nothing overflows its byte', () => {
@@ -152,7 +199,7 @@ test('the real old town: tiled fronts, shops, doors on the walls; the suburb: sh
       for (const w of shops) for (const [c0, n] of shopRuns(w)) assert.ok(c0 >= 0 && c0 + n <= w.n && !(w.door >= c0 && w.door < c0 + n));
       const again = layoutRecord(site, bld, i);
       assert.equal(again.b.trade, b.trade);
-      const kit = instancesOf(openingsOf(b, panels, shops), b.style.name, [232, 228, 218], 7);
+      const kit = instancesOf(openingsOf(b, panels), b.style.name, [232, 228, 218], 7);
       for (const list of kit) for (const o of list) assert.ok(o.every(Number.isFinite));
     }
   }
@@ -200,6 +247,52 @@ test('the real old town: tiled fronts, shops, doors on the walls; the suburb: sh
   }
   assert.ok(sheds > 50 && fronts > sheds * 0.6, `${fronts} of ${sheds} sheds have a door`);
   assert.ok(paved > 10000, `${paved} vertices of paving`);
+});
+
+test('the whole map: people can reach the door of every shop, cars every garage; steps lead up to thresholds', { skip: !real && 'no data/' }, async () => {
+  const count = { shop: 0, high: 0, second: 0, flights: 0 };
+  const ground = (x, z) => real.heightAt(x, z);
+  for (let iz = 0; iz < real.tilesZ; iz++) {
+    for (let ix = 0; ix < real.tilesX; ix++) {
+      const { bld } = await real.loadTile(ix, iz);
+      if (!bld.count) continue;
+      const site = siteOf(real, bld);
+      for (let i = 0; i < bld.count; i++) {
+        const { b, panels, shops, shed } = layoutRecord(site, bld, i);
+        if (b.kind.name === 'canopy') continue;
+        const label = `${ix}_${iz} #${i}`;
+        const doors = doorList(b, panels, shops, shed, ground);
+        if (b.style.name === 'glass') assert.equal(shops.size, 0, `${label}: shops in a curtain wall`);
+        for (const d of doors) {
+          const up = d.y - d.ground;
+          if (d.kind === 'shop') {
+            count.shop++;
+            assert.ok(up >= -0.3 && up <= 1.02, `${label}: the door of a shop ${up.toFixed(2)} m above the ground`);
+            if (up > 0.12) count.high++;
+          } else if (d.kind === 'garage') assert.ok(up > -0.5 && up < 0.4, `${label}: a garage ${up.toFixed(2)} m above the ground`);
+        }
+        for (const w of shops) for (const s of w.shops) {
+          if (!s.second) continue;
+          count.second++;
+          assert.notEqual(TRADES[s.trade].word, 'FARMÁCIA', label);
+        }
+        if (i % 7) continue;                        // steps: a part of the houses will do
+        for (const full of [true, false]) {
+          const out = { solid: new Writer('solid') };
+          for (const w of panels) steps(out, b, w, full);
+          const p = out.solid.data[0];
+          for (const d of doors) {
+            if (d.kind !== 'shop' && d.kind !== 'door') continue;
+            if (d.y - d.ground <= 0.12) continue;
+            count.flights++;
+            const on = Array.from({ length: out.solid.n }, (_, v) => v).filter((v) => Math.abs(p[3 * v + 1] - d.y) < 0.01 && Math.hypot(p[3 * v] - d.x, p[3 * v + 2] - d.z) < 1.5);
+            assert.ok(on.length >= 4, `${label}: no landing before a ${d.kind} ${(d.y - d.ground).toFixed(2)} m up`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(count.shop > 3000 && count.high > 200 && count.second > 200 && count.flights > 1000, JSON.stringify(count));
 });
 
 test('packed positions come back within millimetres', () => {

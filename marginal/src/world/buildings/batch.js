@@ -25,10 +25,11 @@ export class Batch {
   /**
    * @param {string} name
    * @param {import('three').Material} material
-   * @param {{ pieces: number, vertices: number, indices: number, casts?: boolean }} o first capacities;
-   *   `casts`: draws in the shadow pass only
+   * @param {{ pieces: number, vertices: number, indices: number, casts?: boolean, distant?: (camera) => boolean }} o first capacities;
+   *   `casts`: draws in the shadow pass only; `distant`: does this camera of a shadow map look at what is far away? Then only
+   *   the first `core` indices of every piece are drawn
    */
-  constructor(name, material, { pieces, vertices, indices, casts = false }) {
+  constructor(name, material, { pieces, vertices, indices, casts = false, distant = null }) {
     this.material = material;
     this.mesh = new BatchedMesh(pieces, vertices, indices, material);
     this.mesh.name = name;
@@ -40,6 +41,15 @@ export class Batch {
     if (casts) {
       // The main pass has nothing to draw: no draw call is made for an empty batch.
       this.mesh.onBeforeRender = () => { this.mesh._multiDrawCount = 0; };
+      if (distant) {
+        this.mesh.onBeforeShadow = (...a) => {
+          const info = this.mesh._geometryInfo;
+          const less = distant(a[3]);
+          if (less) for (const p of this.live.values()) info[p.geometry].count = p.core;
+          BatchedMesh.prototype.onBeforeShadow.apply(this.mesh, a);                    // lists what the camera sees, with these counts
+          if (less) for (const p of this.live.values()) info[p.geometry].count = 3 * p.triangles;
+        };
+      }
     }
     this.pieces = pieces;
     this.vertices = vertices;
@@ -81,7 +91,7 @@ export class Batch {
     const id = this.mesh.addInstance(slot.geometry);
     if (piece.unit) this.mesh.setMatrixAt(id, MATRIX.makeScale(piece.unit, piece.unit, piece.unit).setPosition(...piece.origin));
     this.mesh.setVisibleAt(id, false);
-    this.live.set(id, { ...slot, triangles: piece.index.length / 3, visible: false });
+    this.live.set(id, { ...slot, triangles: piece.index.length / 3, core: piece.core ?? piece.index.length, visible: false });
     return id;
   }
 

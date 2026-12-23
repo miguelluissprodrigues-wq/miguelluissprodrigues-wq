@@ -83,13 +83,13 @@ export default function create(ctx) {
     return c ?? ctx.stream.focus ?? ctx.camera.position;
   };
 
-  /** Could the camera not see something of a car's size here? Distance, view cone, then what stands in between. */
-  function hidden(x, y, z) {
+  /** Could the camera not see something of a car's size here? Distance (`far`: beyond it nobody minds), view cone, then what stands in between. */
+  function hidden(x, y, z, far = knobs().appear) {
     const c = ctx.camera;
     if (!c?.position) return true;
     const dx = x - c.position.x; const dy = y - c.position.y; const dz = z - c.position.z;
     const d = hyp(dx, dy, dz);
-    if (d > knobs().appear) return true;
+    if (d > far) return true;
     if (c.getWorldDirection && d > 18) {
       c.getWorldDirection(view);
       const half = Math.atan(Math.tan(((c.fov ?? 60) * Math.PI) / 360) * Math.max(1, c.aspect ?? 1)) + SEE + 4 / d;
@@ -288,6 +288,7 @@ export default function create(ctx) {
     const a = vehicle.agent;
     if (!a) return;
     vehicle.agent = null;
+    vehicle.ghost = false;
     vehicle.owner = null;
     if (vehicle.driver === 'dummy') vehicle.driver = null;
     a.phys = null;
@@ -317,6 +318,10 @@ export default function create(ctx) {
           demote(a);
           continue;
         }
+        // With the player close by he goes through it: a post or the end of a wall in the lane must not shut the street.
+        const shut = sim.walls.size > 0 && walled(a);
+        if (!vehicle.ghost && (shut || (a.wedges > 0 && a.push > 1.5))) { vehicle.ghost = true; a.ghostX = a.X; }
+        if (vehicle.ghost && !shut && a.X > a.ghostX + 8) vehicle.ghost = false;
         const reach = 3 + a.v * 0.5;
         const leaving = !vehicles.solidAt(a.body.x + Math.sin(a.body.heading) * reach, a.body.z - Math.cos(a.body.heading) * reach);
         if ((d > real * 1.25 || leaving || vehicle.frozen) && a.away === 0 && a.halt <= 0 && Math.abs(a.off - a.lat) < (a.slides ? 0.25 : 1.5) && a.reverse === -Infinity) demote(a);
@@ -402,7 +407,7 @@ export default function create(ctx) {
 
   const blocked = (x, z, r) => obstacles.some((o) => hyp(o.x - x, o.z - z) < r + o.hl) || [...reserved].some((q) => q.r && hyp(q.x - x, q.z - z) < q.r);
 
-  /** Boxes of everything that drives or stands near a place, for the scripted drivers. */
+  /** Boxes of everything that drives, stands or is parked near a place, for the scripted drivers. */
   function boxes(x, z, r, not) {
     const out = [];
     for (const a of sim.agents) {
@@ -410,8 +415,9 @@ export default function create(ctx) {
       if (hyp(p.x - x, p.z - z) > r) continue;
       const mid = a.wb / 2 + a.over - a.L / 2;
       const s = Math.sin(p.heading); const c = Math.cos(p.heading);
-      out.push({ x: p.x + s * mid, z: p.z - c * mid, heading: p.heading, vx: s * a.v, vz: -c * a.v, hl: a.L / 2, hw: a.hw });
+      out.push({ x: p.x + s * mid, z: p.z - c * mid, heading: p.heading, vx: s * a.v, vz: -c * a.v, hl: a.L / 2, hw: a.hw, agent: a });
     }
+    parking?.boxes(x, z, r, out);
     for (const o of obstacles) if (!o.agent && (!not || o.vehicle !== not) && hyp(o.x - x, o.z - z) < r) out.push(o);
     return out;
   }

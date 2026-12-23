@@ -498,7 +498,7 @@ const MAKERS = {
     }
   },
 
-  /** Mexican fan palm: a mast with a skirt of dead leaves and a small round head. */
+  /** Mexican fan palm: a mast with a skirt of dead leaves and a ragged head of single fans on long stalks. */
   fanPalm(m, d, hue) {
     const [leaf, stalk, wood, split] = hue;
     const { height: H, crownR: R, trunkR: t } = d;
@@ -506,46 +506,46 @@ const MAKERS = {
     const at = m.trunk([m.r(-0.5, 0.5), y, m.r(-0.5, 0.5)], t, t * 0.62, RINGS, wood, split, { flare: 1.9, bow: m.r(-0.2, 0.2) });
     m.wood = m.idx.length;
     const [x, , z] = at(1);
-    const fan = (a, pitch, stem, s, colour, ao) => {
+    /** A leaf of half size `s` whose stalk of length `stem` leaves the head along (a, pitch); its fingers hang by `hang`. */
+    const fan = (a, pitch, stem, s, colour, ao, hang) => {
       const dir = [Math.cos(a) * Math.cos(pitch), Math.sin(pitch), Math.sin(a) * Math.cos(pitch)];
-      // Turned a little about its stalk, each its own way: level tiers would show bands of sky.
-      const roll = m.close ? 0 : m.r(-0.8, 0.8);
+      // Turned about its stalk, each its own way: level tiers would show bands of sky.
+      const roll = m.r(-0.75, 0.75);
       const flat = [-Math.sin(a), 0, Math.cos(a)];
       const over = cross(flat, dir);
       const side = flat.map((v, k) => v * Math.cos(roll) + over[k] * Math.sin(roll));
-      const up = cross(side, dir);
-      const lean = unit([0, 1, 2].map((k) => dir[k] * 0.9 - Math.abs(up[k]) * 0.25 * (k === 1 ? 1 : 0)));
-      const p = [x + dir[0] * (stem + s * 0.8), y + dir[1] * (stem + s * 0.8), z + dir[2] * (stem + s * 0.8)];
-      if (m.close) {
-        // Folded along the stalk, which reaches to the stem.
-        const fall = unit(cross(side, lean));
-        const n = unit([dir[0], dir[1] + 0.55, dir[2]]);
-        const turn = m.r(-0.3, 0.3);
-        const wing = side.map((v, k) => v + lean[k] * turn);
-        m.hold([x, y, z]);
-        const base = m.cell.length;
-        for (const v of [-1, 1]) for (const w of [-1, 0, 1]) {
-          const q = [0, 1, 2].map((k) => p[k] + wing[k] * w * s + lean[k] * v * s - fall[k] * Math.abs(w) * s * 0.34);
-          m.vertex(q, unit([0, 1, 2].map((k) => n[k] + 0.5 * w * side[k])), 0.5 + 0.496 * w, 0.5 + 0.496 * v, CELL.fan, colour, ao * (v < 0 ? 0.8 : 1), stalk, 1);
+      let fall = unit(cross(side, dir));
+      if (fall[1] > 0) fall = fall.map((v) => -v);
+      const n = unit([dir[0], dir[1] + 0.55, dir[2]]);
+      const rows = m.close ? 3 : 2;
+      m.hold([x, y, z]);
+      const base = m.cell.length;
+      for (let j = 0; j < rows; j++) {
+        const v = j / (rows - 1);                    // 0 at the stalk, 1 at the tips
+        const down = hang * v * v;
+        const p = [0, 1, 2].map((k) => [x, y, z][k] + dir[k] * (stem + 2 * s * v * (1 - 0.2 * hang)) + fall[k] * s * down - (k === 1 ? 0.7 * s * down : 0));
+        for (const w of [-1, 0, 1]) {
+          const q = [0, 1, 2].map((k) => p[k] + side[k] * w * s * 0.96 + fall[k] * Math.abs(w) * s * 0.36);
+          m.vertex(q, unit([0, 1, 2].map((k) => n[k] + 0.5 * w * side[k] + 0.4 * v * dir[k])), 0.5 + 0.496 * w, 0.004 + 0.992 * v, CELL.fan, colour, ao * lerp(0.72, 1, v), stalk, 1);
         }
-        for (const w of [0, 1]) m.idx.push(base + w, base + w + 1, base + w + 4, base + w, base + w + 4, base + w + 3);
-        const foot = [0, 1, 2].map((k) => p[k] - lean[k] * s * 0.95);
-        const b = m.cell.length;
-        for (const [q, w] of [[[x, y, z], -1], [[x, y, z], 1], [foot, 0]]) m.vertex([0, 1, 2].map((k) => q[k] + side[k] * w * 0.02), n, 0.5, 0.5, CELL.blade, stalk, ao * 0.8, stalk, 0.5);
-        m.idx.push(b, b + 1, b + 2);
-        return;
       }
-      m.quad(p, side.map((v) => v * s), lean.map((v) => v * s), CELL.fan, colour, stalk, (q) => [unit([q[0] - x, (q[1] - y) + 0.6, q[2] - z]), ao]);
+      for (let j = 0; j < rows - 1; j++) for (const w of [0, 1]) m.idx.push(base + 3 * j + w, base + 3 * j + w + 1, base + 3 * j + w + 4, base + 3 * j + w, base + 3 * j + w + 4, base + 3 * j + w + 3);
+      if (!m.high || stem < 0.2) return;
+      const foot = [0, 1, 2].map((k) => [x, y, z][k] + dir[k] * (stem + 0.1 * s));
+      const b = m.cell.length;
+      for (const [q, w] of [[[x, y, z], -1], [[x, y, z], 1], [foot, 0]]) m.vertex([0, 1, 2].map((k) => q[k] + side[k] * w * 0.028), n, 0.5, 0.5, CELL.blade, stalk, ao * 0.8, stalk, 0.5);
+      m.idx.push(b, b + 1, b + 2);
     };
-    const n = m.close ? 84 : m.high ? 54 : m.shade ? 16 : 18;
-    const s = m.close ? 0.46 : m.big(0.52);
+    const n = m.close ? 52 : m.high ? 36 : m.shade ? 14 : 15;
+    const s = m.close ? 0.54 : m.high ? 0.6 : 0.72;
     for (let i = 0; i < n; i++) {
-      const k = (i + 0.5) / n;
-      fan(i * 2.399963, lerp(1.4, -0.6, k) + m.r(-0.16, 0.16), R - 2 * s * 0.9, s * lerp(0.85, 1.05, k), leaf.map((v) => v * m.r(0.88, 1.12)), lerp(1, 0.68, k));
+      const k = (i + 0.5) / n;                     // 0 = young, upright; 1 = old, hanging
+      const long = lerp(0.72, 1.08, (i * 0.618034) % 1);
+      fan(i * 2.399963 + m.r(-0.2, 0.2), lerp(1.35, -0.75, k ** 0.9) + m.r(-0.14, 0.14), Math.max(0.25, (R * 1.12 - 1.75 * s) * long), s * lerp(0.8, 1.08, k) * m.r(0.9, 1.08), leaf.map((v) => v * m.r(0.82, 1.14)), lerp(1, 0.62, k), lerp(0.25, 0.95, k));
     }
     const dead = linear('#a58d62');
-    const skirt = m.close ? 44 : m.high ? 16 : 7;
-    for (let i = 0; i < skirt; i++) fan(i * 2.399963, m.r(-1.3, -1.05), 0.1 + (i % (m.close ? 6 : 3)) * (m.close ? 0.2 : 0.32), m.big(0.45), dead.map((v) => v * m.r(0.7, 1.1)), 0.75);
+    const skirt = m.close ? 34 : m.high ? 14 : 6;
+    for (let i = 0; i < skirt; i++) fan(i * 2.399963, m.r(-1.42, -1.15), 0.05 + (i % (m.close ? 6 : 3)) * (m.close ? 0.2 : 0.36), m.big(0.4), dead.map((v) => v * m.r(0.6, 1.05)), 0.75, 0.2);
   },
 
   /** London plane: mottled trunk, tall full crown. */
@@ -767,11 +767,13 @@ const MAKERS = {
       const s = (i + 0.5) / n;
       m.strip([0, 0.02, 0], i * 2.399963, d.crownR * 1.15, 0.045, lerp(1.35, 0.4, s), lerp(-0.2, 0.2, s), CELL.blade, hue[0].map((v) => v * m.r(0.85, 1.1)), hue[0], { steps: 3, fold: -0.7, flutter: 0.05, taper: (t) => Math.max(0.04, 1 - t ** 1.6) });
     }
-    for (let i = 0; i < 3; i++) {
+    // Slim torches of hanging tubes on thin stalks, the older ones taller.
+    for (let i = 0; i < 4; i++) {
       const a = i * 2.1;
-      const [x, z] = [0.08 * Math.cos(a), 0.08 * Math.sin(a)];
-      m.pad([x, 0, z], a, 0.08, d.height * 0.72, 0.022, CELL.blade, hue[0], hue[0]);
-      m.pad([x * 1.6, d.height * 0.66, z * 1.6], a, 0.08, d.height * 0.34, 0.085, CELL.pad, hue[1], hue[1]);
+      const [x, z] = [0.07 * Math.cos(a), 0.07 * Math.sin(a)];
+      const tall = d.height * [1, 0.86, 0.93, 0.72][i];
+      m.pad([x, 0, z], a, 0.08, tall * 0.78, 0.018, CELL.blade, hue[0], hue[0]);
+      m.pad([x * 1.7, tall * 0.7, z * 1.7], a, 0.08, tall * 0.3, 0.052, CELL.blade, hue[1].map((v) => v * m.r(0.75, 1.05)), hue[1]);
     }
   },
   bedWarm(m, d, hue) {

@@ -168,8 +168,15 @@ Ter terCliff(vec3 wp, vec3 n, vec3 gx, vec3 gy, vec4 mac) {
   float band = terHash(vec2(floor((wp.y + dip) * 0.62), 7.0));
   vec3 c = mix(vec3(0.33, 0.285, 0.215), vec3(0.47, 0.425, 0.345), 0.5 * band + 0.5 * mac.b);
   c = mix(c, vec3(0.42, 0.31, 0.18), 0.35 * smoothstep(0.5, 0.75, mac.g));                  // iron
+#ifdef TER_LOW
+  // The rock layer stands in for the strata here: its mask means lighter areas, and it has no beds. A few soft bands take their place.
+  c *= 1.0 + 0.4 * (d.r * 2.0 - 1.0);
+  float bed = fract((wp.y + dip) * 0.62);
+  c *= 1.0 - 0.16 * smoothstep(0.16, 0.0, bed) * smoothstep(0.9, 0.3, length(vec2(gx.y, gy.y)));
+#else
   c *= 1.0 + 0.95 * (d.r * 2.0 - 1.0);
   c *= 1.0 - 0.5 * d.g;                                                                      // under the ledges
+#endif
   Ter t;
   t.color = max(c, vec3(0.004));
   t.rough = 0.92;
@@ -266,14 +273,15 @@ Ter terSurface(int cls, vec3 wp, vec2 uv, vec2 gx, vec2 gy, vec3 n, float dist, 
       // The drawing is looked up at the centre of the stone, so that every stone is wholly black or white.
       float whole = smoothstep(0.075, 0.045, px);
       if (whole > 0.0) {
-        // From the middle of the texel, or the error of a texel would show as hatching where the drawing cuts a stone.
-        vec2 texel = floor(q * MAT_SIZE) + 0.5;
-        vec4 sett = texelFetch(uMatlib, ivec3(ivec2(mod(texel, MAT_SIZE)), int(MAT_SETTS)), 0);
-        at = mix(turned, (texel / MAT_SIZE + (sett.rg - 0.5) * MAT_SETT) / scale, whole);
+        at = mix(turned, matSettCentre(q) / scale, whole);
         soft *= 1.0 - whole;
       }
 #endif
-      float black = terPattern(terStyle, at, soft) * smoothstep(0.44, 0.56, terShown);
+      float black = terPattern(terStyle, at, soft);
+#ifdef TER_RICH
+      black = mix(black, step(0.5, black), whole);
+#endif
+      black *= smoothstep(0.44, 0.56, terShown);
       c = mix(c, vec3(0.040, 0.041, 0.045), black * 0.96);
       accent *= 1.0 - black;
       contrast += 0.2 * black;
@@ -359,8 +367,9 @@ Ter terSurface(int cls, vec3 wp, vec2 uv, vec2 gx, vec2 gy, vec3 n, float dist, 
   }
   if (cls != C_WATER && cls != C_POOL) {
     c *= 1.0 - 0.52 * wet * soak;
-    float sheen = road ? 0.30 : laid ? 0.34 : cls == C_SAND || cls == C_DUNE ? 0.3 : 0.62;
+    float sheen = road ? 0.30 : laid ? 0.20 : cls == C_SAND || cls == C_DUNE ? 0.3 : 0.62;
     rough = mix(rough, min(rough, sheen + 0.12 * (mac.a - 0.5)), wet * 0.9);
+    if (laid) bump *= 1.0 - 0.45 * wet;                                                      // a film of water fills the joints
     if (uWetness > 0.02 && terLow > 0.01 && (hard || cls == C_GRAVEL || cls == C_DIRT || cls == C_BARE)) {
       // Water collects in hollows of the ground and in the gutters of level streets; the relief stands out of it at the rim.
       float level = 0.55 * terLow + 0.26 * edge * (road ? 1.0 : 0.3) + 0.27 * mac.b + 0.2 * mac.r + 0.05 * wear - 0.07 * (d.r - 0.5);
@@ -746,7 +755,7 @@ void terSetStyle(int byte_) {
       float bend = terN.y + 0.12 * (t.high - 0.5) + 0.08 * (mac.b - 0.5);
       float steep = top == C_ROCK ? smoothstep(0.95, 0.84, bend) : smoothstep(0.84, 0.70, bend);
       if (steep > 0.0) t = terMix(t, terCliff(wp, terN, wx, wy, mac), steep);
-      if (wp.y < 5.0 && wp.y > 0.0) {
+      if (wp.y < 5.0) {                               // below the water line too: it shows between the waves
         float stone = top == C_ROCK ? 1.0 : steep;
         Ter washed = t;
         terSplash(washed, wp, mac);

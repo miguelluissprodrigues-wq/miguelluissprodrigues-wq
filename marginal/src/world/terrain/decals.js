@@ -1,19 +1,32 @@
 /**
  * What roads collect: manholes, gullies at the kerb, chamber covers, repaired trenches along the street, cracks sealed with
  * tar, oil in parking bays, tyre marks before stop lines, fallen leaves. Placed by rule along the road graph, seeded by edge and
- * place, so that a street always looks the same; cut along the triangles of the ground, one batch, near quadrants only.
- * `placeDecals` and `drapeDecal` are pure and run in Node.
+ * place, so that a street always looks the same; cut along the triangles of the ground and of the raised pavements that `streets`
+ * builds from the same kerbs; near quadrants only. Two batches: the grates lie over the gutter stones and the edge lines, the rest under them.
+ * `placeDecals`, `drapeDecal`, `Pavements` and `decalPiece` are pure and run in Node.
  */
 import { Batch } from '../buildings/batch.js';
+import { buildKerbMesh, kerbDrop } from '../data/index.js';
 
 /** Kind codes; 0…3 are the cells of the `covers` layer, 4…7 those of `spills` of the material library. */
 export const KIND = { manhole: 0, gully: 1, chamber: 2, crack: 3, oil: 4, tyre: 5, leaves: 6, damp: 7, trench: 8 };
 
-/** share: how many of the less important ones are kept; kinds: what is drawn; reach: metres to which small things are drawn. */
-const LEVELS = {
-  few: { share: 0.6, kinds: ['manhole', 'gully', 'trench'], reach: 60 },
-  half: { share: 0.55, kinds: Object.keys(KIND), reach: 110 },
-  full: { share: 1, kinds: Object.keys(KIND), reach: 150 },
+/** Lies on pavements: raised where they are. What lies on the road ends at the kerb. */
+const ON_PAVING = new Set([KIND.chamber, KIND.leaves, KIND.damp]);
+const LIFT = 0.006;                                 // metres over the surface
+
+const K = 1024;
+/** Room for a ring of quadrants of the real town: the densest one of the tier holds three quarters of it (`terrain.decals.test.mjs`). */
+const room = (pieces, vertices, indices) => ({ pieces, vertices: vertices * K, indices: indices * K });
+/**
+ * share: how many of the less important ones are kept; kinds: what is drawn; reach: metres to which small things are drawn; room,
+ * grates: what the two batches are made for.
+ */
+export const LEVELS = {
+  few: { share: 0.6, kinds: ['manhole', 'gully', 'trench'], reach: 60, room: room(12, 8, 13), grates: room(12, 6, 10) },
+  half: { share: 0.55, kinds: Object.keys(KIND), reach: 110, room: room(20, 32, 47), grates: room(20, 9, 13) },
+  full: { share: 1, kinds: Object.keys(KIND), reach: 150, room: room(24, 52, 77), grates: room(24, 10, 15) },
+  most: { share: 1, kinds: Object.keys(KIND), reach: 150, room: room(36, 85, 124), grates: room(36, 15, 23) },
 };
 
 function hash(a, b, c) {
@@ -23,6 +36,174 @@ function hash(a, b, c) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
+/** Part of a convex polygon (x, z, …) where a·x + b·z ≤ c. */
+function clip(poly, a, b, c) {
+  const out = [];
+  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+    const d0 = a * poly[j] + b * poly[j + 1] - c;
+    const d1 = a * poly[i] + b * poly[i + 1] - c;
+    if ((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {
+      const t = d0 / (d0 - d1);
+      out.push(poly[j] + (poly[i] - poly[j]) * t, poly[j + 1] + (poly[i + 1] - poly[j + 1]) * t);
+    }
+    if (d1 <= 0) out.push(poly[i], poly[i + 1]);
+  }
+  return out;
+}
+
+/** Twice the signed area of a polygon. */
+function area2(poly) {
+  let sum = 0;
+  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) sum += poly[j] * poly[i + 1] - poly[i] * poly[j + 1];
+  return sum;
+}
+const TINY = 2e-4;                                  // m²: twice the area of what is not worth a triangle
+
+/** The corners of a decal: x, z of four. */
+function outline(d) {
+  const [lx, lz, wx, wz] = [d.ux * d.half, d.uz * d.half, -d.uz * d.wide, d.ux * d.wide];
+  return [d.x - lx - wx, d.z - lz - wz, d.x + lx - wx, d.z + lz - wz, d.x + lx + wx, d.z + lz + wz, d.x - lx + wx, d.z - lz + wz];
+}
+
+/**
+ * The raised pavements near a square: the walking surface of `buildKerbMesh`, kerb by kerb and only where asked for. The ribbons of
+ * other quadrants and tiles reach up to 3 m into a square; a tile beside it that is not loaded is unknown ground (`known`).
+ */
+export class Pavements {
+  /** @param {object} world @param {object} tile stream tile @param {number} x0 @param {number} z0 @param {number} span metres */
+  constructor(world, tile, x0, z0, span) {
+    this.world = world;
+    this.kerbs = [];                                // { data, i, box, tris }
+    this.unknown = [];                              // squares of tiles that are not there
+    const margin = 8;                               // the largest decal on paving, and a ribbon
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const [ix, iz] = [tile.ix + dx, tile.iz + dz];
+        if ((dx || dz) && !world.hasTile(ix, iz)) continue;
+        const ts = world.tileSize;
+        const [ax, az] = [world.bounds.xMin + ix * ts, world.bounds.zMin + iz * ts];
+        if (ax > x0 + span + margin || az > z0 + span + margin || ax + ts < x0 - margin || az + ts < z0 - margin) continue;
+        const data = dx || dz ? world.getTile(ix, iz) : tile.data;
+        if (!data) {
+          this.unknown.push([ax, az, ax + ts, az + ts]);
+          continue;
+        }
+        const { kerbs } = data;
+        if (!kerbs) continue;
+        for (let i = 0; i < kerbs.width.length; i++) {
+          const w = 1.5 * kerbs.width[i];            // a mitre reaches farther than the width
+          const box = [Infinity, Infinity, -Infinity, -Infinity];
+          for (let v = 2 * kerbs.vertStart[i]; v < 2 * kerbs.vertStart[i + 1]; v += 2) {
+            box[0] = Math.min(box[0], kerbs.xz[v] - w); box[1] = Math.min(box[1], kerbs.xz[v + 1] - w);
+            box[2] = Math.max(box[2], kerbs.xz[v] + w); box[3] = Math.max(box[3], kerbs.xz[v + 1] + w);
+          }
+          if (box[0] > x0 + span + margin || box[1] > z0 + span + margin || box[2] < x0 - margin || box[3] < z0 - margin) continue;
+          this.kerbs.push({ kerbs, i, box, tris: null });
+        }
+      }
+    }
+  }
+
+  /** Whether all pavements that may lie within `r` metres of a place are known. */
+  known(x, z, r) {
+    return !this.unknown.some((b) => x + r > b[0] - 3 && z + r > b[1] - 3 && x - r < b[2] + 3 && z - r < b[3] + 3);
+  }
+
+  /**
+   * Generator that returns the triangles of the walking surface that may touch a rectangle: `{ xz, plane: [a, b, c], box }`,
+   * y = a·x + b·z + c, corners running so that the inside is where `side` is negative.
+   */
+  * near(x0, z0, x1, z1) {
+    const out = [];
+    for (const k of this.kerbs) {
+      if (k.box[0] > x1 || k.box[1] > z1 || k.box[2] < x0 || k.box[3] < z0) continue;
+      if (!k.tris) {
+        yield;
+        k.tris = this._triangles(k);
+        yield;
+      }
+      for (const t of k.tris) if (t.box[0] < x1 && t.box[1] < z1 && t.box[2] > x0 && t.box[3] > z0) out.push(t);
+    }
+    return out;
+  }
+
+  _triangles({ kerbs, i }) {
+    const { positions: p, indices, groups: { top } } = buildKerbMesh({ kerbs: { ...kerbs, qStart: [i, i + 1] } }, 0, this.world);
+    const out = [];
+    for (let k = top.start; k < top.start + top.count; k += 3) {
+      const [a, b, c] = [3 * indices[k], 3 * indices[k + 1], 3 * indices[k + 2]];
+      const xz = [p[a], p[a + 2], p[b], p[b + 2], p[c], p[c + 2]];
+      const [ux, uz, vx, vz] = [xz[2] - xz[0], xz[3] - xz[1], xz[4] - xz[0], xz[5] - xz[1]];
+      const det = ux * vz - vx * uz;
+      if (Math.abs(det) < 1e-5) continue;
+      const [uy, vy] = [p[b + 1] - p[a + 1], p[c + 1] - p[a + 1]];
+      const [sx, sz] = [(uy * vz - vy * uz) / det, (ux * vy - vx * uy) / det];
+      const turned = det < 0 ? xz : [xz[0], xz[1], xz[4], xz[5], xz[2], xz[3]];
+      const sides = [];                             // a·x + b·z ≤ c inside
+      for (let e = 0; e < 3; e++) {
+        const [px, pz, qx, qz] = [turned[2 * e], turned[2 * e + 1], turned[(2 * e + 2) % 6], turned[(2 * e + 3) % 6]];
+        const l = Math.hypot(qx - px, qz - pz) || 1;
+        const [nx, nz] = [-(qz - pz) / l, (qx - px) / l];
+        sides.push([nx, nz, nx * px + nz * pz]);
+      }
+      out.push({
+        sides, plane: [sx, sz, p[a + 1] - sx * p[a] - sz * p[a + 2]],
+        box: [Math.min(xz[0], xz[2], xz[4]), Math.min(xz[1], xz[3], xz[5]), Math.max(xz[0], xz[2], xz[4]), Math.max(xz[1], xz[3], xz[5])],
+      });
+    }
+    return out;
+  }
+}
+
+const holds = (t, x, z) => t.sides.every(([a, b, c]) => a * x + b * z <= c + 1e-6);
+const planeAt = ([a, b, c], x, z) => a * x + b * z + c;
+
+/** The highest of some triangles of `Pavements` over a place, or null. */
+export function topAt(tris, x, z) {
+  let best = null;
+  for (const t of tris) if (holds(t, x, z) && (!best || planeAt(t.plane, x, z) > planeAt(best.plane, x, z))) best = t;
+  return best;
+}
+
+/**
+ * Generator that cuts a decal at the pavements: `onto(part, plane)` for what lies on a raised one; returns the parts that lie on the ground.
+ * @param {number[]} poly @param {object[]} tris of `Pavements.near`
+ */
+function* cutAtPavements(poly, tris, onto) {
+  const middle = (part) => {
+    let [x, z] = [0, 0];
+    for (let i = 0; i < part.length; i += 2) { x += part[i]; z += part[i + 1]; }
+    return [(2 * x) / part.length, (2 * z) / part.length];
+  };
+  let rest = [poly];
+  for (const t of tris) {
+    const left = [];
+    for (const piece of rest) {
+      let inner = piece;
+      const cut = [];
+      for (const [a, b, c] of t.sides) {
+        const outside = clip(inner, -a, -b, -c);
+        if (outside.length >= 6 && Math.abs(area2(outside)) > TINY) cut.push(outside);
+        inner = clip(inner, a, b, c);
+        if (inner.length < 6) break;
+      }
+      if (inner.length < 6 || Math.abs(area2(inner)) < TINY) {
+        left.push(piece);
+        continue;
+      }
+      // Where two pavements overlap only the upper one is seen.
+      const top = topAt(tris, ...middle(inner));
+      if (top === t || !top) onto(inner, t.plane);
+      else onto(inner, top.plane);
+      left.push(...cut);
+    }
+    rest = left;
+    if (!rest.length) break;
+  }
+  yield;
+  return rest.filter((part) => !topAt(tris, ...middle(part)));
+}
+
 /**
  * Generator that returns the decals whose middle lies in a square.
  * @param {object} world
@@ -30,10 +211,11 @@ function hash(a, b, c) {
  * @param {number} q quadrant
  * @param {number} x0 @param {number} z0 @param {number} span metres
  * @param {number} share 0…1 of trenches, cracks and spills that are kept
+ * @param {Pavements} pavements the raised ones around the square
  * @returns {Generator<void, { kind: number, x: number, z: number, ux: number, uz: number, half: number, wide: number, seed: number }[]>}
  *   `ux, uz`: direction of the length; `half`, `wide`: half length and half width in metres
  */
-export function* placeDecals(world, tile, q, x0, z0, span, share = 1) {
+export function* placeDecals(world, tile, q, x0, z0, span, share = 1, pavements = new Pavements(world, tile, x0, z0, span)) {
   const { roads } = world;
   const ids = world.ids.surface;
   const surface = world.classes.surface;
@@ -47,6 +229,22 @@ export function* placeDecals(world, tile, q, x0, z0, span, share = 1) {
   const paved = (x, z) => surface[world.surfaceAt(x, z)].family === 'hardscape';
   const at = [0, 0, 0];
   const dir = [0, 0];
+  /**
+   * Whether a rectangle on paving lies on one level: 1 all of it on a raised pavement (behind its kerb stone and not on the slope of a
+   * crossing), 0 all of it on the ground, −1 neither.
+   */
+  function* level(x, z, ux, uz, half, wide) {
+    const r = Math.hypot(half, wide) + 0.2;
+    if (!pavements.known(x, z, r)) return -1;
+    const tris = yield* pavements.near(x - r, z - r, x + r, z + r);
+    let on = 0;
+    for (const [a, b] of [[-1, -1], [-1, 1], [1, 1], [1, -1], [0, 1], [0, -1], [1, 0], [-1, 0], [0, 0]]) {
+      const [px, pz] = [x + a * (half + 0.03) * ux - b * (wide + 0.17) * uz, z + a * (half + 0.03) * uz + b * (wide + 0.17) * ux];
+      if (!paved(px, pz) || kerbDrop(world, px, pz, 3)) return -1;
+      if (topAt(tris, px, pz)) on++;
+    }
+    return on === 9 ? 1 : on ? -1 : 0;
+  }
   if (roads) {
     const e = roads.edges;
     const skip = roads.flagMask('unpaved', 'bridge', 'tunnel', 'circuit', 'garage');
@@ -66,19 +264,17 @@ export function* placeDecals(world, tile, q, x0, z0, span, share = 1) {
         const o = w < 2 ? 0 : lane + 0.5 * (hash(edge, k, 4) - 0.5);
         if (go(s, o) && road(at[0], at[1])) put('manhole', at[0], at[1], dir[0], dir[1], 0.36, 0.36, hash(edge, k, 5));
       }
-      // Grates at both kerbs, where there is a pavement beside them.
+      // Chamber covers of water and telephone on both pavements, moved until they lie on one level.
       for (const side of [-1, 1]) {
-        for (let k = 0, s = 4 + 24 * hash(edge, side, 6); s < length - 3; k++, s += 24 + 12 * hash(edge, k, 7 + side)) {
-          let kerb = 0;
-          for (let o = w - 1.2; o < w + 2.4 && !kerb; o += 0.3) {
-            go(s, side * o);
-            if (paved(at[0], at[1])) kerb = o;
-          }
-          if (kerb < 1.4 || !go(s, side * (kerb - 0.62))) continue;
-          if (road(at[0], at[1])) put('gully', at[0], at[1], dir[0], dir[1], 0.34, 0.22, hash(edge, k, 9 + side));
-        }
         for (let k = 0, s = 12 + 60 * hash(edge, side, 12); s < length - 3; k++, s += 55 + 60 * hash(edge, k, 13 + side)) {
-          if (go(s, side * (w + 1.1 + 0.4 * hash(edge, k, 15))) && paved(at[0], at[1])) put('chamber', at[0], at[1], dir[0], dir[1], 0.5, 0.36, hash(edge, k, 16 + side));
+          const o = w + 1.1 + 0.4 * hash(edge, k, 15);
+          for (const by of [0, -0.25, 0.25, -0.5, 0.5, 0.8, 1.2]) {
+            if (!go(s, side * (o + by)) || !paved(at[0], at[1])) continue;
+            const [x, z, ux, uz] = [at[0], at[1], dir[0], dir[1]];
+            if ((yield* level(x, z, ux, uz, 0.5, 0.36)) < 0) continue;
+            put('chamber', x, z, ux, uz, 0.5, 0.36, hash(edge, k, 16 + side));
+            break;
+          }
         }
       }
       // Trenches: along the street for gas and water, across it for a house.
@@ -131,7 +327,34 @@ export function* placeDecals(world, tile, q, x0, z0, span, share = 1) {
     }
     yield;
   }
-  const { parking, trees, props } = tile.data;
+  const { parking, trees, props, kerbs } = tile.data;
+  if (kerbs) {
+    // Grates in the gutter, their long side against the face of the kerb, where that is straight and not lowered.
+    const [half, wide] = [0.34, 0.2];
+    for (let i = kerbs.qStart[q]; i < kerbs.qStart[q + 1]; i++) {
+      const [from, to] = [kerbs.vertStart[i], kerbs.vertStart[i + 1] - 1];
+      const { xz } = kerbs;
+      // By place, not by number: the same street has the same grates whatever the file is cut into.
+      const [hx, hz] = [Math.round(10 * xz[2 * from]), Math.round(10 * xz[2 * from + 1])];
+      let next = 3 + 22 * hash(hx, hz, 6);
+      let along = 0;
+      for (let v = from, k = 0; v < to; v++) {
+        const [ax, az] = [xz[2 * v], xz[2 * v + 1]];
+        const l = Math.hypot(xz[2 * v + 2] - ax, xz[2 * v + 3] - az);
+        const [dx, dz] = [(xz[2 * v + 2] - ax) / l, (xz[2 * v + 3] - az) / l];
+        while (l > 2 * half + 0.1 && next < along + l) {
+          const s = Math.min(Math.max(next - along, half + 0.05), l - half - 0.05);
+          const [x, z] = [ax + dx * s - dz * (wide + 0.005), az + dz * s + dx * (wide + 0.005)];       // the road is on the right
+          const far = [x - dz * wide, z + dx * wide];
+          if (inside(x, z) && road(x, z) && road(...far) && !kerbDrop(world, ax + dx * s, az + dz * s)) put('gully', x, z, dx, dz, half, wide, hash(hx, hz, 9 + k));
+          next += 24 + 12 * hash(hx, hz, 100 + k++);
+        }
+        along += l;
+      }
+      if (i % 16 === 0) yield;
+    }
+    yield;
+  }
   if (parking) {
     for (let i = parking.qStart[q]; i < parking.qStart[q + 1]; i++) {
       if (hash(i, tile.ix, 50 + tile.iz) > 0.34 * share) continue;
@@ -164,29 +387,12 @@ export function* placeDecals(world, tile, q, x0, z0, span, share = 1) {
   return out;
 }
 
-/** Part of a convex polygon (x, z, …) where a·x + b·z ≤ c. */
-function clip(poly, a, b, c) {
-  const out = [];
-  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
-    const d0 = a * poly[j] + b * poly[j + 1] - c;
-    const d1 = a * poly[i] + b * poly[i + 1] - c;
-    if ((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {
-      const t = d0 / (d0 - d1);
-      out.push(poly[j] + (poly[i] - poly[j]) * t, poly[j + 1] + (poly[i + 1] - poly[j + 1]) * t);
-    }
-    if (d1 <= 0) out.push(poly[i], poly[i + 1]);
-  }
-  return out;
-}
-
-/** `emit(part)` for the pieces of a decal that lie on one triangle of the height field each. */
-export function drapeDecal(world, d, emit) {
-  const [lx, lz, wx, wz] = [d.ux * d.half, d.uz * d.half, -d.uz * d.wide, d.ux * d.wide];
-  const poly = [d.x - lx - wx, d.z - lz - wz, d.x + lx - wx, d.z + lz - wz, d.x + lx + wx, d.z + lz + wz, d.x - lx + wx, d.z - lz + wz];
+/** `emit(part)` for the pieces of a decal that lie on one triangle of the height field each. `poly`: what of it lies on the ground. */
+export function drapeDecal(world, d, emit, poly = outline(d)) {
   const g = world.gridStep;
   const { xMin, zMin } = world.bounds;
-  const xs = [poly[0], poly[2], poly[4], poly[6]];
-  const zs = [poly[1], poly[3], poly[5], poly[7]];
+  const xs = poly.filter((_, i) => i % 2 === 0);
+  const zs = poly.filter((_, i) => i % 2);
   const j1 = Math.floor((Math.max(...zs) - zMin) / g);
   const i1 = Math.floor((Math.max(...xs) - xMin) / g);
   for (let j = Math.floor((Math.min(...zs) - zMin) / g); j <= j1; j++) {
@@ -208,9 +414,9 @@ export function drapeDecal(world, d, emit) {
 
 /**
  * Generator that turns decals into a piece for `Batch.addSteps`: `aBox` = place in the decal along and across, and its half
- * length and width, metres; `aKind` = kind, seed, direction of the length (1/255 turn), bits of open ends. Null when empty.
+ * length and width, metres; with `pavements` cut at them. `aKind` = kind, seed, direction of the length (1/255 turn), bits of open ends. Null when empty.
  */
-export function* decalPiece(world, list, kinds) {
+export function* decalPiece(world, list, kinds, pavements = null) {
   const corners = [];
   const index = [];
   const n = [0, 1, 0];
@@ -220,29 +426,41 @@ export function* decalPiece(world, list, kinds) {
   for (const d of list) {
     if (!kinds.includes(d.kind)) continue;
     const turn = Math.round((((Math.atan2(d.uz, d.ux) / (2 * Math.PI)) % 1) + 1) * 255) % 255;
-    drapeDecal(world, d, (part) => {
+    /** A part in one plane, seen from above; `plane`: that of a raised pavement, else the ground. */
+    const add = (part, plane) => {
+      const twice = area2(part);
+      if (Math.abs(twice) < TINY) return;
       const m = part.length / 2;
-      let [cx, cz] = [0, 0];
-      for (let i = 0; i < m; i++) { cx += part[2 * i] / m; cz += part[2 * i + 1] / m; }
-      world.normalAt(cx, cz, n);
+      if (plane) {
+        const l = Math.hypot(plane[0], 1, plane[1]);
+        n[0] = -plane[0] / l; n[1] = 1 / l; n[2] = -plane[1] / l;
+      } else {
+        let [cx, cz] = [0, 0];
+        for (let i = 0; i < m; i++) { cx += part[2 * i] / m; cz += part[2 * i + 1] / m; }
+        world.normalAt(cx, cz, n);
+      }
       const first = count;
-      let area = 0;
       for (let i = 0; i < m; i++) {
         const [x, z] = [part[2 * i], part[2 * i + 1]];
-        const o = (i + 1) % m;
-        area += x * part[2 * o + 1] - part[2 * o] * z;
-        const y = world.heightAt(x, z) + 0.006;
+        const y = (plane ? planeAt(plane, x, z) : world.heightAt(x, z)) + LIFT;
         corners.push([x, y, z, n[0], n[1], n[2], (x - d.x) * d.ux + (z - d.z) * d.uz, -(x - d.x) * d.uz + (z - d.z) * d.ux, d, turn]);
         box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.min(box[2], z);
         box[3] = Math.max(box[3], x); box[4] = Math.max(box[4], y); box[5] = Math.max(box[5], z);
         count++;
       }
-      if (Math.abs(area) < 1e-4) return;
       for (let i = 2; i < m; i++) {
-        if (area < 0) index.push(first, first + i - 1, first + i);
+        if (twice < 0) index.push(first, first + i - 1, first + i);
         else index.push(first, first + i, first + i - 1);
       }
-    });
+    };
+    const whole = outline(d);
+    let ground = [whole];
+    if (pavements) {
+      const r = Math.hypot(d.half, d.wide);
+      const tris = yield* pavements.near(d.x - r, d.z - r, d.x + r, d.z + r);
+      if (tris.length) ground = yield* cutAtPavements(whole, tris, ON_PAVING.has(d.kind) ? add : () => {});
+    }
+    for (const poly of ground) drapeDecal(world, d, add, poly);
     if (++k % 24 === 0) yield;
   }
   if (!index.length) return null;
@@ -375,49 +593,75 @@ function* paced(job) {
   }
 }
 
-/** The batch of decals of the shown LOD0 quadrants. */
+/** The decals of the shown LOD0 quadrants. */
 export class Decals {
   /** @param {object} ctx @param {object} lib material library @param {keyof LEVELS} level @param {import('three').Object3D} root */
   constructor(ctx, lib, level, root) {
     this.ctx = ctx;
     this.level = LEVELS[level];
-    this.kinds = this.level.kinds.map((k) => KIND[k]);
+    const kinds = this.level.kinds.map((k) => KIND[k]);
     this.material = decalMaterial(ctx, lib, level === 'few', this.level.reach);
-    this.batch = new Batch('terrain.decals', this.material, { pieces: 24, vertices: 24 * 1024, indices: 48 * 1024 });
-    this.batch.mesh.renderOrder = ctx.gfx.layers.DECAL - 2;       // under the gutter stones and the markings
-    root.add(this.batch.mesh);
-    this.ids = new Map();                           // 'tile.q' → id
-    this.placed = 0;
+    const { DECAL } = ctx.gfx.layers;
+    const batch = (name, order, own, room) => {
+      const b = new Batch(name, this.material, room);
+      b.mesh.renderOrder = order;
+      root.add(b.mesh);
+      return { batch: b, kinds: own };
+    };
+    /** Under the gutter stones and the markings; over both. */
+    this.parts = [
+      batch('terrain.decals', DECAL - 2, kinds.filter((k) => k !== KIND.gully), this.level.room),
+      batch('terrain.grates', DECAL + 0.5, [KIND.gully], this.level.grates),
+    ];
+    this.ids = new Map();                           // 'tile.q' → ids in the two batches
+  }
+
+  set visible(on) {
+    for (const { batch } of this.parts) batch.mesh.visible = on;
   }
 
   /** Scheduler job: the decals of one quadrant. */
   * build(tile, q, rect, span, valid) {
     const { world } = this.ctx;
-    const list = yield* paced(placeDecals(world, tile, q, rect.x0, rect.z0, span, this.level.share));
+    const pavements = new Pavements(world, tile, rect.x0, rect.z0, span);
     yield;
-    const piece = yield* paced(decalPiece(world, list, this.kinds));
+    const list = yield* paced(placeDecals(world, tile, q, rect.x0, rect.z0, span, this.level.share, pavements));
     yield;
-    if (!valid()) return;
-    const id = yield* this.batch.addSteps(piece);
     const key = `${tile.key}.${q}`;
-    if (id === null) return;
-    if (!valid() || this.ids.has(key)) {
-      this.batch.remove(id);
-      return;
+    const ids = [];
+    let kept = false;
+    try {
+      for (const { batch, kinds } of this.parts) {
+        const piece = yield* paced(decalPiece(world, list, kinds, pavements));
+        yield;
+        if (!valid()) return;
+        ids.push(yield* batch.addSteps(piece));
+        yield;
+      }
+      if (!valid() || this.ids.has(key)) return;
+      this.ids.set(key, ids);
+      kept = true;
+      this.parts.forEach(({ batch }, k) => batch.show(ids[k], true));
+    } finally {
+      if (!kept) ids.forEach((id, k) => this.parts[k].batch.remove(id));
     }
-    this.ids.set(key, id);
-    this.batch.show(id, true);
   }
 
   drop(tile, q) {
     const key = `${tile.key}.${q}`;
     if (!this.ids.has(key)) return;
-    this.batch.remove(this.ids.get(key));
+    this.ids.get(key).forEach((id, k) => this.parts[k].batch.remove(id));
     this.ids.delete(key);
   }
 
+  count() {
+    const all = this.parts.map(({ batch }) => batch.count());
+    const sum = (f) => all.reduce((s, c) => s + c[f], 0);
+    return { quads: this.ids.size, triangles: sum('triangles'), growths: sum('growths'), vertices: all.map((c) => c.vertices), capacity: all.map((c) => c.capacity) };
+  }
+
   dispose() {
-    this.batch.dispose();
+    for (const { batch } of this.parts) batch.dispose();
     this.material.dispose();
   }
 }

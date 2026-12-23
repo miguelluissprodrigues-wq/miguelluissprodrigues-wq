@@ -44,7 +44,7 @@ if (await d.driveTo({ x, z }, { speed: 50 })) …      // true on arrival, false
 d.follow(vehicle, { gap: 12 }); d.ram(vehicle); d.flee(fromVehicleOrPoint); d.stop(); d.release();
 ```
 
-- `driveTo(point | { edges, s0?, s1? }, { speed?, lawful = true })`: `speed` km/h at most; `lawful` keeps limits and signals. He stops behind others.
+- `driveTo(point | { edges, s0?, s1? }, { speed?, lawful = true })`: `speed` km/h at most; `lawful` keeps limits and signals. He stops behind others who drive.
 - `siren` (get, set): the siren of his vehicle, the same as `vehicle.input.lights.siren`. Whatever somebody else puts into `vehicle.input.lights` (`siren`, `head`, `left`, `right`,
   `hazard`) stays on beside the driver's own lamps until something else is put there.
 - `follow` and `ram` need a vehicle or `{ x, z }`, `driveTo` a point or a route, `flee` takes either or nothing: a missing one is a `TypeError`, coordinates, `speed` or `gap` that are no
@@ -52,6 +52,8 @@ d.follow(vehicle, { gap: 12 }); d.ram(vehicle); d.flee(fromVehicleOrPoint); d.st
 - `follow`, `flee`, `ram` ignore limits and lamps, pass others where there is space and use the horn.
 - Fields: `vehicle`, `order` (`idle drive follow flee ram`), `arrived`, `alive`. `release()` leaves the vehicle standing; it is despawned later out of sight.
 - He drives a real vehicle where `vehicles.solidAt` holds, and the same vehicle in rails mode elsewhere. Stuck: he backs out and plans again.
+- Lawful too, he drives slowly round what stands in his lane (parked, broken down, left): the least of six offsets that is free, 3.4 m to the left at most; too close to turn out,
+  he backs up first. Behind somebody who drives, or a person, he stops.
 - He does not take part in the right of way of junctions; ordinary traffic treats him as an obstacle and brakes.
 
 ### Vehicles nobody owns
@@ -99,12 +101,13 @@ Consumed: `game:ready`, `game:teleport`, `tile:enter`, `tile:exit`, `quality:cha
   9 s, then not again for 15 s). Too close to turn out: he backs up, and those behind him make room, the last one first. No room at all: he waits, and others avoid that street.
 - **Jams.** Standing 28 s without a lamp or a stop as reason: another way, at this junction or a later one (he keeps his turn); after 55 s (behind somebody: 100 s) go, if unseen.
   Pushing against something solid for 4 s: back 3 m and again; then the street counts as walled (also after two hard hits on something static): others avoid it for 15 minutes, and those who have to pass
-  do it on rails while the player is more than 22 m away.
+  do it on rails while the player is more than 22 m away. Close to him they stay real vehicles and go through the map's walls and posts (`vehicle.ghost`) until 8 m further on: a sign in a lane does not shut the street.
 - **Signals.** Junction signals joined by an edge of 30 m or less share a clock. Green 26 s, 16 s for group 1, 8 s for pedestrians in a phase of their own; amber 3 s, all red 2 s. Crossing signals:
   34 s vehicles, 9 s pedestrians. All follow from the game clock alone.
 - **Parked cars.** `taken()` depends on slot, day and part of the day: fuller at night along homes, by day in town and, in fair weather, at beaches. All drawn by the batch, the nearest have a
   sleeping body; about to be hit, or with somebody on foot beside it, one becomes a vehicle of the same type, colour, plate and seed.
   A slot in which another vehicle stands stays empty.
+  Inside 0.8 × `reach` one comes or goes only where nobody looks: when more slots are taken than the tier draws, up to 10 more stay until then.
 - **Train.** Four carriages, cream over cobalt; one every 5 minutes of play each way from 05:24 to 00:54 (game time), 22 s at stations. A pure function of the clock; kinematic bodies within 160 m; windows lit at night.
 
 Nothing is saved: the town fills up again.
@@ -129,29 +132,30 @@ Soak with the world systems, `streets` included (`traffic.soak.mjs`, High):
 
 | | time | driving | contacts | mean speed | slowest 30 s | longest stand | stuck handled / rerouted / vanished |
 |---|---|---|---|---|---|---|---|
-| fixture, 160 cars forced | 10 min | 159 (35 real) | 0 | 9.8 km/h | 1.9 m/s | 71 s | 58 / 0 / 87 (at its edge) |
-| centre of Cascais | 5 min | 60 (17) | 0 | 20.5 km/h | 4.7 m/s | 64 s | 33 / 7 / 3 |
-| Marginal, signals at (1505, −486) | 5 min | 60 (14) | 0 | 19.8 km/h | 4.0 m/s | 41 s | 4 / 0 / 0 |
-| roundabout (−1990, −2700) | 5 min | 61 (26) | 0 | 13.8 km/h | 2.2 m/s | 61 s | 85 / 8 / 5 |
+| fixture, 160 cars forced | 10 min | 159 (34 real) | 0 | 9.7 km/h | 2.0 m/s | 100 s (at a lamp) | 58 / 1 / 70 (at its edge) |
+| centre of Cascais | 5 min | 60 (13) | 0 | 19.5 km/h | 4.7 m/s | 91 s | 58 / 34 / 0 |
+| Marginal, signals at (1505, −486) | 5 min | 60 (14) | 0 | 19.4 km/h | 4.6 m/s | 45 s | 5 / 2 / 0 |
+| roundabout (−1990, −2700) | 5 min | 60 (26) | 0 | 14.8 km/h | 2.6 m/s | 92 s | 102 / 55 / 4 |
+| Marginal, a van left standing in a lane near (1750, −345) | 5 min | 60 (15) | 0 | 21.6 km/h | 5.2 m/s | 44 s (17 s behind the van) | 23 / 0 / 0; 26 drove round it |
 
-Change between rails and body, 750 times: at most 0.23 m in place, 0.15 m/s in speed.
+Change between rails and body, 1 026 times: at most 0.28 m in place, 0.23 m/s in speed.
 
 Vehicles in view up to 200 m, High, 1280 × 720 (`traffic.look.mjs`): moving, mean of 12 looks in 30 s; moments without any; parked at the last look.
 
 | Marginal 18:30 | station 18:30 | Estoril signals 18:00 | roundabout 17:36 | old town 11:00 | suburb 19:00 | A5 08:30 | Marginal 21:30 |
 |---|---|---|---|---|---|---|---|
-| 15.3, 0, 2 | 2.8, 0, 19 | 12.3, 0, 1 | 17.2, 0, 58 | 3.4, 1 of 12, 6 | 8.6, 0, 4 | 13.8, 0, 0 | 3.4, 1 of 12, 2 |
+| 16.0, 0, 9 | 2.3, 0, 9 | 20.3, 0, 0 | 11.5, 0, 58 | 4.4, 0, 0 | 5.0, 0, 3 | 12.3, 0, 0 | 7.3, 0, 3 |
 
 Cost of traffic (whole frame with − without vehicles, `traffic.phone.mjs`):
 
 | | calls | triangles | GPU memory | whole frame |
 |---|---|---|---|---|
-| Low, 390 × 844 and 844 × 390, three places | 6–8 | 2 000–6 500 | 0.3–0.5 MB | 42–52 calls, 117–151 k triangles, 118–129 MB |
-| High, reference phone, Marginal | 67 with shadows | 234 k | 6.5 MB | 139 calls, 1.23 M, 368 MB |
+| Low, 390 × 844 and 844 × 390, three places | 6–8 | 2 000–6 500 | 0.3–0.5 MB | 48–57 calls, 127–158 k triangles, 122–124 MB |
+| High, reference phone, Marginal | 95 with shadows | 327 k | 6.6 MB | 195 calls, 1.37 M, 424 MB |
 
-CPU (Node, `data/`, High, on a machine with a load of 11 on 4 cores): whole tick with **40 real driving cars and 80 bodies of parked ones**, forced at (−1990, −2700): median 1.6 ms, 95 % below 3.9 ms, of which
-physics 0.75 (1.7), vehicles 0.57 (1.1), traffic 0.25 (0.5). The median keeps the 2 ms of the budget, the slowest ticks do not on that machine; nobody has measured on a quiet one. In play 30 to 55
-parked bodies are the most that occur in the centre. Garbage at 64 vehicles in the centre of Cascais: about 14 KB a tick and 15 KB a frame, nearly all numbers that the engine boxes, no objects per vehicle.
+CPU (Node, `data/`, High, on a machine with a load of 8 on 4 cores): whole tick with **40 real driving cars and 80 bodies of parked ones**, forced at (−1990, −2700): median 1.5 ms, 95 % below 2.6 ms, of which
+physics 0.64 (1.2), vehicles 0.64 (1.1), traffic 0.25 (0.4). The median keeps the 2 ms of the budget, the slowest ticks do not on that machine; nobody has measured on a quiet one. In play 30 to 55
+parked bodies are the most that occur in the centre. Garbage at 64 vehicles in the centre of Cascais: about 15 KB a tick and 15 KB a frame, nearly all numbers that the engine boxes, no objects per vehicle.
 
 A van left standing for five minutes, 64 vehicles, longest wait right behind it / vehicles standing longer than 30 s at the end (worst moment), Node:
 
@@ -172,8 +176,7 @@ No contact between two of ours and none with the van in these 14 runs. The stree
 
 - Single drivers wait up to about a minute and a half at the busiest junctions; the streets as a whole keep moving. In a Node run one did for 130 s before the last changes.
 - A one-way street with one lane of 4 to 4.5 m is too narrow to pass a van that stands in its middle: those behind it wait as long as it stands there.
-- A driver under orders (`Driver`) who keeps to the law stops behind an obstacle and does not drive round it.
-- (2227, −347), edge 17234: the end wall of a bridge deck stands in the carriageway with 0.3 m to the lane's middle. Vehicles near the player hit it until the street counts as walled.
+- (2215.4, −370.8): a sign stands in the turn from edge 17234 into 14661. The first two who come touch it, those after them go through it (below). The parapets at the fork (2232, −341) no longer do.
 - A long vehicle turning at the Marginal's signals near (1510, −480) can still brush one that is rolling up to the line beside it (seen once in about 20 runs of five minutes, 0.7 m/s).
 - Slots are few in the centre: 30 to 55 parked vehicles stand within 210 m there, not the 80 of A.8; about 130 at the shopping area by the roundabout.
 - Near (190, 9) in Cascais a building stands in the carriageway edge: cars brush along it (up to 1.2 m/s, no damage).
@@ -184,5 +187,5 @@ No contact between two of ours and none with the van in these 14 runs. The stree
 
 ## Tests
 
-`tests/unit/traffic.{network,rules,signals,system,passing,upkeep}.test.mjs`; the rig is `tests/lib/traffic-rig.mjs` (`simRig`, `trafficRig`), which belongs to this system. `tests/e2e/traffic.soak.mjs` (long runs),
-`traffic.look.mjs` (pictures and vehicles in view), `traffic.phone.mjs` (cost on phones). Pictures: `tests/out/traffic/`.
+`tests/unit/traffic.{network,rules,signals,system,passing,upkeep,walled}.test.mjs`; the rig is `tests/lib/traffic-rig.mjs` (`simRig`, `trafficRig`), which belongs to this system. `tests/e2e/traffic.soak.mjs` (long runs),
+`traffic.look.mjs` (pictures and vehicles in view), `traffic.phone.mjs` (cost on phones), `traffic.game.mjs` (the game itself: two laps in the traffic, the player's car in their way, pictures), `tests/unit/traffic.walled.test.mjs`. Pictures: `tests/out/traffic/`.

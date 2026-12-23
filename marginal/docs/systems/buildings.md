@@ -18,9 +18,9 @@ With `debugworld` as the ground hide its own buildings: `debugworld.show('buildi
 | `look()` | the same for the building in the middle of the picture, up to 600 m away, plus `distance` |
 | `colour(mode)` → Promise | colour by `'kind' 'floors' 'mass' 'lod' 'style' 'roof' 'palette'`, or `null` for the real look. `lod`: green LOD0, orange LOD1, blue far. Rebuilds everything in the rings |
 | `check()` → string[] | breaches of S5 now; `[]` when all is well |
-| `doorsOf(tile, index)` | the doors of a record of an active tile (`tile` a key such as `'12_14'`; both as in `pick()`): `[{ tile, index, mass, kind, x, y, z, nx, nz, width, height, storey, ground, leaves }]`. `kind`: `'door' 'garage' 'shop' 'shed'`; (x, y, z) = middle of the threshold on the face of the wall, world metres; (nx, nz) = unit vector out of the house; `ground` = terrain height half a metre before it; `leaves` 1 or 2. `[]` for an inactive tile. The same on every tier and level of detail. Worked out on each call (about 0.2 ms): keep the result, do not ask every frame |
-| `doorsNear(x, z, r)` | the same for all buildings within r metres, nearest first, each with `distance` (m) |
-| `lightsNear(x, z, r)` | shop fronts that give light, in the shape of `streets.lightsNear`: `{ kind: 'shop', x, y, z, dir, cone, color, candela, reach, on, width }`; `width` m of the front; a new list on each call, so ask when the place changes, then follow `on` with `uNight` |
+| `doorsOf(tile, index)` | the doors of a record of an active tile (`tile` a key such as `'12_14'`; both as in `pick()`): `[{ tile, index, mass, kind, x, y, z, nx, nz, width, height, storey, ground, leaves }]`. `kind`: `'door' 'garage' 'shop' 'shed'`; (x, y, z) = middle of the threshold on the face of the wall, world metres; (nx, nz) = unit vector out of the house; `ground` = terrain height half a metre before it; `leaves` 1 or 2. `y - ground`: −0.5 to 2.2 m for house doors, −0.3 to 1.0 m for shops, −0.45 to 0.35 m for garages; above 0.12 m steps lead up to house and shop doors. `[]` for an inactive tile or an index past its last record; RangeError when `index` is not a whole number. The same on every tier and level of detail. Worked out on each call (about 0.2 ms): keep the result, do not ask every frame |
+| `doorsNear(x, z, r)` | the same for all buildings within r metres, nearest first, each with `distance` (m). RangeError when a number is missing or not finite, or r < 0; so does `lightsNear` |
+| `lightsNear(x, z, r)` | shop fronts that give light, in the shape of `streets.lightsNear`: `{ kind: 'shop', x, y, z, dir, cone, color, candela, reach, on, width }`; `width` m of the front; a new list on each call, so ask when the place changes, then follow `on` with `uNight` (`smoothstep(0.1, 0.4, night)`). Shops that are closed at night (18 %, `shopOpen`) are drawn dark and are not in the list |
 | `count()` | `{ tiles, quads, worst: { ms, slice, key }, far: { chunks, records }, kit: { surrounds, shutters, rollers, casting, triangles }, nearWall, nearSolid, nearShadow, nearBars, midWall, midSolid }`; each batch `{ pieces, visible, triangles, vertices, capacity, free, compactions, growths }`; `worst` = slowest build job so far, in wall-clock ms |
 
 Commands only: `buildings.far()` → Promise, resolves when the far field is in; `buildings.landmarks(on = true)`
@@ -46,7 +46,7 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
 | `index.js` | system, `KNOBS`, tile protocol, commands |
 | `footprint.js` | record → rings, neighbours, storeys, front, wall panels and window bays |
 | `character.js` | what the place suggests: tiled fronts, shops and their trade, sheds (`dress`) |
-| `openings.js` | **the rule for what fills a bay**, in JavaScript (`openingAt`) and GLSL (`openingGlsl`), and what follows from it: `openingsOf`, `doorList`, `shedDoor`, `shopRuns`, `roomAt` |
+| `openings.js` | **the rule for what fills a bay**, in JavaScript (`openingAt`) and GLSL (`openingGlsl`), and what follows from it: `openingsOf`, `doorList`, `shedDoor`, `roomAt`; **which bays are a shop**, its door, its trade and whether it is open at night: `placeShops`, `shopAt`, and `SHOP_GLSL` for the shader, which reads `shopByte` |
 | `skeleton.js` | straight skeleton of a polygon with holes; edges at rest give gables |
 | `roofs.js` | roof surfaces of every type, eave lines, wall tops |
 | `walls.js`, `details.js`, `furnish.js` | vertices of walls; of roofs, balconies, trim; of doors of sheds, paving, signs, aerials, machines, washing |
@@ -69,6 +69,8 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
   list in `onBeforeRender`): walls, roof planes with soffits, balcony slabs. It takes the place of the proxy index
   range of DESIGN 4.4, which `setDrawRange` cannot select inside a `BatchedMesh`. Shown for LOD0 quadrants within
   `shadowDistance` + 100 m of the focus. LOD1 and far never cast.
+  Into the third cascade (65 m and more away, texels of 40 cm) only walls and roofs are drawn: the small things (balconies, soffits, chimneys, insides of parapets) come last
+  in the index of a piece (`Writer.fine`, `core` of a piece), and the batch shortens its ranges while that cascade is drawn (`distant`).
 - **Façades** are drawn by one shader from bytes in the vertices. Storeys hang from the eave; the rest down to the
   ground is a closed base. Storeys inside a slope have no openings. Bays keep 0.4 m from both ends of a wall.
   Terraces, townhouses and houses with walls over 14 m are cut into houses of about 7.2 m with their own tint.
@@ -76,7 +78,9 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
   the ground floor takes what the rounding leaves.
   The door is in the front wall, in the bay nearest to the preferred one where the ground lies between 0.5 m above and
   2.2 m below the floor and no building stands; when the front has none, in the best other free wall. Uphill it is
-  in the first storey above the ground (`low` of the panel).
+  in the first storey above the ground (`low` of the panel). A garage goes beside it where the ground is within −0.45 to +0.35 m of the floor, else there is none.
+  Steps lead up to every house and shop door more than 12 cm above the ground: a flight, or on Low one block with a slope (`steps` in details.js).
+  Curtain walls (`glass`) have a door of two glass leaves and never shops.
 - **Surfaces.** Every wall reads one layer of the material library (`plaster`, `roughcast`, `flaked`, `ashlar`, `rubble`, `concrete`,
   `ribbed`; by style and by the age a house gets from its seed) for tone and relief, `stains`, and on High `noise`. Medium the same without `noise`;
   Low and LOD1 `stains` only, no relief. Dirt has causes: streaks under the eave and under sills, damp at the foot, lichen on walls
@@ -84,16 +88,18 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
 - **Openings.** Recessed by a parallax step (not on Low, not at LOD1). Within `kit[0]` metres of the camera surrounds with sills, shutters (one
   pair in seven closed) and roller boxes are instances (`kit.js`); the shader leaves out what stands there (`uKit`: centre and reach),
   and both use the rule of `openings.js`. The list is made anew every 7 m in a job, and changes places in one step with the uniform.
-  They cast shadows within `kit[1]` metres.
+  They cast shadows within `kit[1]` metres, not into the third cascade.
 - **Glass.** A pane mirrors a row of houses 12 to 20 m opposite (hashed, lit by the key light), the road and `uEnvMap` above the roofs.
   When G3's reflections or a scene cube exist, `bStreet` in `wallshader.js` is the one function to replace. Within 42 to 55 m there is a room behind
   the glass: a box with a picture on its back wall, one plane of furniture, a lamp, daylight that falls off inwards; curtains and nets on the pane.
   Which room: `roomAt(seed, storey, col)` for homes, the trade for shops: **interiors that get built must use the same rule.** At night floors are
   livelier or darker by hash, one lit window in twenty is a television.
-- **Shops.** Records with the shop flag, and by chance (11 % per lively facility within 130 m, 58 % at most) ground floors of terraces, townhouses, flats and commercial
+- **Shops.** Records with the shop flag, and by chance (16 % per lively facility within 130 m, 72 % at most) ground floors of terraces, townhouses, flats and commercial
   buildings within 24 m of a street, where two such facilities are near. Only ground floors of 2.6 m or more. The trade is that of the facility next door (café, chemist, grocer within
-  28 m), else one of 39 generic words; a chemist only where the data has one. The shops of a wall lie on both sides of the house door, the middle bay is
-  the shop's own door. Never a name, brand or logo.
+  28 m), else one of 39 generic words; a chemist only where the data has one. The shops of a wall lie on both sides of the house door.
+  The door of a shop is in the bay nearest to the middle of its run (seven bays away at most) where the ground lies 0.2 m below to 0.2 m above the floor, else where it lies up to 0.3 m
+  above or 1 m below it, with steps; a run without such a bay is no shop and has windows. On the real map 1 659 buildings have 3 322 shops, 497 of them with a step or steps.
+  The second shop of a wall has the trade 17 places on in the list, but never the chemist; the green cross is the chemist's alone. Never a name, brand or logo.
 - **Tiled fronts.** Style `azulejo`, and 26 % of the masses of plain and traditional terraces and townhouses near two lively facilities; 24 % of the others get a tiled band
   round the ground floor. Six designs and two borders, five inks. `pick()` and `colour('style')` show the style of the data, not this.
 - **Sheds.** Annexes, and blank flat boxes of one storey under 4.3 m, get a door or garage door towards the street; three in four a sloping roof; one in four is bare cement block.
@@ -122,17 +128,18 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
 |---|---|---|---|---|
 | eaves that stick out | LOD0 | LOD0, LOD1 | LOD0, LOD1 | LOD0, LOD1 |
 | fascia, soffit, ridge tiles, parapet insides, porches | no | LOD0 | LOD0 | LOD0 |
+| steps to doors | a sloping block | LOD0 | LOD0 | LOD0 |
 | real balconies, cornices, awnings | no (painted balconies) | no (painted) | LOD0 | LOD0 |
 | chimneys | plain, LOD0 | full; plain at LOD1 | full; plain | full; plain |
 | roof clutter, solar panels | no | LOD0 | LOD0 | both |
 | relief, glass that mirrors the street, weathering | no | yes | yes | yes |
-| rooms behind panes | no | shops | all | all |
+| rooms behind panes | no | shops only | all, offices behind curtain walls too | as high |
 | kit: built within, casts shadows within | – | – | 60 m, 36 m | 90 m, 30 m |
 | doors of sheds | painted | with frame and window; painted at LOD1 | same | same |
 | paving round houses | coarse | with edges | with edges | with edges |
 | hanging signs, aerials, air conditioners, dishes, washing | no | LOD0 | LOD0 | LOD0 |
 | tile designs and rooms | 8 × 128² | 16 × 256² | 16 × 256² | 16 × 256² |
-| sign atlas (one channel) | 512 × 768 | 1024 × 1536 | same | same |
+| sign atlas (one channel) | 512 × 832 | 1024 × 1664 | same | same |
 | far threshold | 270 m², boxes, within 3 km | 80 m² | 40 m² | 20 m² |
 
 ## Measured
@@ -159,9 +166,10 @@ No frame time has been measured on a GPU.
 ## Tests
 
 `tests/unit/buildings.geometry.test.mjs`, `buildings.openings.test.mjs` (the shader's rule run as JavaScript against `openingAt`, doors, shops and paving on
-the real map, winding of everything built); `node tests/e2e/run.mjs buildings`: `stream` (S5 after every slice,
+the real map, every shop door of it against the ground, winding of everything built); `node tests/e2e/run.mjs buildings`: `stream` (S5 after every slice,
 hand-off, teleports, tiers, commands, disposal), `look` (pictures of the fixture with `physics` and `debugworld`),
-`data` (budgets on the real world), `views` (the evidence pictures by day and at night, texture units; `data` and `views` print SKIPPED without `data/`). Pictures: `tests/out/buildings/`.
+`data` (budgets on the real world), `shadow` (the dearest frame of the shadow map with everything in the picture),
+`views` (the evidence pictures by day and at night, on High on an upright and a wide phone too, texture units; `data`, `shadow` and `views` print SKIPPED without `data/`). Pictures: `tests/out/buildings/`.
 
 ## Known limits
 

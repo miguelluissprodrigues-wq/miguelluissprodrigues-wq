@@ -195,13 +195,18 @@ const PAINT = {
     }
     c.leaf(-0.02, 0.5, 0, 1, 0.013, 0.66, 0.5, { at: 0.05, rib: 0 });
   },
-  /** One fan leaf, stalk at the bottom. */
+  /** One fan leaf, stalk at the bottom: ribs grown together near the stalk, single fingers with sky between them beyond. */
   fan(c) {
-    for (let i = 0; i < 27; i++) {
-      const a = UP + (i - 13) * 0.125;
-      c.leaf(0.5, 0.16, a, c.r(0.68, 0.8) * (1 - 0.12 * Math.abs(i - 13) / 13), 0.034, 0.42 + 0.13 * (i % 2) + c.r(-0.05, 0.05), 0, { at: 0.5, rib: 0.1 });
+    const n = 25;
+    for (let i = 0; i < n; i++) {
+      const side = (2 * i) / (n - 1) - 1;
+      // From the outside in, so that the middle lies on top.
+      const k = i % 2 ? n - 1 - (i >> 1) : i >> 1;
+      const off = (2 * k) / (n - 1) - 1;
+      const reach = 0.64 - 0.2 * Math.abs(off) ** 1.5;
+      c.leaf(0.5, 0.33, UP - off * 2.05 + c.r(-0.03, 0.03), reach * c.r(0.9, 1), 0.026, 0.4 + 0.12 * (k % 2) + c.r(-0.05, 0.05), 0, { at: 0.42, rib: 0.1, bend: 0.03 * side });
     }
-    c.leaf(0.5, -0.02, UP, 0.3, 0.012, 0.6, 0.5, { at: 0.1 });
+    c.leaf(0.5, -0.02, UP, 0.42, 0.012, 0.6, 0.5, { at: 0.1 });
   },
   cypress(c) {
     for (let i = 0; i < 420; i++) {

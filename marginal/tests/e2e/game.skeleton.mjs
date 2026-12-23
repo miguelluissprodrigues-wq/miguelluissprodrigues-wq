@@ -31,6 +31,13 @@ const turn = (a, b) => Math.atan2(Math.sin(b.heading - a.heading), Math.cos(b.he
 const onGround = (s) => {
   assert.ok(Math.abs(s.y - s.ground) < 0.2 && s.onGround >= 3 && s.upright > 0.9, 'not on the ground: ' + JSON.stringify(s));
 };
+/** These parts are about the controls: an empty street, so that nobody is in the way (traffic has traffic.game.mjs). */
+const alone = (game) => game.eval(() => {
+  const { ctx, cmd } = window.__game;
+  if (!ctx.systems.traffic) return;
+  cmd['traffic.force'](0);
+  cmd['traffic.clear'](ctx.stream.focus.x, ctx.stream.focus.z, 5000);
+});
 // Eight pictures per run (DESIGN 9): of the real world when there is one.
 const PICTURES = hasData ? 'data' : 'fixture';
 const pictures = (world) => async ({ game, shot }, name) => {
@@ -45,6 +52,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
 
   await run({ task: 'game.skeleton', page: 'index', world, viewport: VIEW }, async (session) => {
     const { page, game, shot } = session;
+    await alone(game);
     // Title card, in both languages, by keyboard.
     assert.equal(await page.textContent('#card-menu li:first-child button'), 'Play');
     assert.match(await page.textContent('#card'), /OpenStreetMap contributors \(ODbL\)/);
@@ -213,6 +221,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
   // Touch: a phone held sideways, on-screen controls only.
   await run({ task: 'game.skeleton', page: 'index', world, touch: true, viewport: { width: 844, height: 390 } }, async (session) => {
     const { page, game } = session;
+    await alone(game);
     const pointer = (type, id, x, y) => game.eval(([t, i, px, py]) => {
       const el = t === 'pointerdown' ? document.elementFromPoint(px, py) : document.getElementById('touch');
       el.dispatchEvent(new PointerEvent(t, { pointerId: i, pointerType: 'touch', clientX: px, clientY: py, bubbles: true, cancelable: true }));
@@ -270,6 +279,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     }, [buttons, axes]);
     const tap = async (i) => { await pad({ [i]: 1 }); await game.step(1); await pad({}); await game.step(1); };
     await game.eval(() => { window.dispatchEvent(new Event('gamepadconnected')); });
+    await alone(game);
     await tap(0);
     assert.equal(await game.eval(() => window.__game.ctx.game.phase), 'play');
     await game.step(20);
@@ -314,8 +324,12 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
         assert.ok(Math.hypot(after.x - before.x, after.z - before.z) < 0.5 && Math.abs(turn(before, after)) < 0.05, 'the car keeps its place');
         onGround(after);
         assert.equal(after.lines.length, 3);
-        const { parked } = await game.cmd('freedrive.scene');
-        assert.equal((await game.stats()).bodies, 1 + parked);
+        const { vehicles, parked } = await game.eval(() => {
+          const { vehicles: v, traffic } = window.__game.ctx.systems;
+          return { vehicles: v.list.length, parked: traffic.stats().parkedBodies };
+        });
+        const { bodies } = await game.stats();
+        assert.ok(vehicles >= 1 && bodies - vehicles - parked >= 0 && bodies - vehicles - parked <= 16, `no body is left from before: ${bodies} for ${vehicles} vehicles and ${parked} parked`);        // the rest: carriages of the trains
       } else {
         assert.ok(s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000 && s.calls.main <= 450 && s.calls.shadow <= 200 && s.gpuMB <= 450);
       }

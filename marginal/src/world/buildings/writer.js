@@ -23,6 +23,9 @@ export class Writer {
     this.capacity = 4096;
     this.n = 0;
     this.indices = [];
+    /** Triangles from now on are small things that a distant shadow map can do without; they go to the end of the piece. */
+    this.fine = false;
+    this.last = [];
     this.data = this.layout.map(([, Type, size]) => new Type(this.capacity * size));
     this.columns = Object.fromEntries(this.layout.map(([name], k) => [name, k]));
   }
@@ -61,21 +64,22 @@ export class Writer {
 
   /** Triangle by vertex index. */
   triangle(a, b, c) {
-    this.indices.push(a, b, c);
+    (this.fine ? this.last : this.indices).push(a, b, c);
   }
 
   /** Four corners in order as two triangles. */
   quad(a, b, c, d) {
-    this.indices.push(a, b, c, a, c, d);
+    (this.fine ? this.last : this.indices).push(a, b, c, a, c, d);
   }
 
   /**
    * @param {boolean} [packed] positions as 16-bit numbers around the middle of the piece (8 bytes a vertex, not 12), to be drawn
    *   with the matrix of `origin` and `unit`: 2 mm in a piece of 130 m
-   * @returns {object|null} `{ attributes: { name: { array, itemSize, normalized } }, index, vertices, box, origin?, unit? }`
+   * @returns {object|null} `{ attributes: { name: { array, itemSize, normalized } }, index, core, vertices, box, origin?, unit? }`; `core`: indices before
+   *   those of the `fine` triangles
    */
   take(packed = false) {
-    if (!this.indices.length) {
+    if (!this.indices.length && !this.last.length) {
       this.n = 0;
       return null;
     }
@@ -83,7 +87,9 @@ export class Writer {
     this.layout.forEach(([name, , itemSize, normalized], k) => {
       attributes[name] = { array: this.data[k].slice(0, this.n * itemSize), itemSize, normalized };
     });
-    const index = this.n > 65535 ? Uint32Array.from(this.indices) : Uint16Array.from(this.indices);
+    const core = this.indices.length;
+    const all = this.last.length ? this.indices.concat(this.last) : this.indices;
+    const index = this.n > 65535 ? Uint32Array.from(all) : Uint16Array.from(all);
     const p = attributes.position.array;
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (let i = 0; i < p.length; i += 3) {
@@ -92,10 +98,11 @@ export class Writer {
         box[k + 3] = Math.max(box[k + 3], p[i + k]);
       }
     }
-    const out = { attributes, index, vertices: this.n, box };
+    const out = { attributes, index, core, vertices: this.n, box };
     if (packed) pack(out);
     this.n = 0;
     this.indices = [];
+    this.last = [];
     return out;
   }
 }

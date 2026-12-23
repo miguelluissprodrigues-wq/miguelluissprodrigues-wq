@@ -4,7 +4,10 @@
  * leaves LOD0. Also answers "are the colliders around this point there yet?".
  */
 import RAPIER from '@dimforge/rapier3d-compat';
-import { buildDeckMesh, buildKerbMesh } from '../world/data/index.js';
+import { buildDeckMesh, buildKerbMesh, standingRaise } from '../world/data/index.js';
+import { columnsOf } from '../world/data/deckcolumns.js';
+import { MAST_HEIGHT, MAST_RADIUS, mastsOf } from '../world/data/masts.js';
+import { buildIsland, isPlatform } from '../world/data/platforms.js';
 import { quadRect, rectDistance, tilesWithin } from '../world/stream.js';
 import { barrierMesh, buildingGroups, buildingPrisms, headingQuat, splitMesh } from './shapes.js';
 
@@ -166,6 +169,9 @@ export class StaticColliders {
     for (let i = decks.qStart[q]; i < decks.qStart[q + 1]; i++) {
       const tag = this._tag('deck', decks.kind[i]);
       for (const part of splitMesh(buildDeckMesh(data, i, world))) yield { desc: trimesh(part), group: 'static', tag };
+      for (const { x, z, foot, top, r } of columnsOf(world, decks, i)) {
+        yield { desc: RAPIER.ColliderDesc.cylinder((top - foot) / 2, r).setTranslation(x, (foot + top) / 2, z), group: 'static', tag: this._tag('column', -1) };
+      }
     }
 
     for (const ids of buildingGroups(data, q, world)) {
@@ -174,7 +180,13 @@ export class StaticColliders {
       for (const part of parts) yield { desc: trimesh(part), group: 'static', tag: this._tag('building', -1) };
     }
 
-    const kerbs = splitMesh(buildKerbMesh(data, q, world));
+    const ribbon = buildKerbMesh(data, q, world);
+    yield null;
+    const floor = new Floor();
+    for (let i = data.kerbs.qStart[q]; i < data.kerbs.qStart[q + 1]; i++) {
+      if (isPlatform(world, data.kerbs, i)) for (const _ of buildIsland(floor, world, data.kerbs, i)) yield null; // eslint-disable-line no-unused-vars
+    }
+    const kerbs = splitMesh(floor.joined(ribbon));
     yield null;
     for (const part of kerbs) yield { desc: trimesh(part), group: 'kerb', tag: this._tag('kerb', -1) };
 
@@ -193,6 +205,12 @@ export class StaticColliders {
       yield { desc: propDesc(type, x, foot, z, props.heading[i]), group: 'static', tag: this._tag('prop', props.type[i]) };
     }
 
+    const rect = quadRect(tile, q);
+    for (const m of mastsOf(world)) {
+      if (m.x < rect.x0 || m.x >= rect.x1 || m.z < rect.z0 || m.z >= rect.z1) continue;
+      yield { desc: standing('cylinder', MAST_RADIUS, MAST_HEIGHT)(m.x, m.y, m.z), group: 'static', tag: this._tag('prop', -1) };
+    }
+
     for (let i = trees.qStart[q]; i < trees.qStart[q + 1]; i++) {
       const s = classes.treeSpecies[trees.species[i]];
       if (!s.solid) continue;
@@ -206,7 +224,27 @@ export class StaticColliders {
   _raise(x, z, y) {
     const { world } = this.ctx;
     if (Math.abs(y - world.heightAt(x, z)) > 0.05) return 0;
-    return world.classes.surface[world.surfaceAt(x, z)].raise || 0;
+    return standingRaise(world, x, z);
+  }
+}
+
+/** Takes the paving of island platforms as the street renderer's writers do, and joins it to the ribbons of the kerbs. */
+class Floor {
+  constructor() { this.positions = []; this.indices = []; this.n = 0; }
+
+  vertex(x, y, z) { this.positions.push(x, y, z); return this.n++; }
+
+  /** One mesh, so that no inner edge stands between ribbon and floor. */
+  joined({ positions, indices }) {
+    if (!this.n) return { positions, indices };
+    const p = new Float32Array(positions.length + this.positions.length);
+    p.set(positions);
+    p.set(this.positions, positions.length);
+    const first = positions.length / 3;
+    const t = new Uint32Array(indices.length + this.indices.length);
+    t.set(indices);
+    for (let k = 0; k < this.indices.length; k++) t[indices.length + k] = first + this.indices[k];
+    return { positions: p, indices: t };
   }
 }
 

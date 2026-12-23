@@ -9,7 +9,7 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 | core | boot, frame loop, input, scheduler, tile stream, shell, saves, shared graphics state, debug camera, test library; not a registry system | `src/main.js` | [systems/core.md](systems/core.md) |
 | world | loader and queries for the world data, road and path graphs, geometry builders; not a registry system (`ctx.world`) | `src/world/data/index.js` | [systems/world.md](systems/world.md) |
 | `physics` | Rapier world, static colliders, queries, contacts, characters, interpolation | `src/physics/index.js` | [systems/physics.md](systems/physics.md) |
-| `freedrive` | a catalogue vehicle with a driver, driving input, chase camera, readout, parked cars and people at the start, a sketch of the streets; until `player` lands | `src/dev/freedrive.js` | [systems/freedrive.md](systems/freedrive.md) |
+| `freedrive` | a catalogue vehicle with a driver, driving input, chase camera, readout, people at the start; until `player` lands | `src/dev/freedrive.js` | [systems/freedrive.md](systems/freedrive.md) |
 | `environment` | clock, sun, moon, sky, clouds, weather, all light values | `src/env/index.js` | [systems/environment.md](systems/environment.md) |
 | `post` | occlusion, glow, grading, antialiasing, tone mapping; nothing on Low | `src/gfx/post.js` | [systems/post.md](systems/post.md) |
 | `terrain` | the ground: near, far, backdrop, all surface classes | `src/world/terrain/index.js` | [systems/terrain.md](systems/terrain.md) |
@@ -21,14 +21,26 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 | `vehicles` | vehicle entities and dynamics | `src/vehicles/index.js` | [systems/vehicles.md](systems/vehicles.md) |
 | vehicle models | procedural models and the catalogue; used by `vehicles`, not a registry system | `src/vehicles/visual/index.js` | [systems/vehiclevisual.md](systems/vehiclevisual.md) |
 | `characters` | procedural people and animation | `src/characters/index.js` | [systems/characters.md](systems/characters.md) |
-| `traffic` | moving vehicles, parked cars, signals, the train; built, not in the manifest yet | `src/ai/traffic/index.js` | [systems/traffic.md](systems/traffic.md) |
+| `traffic` | moving vehicles, parked cars, signals, the train | `src/ai/traffic/index.js` | [systems/traffic.md](systems/traffic.md) |
+| `audio` | sound; being built, not in the manifest yet | `src/audio/index.js` | [systems/audio.md](systems/audio.md) |
+| `player` | walking, getting in and out, cameras; being built, not in the manifest yet | `src/player/index.js` | [systems/player.md](systems/player.md) |
+| brand | the name, the title and the loading screen; used by the shell, not a registry system | `src/ui/brand/index.js` | [systems/brand.md](systems/brand.md) |
 | `debugworld` | flat view of all world data; harness only, never in the manifest | `src/dev/debugworld.js` | [systems/debugworld.md](systems/debugworld.md) |
 | publish | builds and checks the package that is published; not part of the game | `tools/publish` | [systems/publish.md](systems/publish.md) |
 | pipeline | makes `data/` from the map sources; not part of the game | `tools/pipeline/run.py` | [systems/pipeline.md](systems/pipeline.md) |
 
-Manifest (`src/systems.manifest.js`): `physics freedrive environment post terrain ocean buildings flora vehicles characters streets`.
+Manifest (`src/systems.manifest.js`): `physics freedrive environment post terrain ocean buildings flora vehicles characters streets traffic`.
 
 Content: `src/content/vehicles.js` (19 vehicles), `src/content/characters.js` (cast, presets, outfits), `src/content/names.js`.
+
+## Mesh names
+
+The car the player drives mirrors its street: `src/vehicles/visual/street.js` draws a small cube of what stands round it, and finds that by
+name. These names are a contract. Each is a mesh in the group of its system (`terrain`, `buildings`, `streets`, `landmarks`), directly in
+the scene; who renames one changes `SEEN` there and this list. `tests/e2e/game.names.mjs` fails when one is missing on High at the start.
+
+`terrain.lod0` `terrain.lod1` `buildings.near.wall` `buildings.near.solid` `buildings.mid.wall` `buildings.mid.solid`
+`streets.paved` `streets.mark` `streets.mid` `landmarks.main` (once that system exists)
 
 ## Hosting
 

@@ -41,7 +41,7 @@ export function layout(low) {
   const drawn = LAYERS.map((_, k) => k).filter((k) => !low || LAYERS[k].low !== false);
   const index = {};
   drawn.forEach((k, i) => { index[LAYERS[k].name] = i; });
-  for (const { name, as } of LAYERS) if (!(name in index)) index[name] = index[as];
+  for (const { name, as } of LAYERS) if (!Object.hasOwn(index, name)) index[name] = index[as];
   return { index, drawn };
 }
 

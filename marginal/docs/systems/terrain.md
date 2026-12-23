@@ -81,7 +81,7 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
   the sea below 14 m are laid in a pattern: waves, bands, grid, compass, scales, along the nearest street (promenades: one direction for the
   whole coast). Whole stones are black or white (`setts` layer) while a stone covers more than about two pixels. All other plazas
   are plain yards in four tones, laid along the nearest house. Concrete is cast panels, slabs, washed gravel or terrazzo, by house.
-- **Wet ground.** Rain darkens (limestone less than asphalt) and smooths; pools form where the hollow value, the nearness of a kerb and
+- **Wet ground.** Rain darkens (limestone less than asphalt) and smooths, most of all paving, whose joints a film of water fills; pools form where the hollow value, the nearness of a kerb and
   a noise add up, grow with `uWetness`, and carry rings of drops within 30 m while `uRain` > 0. They mirror the environment map of
   the scene through their roughness (0.045); Low takes one look at `uEnvMap`. For a reflection of the scene: `terPool` (0…1) and
   `roughnessFactor` are set before the lights in all these materials. The lowest strip of sand is a sheet of water the same way.
@@ -95,7 +95,7 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 - Sand, rock and dune are wet up to `ocean.runUp` × the exposure of the place (`ocean.shoreMap`), fading out over another 0.25 m,
   whatever polygon they belong to; without `ocean` up to 0.12 m.
 - Slopes steeper than about 45° of natural classes, and of about 25° of `rock`, turn into bedded limestone, projected from two sides and blended.
-  Above the reach of the waves (`ocean.shoreMap`) rock has a wet foot and a dark belt 1.7 m high.
+  Above the reach of the waves (`ocean.shoreMap`) rock has a wet foot and a dark belt 1.7 m high. Both go on below the water line, where the rock shows between the waves.
 - Natural ground meets roads and paving in a strip of about 10 cm, other natural ground in 25 cm; in it the lighter grains lie on top.
 - Sand: trampled away from the water, a line of weed and shells at 0.4 and 0.95 m above the wet strip.
 - Roughness grows where the relief is smaller than a pixel (`matRough`), so that wet stone does not sparkle.

@@ -34,7 +34,7 @@ for (const lang of ['en', 'pt']) {
     assert.equal(await page.textContent('#card-menu li:first-child button'), w.play);
     assert.equal(await page.textContent('#card-menu li:last-child button'), w.other);
     assert.equal(await page.evaluate(() => document.documentElement.lang), w.html);
-    assert.equal(await page.title(), 'Marginal Costa do Sol');
+    assert.equal(await page.title(), 'Cascais City');
     assert.deepEqual(await game.eval(() => [window.__game.ctx.time.paused, window.__game.ctx.input.context]), [true, 'menu']);
 
     await page.click('#card-menu li:first-child button');

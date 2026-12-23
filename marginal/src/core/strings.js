@@ -1,9 +1,11 @@
 /** Player-facing strings of core (namespace `core`): shell, touch buttons, key names. */
 import { GLYPH_STRINGS } from './input/glyphs.js';
+import { TITLE_STRINGS } from '../ui/brand/strings.js';
 
 export const CORE_STRINGS = {
   en: {
     key: GLYPH_STRINGS.en,
+    title: TITLE_STRINGS.en,
     touch: {
       throttle: 'Accelerate', brake: 'Brake', handbrake: 'Handbrake', horn: 'Horn', cameraNext: 'Camera',
       steerL: 'Steer left', steerR: 'Steer right',
@@ -40,6 +42,7 @@ export const CORE_STRINGS = {
   },
   pt: {
     key: GLYPH_STRINGS.pt,
+    title: TITLE_STRINGS.pt,
     touch: {
       throttle: 'Acelerar', brake: 'Travar', handbrake: 'Travão de mão', horn: 'Buzina', cameraNext: 'Câmara',
       steerL: 'Virar à esquerda', steerR: 'Virar à direita',

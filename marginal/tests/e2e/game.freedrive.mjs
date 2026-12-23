@@ -26,6 +26,11 @@ const play = async ({ page, game }) => {
   await game.step(30);
   await game.settle();
 };
+/** The scripted driver of `vehicles` looks at nobody: these parts have the streets to themselves. Among traffic: traffic.game.mjs. */
+const alone = async (game) => {
+  await game.cmd('traffic.force', 0);
+  await game.eval(() => { const { x, z } = window.__game.ctx.stream.focus; window.__game.cmd['traffic.clear'](x, z, 5000); });
+};
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 const healthy = async (game) => {
   for (const id of ['terrain', 'buildings', 'flora']) {
@@ -67,6 +72,7 @@ const driveTo = (game, x, z, speed, seconds = 420) => game.eval(async ([tx, tz, 
 await part('lap', () => run({ ...page_, quality: 'medium', viewport: SMALL }, async (session) => {
   const { game, shot } = session;
   await play(session);
+  await alone(game);
   const memory = () => game.eval(() => {
     const { memory: m } = window.__game.ctx.renderer.info;
     const s = window.__game.ctx.systems;
@@ -155,6 +161,7 @@ await part('tiers', async () => {
 await part('vehicles', () => run({ ...page_, viewport: SMALL }, async (session) => {
   const { game, page } = session;
   await play(session);
+  await alone(game);
   // The key takes the next of the catalogue; the command any.
   await page.keyboard.press('KeyF');
   await game.step(4);

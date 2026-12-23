@@ -59,7 +59,7 @@ const KINDS = {
       const plate = smooth(0, 0.34, b - a - 0.12 * (flake(u, v) - 0.5));
       const layer = Math.floor(flake(u, v) * 4) / 4;
       const h = plate * (0.72 + 0.16 * layer + 0.12 * id);
-      return [h, 0.33 + 0.11 * plate + 0.13 * layer * plate + 0.1 * (id - 0.5) + 0.1 * (fine(u, v) - 0.5), 0.75 * (1 - smooth(0.05, 0.6, plate)) + 0.3 * (layer > 0.4 ? 0 : plate)];
+      return [h, 0.33 + 0.11 * plate + 0.13 * layer * plate + 0.1 * (id - 0.5) + 0.1 * (fine(u, v) - 0.5), 0.55 * (1 - smooth(0.05, 0.6, plate)) + 0.3 * (layer > 0.4 ? 0 : plate)];
     } };
   },
   /** Oak, olive, jacaranda, cypress: upright ridges that split and join. */

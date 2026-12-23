@@ -211,9 +211,19 @@ index ranges. Buffers may be empty: test `indices.length` before creating a coll
 - `buildKerbMesh(tileData, q, world)` — every kerb of quadrant q. Groups `top` (pavement,
   terrain + `kerbHeight`; u along the kerb, v across from 0 at the kerb), `face` (carriageway
   side), `back` (far side and open ends). Sections at most 4 m apart, down to 1 m where the
-  terrain bends by more than 2 cm. Faces reach 4 cm below the terrain.
+  terrain bends by more than 2 cm. Faces reach 4 cm below the terrain. **Lowered kerbs**: across a marked
+  crossing (4 m along the road) the kerb edge is 2.5 cm high, with slopes of 0.6 m on either side; the
+  far edge stays at `kerbHeight`, so the pavement slopes to the road over its whole width. The places are
+  those of `roads.crossings` with the flag `marked` and not of the zebra marks of the tile, because the kerb of a zebra may
+  lie in the next tile: 2 812 of the map's 2 815 zebras are among them.
+- `kerbDrop(world, x, z, beyond = 1.2)` — how far the kerb line is lowered at a point: 0…1. `standingRaise(world, x, z)` — metres above
+  the ground for the foot of a post or sign on a raised surface: deep enough at a crossing not to hang over the slope. The true height of the
+  pavement at a point is `physics.groundAt`.
+- Not in the index, shared by `streets` and `physics`: `platforms.js` (`buildIsland`, `isPlatform`, `pavingUnder`, `railDistance`),
+  `deckcolumns.js` (`columnsOf(world, decks, i)` → `{ x, z, foot, top, r }`), `masts.js` (`mastsOf(world)`, once per world).
 - `buildDeckMesh(tileData, i, world)` — deck record i. Groups `top`, `slab` (sides,
-  underside), `ends`, `parapet` (0.2 m thick, inside the width). Ends: `cut` nothing;
+  underside), `ends`, `parapet` (0.2 m thick, inside the width; left out where it would stand in the carriageway of a street at the same height, as where a
+  bridge forks: at 47 of the 130 road decks). Ends: `cut` nothing;
   `abutment` a cap, and unless it is a pier a wall across the lower way with two wing walls.
   The wall stands where the graded bank has reached the lower ground, at most
   `deckAbutment + 2·gridStep` from the end, so it hides the slope the 5 m grid cannot avoid.

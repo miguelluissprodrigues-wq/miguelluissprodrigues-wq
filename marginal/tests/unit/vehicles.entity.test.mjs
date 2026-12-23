@@ -86,7 +86,7 @@ test('setInput: reverse, brake instead of reverse at speed, no reverse gear on a
   const s = r.spawn('scooter_a', { z: 30 });
   r.run(s, 3, { throttle: -1 });
   assert.equal(s.state.gear, 0);
-  assert.ok(s.state.speed < -0.4 && s.state.speed > -1.3, `pushed back at ${s.state.speed}`);
+  assert.ok(s.state.speed < -1.8 && s.state.speed > -2.6, `pushed back at ${s.state.speed}`);
   // steering keys build up, a stick passes through
   v.setPose(0, undefined, 0, EAST);
   r.run(v, H, { steer: 1 });

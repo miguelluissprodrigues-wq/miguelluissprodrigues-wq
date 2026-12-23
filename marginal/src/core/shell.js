@@ -12,6 +12,8 @@
  * view (docs/PHONE.md §2). No text under 11 px; on touch no target under 48 px.
  */
 import { TIERS } from './config.js';
+import { lockup } from '../ui/brand/lockup.js';
+import { TitleScreen } from '../ui/brand/title.js';
 
 const CREDIT = 'Map data © OpenStreetMap contributors (ODbL), via Overture Maps Foundation. '
   + 'Elevation: Mapzen Terrain Tiles on AWS (EU-DEM, SRTM, GMTED, ETOPO1).';
@@ -28,16 +30,30 @@ const CSS = `
 .core-menu button::before{content:"";position:absolute;left:-.9em;top:50%;margin-top:-.3em;border:.3em solid transparent;border-left:.48em solid currentColor;opacity:0}
 .core-menu button.sel{text-decoration:underline;text-decoration-color:#C4683F;text-decoration-thickness:.1em;text-underline-offset:.18em}
 .core-menu button.sel::before{opacity:1}
-#card-menu .core-menu{color:#1F4E8C}
-#card-menu .core-menu li:first-child button{font-size:max(4.4em,28px);font-weight:700}
+#card .core-menu{color:#F3EBD2;margin-left:max(2.4em,14px)}
+#card .core-menu button{text-shadow:0 .06em .12em rgba(10,23,48,.9)}
+#card .core-menu button.sel{color:#F7B84B;text-decoration-color:#F26B4E}
+#card-menu .core-menu li:first-child button{font-size:max(4.6em,28px);font-weight:700}
+#card.paged :is(.low,.plate,.stamp,h1),#app[data-over-title] #card :is(.low,.plate,.stamp,h1){visibility:hidden}
+#card .sheet{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;gap:max(1.6em,8px);box-sizing:border-box;background:rgba(10,23,48,.9);
+  padding:calc(2em + var(--safe-top)) calc(4em + var(--safe-right)) calc(2em + var(--safe-bottom)) calc(6.4em + var(--safe-left))}
+#card .sheet .text{min-height:0;overflow:hidden auto;touch-action:pan-y;max-width:max(70em,340px);font-size:max(1em,6.5px)}
+#card .sheet .text *{touch-action:pan-y}
+#card .sheet .mark svg{display:block;height:15em;margin-bottom:1.6em}
+#card .sheet h2{margin:0 0 .3em;font:700 4.4em/1.3 var(--sign);font-size:max(4.4em,26px);text-transform:uppercase;color:#F7B84B}
+#card .sheet p{margin:0 0 .7em;font-size:max(1.9em,14px);line-height:1.4}
+#card .sheet p.map{font-size:max(1.3em,11px);opacity:.85}
+#card .sheet .entries{flex:none}
+/* Its entries stand where those of the title do not: a second click in the same place must not erase a save. */
+#card .sheet[data-page=newGame]{justify-content:flex-start;padding-top:calc(5em + var(--safe-top))}
 #app[data-touch] .core-menu button{min-height:48px;min-width:48px}
 #shell .veil{position:absolute;inset:0;background:rgba(27,27,29,.35);pointer-events:auto;display:none;touch-action:none}
 #shell .panel{position:absolute;left:0;top:0;bottom:0;box-sizing:border-box;width:max-content;min-width:min(100%,calc(max(46em,284px) + var(--safe-left,0px)));max-width:100%;display:flex;flex-direction:column;
   padding:calc(4em + var(--safe-top,0px)) 0 calc(2em + var(--safe-bottom,0px)) calc(6.4em + var(--safe-left,0px));background:rgba(27,27,29,.76)}
 #shell .core-menu button{white-space:normal}
 #shell .panel.wide{width:min(calc(78em + var(--safe-left,0px)),100%)}
-#shell .name{flex:none;font:700 5.2em/1 var(--sign);margin:.7em 0 .9em;letter-spacing:.09em}
-#shell .name small{display:block;font-size:max(.46em,12px);font-weight:600;letter-spacing:.02em;color:#8FB3E8}
+#shell .name{flex:none;margin:1em 0 3em -.6em}
+#shell .name svg{display:block;height:max(14em,72px)}
 #shell .bar{flex:none;display:flex;align-items:center;margin:0 0 1em -1.2em;padding:0;border:0;background:none;color:#fff;min-height:48px;
   font:700 3.4em/1.1 var(--sign);font-size:max(3.4em,22px);letter-spacing:.04em;cursor:pointer;text-align:left;outline:none}
 #shell .bar::before{content:"";width:.5em;height:.5em;margin:0 .5em 0 .4em;border:solid #C4683F;border-width:0 0 .16em .16em;transform:rotate(45deg)}
@@ -85,12 +101,20 @@ const CSS = `
 .core-error h2{margin:0 0 .4em;font:700 3.4em/1.1 var(--sign);font-size:max(3.4em,22px);color:#1F4E8C}
 .core-error p{margin:0 0 1.2em;font-size:max(1.8em,14px);line-height:1.4}
 .core-error button{border:0;min-height:48px;padding:.35em 1em;background:#1F4E8C;color:#fff;font:600 2.4em/1.3 var(--sign);font-size:max(2.4em,17px);cursor:pointer}
+@container (orientation:portrait){
+  #card-menu .core-menu{display:flex;flex-wrap:wrap}
+  #card-menu .core-menu li{flex:0 0 50%}
+  #card-menu .core-menu li:first-child{flex-basis:100%}
+}
 @container (max-height:460px){
-  #card-menu .core-menu{display:flex;align-items:center;gap:36px}
+  #card-menu .core-menu,#card .entries .core-menu{display:flex;flex-wrap:wrap;align-items:center;gap:0 max(2.4em,14px)}
+  #card-menu .core-menu li:first-child button{font-size:max(4.4em,24px)}
+  #card .sheet .mark{display:none}
   #shell .panel{padding-top:calc(6px + var(--safe-top,0px));padding-bottom:calc(6px + var(--safe-bottom,0px))}
   #shell .name{display:none}
   #shell .bar{margin-bottom:0}
 }
+#app[data-over-title] #ui{z-index:6}
 #app[data-layout=tall] #shell .panel{width:100%}
 #app[data-layout=tall] #shell .panel.wide{width:100%}
 `;
@@ -144,8 +168,8 @@ class Menu {
 
   /** React to the menu actions; `acts(action)` tells whether one was given. */
   drive(acts) {
-    if (acts('menuDown')) this.select(this.index + 1);
-    if (acts('menuUp')) this.select(this.index - 1);
+    if (acts('menuDown') || acts('menuRight')) this.select(this.index + 1);
+    if (acts('menuUp') || acts('menuLeft')) this.select(this.index - 1);
     if (acts('confirm') && this.items.length) this.items[this.index].run();
   }
 }
@@ -370,8 +394,7 @@ export class Shell {
     this._veil = el('div', 'veil', this.root);
     this._panel = el('div', 'panel', this._veil);
     this._name = el('div', 'name', this._panel);
-    this._name.append('MARGINAL', el('small'));
-    this._name.lastChild.textContent = 'Costa do Sol';
+    this._name.innerHTML = lockup({ id: 'lockup-pause' });
     this._bar = el('button', 'bar', this._panel);
     this._bar.type = 'button';
     this._bar.dataset.id = 'back';
@@ -393,6 +416,13 @@ export class Shell {
     // First-paint card of index.html; absent in the harness.
     this.card = document.getElementById('card');
     this._titleMenu = null;
+    this._sheetMenu = null;              // of the credits or of "new game", over the title
+    this._titleContext = null;           // releases the menu context of the title while the settings are open over it
+    /** Pictures, plate and tips of the title: `next()`, `show(id)`, `start()`, `stop()`; see docs/systems/brand.md. */
+    this.title = this.card && new TitleScreen(this.card, { t, auto: !ctx.flags.test });
+    // Not with the others: it outlives `release()`, and goes when the game is revealed.
+    if (this.title) ctx.events.on('core:play', () => this.title.stop());
+    if (this.title) ctx.events.on('i18n:change', () => this.title.running && this.title.relabel());
     this._relabel();
 
     const { events } = ctx;
@@ -531,7 +561,10 @@ export class Shell {
     if (this._popResume) this._popResume();
     this._popMenu = null;
     this._popResume = null;
-    if (this._titleMenu) this._titleMenu.el.remove();
+    if (this._titleMenu) {
+      this._titleMenu.el.remove();
+      this.title.closePage();
+    }
     // The poster keeps showing progress until `ctx.game.hideCard()`.
     this._off.push(this.ctx.events.on('game:progress', (p) => this._progress(p)));
     this.root.remove();
@@ -548,16 +581,48 @@ export class Shell {
     this._titleMenu = new Menu(host, ctx.t);
     this._titleMenu.set([
       { key: saved ? 'core.shell.continue' : 'core.shell.play', run: () => this._play() },
+      ...(saved ? [{ key: 'core.title.newGame', run: () => this._sheet('newGame') }] : []),
+      { key: 'core.title.settings', run: () => this._titleSettings() },
+      { key: 'core.title.credits', run: () => this._sheet('credits') },
       { key: 'core.shell.language', run: () => this._toggleLanguage() },
     ]);
     // The progress strip has done its work; its place takes the note about saving, if any.
-    document.getElementById('card-progress').style.visibility = 'hidden';
+    this.card.classList.add('ready');
     document.getElementById('card-percent').textContent = '';
     this._status = ctx.storage.available ? null : 'core.shell.session';
     const status = document.getElementById('card-status');
     status.textContent = '';
     status.style.whiteSpace = 'normal';
     this._relabel();
+  }
+
+  /** A page of the title over it, with a menu of its own. */
+  _sheet(kind) {
+    const back = { id: 'back', key: 'core.title.back', run: () => this._closeSheet() };
+    this._sheetMenu = new Menu(this.title.openPage(kind), this.ctx.t);
+    this._sheetMenu.set(kind === 'newGame' ? [back, { id: 'newYes', key: 'core.title.newYes', run: () => this._newGame() }] : [back]);
+  }
+
+  _closeSheet() {
+    this._sheetMenu = null;
+    this.title.closePage();
+  }
+
+  /** Every system starts from nothing only at boot: forget the save and load the page again. */
+  _newGame() {
+    this.ctx.storage.remove('save.auto');
+    window.location.reload();
+  }
+
+  /** Core's pages of the pause menu, over the title. */
+  _titleSettings() {
+    if (this._releasePause) return;
+    this._titleContext = this._popMenu;
+    this._popMenu = this.ctx.input.push('menu');
+    this._releasePause = () => {};
+    this._show(null);
+    document.getElementById('app').dataset.overTitle = '';
+    this._veil.style.display = 'block';
   }
 
   /**
@@ -596,6 +661,9 @@ export class Shell {
       if (acts('pause')) this.closePause();
       else if (acts('back')) this._back();
       else if (!this._stale) (this._view || this._pauseMenu).drive(acts);
+    } else if (this._sheetMenu) {
+      if (acts('back')) this._closeSheet();
+      else this._sheetMenu.drive(acts);
     } else if (this._titleMenu) {
       this._titleMenu.drive(acts);
     }
@@ -619,6 +687,12 @@ export class Shell {
     this._popMenu = null;
     this._releasePause();
     this._releasePause = null;
+    if (this._titleContext) {
+      this._popMenu = this._titleContext;
+      this._titleContext = null;
+      delete document.getElementById('app').dataset.overTitle;
+      return;
+    }
     this.ctx.game.focusCanvas();
     if (relock && this.ctx.input.device === 'kbm') this.ctx.input.requestLock();
   }
@@ -658,12 +732,13 @@ export class Shell {
       return;
     }
     const own = ['core.controls', 'core.picture'];
-    const pages = [...this._pages.values()].sort((a, b) => own.indexOf(a.id) - own.indexOf(b.id));
+    const title = !!this._titleContext;                // over the title: only what is not about a running game
+    const pages = [...this._pages.values()].filter((p) => !title || own.includes(p.id)).sort((a, b) => own.indexOf(a.id) - own.indexOf(b.id));
     this._pauseMenu.set([
-      { key: 'core.shell.resume', run: () => this.closePause() },
+      title ? { id: 'back', key: 'core.title.back', run: () => this.closePause() } : { key: 'core.shell.resume', run: () => this.closePause() },
       { key: 'core.shell.language', run: () => this._toggleLanguage() },
       ...pages.map((p) => ({ id: p.id, key: p.title, run: () => this._open(p) })),
-      ...(this.ctx.game.showDeviceReport ? [{ key: 'core.menu.report', run: () => this.ctx.game.showDeviceReport() }] : []),
+      ...(this.ctx.game.showDeviceReport && !title ? [{ key: 'core.menu.report', run: () => this.ctx.game.showDeviceReport() }] : []),
     ]);
   }
 
@@ -782,6 +857,7 @@ export class Shell {
     document.documentElement.lang = i18n.lang === 'pt' ? 'pt-PT' : 'en';
     this._pauseMenu.relabel();
     if (this._titleMenu) this._titleMenu.relabel();
+    if (this._sheetMenu) this._sheetMenu.relabel();
     if (this._page) {
       this._bar.textContent = t(this._page.title);
       this._view.refresh();

@@ -546,7 +546,10 @@ used (mixing them with a composer tone-maps twice). `logarithmicDepthBuffer` is 
   (environment capture, reflections) calls
   `ctx.gfx.requestSceneRender({ camera, target, label })` from `preRender`; core
   executes it after the main scene render of the same frame, reusing that frame's
-  shadow map.
+  shadow map. The vehicle models use it from medium up for the reflection cube of the
+  car the player drives: one small cube face a frame, of the street around it, counted
+  as stage `aux` of `stats()`; which meshes it draws is a contract of names
+  (`docs/SYSTEMS.md`, "Mesh names").
 - Dynamic render scale changes in steps of 0.1, at most once every 2 s, because each
   change reallocates every target (4.12).
 
@@ -2278,6 +2281,15 @@ dispose() }`.
 `context.resume()` when the player resumes (4.12); no other module suspends or resumes
 it.
 
+**Traffic (`ctx.systems.traffic`).** `signalState(signal, group)` → `'green' | 'amber' |
+'red' | 'flash'` is the one source of what a traffic signal shows; `streets` draws it,
+drivers and pedestrians obey it. `signal`: index into `world.roads.signals`; `group`: 0
+or 1 for vehicles, 2 for pedestrians. `flash` occurs for group 2 only: finish crossing,
+do not start. Unknown signal: `RangeError`. The state follows from the game clock alone.
+`signalRemaining(signal, group)` → seconds until it changes. `carsNear(x, z, r)` lists
+driving vehicles, those on rails too, which are not in `vehicles.list`. The rest of the
+API is in `docs/systems/traffic.md`.
+
 **Driving input (`src/dev/freedrive.js`, until `player` exists).** The module exports
 `driveInput(input, speed, out?)` → `{ throttle −1…1, brake, steer, handbrake }`, the
 one mapping from the input actions to `vehicle.setInput` (brake-when-stopped becomes
@@ -2377,13 +2389,16 @@ Never pass an empty mesh, NaN or an out-of-range index (wasm panic).
   into each abutment, where it lies on the graded terrain (5.8), with abutment walls,
   stairs and parapets; in STATIC, tagged with the deck kind so wheels can find the
   deck's surface (R10d).
-- Raised pavements/kerbs: trimesh (top + kerb face) in group KERB.
+- Raised pavements/kerbs: trimesh (top + kerb face) in group KERB, with the floor between the
+  two ribbons of an island platform. At a marked crossing the kerb edge is lowered to 2.5 cm, with
+  slopes of 0.6 m along it, and the pavement slopes down to it (5.9: one builder for picture and collider).
+- Columns under decks and masts of the railway: cylinders where they are drawn.
 - Poles, trunks, signs: fixed capsules/cylinders in STATIC where the prop table marks
   them solid; a prop on a pavement stands on its `raise`; a trunk is a cylinder of 60 %
   of the tree's height.
 
 Static colliders carry shared, frozen tags `{ kind: 'static', source, type }`, with
-`source` one of `terrain, building, kerb, deck, barrier, prop, tree` and `type` the
+`source` one of `terrain, building, kerb, deck, column, barrier, prop, tree` and `type` the
 class id where there is one (for a deck also as `deck`); a collider without a tag reads
 `{ kind: 'static' }`. Beyond the LOD0 ring only the terrain is solid: a body that
 leaves the ring falls through decks, so its owner freezes or removes it (R10f).
@@ -2987,6 +3002,8 @@ counted (`docs/PHONE.md` §1).
 - Physics tick: ≤ 2 ms per 60 Hz tick with 40 driving cars, 80 sleeping parked cars and
   80 pedestrians (measured 1.55 ms); at most 9 characters on the character controller
   (the player + 8 NPCs; about 70 µs each per tick, 6.3 R11).
+- Driving vehicles of the traffic, at most, and dynamic bodies among them: low 22 and 14,
+  medium 36 and 26, high 64 and 40, ultra 84 and 48; the others run on rails without a body.
 - CPU memory: terrain heightfield about 30 MB; surface class grid about 250 KB per
   loaded tile that has a file (an EMPTY tile has none).
 
@@ -3036,3 +3053,6 @@ the publishing limit.**
 - 7: rule 2 counts instanced buffer geometry; rule 4 wording.
 - 10: wave 1 exit item 4 (how it was published); phone pass after every wave; phones are no longer an overrun cut.
 - A.3: post memory 75 MB. A.5: Low threshold 270 m², counts of the real data.
+
+**23 December 2026 — traffic and streets in the game.** 4.4: the reflection cube of the driven car. 5.9, 6.3 R5: kerbs are lowered at
+marked crossings; columns under bridges, masts of the railway and the floor of island platforms are solid. 6.1: contract of `traffic`. A.8: driving vehicles per tier.

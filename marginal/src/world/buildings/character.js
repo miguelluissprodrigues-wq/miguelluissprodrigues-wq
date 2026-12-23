@@ -74,6 +74,7 @@ export function dress(site, b, classes, ids) {
   b.trade = 0;
   b.centre = 0;
   if (b.is.blank && !b.is.annex && b.floors === 1 && b.eave - b.base < 4.3 && b.roof.name === 'flat' && b.rings.length === 1) b.is.annex = true;     // a shed by any other name
+  if (b.style.name === 'glass') b.is.shop = false;                                   // a curtain wall has a door, but no shop fronts
   if (!site.placesNear || b.kind.name === 'canopy') return b;
   const { count, kind } = site.placesNear(b.cx, b.cz);
   b.centre = count;
@@ -85,7 +86,7 @@ export function dress(site, b, classes, ids) {
     } else if (count >= 1 && m >= 60 && m < 84) b.is.dado = true;
   }
   const h = hash32(b.seed, 103) % 100;
-  if (!b.is.blank && !b.is.shop && b.floors > 1 && TRADING.includes(b.kind.name) && count >= 2 && h < Math.min(58, 11 * count)) {
+  if (b.style.name !== 'glass' && !b.is.blank && !b.is.shop && b.floors > 1 && TRADING.includes(b.kind.name) && count >= 2 && h < Math.min(72, 16 * count)) {
     const at = site.street(b.cx, b.cz);
     if (at && Math.hypot(at.x - b.cx, at.z - b.cz) < 24) b.is.shop = true;
   }

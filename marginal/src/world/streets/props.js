@@ -4,6 +4,7 @@
  */
 import { DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, Vector4 } from 'three';
 import { hash32 } from '../../core/hash.js';
+import { standingRaise } from '../data/index.js';
 import { rectDistance } from '../stream.js';
 import { MODELS, MODEL_NAMES, modelMesh } from './models.js';
 import { lampModel, lampTint } from './lamps.js';
@@ -38,7 +39,7 @@ export function modelOf(world, name, x, z, ref) {
 /** Height that a prop stands at: explicit on decks and afloat, else the ground with its raised pavement. */
 export function footOf(world, x, z, y) {
   if (Math.abs(y - world.heightAt(x, z)) > 0.05) return y;
-  return y + (world.classes.surface[world.surfaceAt(x, z)].raise || 0);
+  return y + standingRaise(world, x, z);
 }
 
 /** Collects the instances of one block, by model. */

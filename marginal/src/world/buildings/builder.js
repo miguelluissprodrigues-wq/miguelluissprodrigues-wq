@@ -4,14 +4,14 @@
  */
 import { rankFronts, readBuilding, wallPanels } from './footprint.js';
 import { dress } from './character.js';
-import { shedDoor } from './openings.js';
+import { placeShops, shedDoor } from './openings.js';
 import { roofSteps } from './roofs.js';
 import { finish } from './skeleton.js';
 import { buildWalls } from './walls.js';
 import { roofTint, wallTint } from './palette.js';
 import {
   awnings, balconyGeometry, balconyKind, canopy, chimneys, clutter, cornice, covering, eaves, loadingDoors, parapets, porch, ridgeTiles, roofFaces,
-  sawtoothRisers, solar,
+  sawtoothRisers, solar, steps,
 } from './details.js';
 import { apron, hangingSigns, roofThings, shedFront, wallThings } from './furnish.js';
 
@@ -22,6 +22,7 @@ const SHOP_REACH = 22;                              // metres from a street with
  * @typedef {object} Detail what to build
  * @property {boolean} overhang eaves that stick out
  * @property {boolean} trim fascia, soffit, ridge tiles, inner faces of parapets, porches
+ * @property {0|1|2} [steps] up to doors above the ground: none, one sloping block, a flight
  * @property {boolean} balconies real balconies, cornices and awnings
  * @property {0|1|2} chimneys none, plain, full
  * @property {boolean} clutter machines on flat roofs, solar panels
@@ -43,7 +44,7 @@ export const buildRecord = (out, site, bld, i, d) => finish(recordSteps(out, sit
 
 /**
  * What a building is, without its geometry: the same for every level of detail and tier.
- * @returns {{ b, fronts, panels, shops: Set, shed, taken }}
+ * @returns {{ b, fronts, panels, shops: Set, shed, taken }} `shops`: the panels with shop fronts; which bays, and where their doors are: `w.shops`
  */
 export function layoutRecord(site, bld, i) {
   const { world } = site;
@@ -63,7 +64,7 @@ export function layoutRecord(site, bld, i) {
       const mz = (w.p[1] + w.q[1]) / 2;
       const at = w.front ? null : site.street(mx, mz);
       const faces = at && Math.hypot(at.x - mx, at.z - mz) < SHOP_REACH && (at.x - mx) * w.edge.nx + (at.z - mz) * w.edge.nz > 0;
-      if (w.front || faces) {
+      if ((w.front || faces) && placeShops(b, w, ground, taken).length) {
         shops.add(w);
         w.garage = -1;
       }
@@ -76,6 +77,7 @@ export function layoutRecord(site, bld, i) {
 export function* recordSteps(out, site, bld, i, d) {
   const { world } = site;
   const { b, panels, shops, shed, taken } = layoutRecord(site, bld, i);
+  if (out.shadow) out.shadow.fine = false;
   const palette = site.palettes[b.palette];
   const forced = site.debug ? site.debug(b, i) : null;
   const bare = b.is.annex && b.styleId === world.ids.style.blank && (b.seed & 255) % 8 < 2;                  // cement blocks, never painted
@@ -97,6 +99,7 @@ export function* recordSteps(out, site, bld, i, d) {
   if (forced) cover.tint = forced.map((c) => c * 0.8);
   roofFaces(out, b, roof, cover);
   sawtoothRisers(out, b, roof);
+  if (out.shadow) out.shadow.fine = true;           // walls and roofs are enough of a shadow 65 m away
   if (lip && d.trim) parapets(out, b, tintOf, rise);
   if (d.trim) {
     eaves(out, b, roof);
@@ -117,6 +120,7 @@ export function* recordSteps(out, site, bld, i, d) {
   for (const w of panels) {
     yield;
     if (d.trim) porch(out, b, w);
+    if (d.steps) steps(out, b, w, d.steps > 1);
     if (d.trim && w.front && b.kind.name === 'industrial') loadingDoors(out, b, w);
     if (d.things) {
       wallThings(out, b, w);

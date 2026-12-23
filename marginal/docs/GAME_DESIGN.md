@@ -1,4 +1,4 @@
-# MARGINAL — Costa do Sol · Game design
+# Cascais City — Costa do Sol · Game design
 
 Everything here is original to this game. Names of people, companies, vehicles, radio
 stations and venues are invented; if a name here turns out to match something real,
@@ -21,7 +21,7 @@ house at a time. Tico has one marketable talent: nobody on the Linha drives like
 He starts taking driving jobs to buy the boat back and ends up taking Quintela's
 operation apart.
 
-Tone: sun, salt, dry humour, small-town loyalties. A caper, not a bloodbath.
+Tone: sun, salt, dry humour, small-town loyalties. A crime caper (see the amendment of 23 December, C2).
 
 ## 2. Cast
 
@@ -748,3 +748,138 @@ Side activities use further `meet` and `activity` anchors of the same public typ
 - 7.1: the display scales with the view through container units.
 - 7.17: portrait is playable; the rotate card is withdrawn; tall arrangement of the display.
 - 9: the fishing quay is the marina's north quay; the terrace of *A Nortada* lies beside the kiosk.
+
+## Amendment of 23 December — the game is **Cascais City**
+
+The game was renamed and widened. This section wins over everything above where they
+differ; `docs/PHONE.md` still wins on phones.
+
+### C1. Name
+The game is called **Cascais City**, tag line *Costa do Sol*. Every string the player
+sees says so: page title, title screen, loading, credits, save labels. Internal names
+stay as they are (the `marginal` folder and package, storage keys, test names), so that
+nothing saved is lost.
+
+### C2. Tone
+A crime caper with real stakes: sun, salt, dry humour, small-town loyalties, and a town
+that answers back. The player can steal cars, fight, carry firearms and run from the
+police. Violence is stylised and without gore; hurting bystanders is never rewarded and
+always raises the alert.
+
+### C3. The first full build
+What a player can do from the title screen without leaving the game:
+1. **On foot:** walk, run, sprint, jump, crouch, swim; the camera follows over the shoulder.
+2. **Vehicles:** get into and out of any car, van, bus, motorcycle or scooter; take a
+   parked one (some are locked: a short break-in, sometimes an alarm); pull a driver out.
+3. **A living town:** traffic that obeys signals, pedestrians on the pavements, the
+   landmarks of the coast, day, night and weather.
+4. **Alert and police** (section 5): patrol cars, motorcycles, officers on foot, detectives
+   in plain cars, an intervention unit at the top levels; arrest at low alert, gunfire from
+   level 3, road blocks from 4; escape by breaking sight, or a respray.
+5. **Fists and firearms:** an original set (pistol, revolver, sub-machine gun, pump
+   shotgun, rifle): draw, aim, fire, reload. No real makes or models.
+6. **Health, armour, money:** knocked out, the player wakes at the hospital door less a
+   fee; arrested, at the police station less weapons and a fine. Money comes from jobs
+   and missions and goes on repairs, resprays, weapons and the Casino.
+7. **HUD** (section 7): clock and money, health and armour, the weapon in hand with its
+   ammunition, the alert row, the tile map with the route.
+8. **Sound and radio:** engines, tyres, impacts, sirens, the sea and the town; in a
+   vehicle, radio stations that play original music (C6).
+9. **Story missions 1 to 3**, the side jobs that need no further systems, and saving at
+   the safehouse.
+
+### C4. The notorious coast — the story's second layer
+The plot of section 3 stands. Its people now carry the echo of notorious episodes of
+Portuguese history. **Every character is invented.** No living person, and no real
+person of any time, appears as a character, is named as a villain, or is shown doing
+anything they did not do. Real history is told only as history (C5).
+
+| in the game (invented) | role | the history it echoes |
+|---|---|---|
+| **Dr. Bernardo "o Notas" Salvaterra** | Quintela's private banker. His *Casa Bancária Salvaterra* makes the land deals legal with documents that are genuine, issued on a forged authority. Soft-spoken, collects old banknotes. | The banknote affair of 1925: real notes printed for a forged contract, and a bank founded to spend them. |
+| **Íris Valadão** and *a Linha* | The night racers also "tax" the big villas and quietly pay the fishermen's quarter's debts. | The nineteenth-century bandit of the north remembered as robbing the rich to give to the poor. |
+| **Hélder "Caixão" Caixeiro** | Quintela's enforcer. His men wait for couriers where the road passes under the motorway viaduct. | The robber who waylaid travellers on Lisbon's aqueduct in the 1830s. |
+| **Nigel "o Inglês" Ashdown** | Keeps his grandfather's wartime ledger of who paid whom on this coast, and half believes in the gold it mentions. | Wartime Estoril: neutral ground where agents of both sides and exiled royalty shared the same hotels and gaming rooms, and wolfram money passed through. |
+| **Dona Fortunata "a Madrinha"** | Keeps the old town's savings in biscuit tins and lends at friendly interest. An ally with her own books. | The informal "people's bankers" of the 1980s. |
+
+Missions 7 and 11 turn on Salvaterra's papers; mission 9's courier carries the tins;
+the ledger of mission 12 is Ashdown's grandfather's as well as Quintela's. Salvaterra is
+met in mission 3 (he owns the classic convertible) and Dona Fortunata in mission 2 (she
+is one of the cooks' creditors, waiting at the square).
+
+### C5. The archive — eight plaques
+At eight public places stand small tiled plaques ("placas de azulejo") that the player
+can read. Each tells one notorious episode in three sentences at most, as history: who,
+when, what happened, in neutral words. Rules: only people who died before 1960 may be
+named; nobody alive is named or alluded to; every fact is checked against two
+independent sources before it ships, and anything that cannot be checked is left out;
+no plaque stands on private ground. Reading all eight unlocks a postcard set.
+
+### C6. Loading and title — replaces the style of 7.14
+```
+┌────────────────────────────────────────────────────────────────────────────────┐
+│  full-bleed illustrated postcard (changes every 6 s)            ┌──────┐       │
+│                                                                 │stamp │       │
+│   C A S C A I S                                                 └──────┘       │
+│   ▔▔▔▔▔▔▔▔▔▔▔▔▔  ┌──────┐                                                      │
+│                  │ CITY │   Costa do Sol                                       │
+│                  └──────┘                                                      │
+│  ▸ CONTINUAR                                    ┌───────────────────────────┐  │
+│    NOVO JOGO                                    │ ÍRIS VALADÃO              │  │
+│    DEFINIÇÕES                                   │ "A Marginal é minha à     │  │
+│    CRÉDITOS                                     │  noite."                  │  │
+│                                                 └───────────────────────────┘  │
+│  ∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿∿░░░░░░░░░░░   A carregar o mapa…  62 %                   │
+│  Dica: …                    Map data © OpenStreetMap contributors (ODbL) …     │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
+- **Lockup.** CASCAIS in tall, heavy, slightly slanted condensed capitals with a sunset
+  fill (amber to coral) and a deep-blue outline and drop; CITY in widely spaced capitals
+  on a small tile-blue plate set at four degrees; *Costa do Sol* in small capitals. Our
+  own drawing, as vector shapes, in every size from the pause menu to the title.
+- **Postcards.** While the game loads, and behind the title menu, the screen shows a
+  slow sequence of full-bleed illustrations drawn in code: one of our people at one of
+  the coast's public places (Tico and the van on the fish quay at dawn; Tia Graça at the
+  kiosk at noon; Bia under a car in the yard; Nigel on the pontoon at dusk; Íris and her
+  car on the Marginal at night under coral and teal signs; Inspetora Rocha by a patrol
+  car at the station; Caixão under the viaduct; Dona Fortunata at her window; Salvaterra
+  with the convertible on the Estoril gardens; Quintela above the bay). Flat colour
+  planes with a second tone of shadow and a rim of light, bold shapes, readable at phone
+  size; the palette runs from dawn through noon to a neon night. Each has a caption
+  plate (name, one line) and a postage stamp in a corner. Change: the next card slides
+  in over 600 ms with a small drift between its layers.
+- The first card and the lockup are inline in `index.html`, visible before any script
+  runs. Progress strip, tip and credit line as in 7.14. On an upright phone the card is
+  cropped to its figure and the plate moves under the lockup.
+- It is our own picture language: no panels with gutters, no photographs, nothing
+  taken from or modelled on another game's screens.
+
+### C7. Sound and radio
+`audio` as in section 5. `radio`: six invented stations, each with its own idiom, playing
+**original instrumental pieces composed by the game's own sequencer** from seeded rules
+(key, tempo, progression, arrangement) on the game's synthesiser: no recordings, no
+existing songs or melodies, no real station, artist or label names, no voices. A piece
+lasts two to three and a half minutes and has an intro, sections that return and an
+ending; a station plays about ten pieces before any returns, with a short ident between
+them. The HUD shows station, invented artist and title when one starts. The radio plays
+in vehicles (and on the pause menu's music page); on foot the town is heard.
+
+| station | idiom |
+|---|---|
+| **Marginal 98** | sunset synth-pop: arpeggios, gated drums, warm pads |
+| **Fado Elétrico** | twelve-string plucked figures in minor keys over a modern beat |
+| **Baía Lounge** | bossa and soft jazz: nylon guitar, brushed kit, vibraphone |
+| **Linha Noite** | house and techno for the night races |
+| **Onda Atlântica** | Lusophone dance grooves: syncopated bass, hand percussion, accordion-like leads |
+| **Clássica da Costa** | piano and small strings |
+
+### C8. Physics
+The world must answer the way a player expects. Vehicles: each class meets its figures
+(acceleration, top speed, braking distance, lateral grip) and has weight transfer, a
+handbrake slide that can be held, believable kerb and jump behaviour, roll-overs that
+can be driven out of or recovered from, and no tunnelling at any speed on any tier.
+Collisions exchange momentum by mass; bodywork dents and sheds parts. Street furniture
+that a car would break (signs, bins, bollards, café furniture, fences, small trees) is
+knocked loose and becomes a body; lamp posts and walls do not move. People struck by a
+vehicle are thrown and fall with their weight. On foot nothing jitters on steps, kerbs
+or slopes.

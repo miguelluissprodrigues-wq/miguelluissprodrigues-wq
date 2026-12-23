@@ -26,12 +26,12 @@ if (!only || only === 'tiers') {
       }
       const gl = await game.eval(() => window.__phoneperf.gl());
       const { geometries, textures } = await game.stats();
-      held.push({ ...gl, geometries, textures });
+      held.push({ ...gl, geometries, textureCount: textures });
       console.log(`low → high → low, ${trip} times: ${JSON.stringify(held.at(-1))}`);
     }
     // The first trip may leave pools of a size of their own; what grows after it is lost.
-    for (const k of ['buffers', 'textures', 'renderbuffers', 'geometries']) {
-      const slack = k === 'geometries' ? 0 : 65536;
+    for (const k of ['buffers', 'textures', 'renderbuffers', 'geometries', 'textureCount']) {
+      const slack = k === 'geometries' || k === 'textureCount' ? 0 : 65536;
       assert.ok(held[3][k] <= held[1][k] + slack, `${k}: ${held[1][k]} after one trip, ${held[3][k]} after three`);
     }
   });

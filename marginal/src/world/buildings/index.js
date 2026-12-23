@@ -18,7 +18,7 @@ import { FootprintGrid, insideOuter, massIndex } from './footprint.js';
 import { softClasses } from './furnish.js';
 import { Kit } from './kit.js';
 import { createPictures } from './layers.js';
-import { doorList, shopRuns } from './openings.js';
+import { doorList } from './openings.js';
 import { debugColour, palettes } from './palette.js';
 import { drawSigns, ROOM_PAINTERS, SIGNS, TILE_PAINTERS, TRADES } from './pictures.js';
 import { barsMaterial, farMaterial, kitMaterial, solidMaterial, tables, wallMaterial } from './shaders.js';
@@ -34,22 +34,22 @@ import { Writer, pacer } from './writer.js';
  */
 const KNOBS = {
   low: {
-    near: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: true, sheds: 1, apron: 1, things: false },
+    near: { overhang: true, trim: false, steps: 1, balconies: false, chimneys: 1, clutter: false, posts: true, sheds: 1, apron: 1, things: false },
     mid: { overhang: false, trim: false, balconies: false, chimneys: 0, clutter: false, posts: false, sheds: 0, apron: 0, things: false },
     shader: 1, kit: [0, 0], signs: 512, pictures: 128, farArea: 270, farBoxes: true, farRange: 3000, room: { nearWall: 21, nearSolid: 28, nearShadow: 0, nearBars: 0.5, midWall: 36, midSolid: 19 },
   },
   medium: {
-    near: { overhang: true, trim: true, balconies: false, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
+    near: { overhang: true, trim: true, steps: 2, balconies: false, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false, sheds: 1, apron: 0, things: false },
     shader: 2, kit: [0, 0], signs: 1024, pictures: 256, farArea: 80, farBoxes: false, farRange: Infinity, room: { nearWall: 44, nearSolid: 200, nearShadow: 97, nearBars: 7, midWall: 54, midSolid: 45 },
   },
   high: {
-    near: { overhang: true, trim: true, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
+    near: { overhang: true, trim: true, steps: 2, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false, sheds: 1, apron: 0, things: false },
     shader: 3, kit: [60, 36], signs: 1024, pictures: 256, farArea: 40, farBoxes: false, farRange: Infinity, room: { nearWall: 50, nearSolid: 310, nearShadow: 137, nearBars: 28, midWall: 66, midSolid: 57 },
   },
   ultra: {
-    near: { overhang: true, trim: true, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
+    near: { overhang: true, trim: true, steps: 2, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: true, posts: true, sheds: 1, apron: 0, things: false },
     shader: 3, kit: [90, 30], signs: 1024, pictures: 256, farArea: 20, farBoxes: false, farRange: Infinity, room: { nearWall: 73, nearSolid: 460, nearShadow: 200, nearBars: 40, midWall: 92, midSolid: 105 },
   },
@@ -161,6 +161,9 @@ export default function create(ctx) {
 
   /** What `layoutRecord` needs to know about the surroundings of the records of a tile. */
   const siteOf = (bld) => ({ ...site, eaveAt: eaveIn(bld), other: otherIn(bld) });
+
+  /** Is this the camera of the third cascade, 65 m and more away? Its texels are 40 cm wide: walls and roofs will do. */
+  const distant = (camera) => camera === ctx.gfx.lights.sun.shadow._cameras[2];
 
   const drawn = (bld, i) => landmarks || !(bld.flags[i] & site.skip);
 
@@ -366,6 +369,10 @@ export default function create(ctx) {
 
   // --- houses near a point ---------------------------------------------------------------
 
+  function circle(name, x, z, r) {
+    if (![x, z, r].every(Number.isFinite) || r < 0) throw new RangeError(`buildings.${name}(x, z, r): metres, got ${x}, ${z}, ${r}`);
+  }
+
   /** Records whose footprint has a cell within r metres (square) of a point: `[{ key, tile, index, layout() }]`. */
   function housesNear(x, z, r) {
     const out = [];
@@ -386,6 +393,7 @@ export default function create(ctx) {
    * @returns {object[]} see `doorList` in openings.js: world coordinates, metres
    */
   function doorsOf(tile, index) {
+    if (!Number.isInteger(index)) throw new RangeError(`buildings.doorsOf(tile, index): index ${index} is not a whole number`);
     const rec = records.get(tile);
     if (!rec || !(index >= 0 && index < rec.tile.data.bld.count)) return [];
     const { bld } = rec.tile.data;
@@ -395,6 +403,7 @@ export default function create(ctx) {
 
   /** The doors within r metres of a point, nearest first, each with its `distance`. */
   function doorsNear(x, z, r) {
+    circle('doorsNear', x, z, r);
     const out = [];
     for (const h of housesNear(x, z, r)) {
       for (const d of doorsOf(h.tile.key, h.index)) {
@@ -407,20 +416,23 @@ export default function create(ctx) {
 
   /** Shop fronts within r metres that give light at night, in the shape of `streets.lightsNear`. */
   function lightsNear(x, z, r) {
+    circle('lightsNear', x, z, r);
     const out = [];
-    const night = ctx.env.night;
+    const t = Math.min(1, Math.max(0, (ctx.env.night - 0.1) / 0.3));
+    const on = t * t * (3 - 2 * t);                 // as the façade shader
     for (const h of housesNear(x, z, r)) {
       if (!(h.tile.data.bld.floors[h.index] > 0)) continue;
       const { b, panels, shops } = h.layout();
       for (const w of shops) {
-        for (const [c0, n] of shopRuns(w)) {
+        for (const { c0, n, open } of w.shops) {
+          if (!open) continue;                      // drawn dark
           const a = w.start + (c0 + n / 2) * w.bay;
           const px = w.p[0] + w.edge.dx * a + w.edge.nx * 0.3;
           const pz = w.p[1] + w.edge.dz * a + w.edge.nz * 0.3;
           if (Math.hypot(px - x, pz - z) > r) continue;
           out.push({
             kind: 'shop', x: px, y: b.floor0 + 1.7, z: pz, dir: [w.edge.nx * 0.94, -0.34, w.edge.nz * 0.94], cone: 1.2, color: [1, 0.80, 0.58],
-            candela: 9 * n * w.bay, reach: 9, on: Math.min(1, Math.max(0, (night - 0.1) / 0.3)), width: n * w.bay,
+            candela: 9 * n * w.bay, reach: 9, on, width: n * w.bay,
           });
         }
       }
@@ -562,7 +574,7 @@ export default function create(ctx) {
       nearWall: new Batch('buildings.near.wall', materials.wall, caps('nearWall', 1.45)),
       nearSolid: new Batch('buildings.near.solid', materials.solid, caps('nearSolid', 1.6)),
       nearShadow: ctx.config.knobs.shadowDistance > 0
-        ? new Batch('buildings.near.shadow', materials.wall, { ...caps('nearShadow', 1.55), casts: true }) : null,
+        ? new Batch('buildings.near.shadow', materials.wall, { ...caps('nearShadow', 1.55), casts: true, distant }) : null,
       nearBars: new Batch('buildings.near.bars', materials.bars, caps('nearBars', 1.6)),
       midWall: new Batch('buildings.mid.wall', materials.wallFar, caps('midWall', 1.6)),
       midSolid: new Batch('buildings.mid.solid', materials.solidFar, caps('midSolid', 1.7)),
@@ -605,7 +617,7 @@ export default function create(ctx) {
       createBatches();
       far = new FarBuildings(ctx, farMaterial(ctx), pal);
       root.add(far.group);
-      kit = new Kit(ctx, kitMaterial(ctx, tex), tex.kit, pal, housesNear);
+      kit = new Kit(ctx, kitMaterial(ctx, tex), tex.kit, pal, housesNear, distant);
       kit.setReach(...knobs.kit);
       root.add(kit.group);
       ctx.scene.add(root);

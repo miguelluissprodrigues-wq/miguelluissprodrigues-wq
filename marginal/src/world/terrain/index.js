@@ -35,7 +35,7 @@ const KNOBS = {
   low: { near1024: 100, normals: false, rich: false, rings: false, decals: 'few', wear: true, fade: [0.4, 0.95], relief: 1, overview: 0.5, coarse: 250, first: 250, grow: 1.22 },
   medium: { near1024: 100, normals: true, rich: true, rings: false, decals: 'half', wear: true, fade: [0.35, 0.95], relief: 160, overview: 0.8, coarse: 250, first: 150, grow: 1.09 },
   high: { near1024: 150, normals: true, rich: true, rings: true, decals: 'full', wear: true, fade: [0.35, 0.95], relief: 220, overview: 0.8, coarse: 125, first: 100, grow: 1.06 },
-  ultra: { near1024: 150, normals: true, rich: true, rings: true, decals: 'full', wear: true, fade: [0.35, 0.95], relief: 280, overview: 1, coarse: 125, first: 100, grow: 1.05 },
+  ultra: { near1024: 150, normals: true, rich: true, rings: true, decals: 'most', wear: true, fade: [0.35, 0.95], relief: 280, overview: 1, coarse: 125, first: 100, grow: 1.05 },
 };
 /** Skirt depths in metres (A.2). */
 const SKIRT = { lod0: 6, lod1: 12, far: 25 };
@@ -738,7 +738,7 @@ export default function create(ctx) {
   const debugState = { mode: 0, wire: false };
   function applyDebug() {
     shared.uTerDebug.value = debugState.mode;
-    if (decals) decals.batch.mesh.visible = debugState.mode !== 1;      // class colours are for the ground alone
+    if (decals) decals.visible = debugState.mode !== 1;      // class colours are for the ground alone
     for (const m of [near && near.mesh0, near && near.twin0, near && near.mesh1, far, backdropMesh]) if (m) m.material.wireframe = debugState.wire;
   }
 
@@ -828,8 +828,7 @@ void main() {
         if (quad && quad.store === near.big) out.quads1024++;
       }
     }
-    const { triangles, growths } = decals.batch.count();
-    out.decals = { quads: decals.ids.size, triangles, growths };
+    out.decals = decals.count();
     return out;
   }
 

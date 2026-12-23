@@ -8,6 +8,7 @@ import { ACCENTS, accentOf } from './palette.js';
 import { centre, minAreaRect, planeAt, roofHeight, shrinkRings, triangulate } from './roofs.js';
 import { hasBalcony, insideRings, storeyFloor } from './footprint.js';
 import { columnRuns, wallBytes, wallStrip } from './walls.js';
+import { shopAt } from './openings.js';
 
 const SLAB = 0.3;                                   // canopy thickness
 const COPING = 0.22;                                // thickness of a parapet
@@ -326,12 +327,12 @@ export function awnings(out, b, w) {
   const e = w.edge;
   const f = { x: w.p[0], z: w.p[1], ux: e.dx, uz: e.dz };
   const top = b.floor0 + b.groundH - 0.72;
+  const bays = Array.from({ length: w.n }, (_, c) => shopAt(w, c));
   for (let c = 0, j = 0; c < w.n; j++) {
-    // Runs stop at the house door, which has a porch of its own.
-    const room = c === w.door ? 1 : (w.door > c ? w.door : w.n) - c;
-    const count = Math.min(room, 1 + (hash32(h, j) % 3));
-    const on = c !== w.door && hash32(h, j, 1) % 100 < 58;
-    if (on) {
+    // Runs stop at the end of a shop: the house door has a porch of its own.
+    const shop = bays[c];
+    const count = shop ? Math.min(shop.c0 + shop.n - c, 1 + (hash32(h, j) % 3)) : 1;
+    if (shop && hash32(h, j, 1) % 100 < 58) {
       const a0 = w.start + c * w.bay + 0.12;
       const a1 = w.start + (c + count) * w.bay - 0.12;
       const l = a1 - a0;
@@ -353,7 +354,7 @@ export function awnings(out, b, w) {
   }
 }
 
-/** Slab over the entrance of a block of flats, a tiled porch over the door of a house. */
+/** Slab over the entrance of a block of flats, a tiled porch over the door of a house. Its steps: `steps`. */
 export function porch(out, b, w) {
   if (w.door < 0) return;
   const e = w.edge;
@@ -364,16 +365,44 @@ export function porch(out, b, w) {
   const half = b.floors > 2 ? 1.3 : 0.85;
   const look = [SOLID.PLAIN, b.seed & 255, 0, 0];
   if (b.floors > 2 || hash32(b.seed, 61) % 3 === 0) box(out, f, a - half, a + half, y, y + 0.12, 0, b.floors > 2 ? 1.4 : 0.75, look, rgba(WHITE), 'k');
-  // A step or a short flight where the ground lies below the door.
-  const ground = w.doorGround;
-  const drop = floor - ground;
-  if (drop > 0.12) {
-    const steps = Math.min(8, Math.ceil(drop / 0.18));
-    for (let s = 0; s < steps; s++) {
-      const top = floor - s * (drop / steps);
-      box(out, f, a - half, a + half, ground - 0.4, top, s ? 0.5 + (s - 1) * 0.3 : 0, 0.5 + s * 0.3, look, rgba([196, 190, 178]), 'kb', false);
+}
+
+/**
+ * A step or a short flight before every door of a panel, house and shops, where the ground lies below the threshold.
+ * `full`: treads; else one block with a landing and a slope, for the lowest tier.
+ */
+export function steps(out, b, w, full) {
+  const f = { x: w.p[0], z: w.p[1], ux: w.edge.dx, uz: w.edge.dz };
+  const look = [SOLID.PLAIN, b.seed & 255, 0, 0];
+  const tint = rgba([196, 190, 178]);
+  const flight = (col, half, floor, ground) => {
+    const drop = floor - ground;
+    if (drop <= 0.12) return;
+    const a = w.start + (col + 0.5) * w.bay;
+    const [a0, a1] = [a - half, a + half];
+    const count = Math.min(12, Math.ceil(drop / 0.18));
+    if (full) {
+      for (let s = 0; s < count; s++) {
+        const top = floor - s * (drop / count);
+        box(out, f, a0, a1, ground - 0.4, top, s ? 0.5 + (s - 1) * 0.3 : 0, 0.5 + s * 0.3, look, tint, 'kb', false);
+      }
+      return;
     }
-  }
+    const foot = ground - 0.4;                      // the slope runs on below the ground, as that may fall away
+    const c1 = 0.5 + count * 0.3;
+    const at = (s, y, c) => [f.x + f.ux * s - f.uz * c, y, f.z + f.uz * s + f.ux * c];
+    const c2 = 0.5 + (c1 - 0.5) * (floor - foot) / drop;
+    const l = Math.hypot(c2 - 0.5, floor - foot);
+    const [rise, run] = [(c2 - 0.5) / l, (floor - foot) / l];
+    const face = (corners, normal, uv) => solidPoly(out, corners, normal, uv, look, tint, false);
+    face([at(a0, floor, 0.5), at(a1, floor, 0.5), at(a1, floor, 0), at(a0, floor, 0)], [0, 1, 0], [[0, 0], [2 * half, 0], [2 * half, 0.5], [0, 0.5]]);
+    face([at(a0, foot, c2), at(a1, foot, c2), at(a1, floor, 0.5), at(a0, floor, 0.5)], [-f.uz * run, rise, f.ux * run], [[0, 0], [2 * half, 0], [2 * half, l], [0, l]]);
+    const side = [[0, foot], [c2, foot], [0.5, floor], [0, floor]];
+    face(side.map(([c, y]) => at(a1, y, c)).reverse(), [f.ux, 0, f.uz], side.map(([c, y]) => [c, y - foot]).reverse());
+    face(side.map(([c, y]) => at(a0, y, c)), [-f.ux, 0, -f.uz], side.map(([c, y]) => [c, y - foot]));
+  };
+  if (w.door >= 0) flight(w.door, b.floors > 2 ? 1.3 : 0.85, storeyFloor(b, w.low), w.doorGround);
+  for (const s of w.shops || []) flight(s.door, Math.min(0.95, w.bay / 2), b.floor0, s.ground);
 }
 
 /** Roller doors of a warehouse, on its front. */

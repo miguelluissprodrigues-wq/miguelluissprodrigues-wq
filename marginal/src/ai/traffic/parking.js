@@ -12,6 +12,7 @@ const EVERY = 0.35;                    // s between two looks round
 const BODY_REACH = 75;                 // m
 const HAND = 7;                        // m: somebody on foot can get in
 const CALM = 26;                       // m from everybody, after which an untouched one goes back to the batch
+const LAG = 10;                        // more than the tier draws may stay for a while, until nobody looks
 const up = new Vector3();
 const ahead = new Vector3();
 const side = new Vector3();
@@ -20,7 +21,7 @@ const P = { x: 0, y: 0, z: 0 };
 
 export class Parking {
   /**
-   * @param {object} o `{ ctx, batch, physics, vehicles, knobs(), hidden(x, y, z), closed(x, z) }`
+   * @param {object} o `{ ctx, batch, physics, vehicles, knobs(), hidden(x, y, z, far?), closed(x, z) }`
    */
   constructor(o) {
     Object.assign(this, o);
@@ -100,7 +101,7 @@ export class Parking {
           state.town = s.town; state.beach = s.beach;
           const full = !this.gone.has(s) && !this.closed(s.x, s.z) && taken(s.id, s.kind.fill, s.kind.name, state);
           const type = full ? pickParked(s.id, s.kind.name, k.variety) : '';
-          records.set(s, { slot: s, full, type, look: full ? look(type, s.id) : null, item: 0, body: null, vehicle: null, pose: null, d: 0 });
+          records.set(s, { slot: s, full, type, look: full ? look(type, s.id) : null, item: 0, body: null, vehicle: null, pose: null, d: 0, asked: -Infinity });
         }
       }
     }
@@ -125,13 +126,25 @@ export class Parking {
       const show = i < k.parked && r.d <= k.reach + 20;
       if (r.vehicle) { this.count++; continue; }
       if (show && !r.item && left > 0 && this._foreign(r.slot)) { r.full = false; this.gone.add(r.slot); continue; }
-      if (show && !r.item && left > 0) { this._pose(r); r.item = this.batch.add({ type: r.type, ...r.pose, ...r.look }); left--; }
-      if (!show && r.item) { this.batch.remove(r.item); r.item = 0; }
+      if (show && !r.item && left > 0 && this._unseen(r, most === Infinity)) { this._pose(r); r.item = this.batch.add({ type: r.type, ...r.pose, ...r.look }); left--; }
+      if (!show && r.item && (i >= k.parked + LAG || r.d > k.reach + 20 || this._unseen(r, false))) { this.batch.remove(r.item); r.item = 0; }
       const solid = r.item && i < k.bodies && r.d < this.bodyReach && this.physics;
       if (solid && !r.body && left > 0) { this._solid(r); left--; } else if (!solid && r.body) this._soft(r);
       if (r.item) this.count++;
       if (r.body) this.bodies++;
     }
+  }
+
+  /**
+   * May it come or go now: at the edge of what is drawn, or where nobody looks? Where more slots are taken than the tier draws, those
+   * in view stay as they are until the player has looked elsewhere. Asked again after a while, not every frame.
+   */
+  _unseen(r, now) {
+    if (now || r.d > this.knobs().reach * 0.8) return true;
+    const { time } = this.ctx;
+    if (r.asked > time.now) return false;
+    r.asked = time.now + 0.6;
+    return this.hidden(r.slot.x, r.slot.y + 1, r.slot.z, this.knobs().reach * 0.8);
   }
 
   /** Does a vehicle of somebody else stand in this slot: the player's, a mission's? */
@@ -270,6 +283,17 @@ export class Parking {
       v.body.translation(P);
       const d = hyp(P.x - focus.x, P.z - focus.z);
       if (d > 260 || (d > 90 && free > 10) || (d > 130 && this.hidden(P.x, P.y + 1, P.z))) { v.despawn(); loose.splice(i, 1); free--; }
+    }
+  }
+
+  /** Boxes of the parked vehicles there are within r metres, into `out`. */
+  boxes(x, z, r, out) {
+    for (const p of this.order) {
+      if (!p.full || !(p.item || p.vehicle)) continue;
+      const { slot } = p;
+      if (Math.abs(slot.x - x) > r || Math.abs(slot.z - z) > r || hyp(slot.x - x, slot.z - z) > r) continue;
+      const { dims } = specOf(p.type);
+      out.push({ x: slot.x, z: slot.z, heading: slot.heading, vx: 0, vz: 0, hl: dims.length / 2, hw: dims.width / 2, agent: null, person: false });
     }
   }
 

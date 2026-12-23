@@ -4,7 +4,10 @@
  * under long spans, piles and planks of pontoons. Three-free.
  */
 import { buildDeckMesh } from '../data/index.js';
+import { axis, columnsOf, columnsUnder } from '../data/deckcolumns.js';
 import { CODE, rgb } from './writer.js';
+
+export { axis, columnsUnder } from '../data/deckcolumns.js';
 
 const CONCRETE = rgb('#B7B3A8');
 const DARK = rgb('#A19D93');
@@ -12,7 +15,6 @@ const RAILING = rgb('#7F9AA3');
 const PLANK = rgb('#A58F70');
 const PILE = rgb('#6B5F50');
 const WOOD_WIDTH = 3.2;                             // piers up to this width are pontoons of planks
-const SPAN = 26;                                    // metres a deck bridges without a column
 const PILES = 6;
 
 function copy(w, m, group, fourth = null) {
@@ -28,70 +30,6 @@ function copy(w, m, group, fourth = null) {
     }
     w.indices.push(j);
   }
-}
-
-/** Centreline of deck i: `{ length, at(s) → [x, y, z, dx, dz] }`. */
-export function axis(decks, i) {
-  const v0 = decks.vertStart[i];
-  const n = decks.vertStart[i + 1] - v0;
-  const cum = [0];
-  for (let k = 1; k < n; k++) cum.push(cum[k - 1] + Math.hypot(decks.xz[2 * (v0 + k)] - decks.xz[2 * (v0 + k) - 2], decks.xz[2 * (v0 + k) + 1] - decks.xz[2 * (v0 + k) - 1]));
-  return {
-    length: cum[n - 1],
-    at(s) {
-      let k = 0;
-      while (k < n - 2 && cum[k + 1] < s) k++;
-      const v = v0 + k;
-      const l = cum[k + 1] - cum[k] || 1;
-      const t = (s - cum[k]) / l;
-      const dx = decks.xz[2 * v + 2] - decks.xz[2 * v];
-      const dz = decks.xz[2 * v + 3] - decks.xz[2 * v + 1];
-      return [decks.xz[2 * v] + dx * t, decks.y[v] + (decks.y[v + 1] - decks.y[v]) * t, decks.xz[2 * v + 1] + dz * t, dx / l, dz / l];
-    },
-  };
-}
-
-/**
- * Where columns stand under a deck: arc lengths, none on a way of any kind below, at most about `SPAN` apart where the
- * ground allows. Physics has no colliders for them, so they never stand where something drives.
- */
-export function columnsUnder(world, decks, i) {
-  const kind = world.classes.deckKind[decks.kind[i]];
-  if (kind.name === 'pier') return [];
-  const { length, at } = axis(decks, i);
-  if (length < SPAN) return [];
-  const { surface } = world.classes;
-  const half = kind.name === 'foot' ? 0.6 : decks.width[i] / 4 + 0.8;
-  const free = (s) => {
-    const [x, y, z, dx, dz] = at(s);
-    if (y - kind.thickness - world.heightAt(x, z) < 2.6) return false;
-    for (const a of [-1.2, 0, 1.2]) {
-      for (const o of [-half, 0, half]) {
-        const px = x + dx * a - dz * o;
-        const pz = z + dz * a + dx * o;
-        const c = surface[world.surfaceAt(px, pz)];
-        if (c.family === 'road' || c.family === 'water' || c.name === 'ballast') return false;
-        if (world.heightAt(px, pz) < 0.2) return false;
-      }
-    }
-    return true;
-  };
-  const out = [];
-  const divide = (a, b) => {
-    if (b - a < SPAN) return;
-    const mid = (a + b) / 2;
-    for (let d = 0; d < (b - a) / 2 - 6; d++) {
-      for (const s of d ? [mid - d, mid + d] : [mid]) {
-        if (!free(s)) continue;
-        divide(a, s);
-        out.push(s);
-        divide(s, b);
-        return;
-      }
-    }
-  };
-  divide(0, length);
-  return out;
 }
 
 /** Railing between two points at handrail height; `H` above the walking surface. */
@@ -156,18 +94,12 @@ export function* buildDeck(out, world, data, i, { rich, tops = true }) {
   yield;
 
   const w = out.solid;
-  for (const s of columnsUnder(world, decks, i)) {
-    const [x, y, z, dx, dz] = line.at(s);
-    const top = y - kind.thickness;
-    const half = decks.width[i] / 2;
-    w.look(CODE.CONCRETE, CONCRETE, 3);
-    const feet = kind.name === 'foot' ? [0] : [-half / 2, half / 2];
-    for (const o of feet) {
-      const px = x - dz * o;
-      const pz = z + dx * o;
-      w.column(px, world.heightAt(px, pz) - 0.5, pz, top, kind.name === 'foot' ? 0.32 : 0.55, rich ? 12 : 6);
+  for (const { x, z, foot, top, r } of columnsOf(world, decks, i)) w.look(CODE.CONCRETE, CONCRETE, 3).column(x, foot, z, top, r, rich ? 12 : 6);
+  if (kind.name !== 'foot') {
+    for (const s of columnsUnder(world, decks, i)) {
+      const [x, y, z, dx, dz] = line.at(s);
+      w.box(x, y - kind.thickness - 0.8, z, -dz, dx, decks.width[i] * 0.4, 0.6, 0.8);     // cross-head
     }
-    if (feet.length > 1) w.box(x, top - 0.8, z, -dz, dx, half * 0.8, 0.6, 0.8);           // cross-head
   }
   if (kind.name === 'pier') {
     const n = Math.max(1, Math.round(line.length / PILES));

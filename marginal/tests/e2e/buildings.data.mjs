@@ -1,4 +1,7 @@
-/** The real world, when it is there: budgets of A.7 at the densest places, Low and High (TIERS=medium,ultra for the others). */
+/**
+ * The real world, when it is there: budgets of A.7 at the densest places, Low and High (TIERS=medium,ultra for the others).
+ * The system alone; the shadow map of the whole picture: buildings.shadow.mjs.
+ */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { run } from './lib/browser.mjs';
@@ -21,6 +24,7 @@ else {
           await game.view({ x, y, z, yaw: (h * Math.PI) / 2, pitch: -0.08 });
           await game.settle();
           await game.step(1);
+          await game.eval(() => { const { shadow } = window.__game.ctx.gfx.lights.sun; if (shadow.map) shadow.refresh(); });      // every cascade in this frame
           await game.render();
           const s = await game.stats();
           worst.calls = Math.max(worst.calls, s.calls.main);

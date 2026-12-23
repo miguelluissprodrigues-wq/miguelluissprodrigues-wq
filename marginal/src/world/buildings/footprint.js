@@ -11,6 +11,7 @@ const ROW_BAY = 7.2;                                // width of one house in a l
 const GRID = 16;                                    // metres, cells of the search for neighbours
 const CLOSE = 0.35;                                 // metres: a neighbour nearer than this leaves no room for an eave
 const DOOR_DROP = 2.2;                              // metres a flight of steps climbs to a door
+const GARAGE = [-0.45, 0.35];                       // metres the floor of a garage may stand above the ground before it
 const DOOR_SUNK = 0.5;                              // metres the ground may stand above the floor at a door
 const byte = (v) => Math.floor(v * 20 + 1e-6) / 20; // storey heights as the façade shader gets them
 const ROW_MIN = 14;                                 // walls longer than this are rows of houses
@@ -215,7 +216,7 @@ export const findFront = (b, street) => rankFronts(b, street)[0] ?? null;
  * @param {(x: number, z: number) => number} o.ground terrain height
  * @returns {object[]} panels `{ edge, p, q, l, n, bay, start, seed, front, low, door, garage, balcony, ground0, ground1 }`:
  *   `n` bays of `bay` metres, the first beginning `start` metres after `p`; `low` storeys hidden by the
- *   slope; `door` a bay or -1, in storey `low`; `doorGround` the terrain before it; `garage` a bay of the ground floor or -1; `balcony` = `{ period, phase, run }` or null
+ *   slope; `door` a bay or -1, in storey `low`; `doorGround` the terrain before it; `garage` a bay of the ground floor or -1; `shops` from `placeShops` or undefined; `balcony` = `{ period, phase, run }` or null
  */
 export function wallPanels(b, { front, fronts = [], ground, taken = null }) {
   const out = [];
@@ -274,7 +275,14 @@ function placeDoor(b, w, ground, taken) {
     w.door = c;
     w.doorGround = y;
     if (!w.low && (b.kind.name === 'house' || b.kind.name === 'villa') && w.n > 1 && w.bay >= 2.7 && (h >>> 8) % 100 < 45) {
-      w.garage = c + 1 < w.n ? c + 1 : c - 1;
+      const level = (g) => {                        // a car has to get in
+        if (g < 0 || g >= w.n) return false;
+        const s = w.start + (g + 0.5) * w.bay;
+        const [gx, gz] = [w.p[0] + e.dx * s, w.p[1] + e.dz * s];
+        const up = floor - ground(gx + e.nx * 0.5, gz + e.nz * 0.5);
+        return up >= GARAGE[0] && up <= GARAGE[1] && !(taken && taken(gx + e.nx * 0.6, gz + e.nz * 0.6));
+      };
+      w.garage = [c + 1, c - 1].find(level) ?? -1;
     }
     return true;
   }

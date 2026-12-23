@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import { buildDeckMesh } from '../../src/world/data/index.js';
 import { buildBarrier, buildBarrierFar, gatesOf } from '../../src/world/streets/barriers.js';
+import { kerbDrop } from '../../src/world/data/index.js';
 import { axis, buildDeck, columnsUnder } from '../../src/world/streets/decks.js';
 import { KERB, buildIsland, buildKerbs, railDistance } from '../../src/world/streets/kerbs.js';
 import { MAST_GAP, buildTrack, mastsOf } from '../../src/world/streets/rail.js';
@@ -242,10 +243,12 @@ test('a kerb has a worn round edge and a gutter on the side of the road', () => 
       const p = out.solid.take();
       for (let v = 0; v < p.vertices; v++) {
         const [y, ny] = [p.attributes.position.array[3 * v + 1], p.attributes.normal.array[4 * v + 1] / 127];
-        const h = y - world.heightAt(p.attributes.position.array[3 * v], p.attributes.position.array[3 * v + 2]);
+        const [x, z] = [p.attributes.position.array[3 * v], p.attributes.position.array[3 * v + 2]];
+        const h = y - world.heightAt(x, z);
+        const kerb = 0.12 - 0.095 * kerbDrop(world, x, z);           // lowered at a zebra
         if (Math.abs(ny) > 0.4 && ny < 0.9) {
           round++;
-          assert.ok(h > 0.12 - 0.045 && h < 0.12 - 0.005, `the edge is lower than the stone: ${h}`);
+          assert.ok(h > kerb - 0.045 && h < kerb - 0.004 + (kerb < 0.119 ? 0.01 : 0), `the edge is lower than the stone: ${h}`);
         }
         if (ny < 0.1) assert.ok(h < 0.121);
       }

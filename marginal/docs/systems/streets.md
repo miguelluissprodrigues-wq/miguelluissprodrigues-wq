@@ -2,7 +2,7 @@
 
 `src/world/streets/`, system id `streets`. Draws what stands on the ground along the streets or is painted on it, from the
 tile sections `kerbs marks props barriers parking decks rail`, and the light of the lamps at night. No colliders (physics
-builds them from the same records), no strings, no settings, no saved state. All geometry and textures are made in code.
+builds them from the same records and the same builders in `src/world/data`), no strings, no settings, no saved state. All geometry and textures are made in code.
 When it exists, `src/dev/streetsketch.js` draws nothing.
 
 Open it: `tests/harness/index.html?sys=physics,environment,post,terrain,ocean,buildings,flora,streets&world=data&at=-30,350&quality=high`.
@@ -67,11 +67,11 @@ Pure, three-free exports others may use: `cycleState(kind, group, t)`, `lensBits
 
 | part | how |
 |---|---|
-| pavements | ribbon of `buildKerbMesh`; top in the terrain's own material and in the paving class that lies under it, so that there is no seam; 15 cm granite stone along the edge, a metre each, with its arris worn round (2.5 cm, medium and up); two rows of setts, 25 cm wide, in the gutter where a road runs beside it (batch `gutter`, medium and up); tactile strip on platform edges (a kerb within 3.2 m of a track); the trough between the two ribbons of an island platform (up to 7 m) is paved at the height of the ribbons |
+| pavements | ribbon of `buildKerbMesh`, lowered to 2.5 cm at marked crossings (`world/data/kerbdrop.js`, the same for the collider); top in the terrain's own material and in the paving class that lies under it, so that there is no seam; 15 cm granite stone along the edge, a metre each, with its arris worn round (2.5 cm, medium and up); two rows of setts, 25 cm wide, in the gutter where a road runs beside it (batch `gutter`, medium and up); tactile strip on platform edges (a kerb within 3.2 m of a track); the trough between the two ribbons of an island platform (up to 7 m) is paved at the height of the ribbons |
 | markings | blended decals, offset −2, −2. Every line, bar and stroke carries its box (`Writer.frame`: ends, width, direction) and is drawn at least a pixel wide and long, fainter by the same share, with soft edges, so far lines stay lines; arrows and give-way triangles are plain polygons. Cuts between records and steps are no ends. Shapes in edge coordinates, cut along the triangles of the 5 m grid so that they lie on the ground exactly. Dash phase counts from s = 0 of the edge. Zebras, stop and give-way lines keep straight across a bend of the edge (the outline of `buildMarkOutline` bends). On Low: uncut pieces of 4 m, 3.5 cm above the road |
 | barriers | walls with coping; garden walls with gates on medium and up: about every 22 m of wall a gate for people and, where there is room, a 3 m one for a car, between pillars with a number tile, barred or closed sheet. All are shut, as the collider is one piece; rubble, hedges, guard rails on posts. A fence under 1.35 m is a railing, a higher one welded mesh; bars are computed as shares of a pixel, so they fade to a veil and do not shimmer |
-| decks | `buildDeckMesh`; railings on footbridges; columns under spans over 26 m, never on a way (physics has none for them); piers up to 3.2 m wide are planks on piles |
-| rail | ballast, sleepers every 0.6 m, rails; masts every 50 m, contact wire, carrier and droppers on tracks of 200 m or more |
+| decks | `buildDeckMesh`; railings on footbridges; columns under spans over 26 m, never on a way (`world/data/deckcolumns.js`, solid); piers up to 3.2 m wide are planks on piles |
+| rail | ballast, sleepers every 0.6 m, rails; masts every 50 m (`world/data/masts.js`, solid), contact wire, carrier and droppers on tracks of 200 m or more |
 | furniture | one `InstancedMesh` per model and level, filled each frame with what the frustum sees; first capacities from `manifest.max.quadProps` × the quadrants within reach under 100° of view (`capacities` in `props.js`), a mesh that is full all the same doubles. Models look along −Z; feet within 0.2 m |
 | wires | the poles of all streamed tiles are joined, across tile borders, at most two spans a pole: 10 to 75 m, and up to 160 m straight on where the wire clears ground and houses. One piece, worked out anew when a tile with poles comes or goes (job `streets.lines`); the cross-arms turn with it |
 
@@ -122,12 +122,10 @@ beside a dozen other processes: 98 % under 2 ms, 99 % under 3 ms, the longest 14
 
 ## Known limits
 
-- Kerbs do not drop at zebras and driveways: the ribbon comes from the shared `buildKerbMesh`, which physics uses too, and has no such record.
+- Kerbs drop at marked crossings, not at driveways: the map has no record of those.
 - Gates stand where the length of the wall allows, not in front of the doors of the houses; they do not open.
-- Colliders keep the trough of island platforms: who walks there sinks 12 cm into the paving.
 - An island whose ribbons lie in two tiles is not closed.
 - The paving class of a pavement is chosen per kerb line at its middle: where a line runs over two classes a patch of the wrong pattern can show.
-- Columns of long decks and the shaft of catenary masts have no colliders.
 - 68 of the 346 power poles of the map have no other pole within 160 m to which a wire could go; they stand bare.
 - Give-way triangles and arrows are not widened; they can flicker beyond some 150 m.
 - On Low lamps do not light vehicles, people or houses (no real lights); the pool on the ground does not reach them.

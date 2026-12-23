@@ -2,7 +2,10 @@
  * What all vehicles share: the material, the lettering texture and the geometry of every type
  * and level, made on first use and kept until `dispose`. One library per graphics state.
  */
-import { BufferAttribute, BufferGeometry, Box3, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Sphere, Vector3 } from 'three';
+import {
+  Box3, BufferAttribute, BufferGeometry, Camera, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Mesh, MeshBasicMaterial,
+  Scene, Sphere, Vector3,
+} from 'three';
 import { createAtlas } from './atlas.js';
 import { BOUNDS } from './bounds.js';
 import { Followed, followRange, followScore } from './followed.js';
@@ -123,20 +126,42 @@ class Library {
       aCol: new BufferAttribute(m.col, 4, true), aExtra: new BufferAttribute(m.extra, 3),
     };
     m.indexAttribute = new BufferAttribute(m.index, 1);
+    m.attributes.position.onUpload(() => { m.uploaded = true; });
     m.box = new Box3(new Vector3(...m.bounds[0]), new Vector3(...m.bounds[1]));
     m.sphere = m.box.getBoundingSphere(new Sphere());
     this.models.set(key, m);
     return m;
   }
 
-  dispose() {
-    this.disposed = true;
-    for (const m of this.models.values()) {                   // frees the shared buffers on the GPU
+  /**
+   * Free the buffers that the vehicles shared. three frees those of a geometry it has met in a scene, and every such geometry
+   * went without them (`releaseGeometry`): so one per model is shown to it, by a material that draws nothing.
+   */
+  _freeModels() {
+    const drawn = [...this.models.values()].filter((m) => m.uploaded);
+    if (!drawn.length) return;
+    const scene = new Scene();
+    const unseen = new MeshBasicMaterial({ visible: false });
+    for (const m of drawn) {
       const g = new BufferGeometry();
       for (const [name, a] of Object.entries(m.attributes)) g.setAttribute(name, a);
       g.setIndex(m.indexAttribute);
-      g.dispose();
+      const mesh = new Mesh(g, unseen);
+      mesh.frustumCulled = false;
+      scene.add(mesh);
     }
+    const { renderer } = this.gfx;
+    const { autoClear } = renderer;
+    renderer.autoClear = false;
+    renderer.render(scene, new Camera());
+    renderer.autoClear = autoClear;
+    for (const mesh of scene.children) mesh.geometry.dispose();
+    unseen.dispose();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this._freeModels();
     this.models.clear();
     for (const pair of this.dress) for (const material of pair) material.dispose();
     this.street?.dispose();

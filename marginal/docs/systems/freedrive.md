@@ -22,6 +22,8 @@ The `vehicle` context of DESIGN 4.5, on keyboard, gamepad and touch.
 | `cameraNext` | next of three chase distances |
 | look, `lookBack` | orbit (swings back after 2 s); view from the front |
 
+While a driver under orders has the vehicle (`owner` is `'traffic.driver'`, after `traffic.spawnScripted(car)`), the controls do nothing.
+
 The vehicle is also brought back by itself when it sinks (origin below −0.5 m in the sea), within 3 m of the world border or
 beyond, or, with three wheels or more, after 1.5 s on its side or roof. A road more than 80 m away is reached with
 `ctx.game.teleport`, so that its surroundings are loaded.
@@ -46,8 +48,8 @@ bridges, walls or marks; lamps and signals give no light; fences are opaque. It 
 
 ## What stands around
 
-At the start, and again after a teleport of more than 150 m: parked vehicles in free `parking` slots within 140 m (real entities, asleep,
-models that fit the bay, by `spawnWeight`) and people on pavement, plaza, sand or lawn 6 to 24 m away. The same place gives the same scene.
+When `traffic` is there it parks the cars and free drive places none. Otherwise, at the start and again after a teleport of more than 150 m: parked vehicles in free `parking` slots within 140 m (real entities, asleep,
+models that fit the bay, by `spawnWeight`). In both cases people on pavement, plaza, sand or lawn 6 to 24 m away. The same place gives the same scene.
 At most, per tier (`SCENE`): 6 cars and 5 people on Low, 12 and 8, 14 and 10, 18 and 12 on Ultra. Driving away does not bring new ones.
 
 The driver is a character with the `drive` clip, hands and feet placed by `cockpitOf` of the vehicle models; a helmet on two wheels,
@@ -66,6 +68,8 @@ Exports of the module:
   permitted direction closest to `heading`, at least 6 m from the ends of the edge. Edges flagged `private` or `garage`, driveways,
   parking aisles, alleys and roads without a way back (`connected`) count only when there is nothing else. `y` chooses between a deck and
   the street below it, among roads within 30 m. Null in a world without roads.
+- **`freeSpot(world, x, z, heading, y, free) → as roadSpot`** — the same, moved along the street in steps of 10 m, up to 60 m, to the first place for which
+  `free(x, z)` holds; the first spot when none does. The way back to the road uses it, so that the car is not put into the traffic.
 - **`standHeight(physics, world, x, z, y?) → metres`** — what is solid at a point: the deck at height `y`, without `y` the street below a
   bridge, and over the sea a pier deck up to 30 m high when there is one.
 - **`framing(dims, view = 0) → { distance, height, pitch }`** — chase camera for a vehicle of this size, for `ctx.debug.cam.follow`; views 0
@@ -81,9 +85,9 @@ Save part `{ v: 1, type, color, view }` (`view`: chase distance, index as in `fr
 
 - A teleport puts the vehicle exactly where it is asked to, even into a tree or a building, and so does a change to a longer vehicle in a
   narrow place. Anchors meant for people (`respawn.*`) may be too narrow for a car.
-- People do not react: a car drives through them. Parked cars are not brought along on a drive.
+- People do not react: a car drives through them.
 - Radio, map and phone have no effect yet; head lamps, radio and phone have no touch control (lamps follow the night).
-- Two-wheelers are pushed backwards at walking pace: a three-point turn with one is slow.
+- Two-wheelers are pushed backwards at 8.6 km/h at most.
 
 ## Tests
 

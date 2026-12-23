@@ -7,11 +7,12 @@ import { hash32 } from '../../core/hash.js';
 import { WALL } from './shaders.js';
 import { accentOf } from './palette.js';
 import { wallBottom } from './footprint.js';
+import { shopByte } from './openings.js';
 
 const cm = 0.02;
 const OVERLAP = 0.015;                              // metres a wall runs on into the neighbour's, against pinholes
 
-/** The byte columns of a wall panel. `panel` null: a blank wall. `extra`: trade of its shops + 64 × kind of its balconies. */
+/** The byte columns of a wall panel. `panel` null: a blank wall. `extra`: trade of its shops + 64 × kind of its balconies. The last byte of `more`: `shopByte` with the bit SHOP, else 1 + bay of the garage. */
 export function wallBytes(b, tint, seed, panel, bits = 0, extra = 0) {
   const styleByte = b.styleId + 16 * b.palette;
   const n = panel ? panel.n : 0;
@@ -21,7 +22,7 @@ export function wallBytes(b, tint, seed, panel, bits = 0, extra = 0) {
     look: [styleByte, seed & 255, bits | (n ? 0 : WALL.BLANK), panel && panel.door >= 0 ? panel.door : 255],
     more: [
       Math.min(255, Math.round(b.groundH * 20)), bal ? (bal.period << 4) | (bal.phase << 2) | bal.run : 0,
-      accentOf(seed) + 16 * Math.min(15, panel ? panel.low : 0), panel ? panel.garage + 1 : 0,
+      accentOf(seed) + 16 * Math.min(15, panel ? panel.low : 0), !panel ? 0 : bits & WALL.SHOP ? shopByte(panel) : panel.garage + 1,
     ],
     tint: [tint[0], tint[1], tint[2], extra],
   };

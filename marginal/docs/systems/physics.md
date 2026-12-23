@@ -94,6 +94,7 @@ They see the world as of the last `step()` or `sync()`.
 | `shapeCast(shape, pos, rot \| null, dir, maxDist, mask?, opts?)` | hit or null; `distance` = travel of the shape |
 | `groundAt(x, z, fromY = heightAt + 2.5)` | y of terrain, pavement, deck or roof below `fromY` |
 | `sync()` | makes new and moved bodies and colliders visible now, no time passes |
+| `isBuilt(tile, q)` | boolean, synchronous, no allocation: the static colliders of that quadrant of an active tile exist **and** queries see them (a step or `sync` has run since) |
 | `ensureAround(x, z, r)` | `Promise<boolean>`, resolved when colliders within r exist and `sync()` has run (always, also when nothing new was built) |
 
 - Hit: `{ collider, tag, distance, point, normal }`. `dir` may have any length; distances are metres.
@@ -108,7 +109,9 @@ They see the world as of the last `step()` or `sync()`.
   of a grid line 4 mm beside it (so `distance` can be off by up to 4 mm there), and casts again from
   a few millimetres away when a ray ends below the terrain without having hit it. In 3 000 000 random
   wheel rays on the 2501 × 1901 grid it missed none. Not detected: a ray that slips into a hill and
-  comes out again, or one that ends outside the world. 1.5 to 2 µs per call (Node).
+  comes out again, or one that ends outside the world. About 1 µs per call (Node).
+- With a reused `out` and `opts` a `raycast` allocates only what Rapier's binding makes for its hit, about 200 bytes (385 before,
+  in the same measurement); it calls `world.broadPhase.raw` with two vectors that live in Rapier's memory. A `filter` adds a closure.
 - Terrain hits equal `heightAt` to 1 mm, plus 0.5 mm per unit of slope (f32 coordinates at 6 km): up to
   2.1 mm on the steepest cliffs of the real terrain.
 - `groundAt` is exact on terrain. For the top of a deck pass a `fromY` above it: on a pier or bridge the

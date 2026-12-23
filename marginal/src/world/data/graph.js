@@ -88,6 +88,12 @@ class Cells {
   }
 }
 
+// Turning on the spot at a node that is no dead end: no car can do it, so a route goes round the block for it.
+const TURN_BACK_S = 120;
+const TURN_BACK_M = 1500;
+const COS_BACK = Math.cos((150 * Math.PI) / 180);
+const DIRECTION = [0, 0];
+
 /** Base class of `RoadGraph` and `PedGraph`. */
 export class EdgeGraph {
   /**
@@ -439,6 +445,29 @@ export class EdgeGraph {
   _snapOptions() { return {}; }
 
   /**
+   * Is going from `from` into `to` a turn on the spot, sharper than 150°? A piece of road shorter than 5 m
+   * between two others does not count: then the direction before it, on `before` (−1 none), is taken.
+   */
+  _turnsBack(before, from, to) {
+    const short = before >= 0 && this.edges.length[from >> 1] < 5;
+    const a = this._endDirection(short ? before : from, 1);
+    const ax = a[0]; const az = a[1];
+    const b = this._endDirection(to, 0);
+    return ax * b[0] + az * b[1] < COS_BACK;
+  }
+
+  /** Unit direction of travel at the start (0) or end (1) of a directed edge, over its last 3 m or so. */
+  _endDirection(de, end) {
+    const edge = de >> 1;
+    const back = de & 1;
+    const L = this.edges.length[edge];
+    const at = (back ? 1 - end : end) * L;               // arc length of that end
+    const t = this.tangentAlong(edge, at > 0 ? Math.max(L - 1.5, 0) : Math.min(1.5, L), DIRECTION);
+    if (back) { t[0] = -t[0]; t[1] = -t[1]; }
+    return t;
+  }
+
+  /**
    * Cheapest route (A* over directed edges).
    * @param {number|object} from node id, `{ node }`, `{ edge, s, dir? }` or
    *   `{ x, z, heading? }` (snapped to the nearest usable edge)
@@ -523,7 +552,9 @@ export class EdgeGraph {
       for (let p = a0; p < a1; p++) {
         const de = nodes.adj[p];
         if (de === (state ^ 1) && !opts.uTurns && a1 - a0 > 1) continue;
-        if (this.turnAllowed(state, de)) enter(de, cost, state);
+        if (!this.turnAllowed(state, de)) continue;
+        const back = !opts.uTurns && a1 - a0 > 1 && this._turnsBack(S.parent[state], state, de);
+        enter(de, back ? cost + (plain ? TURN_BACK_M : TURN_BACK_S) : cost, state);
       }
     }
     if (end < 0) return null;

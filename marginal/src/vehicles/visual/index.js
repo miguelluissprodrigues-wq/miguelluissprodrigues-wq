@@ -7,7 +7,7 @@
  *   createVehicleBatch(ctx) → VehicleBatch            many vehicles, one draw call per (type, level)
  *   warmVehicleVisuals(ctx, typeIds?, levels?) → Promise   build geometry ahead, in scheduler slices
  *   disposeVehicleVisuals(ctx)                        free what all visuals share
- *   plateFor(seed), VEHICLE_KNOBS
+ *   plateFor(seed), VEHICLE_KNOBS, cockpitOf(typeId): driver's hip, floor, steering wheel
  *
  * Events: none. Tier knobs: `VEHICLE_KNOBS` in `library.js`. Details: docs/systems/vehiclevisual.md.
  */
@@ -24,7 +24,7 @@ import { entryOf } from './models.js';
 import { VehicleBatch } from './batch.js';
 
 export { VEHICLE_KNOBS } from './library.js';
-export { LEVELS } from './models.js';
+export { LEVELS, cockpitOf } from './models.js';
 
 const IDENTITY = new Matrix4();
 const scratch = { p: new Vector3(), d: new Vector3(), c: new Color() };
@@ -296,10 +296,11 @@ class VehicleVisual {
     const d = this._dims;
     if (spot) {
       this._spot ??= this.ctx.gfx.lights.request(SPOT_REQUEST);
-      // From a metre inside the nose: the pool of light then starts ahead of the car and is not burnt out.
-      scratch.p.set(0, Math.min(d.height * 0.42, 0.8), -(d.wheelbase / 2 + d.overhangF) + 1).applyMatrix4(o.matrixWorld);
-      scratch.d.set(0, -0.06, -1).transformDirection(o.matrixWorld);
-      SPOT.intensity = 130 * l.head * night;
+      // From a metre inside the nose: the pool of light then starts ahead of the car and is not burnt out. And from
+      // well above the lamps: asphalt sends light back to the driver, a matt surface lit that flat stays black.
+      scratch.p.set(0, 1.9, -(d.wheelbase / 2 + d.overhangF) + 1).applyMatrix4(o.matrixWorld);
+      scratch.d.set(0, -0.095, -1).transformDirection(o.matrixWorld);
+      SPOT.intensity = 240 * l.head * night;
       this._spot.set(SPOT);
     }
     if (point) {

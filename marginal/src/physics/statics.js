@@ -18,13 +18,15 @@ export class StaticColliders {
    * @param {(desc: object, kind: string, tag: object) => object} o.create collider with groups and tag
    * @param {(collider: object) => void} o.remove
    * @param {() => void} o.sync refresh query state
+   * @param {() => number} o.seen how often query state was refreshed so far
    */
-  constructor(ctx, { create, remove, sync }) {
+  constructor(ctx, { create, remove, sync, seen }) {
     this.ctx = ctx;
     this.create = create;
     this.remove = remove;
     this.sync = sync;
-    /** '<tile key>.<q>' → { tile, q, colliders, built } for every LOD0 quadrant. */
+    this.seen = seen;
+    /** '<tile key>.<q>' → { tile, q, colliders, built, at } for every LOD0 quadrant. */
     this.quads = new Map();
     this.count = 0;
     this._waiters = [];
@@ -43,7 +45,7 @@ export class StaticColliders {
       this.check();
       return;
     }
-    const quad = { tile, q, colliders: [], built: false };
+    const quad = { tile, q, colliders: [], built: false, at: 0 };
     this.quads.set(key, quad);
     const current = () => this.quads.get(key) === quad;
     this.ctx.scheduler.add(() => this._build(quad, current), { priority: 0, tile, q, label: 'physics.quad' });
@@ -59,6 +61,12 @@ export class StaticColliders {
       this._waiters.push({ x, z, r, resolve });
       this.check();
     });
+  }
+
+  /** Colliders of a quadrant exist and a step or a sync has run since, so that queries see them. */
+  isBuilt(tile, q) {
+    for (const quad of this.quads.values()) if (quad.tile === tile && quad.q === q) return quad.built && this.seen() > quad.at;
+    return false;
   }
 
   /** Resolve the waiters whose condition holds. */
@@ -139,7 +147,10 @@ export class StaticColliders {
       }
     } finally {
       // After an error too: nobody may wait for this quadrant for ever.
-      if (current()) quad.built = true;
+      if (current()) {
+        quad.built = true;
+        quad.at = this.seen();
+      }
       this.check();
     }
   }

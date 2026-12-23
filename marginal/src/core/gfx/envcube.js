@@ -12,18 +12,69 @@ import { plainSkyLight } from './env.js';
 const SIZE = 64;
 const ZENITH = new Color(0.78, 0.83, 0.9);          // of the default sky, relative to its horizon
 
+function cube(name) {
+  const target = new WebGLCubeRenderTarget(SIZE, {
+    type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
+  });
+  target.texture.name = name;
+  return target;
+}
+
+/** `target` and `prefiltered` are in use; a capture in steps goes into a second pair and changes places with them. */
 export class EnvironmentCube {
   constructor(renderer) {
     this.renderer = renderer;
-    this.target = new WebGLCubeRenderTarget(SIZE, {
-      type: HalfFloatType, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
-    });
-    this.target.texture.name = 'core.envCube';
+    this.target = cube('core.envCube');
     this.camera = new CubeCamera(0.1, 60000, this.target);
     this.stage = new Scene();
     this.pmrem = null;
     this.prefiltered = null;
     this.gradient = null;
+    this._back = null;                 // { target, prefiltered }, made by the first capture in steps
+    this._run = null;                  // { object, prefilter, face }
+  }
+
+  /** Start a capture that `step` carries out, one cube face or the prefilter a frame. The object stays borrowable. */
+  begin(object, prefilter) {
+    if (!this.camera.coordinateSystem) {               // the cameras are set up by a first capture
+      this.capture(object, prefilter);
+      return;
+    }
+    if (!this._back) this._back = { target: cube('core.envCube'), prefiltered: null };
+    this._run = { object, prefilter, face: 0 };
+  }
+
+  /** One step of a capture under way. @returns {boolean} true in the frame in which the new one is in use */
+  step() {
+    const run = this._run;
+    if (!run) return false;
+    const { renderer, _back: back } = this;
+    if (run.face < 6) {
+      const { texture } = back.target;
+      const parent = run.object.parent;
+      this.stage.add(run.object);
+      const auto = texture.mipmapsAutoUpdate;
+      texture.mipmapsAutoUpdate = auto && run.face === 5;
+      renderer.setRenderTarget(back.target, run.face);
+      renderer.render(this.stage, this.camera.children[run.face]);
+      renderer.setRenderTarget(null);
+      texture.mipmapsAutoUpdate = auto;
+      this.stage.remove(run.object);
+      if (parent) parent.add(run.object);
+      run.face++;
+      if (run.face < 6 || run.prefilter) return false;
+    } else {
+      back.prefiltered = this._prefilter(back.target, back.prefiltered);
+      [this.prefiltered, back.prefiltered] = [back.prefiltered, this.prefiltered];
+    }
+    [this.target, back.target] = [back.target, this.target];
+    this._run = null;
+    return true;
+  }
+
+  _prefilter(target, into) {
+    if (!this.pmrem) this.pmrem = new PMREMGenerator(this.renderer);
+    return this.pmrem.fromCubemap(target.texture, into);
   }
 
   /**
@@ -34,13 +85,14 @@ export class EnvironmentCube {
    */
   capture(object, prefilter) {
     const parent = object.parent;
+    this._run = null;
+    this.camera.renderTarget = this.target;
     this.stage.add(object);
     this.camera.update(this.renderer, this.stage);
     this.stage.remove(object);
     if (parent) parent.add(object);
     if (!prefilter) return null;
-    if (!this.pmrem) this.pmrem = new PMREMGenerator(this.renderer);
-    this.prefiltered = this.pmrem.fromCubemap(this.target.texture, this.prefiltered);
+    this.prefiltered = this._prefilter(this.target, this.prefiltered);
     return this.prefiltered.texture;
   }
 
@@ -80,6 +132,10 @@ void main() {
 
   dispose() {
     this.target.dispose();
+    if (this._back) {
+      this._back.target.dispose();
+      if (this._back.prefiltered) this._back.prefiltered.dispose();
+    }
     if (this.prefiltered) this.prefiltered.dispose();
     if (this.pmrem) this.pmrem.dispose();
     if (this.gradient) {

@@ -144,6 +144,69 @@ export class RoadGraph extends EdgeGraph {
     return true;
   }
 
+  /**
+   * Can the rest of the network be reached from this edge, and this edge from there? False for one-way roads that
+   * leave the world, courtyards with a one-way exit, islands, and the circuit. Worked out at the first call (some 30 ms).
+   */
+  isConnected(edge) {
+    if (!this._connected) this._connected = this._mainPart();
+    return this._connected[edge] === 1;
+  }
+
+  /** Edges with a directed edge in the largest strongly connected part (Tarjan, without recursion). */
+  _mainPart() {
+    const { nodes, edges } = this;
+    const n = 2 * edges.count;
+    const index = new Int32Array(n);                 // 0: not seen yet
+    const low = new Int32Array(n);
+    const part = new Int32Array(n).fill(-1);
+    const at = new Uint32Array(n);                   // next neighbour to look at
+    const stack = [];
+    const path = [];
+    let count = 0;
+    let parts = 0;
+    let best = -1;
+    let most = 0;
+    const usable = (de) => this.isPermitted(de) && !(edges.flags[de >> 1] & this._circuit);
+    const visit = (de) => {
+      index[de] = low[de] = ++count;
+      at[de] = nodes.adjStart[this.endNode(de)];
+      stack.push(de);
+      path.push(de);
+    };
+    for (let root = 0; root < n; root++) {
+      if (index[root] || !usable(root)) continue;
+      visit(root);
+      while (path.length) {
+        const de = path[path.length - 1];
+        const node = this.endNode(de);
+        const end = nodes.adjStart[node + 1];
+        if (at[de] < end) {
+          const to = nodes.adj[at[de]++];
+          if ((to === (de ^ 1) && end - nodes.adjStart[node] > 1) || !usable(to) || !this.turnAllowed(de, to)) continue;
+          if (!index[to]) visit(to);
+          else if (part[to] < 0) low[de] = Math.min(low[de], index[to]);
+          continue;
+        }
+        path.pop();
+        if (path.length) low[path[path.length - 1]] = Math.min(low[path[path.length - 1]], low[de]);
+        if (low[de] !== index[de]) continue;
+        let size = 0;
+        let m;
+        do {
+          m = stack.pop();
+          part[m] = parts;
+          size++;
+        } while (m !== de);
+        if (size > most) { most = size; best = parts; }
+        parts++;
+      }
+    }
+    const out = new Uint8Array(edges.count);
+    for (let de = 0; de < n; de++) if (part[de] === best) out[de >> 1] = 1;
+    return out;
+  }
+
   /** `control` id met at the end of directed edge `de`. */
   controlAt(de) {
     return this.edges.ctl[de];
@@ -239,6 +302,7 @@ export class RoadGraph extends EdgeGraph {
     if (o.requireFlags && (f & o.requireFlags) !== o.requireFlags) return false;
     if (o.classMask !== undefined && !((o.classMask >> E.cls[e]) & 1)) return false;
     if (o.named && E.name[e] === 0) return false;
+    if (o.connected && !this.isConnected(e)) return false;
     if (o.level !== undefined && E.level[e] !== o.level) return false;
     if (o.heading !== undefined) {
       const dx = E.xz[2 * v + 2] - E.xz[2 * v];

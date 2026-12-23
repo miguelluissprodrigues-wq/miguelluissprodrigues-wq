@@ -139,7 +139,8 @@ night. The north wind blows 1.6 m/s at dawn and 8 m/s from 16:00 to 20:00, plus 
   of noise against 8-bit bands (`dither`) is fixed to the screen.
 - About 60 of the stars are real (Plough, Scorpius, Summer Triangle, Pole Star).
 - **Capture:** `gfx.captureEnvironment` when the sun has moved 1°, the light of the sky changed by 5 %, or time, weather
-  or tier were set; at most once per `captureEvery` frames. The captured sky has clouds and glow, no discs (the key
+  or tier were set; at most once per `captureEvery` frames. It is spread over seven frames (`stepped`), but done at once after a jump of the clock, the
+  weather or the tier. The captured sky has clouds and glow, no discs (the key
   light makes the highlight) and lit ground below the horizon. Its haze is the mean of the horizon, not `fogColor`, so it does not
   depend on where the camera looks.
 
@@ -159,14 +160,12 @@ the key light moves. `scene.environment` is updated on medium and above, never o
 ## Cost
 
 Measured in the harness (software rendering): 1 draw call by day, 2 at night; 1 triangle; `ms` 0.02–0.05 between captures.
-A frame with a capture takes about 1.5 ms of CPU on Low and 4 ms on High, once in some seconds. Boot work
+A capture took about 1.5 ms of CPU on Low and 4 ms on High in one frame; it is now spread over seven frames, once in some seconds. Boot work
 (tables and noise) is about 0.25 s on the test machine, in scheduler slices. The GPU cost of the cloud march has not been measured
 on real hardware.
 
 ## Known limits
 
-- **Not met:** the brief wants the capture spread over frames. Core's hook renders the six faces and the prefilter in one call, about 4 ms of
-  CPU on High, above the 1 ms limit in that frame. It needs a stepped capture in core (one face per frame, then the prefilter).
 - Two evaluations of the light run per frame (`update`, `preRender`), about 3 µs each. They create no objects; the JavaScript engine still
   boxes some numbers (about 250 bytes each).
 - `stats().ms.environment` is a running mean: for some frames after `setTime` or `setWeather` it shows the capture.

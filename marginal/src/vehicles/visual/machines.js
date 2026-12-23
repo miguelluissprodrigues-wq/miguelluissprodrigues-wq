@@ -26,6 +26,13 @@ function plate(b, at, w = 0.1, h = 0.075) {
 /** The steering axis runs through the front wheel's centre; it leans back by `RAKE` (also in the shader). */
 export const RAKE = 0.44;
 
+/** Handlebars and foot rests of the machines, as `carCockpit`; `wheel` is the circle whose upper sides (70° from the top) are the grips. */
+export const MACHINE_COCKPITS = {
+  scooter_a: { floor: 0.31, wheel: { x: 0, y: 0.9, z: -0.26, radius: 0.29, tilt: 0 } },
+  moto_a: { floor: 0.37, wheel: { x: 0, y: 0.9, z: -0.32, radius: 0.33, tilt: 0 } },
+  tuk_a: { floor: 0.32, wheel: { x: 0, y: 0.98, z: -0.6, radius: 0.15, tilt: 0 } },
+};
+
 export function* buildScooter(b, entry, design, level) {
   const { dims, seats } = entry;
   const near = level === 'near';

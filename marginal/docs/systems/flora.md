@@ -67,7 +67,7 @@ Uses `gfx.tileMask` channel `flora`. Holds the stream (`flora.rebuild`) while it
 
 ## Where plants grow (`scatter.js`)
 
-Depends on the seed, world coordinates, the data of one tile, the two world grids and the road graph only. Candidates lie on grids aligned
+Depends on the seed, world coordinates, the data of one tile, the two world grids, the road and the path graph only. Candidates lie on grids aligned
 to the world. It tests the 1 m class grid, never the cover raster alone (except for far clumps). Allowed: ground, lawn, meadow,
 scrub, forest, farmland, garden, golf, dune, bare, dirt, rock; at least 0.6 m above the sea; clear of every other class (2 m for
 trees, 1.1 to 1.4 m for shrubs), of footprints, barriers, parking slots, props and placed trees.
@@ -76,7 +76,8 @@ trees, 1.1 to 1.4 m for shrubs), of footprints, barriers, parking slots, props a
   `bridge` flag (these also reach in from the next tile) is stamped with half its width + 3 m (`BLOCK.DECK`). Neither single
   plants nor clumps nor ground cover grow there, however high the deck.
 - Every other road edge except tunnels is stamped with half its width: some are painted narrower than they are.
-
+- Every edge of `world.paths` except underpasses with half its width + 0.3 m: many footpaths are not painted. The system loads the path
+  graph itself at the end of `init`; tile jobs asked for before it is in wait for it, under the hold `flora.paths`.
 
 - Forest: a candidate per 7.2 m, by stands of about 130 m. West of 9.445° W below 110 m: stone and maritime pine. From 60 m up more
   and more eucalyptus and oak; elsewhere pine and oak. Bushes below.
@@ -127,8 +128,8 @@ it; noon and golden hour do not differ):
 | data, alcabideche | low | 11 | 22576 | 0 / 0 | 165 | 2278 | 2855 | 19 |
 
 CPU of the hooks: 0.01 to 0.7 ms per frame, smoothed, with the camera at rest; while it moves the casters (every 5 m) and new cover
-cells come on top, not measured apart. Textures by calculation: leaf atlas 8 MB (Low 2 MB), impostors 31 MB with their depth buffer
-(Low 17 MB). Instance buffers about 4 MB on High on the real world.
+cells come on top, not measured apart. Textures by calculation: leaf atlas 8 MB (Low 2 MB), impostors 21 MB
+(Low 12 MB; their depth buffer is freed after the baking). Instance buffers about 4 MB on High on the real world.
 Scheduler, real world, High, three teleports: slices average 0.1 ms; 43 of 6500 took more than 4 ms (at most 15 ms) on the
 shared, loaded build machine; not told apart from preemption.
 
@@ -137,10 +138,6 @@ shared, loaded build machine; not told apart from preemption.
 - A building whose centroid lies in the neighbouring tile is not known to the scatter (it may read one tile only). In gardens the
   12 m strip avoids it. In woods and meadows a plant can stand in the part that reaches over the border: 5 of 861 000 in the
   whole real world.
-- **Paths.** The scatter does not read `paths.json`. Where a path is not painted in the class grid, wild plants can stand on it,
-  even on its centre line: about 880 of 861 000 lie within half the width of a path, nearly all in woods and scrub on kind `path`.
-  They have no colliders. Whoever walks along
-  `world.paths` passes through them.
 - `surfaceAt` decides by 1 m cells: a street tree at the very kerb can stand 12 cm deep in the pavement.
 - The cross-fades are dithered; without temporal anti-aliasing the pattern can be seen in a still, most of all on Low.
 - Impostors are lit without shadows: a tree in the shade of a building is too bright beyond the mesh radius.

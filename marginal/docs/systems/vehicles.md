@@ -64,7 +64,7 @@ Fields: `id` (number, unique), `type`, `spec`, `tuning`, `mass`, `body`, `object
 
 ### Where vehicles can move (R10f)
 
-`quad:lod 0` is sent *before* physics has built the decks, kerbs and walls of the quadrant (0 to some 35 frames
+`solidAt` asks `physics.isBuilt`. `quad:lod 0` is sent *before* physics has built the decks, kerbs and walls of the quadrant (0 to some 35 frames
 earlier). A **dynamic** vehicle therefore moves only while `solidAt` is true under its origin and both axles.
 Otherwise it is put to sleep where it is (`frozen`, speed 0) and goes on by itself once the colliders exist. So a
 car spawned too early on a bridge does not fall, but the default `y` is wrong there: until the colliders exist
@@ -97,7 +97,7 @@ gear. Do that only where `vehicles.solidAt` is true at the vehicle and both its 
   `2·mass·9.81/60` only, at most once per pair per 0.25 s. Landing hard on the ground counts.
 - Characters give no impulse, so no `vehicle:impact`: use `contact:start` of the physics bus (R8).
 
-Consumed: `impact` of `physics.events`, `quad:lod`. Nothing is saved. Everything is gone after a re-initialisation.
+Consumed: `impact` of `physics.events`. Nothing is saved. Everything is gone after a re-initialisation.
 
 ## Model
 
@@ -166,11 +166,13 @@ Flat dry asphalt, in Node (`vehicles.performance.test.mjs` prints this table). B
 | `vehicles.spawn(type = 'hatch_a', x?, z?, heading?, options?)` → id | default: in front of the camera |
 | `vehicles.despawn(id)`, `list()`, `state(id)`, `stats()` | without id: the newest |
 | `vehicles.drive(id, inputs, seconds = 1)` → ticks | or a list `[{ seconds, throttle, … }]` as `inputs`; the last input stays latched |
-| `vehicles.driveTo(id, x, z, { speed = 40, analogue })` → number of points, null without a way | drives the right-hand lanes with keys only (`autodrive.js`); ignores traffic and signals |
+| `vehicles.driveTo(id, x, z, { speed = 40, analogue })` → number of points, null without a way | starts in the direction the vehicle faces; drives the right-hand lanes with keys only (`autodrive.js`); ignores traffic and signals |
 | `vehicles.follow(id, [[x, z, km/h?], …], options)`, `vehicles.progress(id)` | the same along given points; `{ done, next, off, worst }` in m |
 | `vehicles.telemetry(id \| null)` | text per wheel (load, slip, force, travel, surface) and lines: load blue, drive yellow, side pink, 4 kN per metre |
 
 Tier knobs: none. The physics is the same on every tier; the visual has the knobs.
+
+At `init` the geometry of all models is queued with `warmVehicleVisuals` (background jobs, not awaited).
 
 ## Known limits
 
@@ -181,9 +183,8 @@ Tier knobs: none. The physics is the same on every tier; the visual has the knob
 - The weight of a wheel presses on a dynamic body under it, but its tyre forces do not, and the speed of that body
   is not seen.
 - The classic has weak stability control on purpose: full throttle and full lock held together make it slide out after some 3 s.
-- The scripted driver follows lanes to about 1.5 m, 2 m with the bus; it cannot free itself once stuck. Where a route
-  turns back between the two carriageways of a road (radius under 1 m, for example at −359, 608 in the real town) no car
-  can follow: it runs up to 8.5 m wide.
+- The scripted driver follows lanes to about 1.5 m, 2 m with the bus, up to 6 m in the tightest junctions; it cannot free itself
+  once stuck. It ignores bridge parapets: on the ramp at (2230, −340) it scrapes along one.
 - Beyond the world rectangle there is no ground; whoever drives keeps the vehicle inside.
 - Damage looks at the impulse only, not at what was hit.
 

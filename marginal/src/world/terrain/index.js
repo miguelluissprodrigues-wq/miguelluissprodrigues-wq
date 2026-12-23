@@ -31,8 +31,8 @@ import { backdropShader, farShader, lookShader, nearFragment, nearVertex } from 
  */
 const KNOBS = {
   low: { near1024: 100, detail: 256, normals: false, rich: false, puddles: false, wear: true, fade: [0.4, 0.95], relief: 1, overview: 0.5, coarse: 250, first: 250, grow: 1.22 },
-  medium: { near1024: 100, detail: 512, normals: true, rich: true, puddles: false, wear: true, fade: [0.35, 0.95], relief: 160, overview: 1, coarse: 250, first: 150, grow: 1.09 },
-  high: { near1024: 150, detail: 512, normals: true, rich: true, puddles: true, wear: true, fade: [0.35, 0.95], relief: 220, overview: 1, coarse: 125, first: 100, grow: 1.06 },
+  medium: { near1024: 100, detail: 512, normals: true, rich: true, puddles: false, wear: true, fade: [0.35, 0.95], relief: 160, overview: 0.8, coarse: 250, first: 150, grow: 1.09 },
+  high: { near1024: 150, detail: 512, normals: true, rich: true, puddles: true, wear: true, fade: [0.35, 0.95], relief: 220, overview: 0.8, coarse: 125, first: 100, grow: 1.06 },
   ultra: { near1024: 150, detail: 512, normals: true, rich: true, puddles: true, wear: true, fade: [0.35, 0.95], relief: 280, overview: 1, coarse: 125, first: 100, grow: 1.05 },
 };
 /** Skirt depths in metres (A.2). */
@@ -776,6 +776,7 @@ void main() {
         uTerClass: u(classUniforms(world.classes.surface)), uTerDetail: u(detail.texture), uTerFlat: u(flat),
         uTime: gfx.uniforms.uTime, uWetness: gfx.uniforms.uWetness, uRain: gfx.uniforms.uRain,
         uTerOverview: u(null), uTerWorld: u(new Vector4(xMin, zMin, 1 / (xMax - xMin), 1 / (zMax - zMin))), uTerDebug: u(0),
+        uTerShore: u(null), uTerShoreGrid: u(new Vector4(1, 1, 0, 0)), uTerRunUp: u(-1),
       };
       const plain = new DataTexture(new Uint8Array([140, 140, 104, 255]), 1, 1);       // until the picture is in
       plain.colorSpace = SRGBColorSpace;
@@ -811,7 +812,14 @@ void main() {
 
     preRender() {
       if (!near) return;
-      near.u0.uTerFade.value.w = ctx.systems.ocean ? 1 : 0;       // the ocean draws basins there
+      const { ocean } = ctx.systems;
+      near.u0.uTerFade.value.w = ocean ? 1 : 0;                   // the ocean draws basins there
+      const shore = ocean && ocean.shoreMap;
+      if (shore) {
+        shared.uTerShore.value = shore.texture;
+        shared.uTerShoreGrid.value = shore.grid;
+      }
+      shared.uTerRunUp.value = shore ? ocean.runUp : -1;
       resizeMaps();
       painter.tick();
     },

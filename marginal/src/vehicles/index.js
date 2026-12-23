@@ -3,8 +3,7 @@
  * docs/systems/vehicles.md). Models come from `visual/index.js`, or a box stand-in.
  *
  * Emits `vehicle:spawn { vehicle }`, `vehicle:despawn { vehicle }`, `vehicle:wrecked { vehicle }`,
- * `vehicle:impact { vehicle, other, impulse, point, normal }`. Consumes `impact` of the physics bus
- * and `quad:lod`.
+ * `vehicle:impact { vehicle, other, impulse, point, normal }`. Consumes `impact` of the physics bus.
  * Tier knobs: none of its own (the visual has them): physics is the same on every tier.
  * Debug: `vehicles.spawn|despawn|list|state|drive|follow|driveTo|progress|telemetry|stats`.
  */
@@ -132,7 +131,10 @@ export default function create(ctx) {
         standins = new Standins(ctx);
         ctx.scene.add(root);
         try {
-          ({ createVehicleVisual: createVisual, disposeVehicleVisuals: disposeVisuals } = await import('./visual/index.js'));
+          const module = await import('./visual/index.js');
+          createVisual = module.createVehicleVisual;
+          disposeVisuals = module.disposeVehicleVisuals;
+          module.warmVehicleVisuals(ctx).catch((error) => ctx.debug.error('vehicles', error, 'warm'));   // in slices, not awaited
         } catch (error) {
           console.warn('vehicles: box stand-ins, no visual module: ' + error.message);
         }
@@ -242,7 +244,6 @@ export default function create(ctx) {
 
     dispose() {
       if (off) off();
-      if (ground) ground.dispose();
       if (telemetry) telemetry.dispose();
       for (const v of list) drop(v);
       list.length = 0;
@@ -303,7 +304,9 @@ export default function create(ctx) {
     debug.register('vehicles.driveTo', (id, x, z, options) => {
       const v = byId(id);
       const p = v.body.translation();
-      const points = laneRoute(ctx.world, { x: p.x, z: p.z, y: p.y }, { x, z });
+      const f = v.forward;
+      const from = { x: p.x, z: p.z, y: p.y };             // first in the direction it faces: it does not turn on the spot
+      const points = laneRoute(ctx.world, { ...from, heading: Math.atan2(f.x, -f.z) }, { x, z }) || laneRoute(ctx.world, from, { x, z });
       if (points) scripts.set(v, new AutoDrive(v, points, options));
       return points && points.length;
     });

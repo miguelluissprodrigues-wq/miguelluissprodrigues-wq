@@ -13,6 +13,7 @@ in LOD0 quadrants the basins and water of `pool` and `water` polygons. Answers h
 | `depthAt(x, z)` | depth of the still sea in metres, 0 on land (`max(0, −world.heightAt)`) |
 | `exposureAt(x, z)` | 0…1, how open the place is to the Atlantic swell: about 1 at Guincho and Cabo Raso, 0.85 at Boca do Inferno, 0.35 at Tamariz, 0.12 in Cascais bay, 0 in the marina. For surf sound and spray |
 | `runUp` | metres above y = 0 that waves wet on an open beach (0.26 by default) |
+| `shoreMap` | `{ texture, grid }`: the exposure for shaders, red channel at `(p − worldMin) · grid.xy + 0.5 · grid.zw`. Null before `init` |
 | `waves` | the live `WaveState`, read-only: `windSpeed`, `bound` (largest possible \|height\|) |
 
 - "Now" is `ctx.time.now`: valid in every hook, still while paused.
@@ -38,7 +39,7 @@ const y = ctx.systems.ocean ? ctx.systems.ocean.drawnHeightAt(boat.x, boat.z) : 
 ```
 
 Events consumed: `quad:lod`, `tile:exit`, `game:teleport`, `quality:change`. Emits none. Reads
-`ctx.env.weather.wind`, `ctx.env.key`, `ctx.gfx.uniforms`. No strings, settings, saved state or colliders.
+`ctx.env.weather.wind`, `ctx.env.key`, `ctx.gfx.uniforms` (light of sun or moon: `uKeyDir`, `uKeyColor`). No strings, settings, saved state or colliders.
 
 ## Debug commands
 
@@ -101,8 +102,8 @@ map 4.5 MB, two tiles of 256². CPU per frame under 0.1 ms.
 
 - `terrain` discards the ground inside `pool` and `water` polygons at LOD0. Basins appear when their job is
   done, without waiting for the hole; before it they are hidden by the ground.
-- **Wet sand.** This system cannot darken the ground above the water. `terrain` should darken sand from below 0 up to
-  `ocean.runUp` × `exposureAt`, fading out over another 0.25 m. For a band that follows each wave, include
+- **Wet sand.** `terrain` darkens sand, rock and dune from below 0 up to `runUp` × exposure, fading out over another 0.25 m; it samples
+  `shoreMap`. For a band that follows each wave, include
   `shoreGlsl` and `waveGlsl` from the uniforms of `ocean.sea` and wet the ground below
   `seaShoreHeight(x, z, d, e, s)`; that costs two texture units.
 

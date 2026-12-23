@@ -30,7 +30,9 @@ test('src has at most 220 files of allowed types', () => {
 });
 
 test('imports are relative, three, three/addons or rapier; addons do not pull in WebGPU', async () => {
-  const pattern = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"`])([^'"`]+)\1/g;
+  // `import … from 'x'`, `export … from 'x'`, `import 'x'` at the start of a statement, `import('x')` anywhere. A word
+  // `from` elsewhere is not an import: `'from' in x && y === 'z'`.
+  const pattern = /(?:^\s*(?:import|export)\s[^'"`;]*?\bfrom\s*|^\s*import\s*|\bimport\s*\(\s*)(['"`])([^'"`]+)\1/gm;
   const bad = [];
   for (const { path, text } of code) {
     for (const [, , name] of bare(text).matchAll(pattern)) {

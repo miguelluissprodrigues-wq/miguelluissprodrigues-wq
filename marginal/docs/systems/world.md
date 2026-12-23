@@ -137,12 +137,13 @@ node a. The methods live on the prototype: call them as `world.roads.x()`.
 | `nodeNear(x, z, maxDist = ∞)` | node id or −1 |
 | `nearestEdge(x, z, opts?, out?)` | see below; null if none |
 | `route(from, to, opts?)`, `routeLine(route)` | see below |
+| `isConnected(edge)` | the rest of the network can be reached from this edge and it from there. False for 46 of 1,079 km of the real world: one-way roads that leave it, courtyards, islands, and the circuit. First call about 12 ms |
 | `flagMask(...names)` | bit mask of `edgeFlag` names |
 
 **`nearestEdge`** returns `{ edge, s, dist, offset, x, z, dir, heading }`: the nearest point
 of a centreline, `offset` signed (right of a→b), `heading` the direction of travel `dir`.
 Reuse one `out` object per caller in per-tick code. Options: `maxDist` (m), `excludeFlags`,
-`requireFlags` (masks), `classMask` (bit per `roadClass` id), `named: true`, `level`,
+`requireFlags` (masks), `classMask` (bit per `roadClass` id), `named: true`, `connected: true` (only edges with `isConnected`), `level`,
 `heading` with `headingTol` (default π/3; one-way edges only match their direction; sets
 `dir`), `y` with `maxDy` (default 3 m; picks the deck or the street below it).
 Circuit edges are included unless excluded by mask.
@@ -159,7 +160,8 @@ if (world.roads.nearestEdge(x, z, near, hit)) speedLimit = world.roads.edges.spe
 give an empty route. Null means that there is no route. A node or edge that does not exist (also 1.5 or −1), or a
 `dir` other than 0, 1 and −1, throws `RangeError`; an end that is no id and no object, has no
 position or holds NaN throws `TypeError`. Rules: one-way, turn
-restrictions, no U-turn except at a dead end (`uTurns: true` lifts it), circuit edges only
+restrictions, no U-turn except at a dead end (`uTurns: true` lifts it); a turn sharper than 150° at a node that is no dead end, also
+across a piece of road under 5 m, costs 120 s (1500 m with `metric: 'distance'`), so routes do not turn back between two carriageways; circuit edges only
 with `circuit: true`, edges with a flag in `avoid` (mask) never, except the start and target
 edges. Default cost is seconds at the speed limit × a class weight (+4 % per rank, private
 × 2, unpaved × 1.5, narrow × 1.25) plus a delay per control; `metric: 'distance'` is
@@ -249,7 +251,7 @@ Also exported: `decodePng(bytes, { inflate? }) → { width, height, channels, da
   - `spawn`, `respawn` and `meet` anchors, in every world: not inside a solid building (a canopy is not
     solid), and 2 m of clear ground (rule `13.7 clear ground`; 0.1 m of it is allowed for rounding).
     Obstacles count when they reach into the 2 m above the anchor, so a deck and the street under it do
-    not disturb each other. The pipeline's validator has the first of the two rules only.
+    not disturb each other. The pipeline's validator checks both rules as well.
   - Key order (rule `2.3 json`): every file, every section, every class entry. Unknown keys are ignored.
   - Width and depth of the world are multiples of `tileSize`; its bounds need not be.
   - A road deck cut inside its abutment metres: both pieces are exempt there from lying on the edge,
@@ -296,4 +298,3 @@ Readings taken where section 15 is ambiguous or contradicts another rule:
   reads as the neighbouring class: the fixture's plane trees, 0.4 m from the kerb, get no `raise` and
   stand 12 cm deep in the pavement.
 - In the fixture the footbridge clears the street by about 3 m only.
-- The loader has run on the fixture and on synthetic records only; the real `data/` did not exist yet.

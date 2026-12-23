@@ -9,7 +9,10 @@ const PITCH_LIMIT = 1.55;
 const SPEED = 14;                              // m/s; × 6 with sprint
 const EYE = 2;                                 // m above ground after a teleport
 
+const CLEAR = 0.45;                            // m between the chase camera and a wall
+
 const forward = new Vector3();
+const away = new Vector3();
 const target = new Vector3();
 const quat = new Quaternion();
 
@@ -28,6 +31,8 @@ export class DebugCam {
     this.chase = { distance: 7.5, height: 1.4, pitch: -0.2 };
     this._object = null;
     this._yaw = 0;
+    this._reach = Infinity;                    // m from the chased object, walls respected
+    this._cast = null;
     this._orbit = { yaw: 0, pitch: 0, idle: 0 };
     this._off = ctx.events.on('game:teleport', ({ x, y, z, heading }) => {
       if (!this._object) this.place(x, z, heading, y);
@@ -107,6 +112,21 @@ export class DebugCam {
     return Math.hypot(forward.x, forward.z) < 0.05 ? this._yaw : Math.atan2(forward.x, -forward.z);
   }
 
+  /** How far from the object the camera can go before something solid: walls, decks, not poles and trunks. */
+  _room(from, dir, distance) {
+    const { physics } = this.ctx.systems;
+    if (!physics || !physics.world) return distance;
+    this._cast ||= {
+      out: {},
+      filter: (collider) => {
+        const { source } = physics.tagOf(collider);
+        return source === 'building' || source === 'deck' || source === 'terrain';
+      },
+    };
+    const hit = physics.raycast(from, dir, distance + CLEAR, physics.GROUPS.TERRAIN | physics.GROUPS.STATIC, this._cast);
+    return hit ? Math.max(hit.distance - CLEAR, 1.2) : distance;
+  }
+
   _chase(dt) {
     const { input, world } = this.ctx;
     const o = this._orbit;
@@ -132,9 +152,17 @@ export class DebugCam {
     const p = this.pose;
     p.yaw = yaw;
     p.pitch = pitch;
-    p.x = target.x - Math.sin(yaw) * Math.cos(pitch) * this.chase.distance;
-    p.z = target.z + Math.cos(yaw) * Math.cos(pitch) * this.chase.distance;
-    p.y = target.y + this.chase.height - Math.sin(pitch) * this.chase.distance;
+    target.y += this.chase.height;
+    away.set(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    // At once in front of a wall, slowly back again behind it.
+    const free = this._room(target, away, this.chase.distance);
+    this._reach = dt === 0 || free < this._reach ? free : Math.min(free, this._reach + (free - this._reach) * (1 - Math.exp(-3 * dt)) + 0.01);
+    p.x = target.x + away.x * this._reach;
+    // With a wall close behind, from higher up and more from above, or the picture would be full of roof.
+    const pressed = 1 - Math.min(this._reach / this.chase.distance, 1);
+    p.y = target.y + away.y * this._reach + 1.6 * pressed;
+    p.pitch -= 0.45 * pressed;
+    p.z = target.z + away.z * this._reach;
     p.y = Math.max(p.y, world.heightAt(p.x, p.z) + 0.5);
     this._write();
   }

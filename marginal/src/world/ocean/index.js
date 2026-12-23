@@ -138,7 +138,7 @@ export default function create(ctx) {
       const u = gfx.uniforms;
       uniforms = {
         uTime: u.uTime, uCamPos: u.uCamPos, uFogColor: u.uFogColor, uFogDensity: u.uFogDensity, uEnvMap: u.uEnvMap,
-        uKeyDir: { value: new Vector3(0, 1, 0) }, uKeyColor: { value: new Color() }, uSkyTint: { value: new Color(1, 1, 1) },
+        uKeyDir: u.uKeyDir, uKeyColor: u.uKeyColor, uSkyTint: { value: new Color(1, 1, 1) },
         uWaves: { value: state.waves }, uSurf: { value: state.surf },
         uCentre: { value: new Vector2() }, uFade: { value: new Vector2() },
         uDrift: { value: drift }, uDriftSlow: { value: driftSlow }, uSea: { value: new Vector4() }, uCaustic: { value: 1 },
@@ -210,8 +210,6 @@ export default function create(ctx) {
       uniforms.uCentre.value.set(
         Math.round(camera.matrixWorld.elements[12] / snap) * snap, Math.round(camera.matrixWorld.elements[14] / snap) * snap,
       );
-      uniforms.uKeyDir.value.copy(env.key.dir).normalize();
-      uniforms.uKeyColor.value.copy(env.key.color).multiplyScalar(env.key.intensity);
       uniforms.uCaustic.value = causticStrength(env, knobs.low);
       const tint = uniforms.uSkyTint.value.setRGB(1, 1, 1);
       if (!ctx.systems.environment) {
@@ -274,6 +272,14 @@ export default function create(ctx) {
     /** Metres above y = 0 that the run-up of a wave wets on an open beach. */
     get runUp() {
       return (0.03 + state.surf[3]) * 1.3;
+    },
+
+    /**
+     * The exposure of `exposureAt` for shaders: `{ texture, grid }`, null before `init`. Red channel at the texture
+     * coordinate `(p - worldMin) * grid.xy + 0.5 * grid.zw`; the texture is this system's.
+     */
+    get shoreMap() {
+      return uniforms && { texture: uniforms.uShore.value, grid: uniforms.uShoreGrid.value };
     },
 
     /** The live wave numbers (read-only): `waves`, `surf`, `windSpeed`, `bound`. */

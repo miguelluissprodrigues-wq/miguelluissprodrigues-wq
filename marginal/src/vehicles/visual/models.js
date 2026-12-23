@@ -3,9 +3,9 @@
  * Three-free, so the tests measure in Node exactly what the game draws.
  */
 import { VEHICLES } from '../../content/vehicles.js';
-import { buildCar } from './car.js';
+import { buildCar, carCockpit } from './car.js';
 import { DESIGNS } from './designs.js';
-import { TUK, buildMoto, buildScooter, buildTuk } from './machines.js';
+import { MACHINE_COCKPITS, TUK, buildMoto, buildScooter, buildTuk } from './machines.js';
 import { Builder, LAMP, MAT, box, style } from './mesh.js';
 import { Shell } from './shell.js';
 
@@ -16,6 +16,22 @@ export const LEVELS = ['near', 'mid', 'far', 'box'];
 export function entryOf(id) {
   if (!Object.hasOwn(VEHICLES, id)) throw new RangeError('unknown vehicle type: ' + id);
   return VEHICLES[id];
+}
+
+const cockpits = new Map();
+
+/**
+ * Driver's place of a type, vehicle frame, metres and radians: `{ hip: { x, y, z }, floor (height),
+ * wheel: { x, y, z, radius, tilt } }` with the hub of the steering wheel, or the middle of the handlebar.
+ * Shared and read-only.
+ */
+export function cockpitOf(id) {
+  if (!cockpits.has(id)) {
+    const entry = entryOf(id);
+    const { x, y, z } = entry.seats[0];
+    cockpits.set(id, { hip: { x, y, z }, ...(MACHINE_COCKPITS[id] ?? carCockpit(new Shell(entry.dims, DESIGNS[id]), entry, DESIGNS[id])) });
+  }
+  return cockpits.get(id);
 }
 
 const MACHINES = { scooter_a: buildScooter, moto_a: buildMoto, tuk_a: buildTuk };

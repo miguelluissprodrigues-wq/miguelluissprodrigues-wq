@@ -1338,8 +1338,12 @@ export function validateWorld(root, opts = {}) {
       for (const a of meets) {
         const [X, Z] = [place.anchors.xz[2 * a] - x0, place.anchors.xz[2 * a + 1] - z0];
         if (X < 0 || Z < 0 || X >= T || Z >= T) continue;
-        const top = shape.surf.reduce((c, r, i) => (inPolygon(r, X, Z) ? t.surf.cls[i] : c), -1);
-        if (top === SURFACES.indexOf('garden')) fail('13.7 anchors', 'places.json', `${place.anchors.id[a]} lies on a garden`);
+        // with a metre to spare on every side: the game looks the surface up in cells of 1 m
+        const on = [[0, 0], [10, 0], [-10, 0], [0, 10], [0, -10]].map(([dx, dz]) =>
+          shape.surf.reduce((c, r, i) => (inPolygon(r, X + dx, Z + dz) ? t.surf.cls[i] : c), -1));
+        const garden = SURFACES.indexOf('garden');
+        if (on[0] === garden) fail('13.7 anchors', 'places.json', `${place.anchors.id[a]} lies on a garden`);
+        else if (on.includes(garden)) fail('13.7 anchors', 'places.json', `${place.anchors.id[a]} lies less than 1 m from a garden`);
       }
 
       // Props and slots.

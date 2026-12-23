@@ -512,13 +512,30 @@ function mirrors(b, shell, design, S, near) {
   });
 }
 
+/**
+ * Where the driver's hands and feet go: `{ floor, wheel: { x, y, z, radius, tilt } }`, vehicle frame. `floor` is the
+ * height of the floor, the rest the steering wheel's hub.
+ */
+export function carCockpit(shell, entry, design) {
+  const d = entry.seats[0];
+  const van = design.slide || design.bus;
+  const dashY = design.open ? 0.84 : design.bus ? 1.38 : shell.section(design.screen[0]).ys - 0.01;
+  return {
+    floor: Math.max(d.y - 0.33, shell.section(shell.length / 2).yb + 0.05),
+    wheel: {
+      x: d.x, y: Math.min(dashY + (van ? 0.02 : -0.04), d.y + 0.42), z: d.z - 0.42 - (design.bus ? 0.12 : 0),
+      radius: design.bus ? 0.23 : 0.18, tilt: van ? 0.85 : 0.42,
+    },
+  };
+}
+
 function interior(b, shell, entry, design, S, level) {
   const near = level === 'near';
   const { seats } = entry;
   const d = seats[0];
   const color = design.interior ?? 0x3a3b3e;
   const van = design.slide || design.bus;
-  const floorY = Math.max(d.y - 0.33, shell.section(shell.length / 2).yb + 0.05);
+  const { floor: floorY, wheel } = carCockpit(shell, entry, design);
   if (near) {                                                 // floor tub, so that the seats stand on something
     const n0 = design.bus ? 0.3 : (design.screen?.[0] ?? 1.5) + 0.1; const n1 = design.open ? 2.9 : design.bed ? 3.36 : (design.backlight?.[1] ?? shell.length) - 0.12;
     const w = shell.section((n0 + n1) / 2).P * 1.76;
@@ -526,7 +543,7 @@ function interior(b, shell, entry, design, S, level) {
     if (design.deck && !design.open) box(b, [0, shell.section(design.deck).ys - 0.07, design.backlight[1] - 0.22 + shell.z0], [w * 0.8, 0.03, 0.5], 0, S.inner);
   }
   // Dashboard: from the foot of the screen to in front of the wheel.
-  const wheelZ = d.z - 0.42 - (design.bus ? 0.12 : 0);
+  const wheelZ = wheel.z;
   const front = design.open ? 1.62 + shell.z0 : design.screen[0] + 0.06 + shell.z0;
   const dashY = design.open ? 0.84 : design.bus ? 1.38 : shell.section(design.screen[0]).ys - 0.01;
   const depth = Math.max(wheelZ - 0.1 - front, 0.18);
@@ -536,7 +553,7 @@ function interior(b, shell, entry, design, S, level) {
     box(b, [d.x, dashY + 0.01, wheelZ - 0.17], [0.34, 0.07, 0.12], 0.025, S.dash);
     if (!van) box(b, [0, d.y - 0.12, d.z - 0.25], [0.2, 0.22, 0.75], 0.03, S.dash);
   }
-  steeringWheel(b, [d.x, Math.min(dashY + (van ? 0.02 : -0.04), d.y + 0.42), wheelZ], van ? 0.85 : 0.42, level, design.bus ? 0.23 : 0.18);
+  steeringWheel(b, [wheel.x, wheel.y, wheel.z], wheel.tilt, level, wheel.radius);
   // Seats: front ones apart, rear bench as one.
   const rows = new Map();
   seats.forEach((s) => { const key = Math.round(s.z * 4); rows.set(key, [...(rows.get(key) ?? []), s]); });

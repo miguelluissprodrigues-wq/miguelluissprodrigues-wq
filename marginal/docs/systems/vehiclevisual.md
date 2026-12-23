@@ -44,10 +44,20 @@ Moving far traffic may live in the batch too (`setPose`, `setWheels`).
 
 **`warmVehicleVisuals(ctx, ids?, levels?) → Promise`** builds geometry in a scheduler job (priority 3) that
 yields between parts. Without it a type is built in the frame that first needs it: measured in the browser on the busy
-build machine about 110 ms for `near`, 37 ms for `mid`, 8–37 ms for the first `far`. **Call it once, in the `init`
-of `vehicles` without awaiting it, or on `game:ready`.** The `vehicles` system does
-not do so yet. Of its 8 000 slices 7 last longer than 2 ms once the code is optimised (5 ms at most); in the first
+build machine about 110 ms for `near`, 37 ms for `mid`, 8–37 ms for the first `far`. The `vehicles` system calls it once in its `init`, without awaiting it. Of its 8 000 slices 7 last longer than 2 ms once the code is optimised (5 ms at most); in the first
 seconds, before that, 2 % do (measured in Node).
+
+**`cockpitOf(typeId) → { hip: { x, y, z }, floor, wheel: { x, y, z, radius, tilt } }`** — where a driver sits, vehicle frame, metres and
+radians: hip point of seat 0, height of the floor or the foot rests, hub of the steering wheel. For two- and three-wheelers `wheel` is the circle
+whose upper sides are the grips. Shared, read-only, three-free. For the `drive` clip of `characters`, whose numbers count from the hip point:
+
+```js
+const { hip, floor, wheel } = cockpitOf(car.type);
+car.object3D.add(who.object3D);
+who.object3D.position.set(hip.x, hip.y, hip.z);
+who.play('drive', { fade: 0, floor: hip.y - floor,
+  wheel: { ...wheel, x: wheel.x - hip.x, y: wheel.y - hip.y, z: wheel.z - hip.z } });
+```
 
 **`disposeVehicleVisuals(ctx)`** frees material, lettering and geometry; only after every visual and batch is
 disposed. **`plateFor(seed)`**, **`VEHICLE_KNOBS`**, **`LEVELS`**.
@@ -63,6 +73,9 @@ main, glass, proxy, bounds }`, `buildShell(id, level)`.
 
 Events: none. `turntable.js` is a stage for the harness that no manifest lists: serve it under a registered id
 (`tests/e2e/vehiclevisual.turntable.mjs`); command `vehiclevisual.show({ vehicles, parked, camera })`.
+
+The real head lamp of a single visual is one spot light of 240 cd × `uNight` at 1.9 m, a metre inside the nose, tilted 5° down: higher
+than the lamps, because a matt road lit at their height stays black.
 
 ## Tier knobs (`VEHICLE_KNOBS`, `library.js`)
 

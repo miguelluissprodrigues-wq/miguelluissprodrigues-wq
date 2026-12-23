@@ -92,6 +92,7 @@ export class Gfx {
     this.uniforms = {
       uTime: u(0), uNight: u(0), uWetness: u(0), uRain: u(0),
       uSunDir: u(new Vector3()), uSunColor: u(new Color()), uSunIntensity: u(0), uMoonDir: u(new Vector3()),
+      uKeyDir: u(new Vector3(0, 1, 0)), uKeyColor: u(new Color()),
       uWind: u(new Vector2()), uFogColor: u(new Color()), uFogDensity: u(0), uSkyColor: u(new Color()),
       uAmbientColor: u(new Color()), uCamPos: u(new Vector3()), uEnvMap: u(this._cube.target.texture),
       uTileMask: u(null), uWorldMin: u(new Vector2()), uTileSize: u(500),
@@ -106,7 +107,7 @@ export class Gfx {
     this._countShadowPass();
     this._fov = this.camera.fov;
     this._aspect = 0;
-    this.track('core.envCube', 64 * 64 * 6 * 8 * 4 / 3);
+    this.track('core.envCube', 2 * 64 * 64 * 6 * 8 * 4 / 3);
   }
 
   // --- for systems -------------------------------------------------------------------
@@ -161,9 +162,16 @@ export class Gfx {
    * Refresh `uEnvMap` and, on medium and above, `scene.environment` from a sky.
    * @param {import('three').Object3D} sky a dome or group around the origin, drawn alone;
    *   its materials must output linear colour. Costs one 64 px cube render and a prefilter.
+   * @param {{ stepped?: boolean }} [o] `stepped`: spread over seven frames, one face a frame and then the prefilter;
+   *   the old picture stays in use until the new one is complete. The sky must stay drawable for that long.
    */
-  captureEnvironment(sky) {
-    const texture = this._cube.capture(sky, !this._low);
+  captureEnvironment(sky, { stepped = false } = {}) {
+    if (stepped) this._cube.begin(sky, !this._low);
+    else this._useEnvironment(this._cube.capture(sky, !this._low));
+  }
+
+  _useEnvironment(texture) {
+    this.uniforms.uEnvMap.value = this._cube.target.texture;
     if (texture) this.scene.environment = texture;
   }
 
@@ -221,9 +229,11 @@ export class Gfx {
       sun.shadow.mapSize.set(knobs.shadowMapSize, knobs.shadowMapSize);
       sun.shadow.camera.far = knobs.shadowDistance;
       sun.shadow.camera.updateProjectionMatrix();
-      sun.shadow.bias = -0.0002;
-      sun.shadow.normalBias = 0.06;
-      sun.shadow.radius = 2;
+      if (!this.ctx.systems?.environment) {          // it sets them with every step of the key light
+        sun.shadow.bias = -0.0002;
+        sun.shadow.normalBias = 0.06;
+        sun.shadow.radius = 2;
+      }
       this.track('core.shadow', knobs.shadowMapSize * knobs.shadowMapSize * 2 * 8);
     } else {
       this.untrack('core.shadow');
@@ -236,6 +246,7 @@ export class Gfx {
       }
       this.lights.setPool(knobs.spotLights, knobs.pointLights);
       const texture = this._cube.captureGradient(this.ctx.env, !this._low);
+      this._useEnvironment(texture);
       this.scene.environment = texture;
       this.scene.environmentIntensity = 0.4;
       if (this.tileMask) this.tileMask.clear();
@@ -312,6 +323,8 @@ export class Gfx {
     u.uSunColor.value.copy(env.sunColor);
     u.uSunIntensity.value = env.sunIntensity;
     u.uMoonDir.value.copy(env.moonDir);
+    u.uKeyDir.value.copy(env.key.dir).normalize();
+    u.uKeyColor.value.copy(env.key.color).multiplyScalar(env.key.intensity);
     u.uWind.value.copy(env.weather.wind);
     u.uFogColor.value.copy(env.fogColor);
     u.uFogDensity.value = env.fogDensity;
@@ -332,6 +345,7 @@ export class Gfx {
   render() {
     if (this.width < 2 || this.height < 2) return;
     const { renderer } = this;
+    if (this._cube.step()) this._useEnvironment(this._cube.prefiltered && this._cube.prefiltered.texture);
     const info = renderer.info.render;
     const c0 = info.calls;
     const t0 = info.triangles;

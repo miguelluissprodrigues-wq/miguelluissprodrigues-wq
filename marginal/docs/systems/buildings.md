@@ -51,7 +51,8 @@ Reads `ctx.world` (`heightAt`, `roads.nearestEdge` for the street a house faces,
 - **Batches.** `nearWall`, `nearSolid` (LOD0), `midWall`, `midSolid` (LOD1): one `BatchedMesh`, one draw call
   each. LOD1 is one piece per quadrant, hidden while that quadrant shows LOD0. A removed piece leaves its range
   to the next that fits; when nothing fits the buffers are compacted, a few pieces per slice, then grown (one
-  slice). Both happen inside a build job; between two slices the batch is whole and can be drawn and changed. First capacities are `manifest.max` × `KNOBS.quads` / `tiles`.
+  slice). Both happen inside a build job; between two slices the batch is whole and can be drawn and changed. First capacities are `KNOBS.room`, vertices per footprint vertex of the fullest quadrant or tile (`manifest.max`), 15 % above the
+most that any place of the real world needs: buffers grow only if that data changes.
 - **Shadows.** `nearShadow` is a batch of bare positions that draws in the shadow pass only (it empties its draw
   list in `onBeforeRender`): walls, roof planes with soffits, balcony slabs. It takes the place of the proxy index
   range of DESIGN 4.4, which `setDrawRange` cannot select inside a `BatchedMesh`. Shown for LOD0 quadrants within
@@ -127,7 +128,7 @@ hand-off, teleports, tiers, commands, disposal), `look` (pictures of the fixture
 ## Known limits
 
 - No frame rate has been measured on a real GPU. The façade shader is the most expensive part.
-- Growing a batch is one slice (copy of all its buffers): 6 times on the drive above on High, up to 15 ms.
+- Growing a batch is one slice (copy of all its buffers), up to 15 ms. With the capacities above it no longer happens on the real world.
 - 989 of 60 122 buildings with windows have no door: 565 have no free wall wide enough, the rest no wall where the
   ground and the neighbours allow one.
 - Doors do not know the trees or garden walls before them. Balconies and doors know the buildings of a neighbouring

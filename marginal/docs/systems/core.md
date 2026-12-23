@@ -273,7 +273,8 @@ cache. A tile file that fails three times is recorded as an error and delivered 
   the chunk again in your code if another extension may need it. The depth variant is in
   `material.userData.depthMaterial`; `vertexTransform` must then not use normals.
 - `cloneMaterial(m)`, `registerMaterial(m) → m` (wetness: darker and glossier, more on flat faces).
-- `uniforms` — the list of DESIGN 4.4. `glsl.fogPars` declares the uniforms `glsl.fog` needs;
+- `uniforms` — the list of DESIGN 4.4, plus `uKeyDir` (unit, towards the sun or the moon) and `uKeyColor` (`env.key`
+  colour × intensity), written once a frame before the render. `glsl.fogPars` declares the uniforms `glsl.fog` needs;
   `glsl.farPlane` is the last statement of a vertex shader:
 
 ```js
@@ -286,6 +287,10 @@ new ShaderMaterial({
   }`, …
 ```
 
+- Every material with three's `fog_vertex` chunk (all built-in and `extendMaterial` ones) moves vertices that lie within 2 cm of the camera's
+  plane (clip w ≈ 0) to w = 0.02: software rasterisers lose the varyings of such triangles, which showed as flat, dark
+  ground when the camera stood on a tile border.
+- `applyTier` sets bias, normal bias and radius of the sun's shadow only without an `environment` system.
 - **Fog.** Core rewrites three's fog chunks once at boot: fog is mixed before tone mapping, in
   linear light, by true distance — the same formula as `glsl.fog` on every tier. Leave
   `ShaderMaterial.fog` false and use `glsl.fog`.
@@ -296,8 +301,11 @@ new ShaderMaterial({
   re-read it on `gfx:resize` and `quality:change`), `renderScene()`.
 - `requestSceneRender({ camera, target, label, face, before, after })` — from `preRender`, every
   frame it is needed.
-- `captureEnvironment(object3D)` — for the environment system: renders its sky (linear output,
-  around the origin) into `uEnvMap` and, except on Low, refreshes `scene.environment`.
+- `captureEnvironment(object3D, { stepped = false })` — for the environment system: renders its sky (linear output,
+  around the origin) into `uEnvMap` and, except on Low, refreshes `scene.environment`. `stepped`: one cube face a frame,
+  then the prefilter, into a second pair of targets; `uEnvMap.value` and `scene.environment` change in the frame in which the
+  new picture is complete. So share the uniform OBJECT `uniforms.uEnvMap`, never keep its value. An unstepped capture
+  ends one under way.
 - `tileMask.set('terrain' | 'buildings' | 'flora', ix, iz, on)`, `get(channel, ix, iz) → boolean` (false
   outside the world), `texture`. Unknown channels throw.
 - `stats() → { calls, triangles, programs, textures, geometries, gpuMB }` of the last drawn frame; `calls`
@@ -320,7 +328,8 @@ captured sky is the system's.
 `errors` (`{ id, where, message, stack, count }`), `error(id, error, where)`,
 `register('<id>.<name>', fn)`, `host`, and `cam`: `follow(object3D | null, { distance, height,
 pitch })`, `following`, `place(x, z, heading)`, `set({ x, y, z, yaw, pitch })`, `pose`.
-Free flight: move, look, Shift × 6, Space up, C down; foot context. Chase mode: look orbits, and
+The chase camera stays 0.45 m in front of buildings, decks and terrain (one `physics.raycast` a frame) and goes back out
+slowly; poles, trees, walls and fences do not stop it. Free flight: move, look, Shift × 6, Space up, C down; foot context. Chase mode: look orbits, and
 `lookBack` works in the vehicle context.
 
 ## Persistence

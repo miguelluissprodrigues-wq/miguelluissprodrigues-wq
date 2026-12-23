@@ -63,6 +63,7 @@ export default function create(ctx) {
   let windTime = 0;
   let bakes = 0;
   let disposed = false;
+  let waiting = null;                               // tile jobs until the path graph is in
 
   // --- resources -------------------------------------------------------------------------------
 
@@ -266,23 +267,48 @@ export default function create(ctx) {
     rec.wild[q] = null;
   }
 
+  /** The path graph is the last file of the boot: tile jobs asked for before it is in wait for it. */
+  function withPaths(fn) {
+    if (waiting) waiting.push(fn);
+    else fn();
+  }
+  function loadPaths() {
+    if (ctx.world.paths || !ctx.world.loadPaths) return;
+    waiting = [];
+    const release = ctx.stream.hold('flora.paths');
+    ctx.world.loadPaths().catch((error) => ctx.debug.error('flora', error, 'paths')).finally(() => {     // plants on paths, then
+      const list = waiting;
+      waiting = null;
+      if (!disposed) for (const fn of list) fn();
+      release();
+    });
+  }
+
   function onEnter({ tile }) {
     const rec = {
       tile, grid: undefined, shown: false, dead: false, placed: null, placedSlots: null, canopySlots: null, canopyCount: 0,
-      wild: [null, null, null, null], wildSlots: [null, null, null, null],
+      wild: [null, null, null, null], wildSlots: [null, null, null, null], turn: [0, 0, 0, 0],
     };
     records.set(tile.key, rec);
     byIndex[tile.ix + tile.iz * ctx.world.tilesX] = rec;
     const { focus } = ctx.stream;
     const close = rectDistance(focus.x, focus.z, tile.x0, tile.z0, tile.x1, tile.z1) <= ctx.config.knobs.lod0Radius;
-    ctx.scheduler.add(() => tileJob(rec), { priority: close ? 1 : 2, tile, label: 'flora.tile' });
+    withPaths(() => {
+      if (!rec.dead) ctx.scheduler.add(() => tileJob(rec), { priority: close ? 1 : 2, tile, label: 'flora.tile' });
+    });
   }
 
   function onLod({ tile, q, lod }) {
     const rec = records.get(tile.key);
     if (!rec) return;
-    if (lod === 0) ctx.scheduler.add(() => quadJob(rec, q), { priority: 1, tile, q, label: 'flora.quad' });
-    else hideQuad(rec, q);
+    if (lod !== 0) {
+      hideQuad(rec, q);
+      return;
+    }
+    const turn = ++rec.turn[q];
+    withPaths(() => {
+      if (!rec.dead && tile.qlod[q] === 0 && turn === rec.turn[q]) ctx.scheduler.add(() => quadJob(rec, q), { priority: 1, tile, q, label: 'flora.quad' });
+    });
   }
 
   function onExit({ tile }) {
@@ -592,6 +618,7 @@ export default function create(ctx) {
       setDistances();
       ctx.scene.add(root);
 
+      loadPaths();
       events.on('tile:enter', onEnter);
       events.on('quad:lod', onLod);
       events.on('tile:exit', onExit);

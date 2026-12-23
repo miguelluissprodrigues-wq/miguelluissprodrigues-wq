@@ -19,29 +19,30 @@ import { Writer, pacer } from './writer.js';
 
 /**
  * near / mid: what is built at LOD0 / LOD1 (`Detail` in builder.js); shader: detail level of the near
- * façades; farArea m², farBoxes, farRange m: far field (A.5); quads, tiles: how many of the fullest
- * quadrants and tiles the first buffers hold (they grow when a place needs more).
+ * façades; farArea m², farBoxes, farRange m: far field (A.5); room: first size of
+ * the buffers, in vertices per footprint vertex of the fullest quadrant (near) or tile (mid): 15 % above the most that
+ * any place of the real world needs, so that they do not grow in play (docs/systems/buildings.md).
  */
 const KNOBS = {
   low: {
     near: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: true },
     mid: { overhang: false, trim: false, balconies: false, chimneys: 0, clutter: false, posts: false },
-    shader: 1, farArea: 270, farBoxes: true, farRange: 3000, quads: 3, tiles: 6.5,
+    shader: 1, farArea: 270, farBoxes: true, farRange: 3000, room: { nearWall: 23, nearSolid: 19, nearShadow: 0, midWall: 38, midSolid: 20 },
   },
   medium: {
     near: { overhang: true, trim: true, balconies: false, chimneys: 2, clutter: true, posts: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false },
-    shader: 2, farArea: 80, farBoxes: false, farRange: Infinity, quads: 7, tiles: 13,
+    shader: 2, farArea: 80, farBoxes: false, farRange: Infinity, room: { nearWall: 53, nearSolid: 154, nearShadow: 104, midWall: 58, midSolid: 48 },
   },
   high: {
     near: { overhang: true, trim: true, balconies: true, chimneys: 2, clutter: true, posts: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false },
-    shader: 2, farArea: 40, farBoxes: false, farRange: Infinity, quads: 8, tiles: 17,
+    shader: 2, farArea: 40, farBoxes: false, farRange: Infinity, room: { nearWall: 57, nearSolid: 243, nearShadow: 148, midWall: 66, midSolid: 55 },
   },
   ultra: {
     near: { overhang: true, trim: true, balconies: true, chimneys: 2, clutter: true, posts: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: true, posts: true },
-    shader: 2, farArea: 20, farBoxes: false, farRange: Infinity, quads: 15, tiles: 28,
+    shader: 2, farArea: 20, farBoxes: false, farRange: Infinity, room: { nearWall: 77, nearSolid: 354, nearShadow: 206, midWall: 100, midSolid: 110 },
   },
 };
 const PIECE = 8000;                                  // vertices after which a new piece of a batch begins
@@ -432,19 +433,18 @@ export default function create(ctx) {
 
   function createBatches() {
     const { max } = ctx.world.manifest;
-    const quad = max.quad.bldVerts * knobs.quads;
-    const tile = max.tile.bldVerts * knobs.tiles;
-    const pieces = 64;
-    // Vertices per footprint vertex, measured on the real world (docs/systems/buildings.md).
-    const rich = knobs.near.balconies ? 20 : knobs.near.trim ? 18 : 4.6;
-    const caps = (vertices, ratio) => ({ pieces, vertices: Math.ceil(vertices / 256) * 256, indices: Math.ceil((vertices * ratio) / 512) * 512 });
+    const { room } = knobs;
+    const caps = (name, ratio) => {
+      const vertices = (name.startsWith('near') ? max.quad : max.tile).bldVerts * room[name];
+      return { pieces: 64, vertices: Math.ceil(vertices / 256) * 256, indices: Math.ceil((vertices * ratio) / 512) * 512 };
+    };
     batches = {
-      nearWall: new Batch('buildings.near.wall', materials.wall, caps(quad * 6.2, 1.6)),
-      nearSolid: new Batch('buildings.near.solid', materials.solid, caps(quad * rich, 1.6)),
+      nearWall: new Batch('buildings.near.wall', materials.wall, caps('nearWall', 1.6)),
+      nearSolid: new Batch('buildings.near.solid', materials.solid, caps('nearSolid', 1.6)),
       nearShadow: ctx.config.knobs.shadowDistance > 0
-        ? new Batch('buildings.near.shadow', materials.wall, { ...caps(quad * (knobs.near.balconies ? 15 : 14), 1.6), casts: true }) : null,
-      midWall: new Batch('buildings.mid.wall', materials.wallFar, caps(tile * 4.6, 1.6)),
-      midSolid: new Batch('buildings.mid.solid', materials.solidFar, caps(tile * (knobs.mid.overhang ? 4 : 2), 1.7)),
+        ? new Batch('buildings.near.shadow', materials.wall, { ...caps('nearShadow', 1.6), casts: true }) : null,
+      midWall: new Batch('buildings.mid.wall', materials.wallFar, caps('midWall', 1.6)),
+      midSolid: new Batch('buildings.mid.solid', materials.solidFar, caps('midSolid', 1.7)),
     };
     for (const b of Object.values(batches)) if (b) root.add(b.mesh);
   }

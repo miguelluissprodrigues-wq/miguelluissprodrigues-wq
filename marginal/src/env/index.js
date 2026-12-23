@@ -177,6 +177,7 @@ export default function create(ctx) {
     // By night the sun moves on unseen: only the light of the sky counts.
     const moved = angle > (env.night < 1 ? CAPTURE_ANGLE : 12 * CAPTURE_ANGLE);
     if (!force && !moved && Math.abs(light - captured.light) < CAPTURE_LIGHT * level) return;
+    const stepped = !force;                          // after a jump of clock or weather all at once
     force = false;
     captured.dir.copy(env.sunDir);
     captured.light = light;
@@ -187,7 +188,7 @@ export default function create(ctx) {
     u.uSunDir.value.copy(env.sunDir);
     u.uMoonDir.value.copy(env.moonDir);
     u.uSunColor.value.copy(env.sunColor);
-    ctx.gfx.captureEnvironment(dome.capture);
+    ctx.gfx.captureEnvironment(dome.capture, { stepped });
   }
 
   // --- the system ------------------------------------------------------------------------------

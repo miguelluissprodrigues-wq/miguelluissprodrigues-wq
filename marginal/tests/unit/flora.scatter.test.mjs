@@ -142,13 +142,16 @@ test('every kind of ground cover has its row, and turf the colour of an existing
 
 const DATA = new URL('../../data/manifest.json', import.meta.url);
 
-test('real world: no wild plant, clump or tuft on a carriageway or a deck', { skip: !existsSync(DATA) && 'data/ does not exist' }, async () => {
+test('real world: no wild plant, clump or tuft on a carriageway, a footpath or a deck', { skip: !existsSync(DATA) && 'data/ does not exist' }, async () => {
   const real = await loadFromDisk('data/');
+  await real.loadPaths();
+  const underpass = 1 << real.ids.pathKind.underpass;
   const scatter = createScatter(real, plantTypes(real.classes.treeSpecies), 12345);
   const { edges } = real.roads;
   const tunnel = 1 << real.ids.edgeFlag.tunnel;
   const seen = { tiles: 0, wild: 0, decks: 0 };
   const hit = {};
+  const step = {};
   let turn = 0;
   for (let iz = 0; iz < real.tilesZ; iz++) {
     for (let ix = 0; ix < real.tilesX; ix++) {
@@ -170,6 +173,8 @@ test('real world: no wild plant, clump or tuft on a carriageway or a deck', { sk
           const near = real.roads.nearestEdge(x, z, { maxDist: 14, excludeFlags: tunnel }, hit);
           assert.ok(!near || near.dist >= edges.width[near.edge] / 2, `plant on road ${near && near.edge} at ${x}, ${z}`);
           assert.ok(!onDeck(x, z), `plant on a deck at ${x}, ${z}`);
+          const path = real.paths.nearestEdge(x, z, { maxDist: 8, kindMask: ~underpass }, step);
+          assert.ok(!path || path.dist >= real.paths.edges.width[path.edge] / 2 - 0.01, `plant on path ${path && path.edge} at ${x}, ${z}`);
         }
         for (const [x, z] of points(scatter.canopy(grid, rect, 1))) assert.ok(!onDeck(x, z), `clump on a deck at ${x}, ${z}`);
       }

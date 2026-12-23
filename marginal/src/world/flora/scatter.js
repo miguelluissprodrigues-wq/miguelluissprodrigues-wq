@@ -28,6 +28,7 @@ const DECK_CLEAR = 3;                               // metres beside a deck kept
 /** Metres along the tile border without garden shrubs: houses of the next tile, unknown here, reach over it. */
 export const GARDEN_BORDER = 12;
 
+const PATH_CLEAR = 0.3;                             // m on either side of a footpath
 const STEPS = 150;                                  // stamps between two yields: about 1 ms
 const part = (h, k) => ((h >>> (k * 8)) & 255) / 256;
 
@@ -115,6 +116,7 @@ export function* occupancyJob(world, data) {
   }
   yield;
   yield* stampRoads(grid, world, data.decks);
+  yield* stampPaths(grid, world);
   for (let i = 0; i < props.count; i++) disc(grid, props.xz[2 * i], props.xz[2 * i + 1], 1.1, BLOCK.OBSTACLE);
   for (let i = 0; i < trees.count; i++) disc(grid, trees.xz[2 * i], trees.xz[2 * i + 1], 2.2, BLOCK.TREE);
   return grid;
@@ -148,6 +150,25 @@ function* stampRoads(grid, world, decks) {
     const r = edges.width[e] / 2 + (over ? DECK_CLEAR : 0);
     for (let v = edges.vertStart[e]; v + 1 < edges.vertStart[e + 1]; v++) {
       work += stampLine(grid, edges.xz[2 * v], edges.xz[2 * v + 1], edges.xz[2 * v + 2], edges.xz[2 * v + 3], r, over ? BLOCK.DECK : BLOCK.OBSTACLE, 0);
+    }
+    if (work > STEPS) {
+      work = 0;
+      yield;
+    }
+  }
+}
+
+/** Footpaths, where the path graph is loaded: many are not painted in the class grid. Underpasses stay free. */
+function* stampPaths(grid, world) {
+  const { paths, ids } = world;
+  if (!paths) return;
+  const { edges } = paths;
+  const half = grid.size / 2;
+  let work = 0;
+  for (const e of paths.edgesNear(grid.x0 + half, grid.z0 + half, half * Math.SQRT2 + 8)) {
+    if (edges.kind[e] === ids.pathKind.underpass) continue;
+    for (let v = edges.vertStart[e]; v + 1 < edges.vertStart[e + 1]; v++) {
+      work += stampLine(grid, edges.xz[2 * v], edges.xz[2 * v + 1], edges.xz[2 * v + 2], edges.xz[2 * v + 3], edges.width[e] / 2 + PATH_CLEAR, BLOCK.OBSTACLE, 0);
     }
     if (work > STEPS) {
       work = 0;

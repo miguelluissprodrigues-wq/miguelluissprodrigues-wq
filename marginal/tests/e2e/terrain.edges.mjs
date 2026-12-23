@@ -55,7 +55,8 @@ const borders = (game, x, z, reach, most) => game.eval(([cx, cz, r, n]) => {
           if (family(x + 1.5 * nx, z + 1.5 * nz) !== 'natural') [nx, nz] = [-nx, -nz];
           const clear = [-1.2, -0.6, 0, 0.6, 1.2].every((t) => {
             const [ex, ez] = [x + t * nz, z - t * nx];
-            return [0.12, 0.35, 0.7, 1.4, 2.4].every((d) => family(ex + d * nx, ez + d * nz) === 'natural' && family(ex - d * nx, ez - d * nz) === 'road');
+            // From 2 cm on: the map has strips of a third class a few centimetres wide.
+            return [0.02, 0.05, 0.12, 0.35, 0.7, 1.4, 2.4].every((d) => family(ex + d * nx, ez + d * nz) === 'natural' && family(ex - d * nx, ez - d * nz) === 'road');
           });
           if (clear) found.push({ x, z, nx, nz, away });
         }

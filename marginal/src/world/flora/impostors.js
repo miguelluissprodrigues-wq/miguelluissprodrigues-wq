@@ -6,7 +6,7 @@
  */
 import {
   Color, GLSL3, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, NoBlending, NoColorSpace, OrthographicCamera,
-  PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector2, Vector4, WebGLRenderTarget, DoubleSide,
+  DepthTexture, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector2, Vector4, WebGLRenderTarget, DoubleSide,
 } from 'three';
 import { ATLAS_COLS, ATLAS_ROWS } from './atlas.js';
 import { BAKE_ELEVATIONS, VIEWS } from './materials.js';
@@ -27,6 +27,7 @@ export function bakeImpostors(ctx, rows, leaf, cell) {
   const target = new WebGLRenderTarget(grid.x * cell, grid.y * cell, {
     count: 2, format: RGBAFormat, type: UnsignedByteType, colorSpace: NoColorSpace, generateMipmaps: false,
     minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, depthBuffer: true,
+    depthTexture: new DepthTexture(grid.x * cell, grid.y * cell),       // as a texture it can go once the cells are drawn
   });
   target.textures[0].name = 'flora.impostorColour';
   target.textures[1].name = 'flora.impostorNormal';
@@ -114,9 +115,11 @@ export function bakeImpostors(ctx, rows, leaf, cell) {
   }
   target.viewport.set(0, 0, target.width, target.height);
   target.scissor.copy(target.viewport);
+  target.depthTexture.dispose();
+  target.depthTexture = null;
   return {
     target, colour: target.textures[0], normal: target.textures[1], grid, cells,
-    bytes: (2 * target.width * target.height * 4 * 4) / 3 + target.width * target.height * 4,
+    bytes: (2 * target.width * target.height * 4 * 4) / 3,
     dispose: () => target.dispose(),
   };
 }

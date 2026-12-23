@@ -84,6 +84,7 @@ Ter terCliff(vec3 wp, vec3 n, vec2 gx, vec2 gy, float gh, vec4 mac) {
  * wp: world position; uv: metres on the surface (wp.xz on the ground); gx, gy: screen derivatives of uv; n: world normal;
  * dist: metres from the camera; wear, grime: 0…1; mac: four large noises.
  */
+float terWetTop = 0.12;           // metres above the sea that waves keep wet here
 Ter terSurface(int cls, vec3 wp, vec2 uv, vec2 gx, vec2 gy, vec3 n, float dist, float wear, float grime, vec4 mac) {
   vec4 a = uTerClass[cls * 4];
   vec4 b = uTerClass[cls * 4 + 1];
@@ -135,7 +136,8 @@ Ter terSurface(int cls, vec3 wp, vec2 uv, vec2 gx, vec2 gy, vec3 n, float dist, 
     rough -= 0.13 * wear;
     c = mix(c, vec3(0.17, 0.15, 0.12), 0.32 * grime * (0.5 + mac.b));
   } else if (cls == C_PLAZA) {
-    float shown = smoothstep(0.44, 0.52, mac.r);
+    // Waves belong to the promenades and squares near the sea, not to car parks up in the hills.
+    float shown = smoothstep(0.44, 0.52, mac.r) * smoothstep(75.0, 60.0, wp.y);
     float black = terWaves(uv + 0.05 * (d.ba - 0.5), px, shown);
     c = mix(c, vec3(0.042, 0.043, 0.047), black * 0.93);
   } else if (cls == C_PAVEMENT) {
@@ -162,7 +164,7 @@ Ter terSurface(int cls, vec3 wp, vec2 uv, vec2 gx, vec2 gy, vec3 n, float dist, 
   float wet = uWetness * (0.35 + 0.65 * smoothstep(0.35, 0.9, n.y));
   // The sea keeps the lowest strip of the beach wet, whatever the class.
   if (cls == C_SAND || cls == C_ROCK || cls == C_DUNE || cls == C_SEA) {
-    wet = max(wet, 1.0 - smoothstep(0.12, 0.5, wp.y + 0.35 * (mac.b - 0.5)));
+    wet = max(wet, 1.0 - smoothstep(terWetTop, terWetTop + 0.25, wp.y + 0.12 * (mac.b - 0.5)));
     bump *= mix(1.0, 0.35, wet);
   }
   if (cls != C_WATER && cls != C_POOL) {
@@ -272,6 +274,9 @@ uniform highp sampler2DArray uTerMapA;
 uniform highp sampler2DArray uTerMapB;
 uniform highp sampler2DArray uTerIds;
 uniform sampler2D uTerOverview;
+uniform sampler2D uTerShore;  // of the ocean: how open the shore is
+uniform vec4 uTerShoreGrid;
+uniform float uTerRunUp;     // metres that waves climb on an open beach; below 0: no ocean
 uniform vec4 uTerWorld;      // xMin, zMin, 1 / width, 1 / depth
 uniform vec4 uTerSpan;       // span, margin, texels of map A, texels of map B
 uniform vec4 uTerFade;       // overview from, to; bump until; holes for the ocean
@@ -300,6 +305,9 @@ int terIdAt(vec2 cell, out int natural_) {
   float dist = distance(wp, cameraPosition);
   terN = normalize(vTerN);
   vec4 mac = terMacro(wp.xz, gx, gy);
+  if (uTerRunUp >= 0.0 && wp.y < 1.0) {
+    terWetTop = uTerRunUp * textureLod(uTerShore, (wp.xz - uTerWorld.xy) * uTerShoreGrid.xy + 0.5 * uTerShoreGrid.zw, 0.0).r;
+  }
   int top = C_SEA;
   int second = C_SEA;
   float share = 1.0;                                // of the top class
@@ -442,7 +450,12 @@ int terIdAt(vec2 cell, out int natural_) {
       grime = smoothstep(0.97, 0.55, blur[i1] / terLevel(top));
     }
 #endif
-    hole = uTerFade.w > 0.5 && w[2] > 0.5;
+    if (uTerFade.w > 0.5) {
+      // The ocean's basin lies in the hole: no flat water is left beside it.
+      hole = w[2] > 0.5;
+      if (i1 == 2) top = second;
+      if (i1 == 2 || i2 == 2) share = 1.0;
+    }
   }
   if (hole) discard;
 

@@ -41,6 +41,10 @@ export function patchFogChunks() {
 #ifdef USE_FOG
   vFogView = mvPosition.xyz;
 #endif
+  // Vertices within 2 cm of the camera's plane (w = 0): software rasterisers divide by w before they clip, and the
+  // triangles there turn flat or jagged. It shows where the camera stands on a node line of the terrain, as at a tile
+  // border, and looks along or across it. The shift stays behind the near plane.
+  if (abs(gl_Position.w) < 0.02) gl_Position.w = 0.02;
 `;
   ShaderChunk.fog_pars_fragment = `
 #ifdef USE_FOG

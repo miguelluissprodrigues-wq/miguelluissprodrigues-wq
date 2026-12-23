@@ -13,8 +13,8 @@ const CLASSES = ['city', 'hatch', 'sedan', 'estate', 'suv', 'coupe', 'super', 'c
   'tuktuk', 'bus', 'scooter', 'moto'];
 const TOP_RHO = 0.5 * 1.2;
 
-test('the three seed entries exist', () => {
-  for (const id of ['hatch_a', 'van_a', 'scooter_a']) assert.ok(VEHICLES[id], id);
+test('every vehicle that has a name exists', () => {
+  assert.deepEqual(Object.keys(VEHICLES).sort(), Object.keys(VEHICLE_NAMES).sort());
 });
 
 for (const [id, v] of Object.entries(VEHICLES).filter(([, e]) => !e.base)) {
@@ -33,7 +33,8 @@ for (const [id, v] of Object.entries(VEHICLES).filter(([, e]) => !e.base)) {
     assert.ok(d.groundClearance < d.wheelRadius && d.comHeight > d.groundClearance && d.comHeight < d.height / 2);
     const front = 0.5 - d.comZ / d.wheelbase;
     assert.ok(front > 0.38 && front < 0.66, `front axle carries ${front}`);
-    if (v.wheels > 2) assert.ok(d.trackF / 2 / d.comHeight > 1, 'does not tip over in a bend');
+    // A three-wheeler has one centred front wheel, `trackF` 0: its rear axle keeps it upright.
+    if (v.wheels > 2) assert.ok((v.wheels === 3 ? d.trackR : d.trackF) / 2 / d.comHeight > 1, 'does not tip over in a bend');
 
     // Power and torque peaks belong to one engine: P = T·ω somewhere below the redline.
     const omegaMax = (v.redline * 2 * Math.PI) / 60;
@@ -53,7 +54,8 @@ for (const [id, v] of Object.entries(VEHICLES).filter(([, e]) => !e.base)) {
       assert.ok(Math.abs(s.x) < d.width / 2 && s.y > d.groundClearance && s.y < d.height);
       assert.ok(s.z > -(d.wheelbase / 2 + d.overhangF) && s.z < d.wheelbase / 2 + overhangR);
     }
-    if (v.wheels > 2) assert.ok(v.seats[0].x < 0, 'left-hand drive');
+    if (v.wheels > 3) assert.ok(v.seats[0].x < 0, 'left-hand drive');
+    if (v.wheels === 3) assert.equal(v.seats[0].x, 0, 'the driver of a three-wheeler sits in the middle');
     assert.ok(v.colors.length > 0 && v.colors.every((c) => Number.isInteger(c) && c >= 0 && c <= 0xFFFFFF));
     assert.ok(v.spawnWeight >= 0 && v.value > 0);
   });

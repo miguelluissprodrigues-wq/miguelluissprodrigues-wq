@@ -72,14 +72,16 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
     cells whose centre lies on the other side.
 - Natural borders are ragged by noise (up to about 3 m); dirt tracks keep their width. Against roads and paved ground the
   border wavers by 1 to 2 cm at the 1024² maps, always as one line: the noise moves it towards the same side from both sides.
-- Water classes are discarded in LOD0 only while `ctx.systems.ocean` exists, else painted flat; flat at LOD1.
-- Sand, rock and dune are wet below about 0.5 m above the sea, whatever polygon they belong to.
+- Water classes are discarded in LOD0 only while `ctx.systems.ocean` exists, else painted flat; flat at LOD1. Beside such a hole no
+  water is mixed into the ground.
+- Sand, rock and dune are wet up to `ocean.runUp` × the exposure of the place (`ocean.shoreMap`), fading out over another 0.25 m,
+  whatever polygon they belong to; without `ocean` up to 0.12 m.
 - Slopes steeper than about 45° of natural classes turn into bedded rock.
 - From 0.35 to 0.95 of the LOD1 radius the colour fades into the overview picture. LOD1 and far triangles stand above the water
   over cells that are sea in the picture, so at load the colours of the nearest land are drawn out over the sea there (by the
   cover class of the nodes, some hundred metres far). Pools and streams more than two texels from the sea keep their blue.
 - A quadrant that finds no free layer of its map size takes the other one and is looked at again as soon as a layer is given back.
-- Samplers of its own in the near material: coverage ×2, ids, detail, overview = 5.
+- Samplers of its own in the near material: coverage ×2, ids, detail, overview, shore = 6.
 
 ## Knobs per tier
 
@@ -89,7 +91,7 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 | detail layers | 256² | 512² | 512² | 512² |
 | normals, second octave, grime | no | yes | yes | yes |
 | puddles | no | no | yes | yes |
-| overview picture | half size | full | full | full |
+| overview picture, scale | 0.5 | 0.8 | 0.8 | 1 |
 | backdrop spacing | 250 m | 250 m | 125 m | 125 m |
 | map and id memory reserved | 41 MB | 50 MB | 74 MB | 99 MB |
 
@@ -101,8 +103,8 @@ Maps are reserved for the largest ring at `init`; staging canvases (8.4 MB each 
 - Where three classes meet, the smallest can lose a sliver of up to about 25 cm; next to a third class of the same family
   a hair-thin line of it may show.
 - Class pairs of equal level (gravel–pitch) would meet on the 1 m grid; see `LEVEL`.
-- Wave calçada appears on part of the plaza area, by noise, always in the same direction.
-- LOD1 maps have 2 m texels: beyond the LOD0 ring pavement edges are soft and a little beaded, most visible on Low.
+- Wave calçada appears on part of the plaza area below about 70 m above the sea, by noise, always in the same direction.
+- LOD1 maps have 2 m texels (512² ones for the tiles of the LOD0 ring would take some 17 MB, which High has not to spare at 1080p): beyond the LOD0 ring pavement edges are soft and a little beaded, most visible on Low.
 - Patterns are projected from above: they stretch on steep paved banks.
 - The maps and the overview are render targets: after a lost WebGL context they are empty until they are rebuilt.
 - No frame rate and no canvas time were measured on a real GPU.

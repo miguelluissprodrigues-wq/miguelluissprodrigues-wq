@@ -80,10 +80,35 @@ export default function create(ctx) {
   const kinematics = new Map();                // handle → body made kinematic by us
   const collision = new RAPIER.CharacterCollision();
   const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+  const hitNormal = new Float32Array(3);
+  let rawOrigin = null;                        // the two vectors of `castNormal`, inside Rapier's memory
+  let rawDir = null;
   const vec = { x: 0, y: 0, z: 0 };
   const vec2 = { x: 0, y: 0, z: 0 };
   const quat = { x: 0, y: 0, z: 0, w: 1 };
   const quat2 = { x: 0, y: 0, z: 0, w: 1 };
+
+  /**
+   * `world.castRayAndGetNormal(ray, …)` into `hitNormal`, `castHandle`, `castTime`; false without a hit. Rapier's own
+   * wrapper makes some ten objects per ray (vectors, result, their finalizers); here one is left, its hit.
+   */
+  function castNormal(maxDist, groups, opts) {
+    const { origin: o, dir: d } = ray;
+    set(rawOrigin, o.x, o.y, o.z);
+    set(rawDir, d.x, d.y, d.z);
+    const hit = world.broadPhase.raw.castRayAndGetNormal(world.narrowPhase.raw, world.bodies.raw, world.colliders.raw,
+      rawOrigin, rawDir, maxDist, opts.solid !== false, opts.sensors ? undefined : RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      groups, opts.excludeCollider ? opts.excludeCollider.handle : undefined, opts.exclude ? opts.exclude.handle : undefined,
+      opts.filter ? world.colliders.castClosure(opts.filter) : undefined);
+    if (!hit) return false;
+    castHandle = hit.colliderHandle();
+    castTime = hit.time_of_impact();
+    hit.normal(hitNormal);
+    hit.free();
+    return true;
+  }
+  let castHandle = 0;
+  let castTime = 0;
 
   /** Collider with the groups of `kind`, tagged. */
   function createStatic(desc, kind, tag) {
@@ -138,12 +163,12 @@ export default function create(ctx) {
   }
 
   /**
-   * Did the ray of `raycast` pass through the terrain unnoticed? `hit` is what it found.
+   * Did the ray of `raycast` pass through the terrain unnoticed? `hit`: it found something, in `castHandle`.
    * Compares both of its ends with the exact height.
    */
   function slipped(hit, maxDist) {
-    if (hit && contacts.tagOf(hit.collider.handle) === TERRAIN_TAG) return false;
-    const t = Math.min(hit ? hit.timeOfImpact : maxDist, SLIP_REACH);
+    if (hit && contacts.tagOf(castHandle) === TERRAIN_TAG) return false;
+    const t = Math.min(hit ? castTime : maxDist, SLIP_REACH);
     const { origin: o, dir: d } = ray;
     const x = o.x + d.x * t;
     const z = o.z + d.z * t;
@@ -172,6 +197,8 @@ export default function create(ctx) {
       await RAPIER.init();
       world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
       world.timestep = H;
+      rawOrigin = RAPIER.VectorOps.intoRaw(ray.origin);
+      rawDir = RAPIER.VectorOps.intoRaw(ray.dir);
       contacts = new Contacts(physics.events, RAPIER);
       contacts.world = world;
 
@@ -186,7 +213,7 @@ export default function create(ctx) {
       controller.setMaxSlopeClimbAngle((45 * Math.PI) / 180);
       controller.setMinSlopeSlideAngle((50 * Math.PI) / 180);
 
-      statics = new StaticColliders(ctx, { create: createStatic, remove: removeStatic, sync: physics.sync });
+      statics = new StaticColliders(ctx, { create: createStatic, remove: removeStatic, sync: physics.sync, seen: () => steps + syncs });
       if (terrainMode === 'tiles') {
         ctx.events.on('tile:enter', ({ tile }) => addTerrain(tile.key, tileHeightfieldDesc(ctx.world, tile.ix, tile.iz)));
         ctx.events.on('tile:exit', ({ tile }) => {
@@ -251,6 +278,8 @@ export default function create(ctx) {
       if (world) world.free();
       world = null;
       controller = null;
+      rawOrigin.free();
+      rawDir.free();
     },
 
     // ---- queries (R7) -----------------------------------------------------------------
@@ -303,6 +332,14 @@ export default function create(ctx) {
     },
 
     /**
+     * Do the static colliders of quadrant `q` of an active tile exist, and do queries see them? Synchronous,
+     * no allocation. `quad:lod 0` comes earlier than its colliders.
+     * @param {object} tile an object of `ctx.stream.active` @param {number} q 0…3
+     * @returns {boolean}
+     */
+    isBuilt: (tile, q) => statics.isBuilt(tile, q),
+
+    /**
      * Nearest hit of a ray. A ray that starts on a grid line of the terrain is moved 4 mm
      * sideways, so `distance` can be off by that much.
      * @param {{x,y,z}} origin
@@ -331,35 +368,32 @@ export default function create(ctx) {
       o.x = besideLine(o.x, bounds.xMin, bounds.xMax, gridStep);
       o.z = besideLine(o.z, bounds.zMin, bounds.zMax, gridStep);
       const groups = queryMask(mask);
-      const cast = () => world.castRayAndGetNormal(ray, maxDist, opts.solid !== false,
-        opts.sensors ? undefined : RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
-        groups, opts.excludeCollider, opts.exclude, opts.filter);
-      let hit = cast();
+      let hit = castNormal(maxDist, groups, opts);
       if ((groups & GROUPS.TERRAIN) && slipped(hit, maxDist)) {
         const { x, z } = o;
-        let again = null;
-        for (const [ax, az] of RETRY) {
-          o.x = x + sx * ax;
-          o.z = z + sz * az;
-          again = cast();
-          if (again && !slipped(again, maxDist)) break;
-          again = null;
+        let again = false;
+        for (let i = 0; i < RETRY.length && !again; i++) {
+          o.x = x + sx * RETRY[i][0];
+          o.z = z + sz * RETRY[i][1];
+          again = castNormal(maxDist, groups, opts);
+          if (again && slipped(true, maxDist)) again = false;
         }
         if (again) {
-          hit = again;
-        } else {                               // the terrain is not there, or filtered out
+          hit = true;
+        } else {                               // the terrain is not there, or filtered out: as it was
           o.x = x;
           o.z = z;
+          if (hit) hit = castNormal(maxDist, groups, opts);
         }
       }
       if (!hit) return null;
       const out = result(opts.out);
-      const t = hit.timeOfImpact;
-      out.collider = hit.collider;
-      out.tag = contacts.tagOf(hit.collider.handle);
+      const t = castTime;
+      out.collider = world.colliders.get(castHandle);
+      out.tag = contacts.tagOf(castHandle);
       out.distance = t;
       set(out.point, o.x + d.x * t, o.y + d.y * t, o.z + d.z * t);
-      set(out.normal, hit.normal.x, hit.normal.y, hit.normal.z);
+      set(out.normal, hitNormal[0], hitNormal[1], hitNormal[2]);
       return out;
     },
 

@@ -13,7 +13,7 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   (Chrome 110 or later); phones from about 2020 on with 4 GB of memory.
 - The game is opened as a hosted page: inside the Claude phone app, which may show it
   in portrait only, or in the phone's browser. Both orientations are first-class.
-- **The reference phone is the owner's: an iPhone 15 Pro Max** (A17 Pro, 8 GB,
+- **The reference phone is an iPhone 15 Pro Max** (A17 Pro, 8 GB,
   430 × 932 CSS px at device pixel ratio 3, 120 Hz, Dynamic Island, home indicator).
   On it the game must look like the High tier on a laptop — the full
   post-processing chain, shadows, environment reflections, the detailed vehicle and
@@ -23,7 +23,7 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   (§4.7) then moves it down, or up to `ultra`, by measured frame time, and the
   player can choose any tier in the menu.
 - **Pixels.** The first skeleton drew about a quarter of the panel's pixels on the
-  owner's phone, which by itself makes any picture look poor. On a phone the
+  reference phone, which by itself makes any picture look poor. On a phone the
   pixel-ratio cap of A.3 does not apply: the tier's pixel budget rules, so `high`
   draws about 2.3 megapixels (ratio about 2.4 in landscape) and `ultra` about 2.8.
   `ultra` on a phone uses no multisampling: it relies on the higher resolution and
@@ -35,7 +35,7 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   never under 1.3. Web views on iPhone draw at 60 Hz at most. A steady 33 ms is
   treated as a possible cap by the system (low power mode), not as a slow GPU: it
   must not push the tier down.
-- **Device report.** A page the owner can open from the pause menu and send as one
+- **Device report.** A page the player can open from the pause menu and send as one
   screenshot: callback rate, canvas size and render scale, frame times over the
   first and the tenth minute (average, 1 % low), tier and why it was chosen, draw
   calls, triangles, tracked GPU memory, maximum texture size and samples, the
@@ -110,7 +110,7 @@ Core sets two attributes on `#app` and keeps them current:
 Every player-facing action has an on-screen control or a menu entry. Nothing needs a
 keyboard, a hover or a right click.
 
-**Driving controls.** The owner found the first skeleton's controls poor; these
+**Driving controls.** The first skeleton's controls were poor; these
 replace the floating steer stick of §4.5 as the default.
 - Scheme `buttons` (default): the left thumb has two steer buttons side by side, the
   right thumb an accelerate pedal (outermost, the largest control) and a brake pedal

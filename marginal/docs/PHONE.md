@@ -13,12 +13,27 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   (Chrome 110 or later); phones from about 2020 on with 4 GB of memory.
 - The game is opened as a hosted page: inside the Claude phone app, which may show it
   in portrait only, or in the phone's browser. Both orientations are first-class.
-- Tier Low, chosen automatically (§4.7). At least 30 frames a second on the reference
-  class, held by the dynamic render scale (§4.12).
-- Budgets: Appendix A.7 "Low tier (phone)" — 400 k triangles, 150 draw calls and
-  160 MB of GPU memory for the whole frame — and in addition: JavaScript heap + WASM
-  memory + `gpuMB` together at most 550 MB anywhere in the world; at most 14 MB
-  transferred before first play, the libraries not counted.
+- **The reference phone is the owner's: an iPhone 15 Pro Max** (A17 Pro, 8 GB,
+  430 × 932 CSS px at device pixel ratio 3, 120 Hz, Dynamic Island, home indicator).
+  On it the game must look like the High tier on a laptop — the full
+  post-processing chain, shadows, environment reflections, the detailed vehicle and
+  building materials — at 60 frames a second where it can and never under 30.
+- **A phone is not forced to Low.** It starts on `medium` when it reports six or more
+  logical cores and a device pixel ratio of 3 or more, else on `low`. Auto-tiering
+  (§4.7) then moves it up to `high` or down by measured frame time, and the player
+  can choose any tier in the menu. Pixel budgets per tier are those of A.3, with the
+  device pixel ratio capped at 2 on phones. The dynamic render scale (§4.12) holds
+  the frame rate.
+- **Crash guard.** If a session on a tier that was just chosen or raised ends before
+  `game:ready` or within 10 s after it (a crash or a kill by the system), the next
+  boot starts one tier lower and says so in one line. A phone must never be left in
+  a loop of black screens.
+- Budgets: on `low`, Appendix A.7 "Low tier (phone)" — 400 k triangles, 150 draw
+  calls and 160 MB of GPU memory for the whole frame — with JavaScript heap + WASM
+  memory + `gpuMB` together at most 550 MB. On `medium` and `high` on a phone, the
+  High budgets of A.7 with those three together at most 850 MB (iOS ends a page not
+  far above 1 GB). At most 14 MB transferred before first play, the libraries not
+  counted.
 - This repository's environment has no phone, no GPU and no WebKit. Behaviour and
   layout are tested on phone profiles in Chromium (touch, viewport, user agent);
   performance is judged by counts and memory; WebKit and Firefox are covered by the
@@ -74,7 +89,30 @@ Core sets two attributes on `#app` and keeps them current:
 ## 3. Every action by touch
 
 Every player-facing action has an on-screen control or a menu entry. Nothing needs a
-keyboard, a hover or a right click. In the free-drive build this includes: change
+keyboard, a hover or a right click.
+
+**Driving controls.** The owner found the first skeleton's controls poor; these
+replace the floating steer stick of §4.5 as the default.
+- Scheme `buttons` (default): the left thumb has two steer buttons side by side, the
+  right thumb an accelerate pedal (outermost, the largest control) and a brake pedal
+  beside it (brake, then reverse once stopped). Steering from buttons is eased: it
+  runs to full lock in about 0.25 s at walking speed and more slowly the faster the
+  car goes, and centres on release. Sliding a thumb from one pedal or steer button
+  to the other switches without lifting.
+- Scheme `stick`: a fixed horizontal slider under the left thumb gives direct analog
+  steering. Chosen in the menu.
+- Handbrake sits above the brake pedal; horn, camera and enter or exit are smaller
+  and out of the thumbs' resting arc; nothing overlaps at any supported size, and
+  no control covers the car or the road ahead.
+- Pressed controls show it at once (fill and scale). Controls fade to 55 % opacity
+  while untouched for 3 s in the wide layout.
+- The chase camera follows by itself: it swings behind the car, looks into the
+  bend, pulls back with speed, and returns 2 s after a look-drag. Driving never
+  needs the camera to be dragged.
+- A "Controls" page in the menu, by touch: scheme, steering sensitivity, control
+  size (three steps), left-handed swap, camera sensitivity, invert vertical look.
+- A Bluetooth gamepad works on a phone as on a desktop (§4.5); while one is in use
+  the touch controls hide. In the free-drive build this includes: change
 vehicle, time of day, weather, reset to the road, camera, pause, language and
 quality (a "Free drive" page in the pause menu is enough). Menus work with tap; lists
 scroll by drag; sliders have targets 48 px high.

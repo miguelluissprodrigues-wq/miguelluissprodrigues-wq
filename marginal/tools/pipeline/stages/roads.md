@@ -63,7 +63,9 @@ Rules beyond DESIGN §5.6, or where it left room:
 `classes` (list) and `oneway` (bool), and sets any of `width`, `lanesF`, `lanesB`,
 `speed`, `fit` (`false` = no corridor fit). `why` is required. All matching rules apply,
 later ones win. A rule that matches nothing fails the stage unless it says
-`"optional": true`.
+`"optional": true`. Beside `rules` stands `"drop": [{"segment", "why"}]`: segments of the map that are left out
+altogether, today the two ramps to the roof car park of the shopping centre, which is not mapped, so that the ramps
+end 6 m above the ground at (1862, −4399) and (1804, −4380).
 
 ## `nodes.parquet`
 

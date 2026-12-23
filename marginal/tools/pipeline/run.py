@@ -3,6 +3,7 @@
 
   --out DIR         data root the assemble stage writes (default data/)
   --force           run the named stages even when their output is current
+  --jobs N          with 'all': stages at the same time (default 2; 1 = one after the other)
   --deps            also refresh stale dependencies (missing ones always run)
   --stage-dir DIR   stage outputs elsewhere than .cache/stage (tests, clean runs)
   --overrides DIR   authored inputs from elsewhere than tools/pipeline/overrides
@@ -23,6 +24,7 @@ def main(argv=None):
     p.add_argument("stages", nargs="*", metavar="stage")
     p.add_argument("--out")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--jobs", type=int, default=2)
     p.add_argument("--deps", action="store_true")
     p.add_argument("--stage-dir")
     p.add_argument("--overrides")
@@ -45,7 +47,10 @@ def main(argv=None):
                         "current" if not (w := runner.why_stale(n)) else w if reg[n].always else f"stale: {w}")
                     print(f"{n:20} deps [{', '.join(reg[n].deps)}] optional [{', '.join(reg[n].optional)}]  {state}")
             return 0
-        runner.run(names, force=a.force, refresh_deps=a.deps)
+        if names == ["all"] and a.jobs > 1:
+            runner.run_all(force=a.force, jobs=a.jobs)
+        else:
+            runner.run(names, force=a.force, refresh_deps=a.deps)
     except stage_mod.StageError as e:
         print(f"PIPELINE ERROR: {e}", file=sys.stderr)
         return 1

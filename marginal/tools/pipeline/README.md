@@ -19,6 +19,7 @@ From the project root:
 | option | effect |
 |---|---|
 | `--out DIR` | data root that `assemble` writes; default `data/` |
+| `--jobs N` | with `all`: that many stages at the same time (default 2), each in its own process; the lines of their logs mix. The output does not depend on it |
 | `--force` | run the named stages even when their output is current |
 | `--deps` | also refresh dependencies that are out of date |
 | `--stage-dir DIR` | keep stage outputs in DIR instead of `.cache/stage` (clean runs, tests) |
@@ -56,6 +57,23 @@ cp -a .cache/stage .cache/stage_mine
 
 An empty `--stage-dir` works too: missing `DEPS` run first (about 20 s for the first three
 stages); `OPTIONAL` ones, `terrain_base` for `assemble` among them, only when named.
+
+## Check the result
+
+```
+.venv/bin/python -m tools.pipeline.common.validate data        every rule of DATA_FORMAT 13
+node tools/pipeline/check_with_loader.mjs data                 the game's loader and its own validator
+.venv/bin/python tools/pipeline/qa.py                          the sections against each other, whole world
+node --test tests/unit/pipeline.data.test.mjs                  loader, routes, zones, budgets (MARGINAL_DATA = other root)
+.venv/bin/python tools/pipeline/list_names.py                  every string that ships → .cache/review/names.txt
+.venv/bin/python tools/preview/render.py --layers data --data data --place all --out DIR     the stored files as pictures
+```
+
+`qa.py` looks at what the format does not demand: nothing on a carriageway, in a building or in the sea
+that does not belong there, streets on their surface, kerbs on its edge, marks outside junctions, no ground through a deck and no deck in the air, level ground under pools, roads above
+the sea, the waterline on the mapped coast. `--all` lists every place, `--json FILE` writes the figures.
+
+Names are corrected or removed in `overrides/names.json` (streets, zones).
 
 ## Write a stage
 
@@ -118,7 +136,7 @@ negative for rings that are anticlockwise seen from above.
 | `classes` | `id(enum, name)`, `name(enum, id)`, `names(enum)`, `ids(enum)`, `entry(enum, name_or_id)`, `mask(enum, *flags)`, `flags(enum, value)`, `table()` |
 | `geom` | `load_raw(path, columns, margin, subtypes, classes)`: raw features meeting the world, whole, in metres; `project`; polyline helpers `cumlen`, `point_at`, `direction_at`, `substring`; `signed_area_xz`; `polygons(geoms)` flattens to single polygons |
 | `table` | `save(path, columns)`, `load(path, columns=None)`, `rows(t)`, `take(t, index)`: parquet tables as dicts of columns, geometry included |
-| `raster` | `Grid`, `NODES` (the 5 m node grid), `rasterize(geoms, grid)`, `paint(out, geoms, values, grid)`, `distance_to_mask`, `distance_to_lines(lines, grid, max_distance, mask) → (distance, index)`, `height_at(height, x, z)` (triangulated, DESIGN §6.3 R4), `nearest(raster, x, z)`, `quantise_height(height, sea)` |
+| `raster` | `Grid`, `NODES` (the 5 m node grid), `zero_contour(height)` (the waterline of the triangles), `rasterize(geoms, grid)`, `paint(out, geoms, values, grid)`, `distance_to_mask`, `distance_to_lines(lines, grid, max_distance, mask) → (distance, index)`, `height_at(height, x, z)` (triangulated, DESIGN §6.3 R4), `nearest(raster, x, z)`, `quantise_height(height, sea)` |
 | `dem` | `mosaic(14 or 10).sample(x, z)`: raw elevation, bilinear; the z10 mosaic covers the backdrop square |
 | `network` | `load(path)` → `Segment` objects with `at(s)` (level, bridge, tunnel, one-way, … at an arc length), `part`, `point`, `direction`, `interval`; `circuit(data)` |
 | `separation` | crossings without a connector, decks, site clusters (used by `roads`) |
@@ -153,6 +171,7 @@ to the layers. North is up. The default scale is 0.25 m per pixel (5 for `--worl
 | `raw_buildings` | raw footprints in grey, canopies lighter | |
 | `ways` | footways blue, paths green, steps red, pedestrian light blue, tracks brown, railway black | |
 | `roads` | roads by class at fitted width, one-way arrows, roundabout rings teal, deck edges as black lines, separation points (green deck, blue footbridge, violet underpass, red at grade), dropped garage tunnels brown, passages magenta | `ids`, `names`, `nodes`, `width` (orange narrowed, red minimum) |
+| `data` | the assembled data root decoded and drawn as one picture; coastline red, stored waterline blue | `heights` (1 m contours, decks coloured by their height above the ground with labels deck/ground, magenta = ground through the deck), `nograph`, `noanchors`, `notrees`, `nobuildings`, `roofs`, `names` |
 
 A layer is one file `tools/preview/layers/<name>.py`, found by its file name:
 

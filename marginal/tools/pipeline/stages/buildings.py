@@ -20,6 +20,7 @@ NAME = "buildings"
 DEPS = ["roads", "terrain_base"]
 OPTIONAL = []
 OVERRIDES = ["buildings.json"]
+SHORE_ROCK = 45.0                # m from the sea: a machine-detected footprint on bare rock there is a boulder
 
 # ---------------------------------------------------------------- numbers of the clean-up, metres
 CORE = 1.4                 # half width of the carriageway core strip (DESIGN §5.4)
@@ -398,7 +399,8 @@ def difference(polys, i, cutters):
 
 
 def false_detections(ctx, b):
-    """Machine-detected footprints that lie mostly on a mapped beach, pool, pond, sea or sports pitch."""
+    """Machine-detected footprints that lie mostly on a mapped beach, pool, pond, sea or sports pitch,
+    or on bare rock at the water: the boulders of Cabo Raso and the cliffs look like roofs from above."""
     land = geom.load_raw(ctx.raw("base_land"), ["class"], classes=["beach", "sand", "dune"])
     wet = geom.load_raw(ctx.raw("base_water"), ["subtype"],
                         subtypes=["ocean", "water", "pond", "reservoir", "human_made", "lake"])
@@ -409,6 +411,14 @@ def false_detections(ctx, b):
     i, j = shapely.STRtree(open_).query(g, predicate="intersects")
     share = np.zeros(len(g))
     np.maximum.at(share, i, shapely.area(shapely.intersection(g[i], open_[j])) / shapely.area(g)[i])
+    rock = geom.load_raw(ctx.raw("base_land"), ["class"], classes=["bare_rock", "rock", "shingle", "stone", "cliff"])["geometry"]
+    rock = geom.polygons(rock[shapely.get_dimensions(rock) == 2])
+    c = shapely.get_coordinates(shapely.centroid(g))
+    near = raster.nearest(np.load(ctx.dep("terrain_base") / "coast_dist.npy"), c[:, 0], c[:, 1]) < SHORE_ROCK
+    i, j = shapely.STRtree(rock).query(g, predicate="intersects")
+    on = np.zeros(len(g))
+    np.add.at(on, i, shapely.area(shapely.intersection(g[i], rock[j])) / shapely.area(g)[i])
+    share = np.where(near & (on + share > 0.6), 1.0, share)
     out = np.zeros(len(b["id"]), bool)
     out[machine[share > 0.4]] = True
     return out

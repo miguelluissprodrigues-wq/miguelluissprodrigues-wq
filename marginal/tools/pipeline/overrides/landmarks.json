@@ -1,0 +1,1514 @@
+{
+ "about": "Curated landmarks. lat/lon verified against the raw map feature named in `source` (the stage checks that the feature still exists and lies within 60 m); `buildings` are map ids of footprints whose masses the landmark designates. Kinds that must stay generic carry no name. See stages/places.md.",
+ "landmarks": [
+  {
+   "id": "praia_da_azarujinha",
+   "kind": "beach",
+   "name": "Praia da Azarujinha",
+   "lat": 38.70061,
+   "lon": -9.389255,
+   "radius": 20,
+   "source": {
+    "layer": "base_land",
+    "id": "ff18a448-1ee8-3c90-ae2a-ab0da2acccae",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_baforeira",
+   "kind": "beach",
+   "name": "Praia da Baforeira",
+   "lat": 38.692126,
+   "lon": -9.366118,
+   "radius": 31,
+   "source": {
+    "layer": "base_land",
+    "id": "b2f39887-9214-3229-9393-09ca545eb018",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_conceicao",
+   "kind": "beach",
+   "name": "Praia da Conceição",
+   "lat": 38.700162,
+   "lon": -9.416484,
+   "radius": 64,
+   "source": {
+    "layer": "base_land",
+    "id": "52cdc95c-2f30-33ba-ba54-8247ab9c50da",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_cresmina",
+   "kind": "beach",
+   "name": "Praia da Cresmina",
+   "lat": 38.72504,
+   "lon": -9.476427,
+   "radius": 147,
+   "source": {
+    "layer": "base_land",
+    "id": "61c860af-1084-3fbb-9111-6eeeade4cd2b",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_duquesa",
+   "kind": "beach",
+   "name": "Praia da Duquesa",
+   "lat": 38.700732,
+   "lon": -9.414948,
+   "radius": 57,
+   "source": {
+    "layer": "base_land",
+    "id": "e796cd08-e406-3462-ab8f-4477f739caf1",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_parede",
+   "kind": "beach",
+   "name": "Praia da Parede",
+   "lat": 38.68562,
+   "lon": -9.353736,
+   "radius": 62,
+   "source": {
+    "layer": "base_land",
+    "id": "6da2974a-09ac-34e6-b5ce-144419b99219",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_poca",
+   "kind": "beach",
+   "name": "Praia da Poça",
+   "lat": 38.701863,
+   "lon": -9.391728,
+   "radius": 50,
+   "source": {
+    "layer": "base_land",
+    "id": "80bd64fa-e765-3881-8451-14dccf40be5c",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_rainha",
+   "kind": "beach",
+   "name": "Praia da Rainha",
+   "lat": 38.699051,
+   "lon": -9.418075,
+   "radius": 38,
+   "source": {
+    "layer": "base_land",
+    "id": "17eeba86-c7d0-3050-a0b2-b4a19269e20f",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_ribeira",
+   "kind": "beach",
+   "name": "Praia da Ribeira",
+   "lat": 38.696725,
+   "lon": -9.419711,
+   "radius": 49,
+   "source": {
+    "layer": "base_land",
+    "id": "244cf325-1af4-3b37-b386-024c5f2fc32d",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_das_avencas",
+   "kind": "beach",
+   "name": "Praia das Avencas",
+   "lat": 38.688799,
+   "lon": -9.361538,
+   "radius": 97,
+   "source": {
+    "layer": "base_land",
+    "id": "dff014e1-7825-36bd-afeb-e6760f41d5f4",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_de_sao_pedro_do_estoril",
+   "kind": "beach",
+   "name": "Praia de São Pedro do Estoril",
+   "lat": 38.693366,
+   "lon": -9.369392,
+   "radius": 80,
+   "source": {
+    "layer": "base_land",
+    "id": "da07cd19-3b24-305d-bb8b-81f8799b0d42",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_do_abano",
+   "kind": "beach",
+   "name": "Praia do Abano",
+   "lat": 38.741466,
+   "lon": -9.472135,
+   "radius": 55,
+   "source": {
+    "layer": "base_land",
+    "id": "a67d0edc-f9e5-3c0c-9812-bd57e2c07f07",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_do_guincho",
+   "kind": "beach",
+   "name": "Praia do Guincho",
+   "lat": 38.732938,
+   "lon": -9.473052,
+   "radius": 218,
+   "source": {
+    "layer": "base_land",
+    "id": "547d85b2-dc90-31a4-a33b-e04d2e3326d9",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_do_porto_do_touro",
+   "kind": "beach",
+   "name": "Praia do Porto do Touro",
+   "lat": 38.757937,
+   "lon": -9.482217,
+   "radius": 32,
+   "source": {
+    "layer": "base_land",
+    "id": "7fc943be-d462-36c6-ba91-f9306633e98e",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_do_tamariz",
+   "kind": "beach",
+   "name": "Praia do Tamariz",
+   "lat": 38.702694,
+   "lon": -9.399405,
+   "radius": 111,
+   "source": {
+    "layer": "base_land",
+    "id": "b0f97330-22de-3643-859f-27c82712524e",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_da_arriba",
+   "kind": "beach",
+   "name": "Praia da Arriba",
+   "lat": 38.720078,
+   "lon": -9.479063,
+   "radius": 40,
+   "source": {
+    "layer": "base_land",
+    "id": "f0844a2f-35de-3153-9877-a8e1acb5739d",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_das_moitas",
+   "kind": "beach",
+   "name": "Praia das Moitas",
+   "lat": 38.701964,
+   "lon": -9.409135,
+   "radius": 42,
+   "source": {
+    "layer": "base_land",
+    "id": "0ff09dd9-58cd-3ea0-8341-b85db1912c09",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praia_de_santa_marta",
+   "kind": "beach",
+   "name": "Praia de Santa Marta",
+   "lat": 38.691856,
+   "lon": -9.42197,
+   "radius": 33,
+   "source": {
+    "layer": "base_land",
+    "id": "3066b5f1-8c8c-3b6e-b77e-c964c9213525",
+    "class": "beach"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "cabo_raso",
+   "kind": "cape",
+   "name": "Cabo Raso",
+   "lat": 38.709386,
+   "lon": -9.486481,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "dda9e4f0-18e1-3c11-970f-8dc3e1ac04cc",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "espigao_das_ruivas",
+   "kind": "cape",
+   "name": "Espigão das Ruivas",
+   "lat": 38.75793,
+   "lon": -9.483142,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "935fab2d-34bd-3042-9b19-ea0025e62dcf",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "ponta_alta",
+   "kind": "cape",
+   "name": "Ponta Alta",
+   "lat": 38.722996,
+   "lon": -9.479135,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "80e0f3f0-fd92-34c7-843a-7d7d4ef507a3",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "ponta_da_gale",
+   "kind": "cape",
+   "name": "Ponta da Galé",
+   "lat": 38.728659,
+   "lon": -9.476764,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "918e995e-fa37-3a01-8406-cfb2667b58cb",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "ponta_da_pombeira",
+   "kind": "cape",
+   "name": "Ponta da Pombeira",
+   "lat": 38.690004,
+   "lon": -9.43024,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "b47050a1-6ff7-3555-986b-fc769718cd0e",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "ponta_do_assobio",
+   "kind": "cape",
+   "name": "Ponta do Assobio",
+   "lat": 38.754822,
+   "lon": -9.478661,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "add40416-11e0-3bb0-918d-3d093ec3b2f0",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "ponta_do_carneiro",
+   "kind": "cape",
+   "name": "Ponta do Carneiro",
+   "lat": 38.685532,
+   "lon": -9.355978,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "ec4d8cf0-982e-3977-89c2-dc5f86d57e18",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "ponta_do_mexilhoeiro",
+   "kind": "cape",
+   "name": "Ponta do Mexilhoeiro",
+   "lat": 38.692135,
+   "lon": -9.43403,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "8d46b990-2322-373a-ae7f-73143168e291",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "ponta_do_sal",
+   "kind": "cape",
+   "name": "Ponta do Sal",
+   "lat": 38.692185,
+   "lon": -9.37236,
+   "radius": 80,
+   "source": {
+    "layer": "base_water",
+    "id": "43b3d01b-5bc3-3f4a-a2f9-82fd9f54fcd4",
+    "class": "cape"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "boca_do_inferno",
+   "kind": "cape",
+   "name": "Boca do Inferno",
+   "lat": 38.690758,
+   "lon": -9.430967,
+   "radius": 60,
+   "source": {
+    "layer": "places_place",
+    "id": "bc5c185f-9cda-4de0-91fd-0fcc5769b1ff",
+    "class": "arts_and_entertainment"
+   },
+   "verified": "a mapped place of this name 40 m inland; position moved to the mapped viewpoint on the cliff edge above the inlet of the coastline"
+  },
+  {
+   "id": "grutas_do_poco_velho",
+   "kind": "cape",
+   "name": "Grutas do Poço Velho",
+   "lat": 38.700416,
+   "lon": -9.421319,
+   "radius": 30,
+   "source": {
+    "layer": "base_land",
+    "id": "a25e5910-8886-3009-986a-094a9119f4f1",
+    "class": "cave_entrance"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "penedo_do_alvante",
+   "kind": "cape",
+   "name": "Penedo do Alvante",
+   "lat": 38.761233,
+   "lon": -9.43573,
+   "radius": 248,
+   "source": {
+    "layer": "base_land",
+    "id": "4d8dde87-69c0-3402-b3ba-18c541332169",
+    "class": "bare_rock"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "duna_da_cresmina",
+   "kind": "park",
+   "name": "Duna da Cresmina",
+   "lat": 38.724523,
+   "lon": -9.47158,
+   "radius": 420,
+   "source": {
+    "layer": "base_land_use",
+    "id": "1d476061-750a-3581-ab6e-0968f002bf14",
+    "class": "protected_landscape_seascape"
+   },
+   "verified": "the mapped protected dune area between Guincho and Cresmina; everyday name from the mapped information point inside it"
+  },
+  {
+   "id": "dunas_de_oitavos",
+   "kind": "park",
+   "name": "Dunas de Oitavos",
+   "lat": 38.712199,
+   "lon": -9.474133,
+   "radius": 600,
+   "source": {
+    "layer": "base_land_use",
+    "id": "1611cca2-70fb-3e6a-b8d7-36046376f642",
+    "class": "protected_landscape_seascape"
+   },
+   "verified": "mapped protected dune area; shortened name"
+  },
+  {
+   "id": "baia_de_cascais",
+   "kind": "harbour",
+   "name": "Baía de Cascais",
+   "lat": 38.69588,
+   "lon": -9.418136,
+   "radius": 300,
+   "source": {
+    "layer": "base_water",
+    "id": "2d8fef48-f9fd-3c24-a065-d4b794ef6732",
+    "class": "bay"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "marina_de_cascais",
+   "kind": "harbour",
+   "name": "Marina de Cascais",
+   "lat": 38.692254,
+   "lon": -9.4176,
+   "radius": 230,
+   "source": {
+    "layer": "base_land_use",
+    "id": "c3443f77-725e-315f-9165-5df200af4120",
+    "class": "marina"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "farol_da_guia",
+   "kind": "lighthouse",
+   "name": "Farol da Guia",
+   "lat": 38.6956,
+   "lon": -9.446411,
+   "radius": 40,
+   "source": {
+    "layer": "buildings_building",
+    "id": "251f3254-5471-47f8-9fbc-584e903a6b0b",
+    "class": null
+   },
+   "verified": "the map feature carries this name",
+   "buildings": [
+    "251f3254-5471-47f8-9fbc-584e903a6b0b"
+   ]
+  },
+  {
+   "id": "farol_de_santa_marta",
+   "kind": "lighthouse",
+   "name": "Farol de Santa Marta",
+   "lat": 38.690394,
+   "lon": -9.420975,
+   "radius": 40,
+   "source": {
+    "layer": "buildings_building",
+    "id": "df2c6bd5-b0fe-4d41-8d00-b2809ef75b73",
+    "class": null
+   },
+   "verified": "the map feature carries this name",
+   "buildings": [
+    "df2c6bd5-b0fe-4d41-8d00-b2809ef75b73"
+   ]
+  },
+  {
+   "id": "farol_do_cabo_raso",
+   "kind": "lighthouse",
+   "name": "Farol do Cabo Raso",
+   "lat": 38.709504,
+   "lon": -9.485811,
+   "radius": 40,
+   "source": {
+    "layer": "places_place",
+    "id": "a5321869-67b1-4f52-9b33-8f6f55f6bd0d",
+    "class": "monument"
+   },
+   "verified": "mapped place of this name inside the footprint of the fort at the cape"
+  },
+  {
+   "id": "forte_da_guia",
+   "kind": "fort",
+   "name": "Forte de Nossa Senhora da Guia",
+   "lat": 38.695234,
+   "lon": -9.452366,
+   "radius": 40,
+   "source": {
+    "layer": "buildings_building",
+    "id": "e5e422b7-1964-42a4-93d9-933dd3d4d542",
+    "class": null
+   },
+   "verified": "the map feature carries this name",
+   "buildings": [
+    "e5e422b7-1964-42a4-93d9-933dd3d4d542"
+   ]
+  },
+  {
+   "id": "forte_de_oitavos",
+   "kind": "fort",
+   "name": "Forte de São Jorge de Oitavos",
+   "lat": 38.69959,
+   "lon": -9.468172,
+   "radius": 45,
+   "source": {
+    "layer": "buildings_building",
+    "id": "236909ef-1908-4aed-a08a-03edcb16a84c",
+    "class": null
+   },
+   "verified": "the map feature carries this name",
+   "buildings": [
+    "236909ef-1908-4aed-a08a-03edcb16a84c"
+   ]
+  },
+  {
+   "id": "forte_de_sao_bras",
+   "kind": "fort",
+   "name": "Forte de São Brás de Sanxete",
+   "lat": 38.709447,
+   "lon": -9.485717,
+   "radius": 45,
+   "source": {
+    "layer": "buildings_building",
+    "id": "070270e8-4f66-406a-ab63-848a1dbccf10",
+    "class": null
+   },
+   "verified": "the map feature carries this name",
+   "buildings": [
+    "070270e8-4f66-406a-ab63-848a1dbccf10"
+   ]
+  },
+  {
+   "id": "forte_do_guincho",
+   "kind": "fort",
+   "name": "Forte do Guincho",
+   "lat": 38.73989,
+   "lon": -9.473296,
+   "radius": 45,
+   "source": {
+    "layer": "buildings_building",
+    "id": "4970348e-2f93-4af6-8e56-c0a493897e69",
+    "class": null
+   },
+   "verified": "the map feature carries this name",
+   "buildings": [
+    "4970348e-2f93-4af6-8e56-c0a493897e69"
+   ]
+  },
+  {
+   "id": "forte_de_sao_pedro",
+   "kind": "fort",
+   "name": "Forte de São Pedro",
+   "lat": 38.702237,
+   "lon": -9.39325,
+   "radius": 35,
+   "source": {
+    "layer": "buildings_building",
+    "id": "26cc341f-5dad-4ad9-b3f1-8850b824e06e",
+    "class": null
+   },
+   "verified": "the map feature carries this name",
+   "buildings": [
+    "26cc341f-5dad-4ad9-b3f1-8850b824e06e"
+   ]
+  },
+  {
+   "id": "forte_da_cadaveira",
+   "kind": "fort",
+   "name": "Forte de São Teodósio da Cadaveira",
+   "lat": 38.701933,
+   "lon": -9.390981,
+   "radius": 35,
+   "source": {
+    "layer": "buildings_building",
+    "id": "2b3f5257-6a26-40e1-be17-34eb0a69b61e",
+    "class": null
+   },
+   "verified": "the map feature carries this name",
+   "buildings": [
+    "2b3f5257-6a26-40e1-be17-34eb0a69b61e"
+   ]
+  },
+  {
+   "id": "forte_de_santo_antonio_da_barra",
+   "kind": "fort",
+   "name": "Forte de Santo António da Barra",
+   "lat": 38.698355,
+   "lon": -9.384076,
+   "radius": 50,
+   "source": {
+    "layer": "base_infrastructure",
+    "id": "7b671833-5014-3f7a-b932-1ac0d6fc9990",
+    "class": "city_wall"
+   },
+   "verified": "the mapped city wall around the building carries this name",
+   "buildings": [
+    "df3fb792-6db1-4802-826d-f16a42298615"
+   ]
+  },
+  {
+   "id": "cidadela_de_cascais",
+   "kind": "fort",
+   "name": "Cidadela de Cascais",
+   "lat": 38.693649,
+   "lon": -9.419368,
+   "radius": 110,
+   "source": {
+    "layer": "base_infrastructure",
+    "id": "a86fcba7-2e38-3a97-8522-b8feb14f5571",
+    "class": "city_wall"
+   },
+   "verified": "the mapped wall of the fortress around the parade ground (Praça de Armas); the palace inside is mapped as the palace of the citadel",
+   "buildings": [
+    "1804b79c-0f3a-46ff-b774-5fd23fdd964e",
+    "2442bd4e-1ff1-4292-bfe6-878b63125aed",
+    "a227db2c-ed26-490a-b0b7-f8bb3f8492d6",
+    "ae189b15-609f-45a4-9fa2-22c698af18f1"
+   ]
+  },
+  {
+   "id": "parque_marechal_carmona",
+   "kind": "park",
+   "name": "Parque Marechal Carmona",
+   "lat": 38.692901,
+   "lon": -9.422853,
+   "radius": 185,
+   "source": {
+    "layer": "base_land_use",
+    "id": "74adc9f0-0467-3c02-a2dd-54b288dda94e",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "jardim_visconde_da_luz",
+   "kind": "park",
+   "name": "Jardim Visconde da Luz",
+   "lat": 38.699501,
+   "lon": -9.421102,
+   "radius": 49,
+   "source": {
+    "layer": "base_land_use",
+    "id": "13c2ffde-b5d3-3da7-b16d-aefd1a997eaa",
+    "class": "garden"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "jardim_da_parada",
+   "kind": "park",
+   "name": "Jardim da Parada",
+   "lat": 38.695182,
+   "lon": -9.422376,
+   "radius": 61,
+   "source": {
+    "layer": "base_land_use",
+    "id": "85e6af48-e14e-393a-8b62-043d74ba7f5e",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "jardins_do_museu_do_mar",
+   "kind": "park",
+   "name": "Jardins do Museu do Mar",
+   "lat": 38.695223,
+   "lon": -9.423761,
+   "radius": 86,
+   "source": {
+    "layer": "base_land_use",
+    "id": "d6406a35-08d9-37ae-aa6d-6e5642c32752",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_urbano_outeiro_da_vela",
+   "kind": "park",
+   "name": "Parque Urbano Outeiro da Vela",
+   "lat": 38.706822,
+   "lon": -9.420605,
+   "radius": 109,
+   "source": {
+    "layer": "base_land_use",
+    "id": "60620bd4-b6f8-3b5d-905f-081a00a9e7a6",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_urbano_da_ribeira_dos_mochos",
+   "kind": "park",
+   "name": "Parque Urbano da Ribeira dos Mochos",
+   "lat": 38.701449,
+   "lon": -9.433147,
+   "radius": 182,
+   "source": {
+    "layer": "base_land_use",
+    "id": "c6fcf0a5-7d19-33ae-87eb-9bf869970ba8",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_urbano_da_quinta_da_carreira",
+   "kind": "park",
+   "name": "Parque Urbano da Quinta da Carreira",
+   "lat": 38.703295,
+   "lon": -9.381256,
+   "radius": 162,
+   "source": {
+    "layer": "base_land_use",
+    "id": "31386325-58ee-36e4-bf0c-90da99b9be02",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_morais",
+   "kind": "park",
+   "name": "Parque Morais",
+   "lat": 38.688403,
+   "lon": -9.356122,
+   "radius": 50,
+   "source": {
+    "layer": "base_land_use",
+    "id": "54c1f0e5-69c7-39e8-8aa8-a2fff8e13049",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_urbano_do_penedo",
+   "kind": "park",
+   "name": "Parque Urbano do Penedo",
+   "lat": 38.707807,
+   "lon": -9.359269,
+   "radius": 109,
+   "source": {
+    "layer": "base_land_use",
+    "id": "e8ac2bee-6254-3d44-9fb5-62673a7683c5",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_urbano_da_bataria_da_parede",
+   "kind": "park",
+   "name": "Parque Urbano da Bataria da Parede",
+   "lat": 38.696802,
+   "lon": -9.35952,
+   "radius": 184,
+   "source": {
+    "layer": "base_land_use",
+    "id": "3db3b776-e6f9-3356-aa9f-eb4d8f056da3",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "bosque_do_livramento",
+   "kind": "park",
+   "name": "Bosque do Livramento",
+   "lat": 38.716416,
+   "lon": -9.375035,
+   "radius": 179,
+   "source": {
+    "layer": "base_land_use",
+    "id": "d8a56fb4-39f4-396a-9980-e43b92aedfe0",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_da_aldeia_de_juso",
+   "kind": "park",
+   "name": "Parque da Aldeia de Juso",
+   "lat": 38.727488,
+   "lon": -9.448725,
+   "radius": 89,
+   "source": {
+    "layer": "base_land_use",
+    "id": "c98ea99f-bbca-3c84-b464-9b7706175d1a",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "jardim_carlos_anjos",
+   "kind": "park",
+   "name": "Jardim Carlos Anjos",
+   "lat": 38.704358,
+   "lon": -9.408793,
+   "radius": 32,
+   "source": {
+    "layer": "base_land_use",
+    "id": "f1e8bffb-3ad3-34b5-a19f-64a9da6916b5",
+    "class": "garden"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_urbano_do_outeiro_dos_cucos",
+   "kind": "park",
+   "name": "Parque Urbano do Outeiro dos Cucos",
+   "lat": 38.712596,
+   "lon": -9.412244,
+   "radius": 137,
+   "source": {
+    "layer": "base_land_use",
+    "id": "2ef0d358-6256-3f5e-a799-22f9fabd45e8",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "pinhal_da_charneca",
+   "kind": "park",
+   "name": "Pinhal da Charneca",
+   "lat": 38.731801,
+   "lon": -9.451894,
+   "radius": 380,
+   "source": {
+    "layer": "base_land",
+    "id": "226b5657-4fdc-35f3-8769-471e2a62b7cd",
+    "class": "wood"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "largo_luis_de_camoes",
+   "kind": "park",
+   "name": "Largo Luís de Camões",
+   "lat": 38.697931,
+   "lon": -9.420531,
+   "radius": 20,
+   "source": {
+    "layer": "base_land_use",
+    "id": "0a74d232-47d3-31b6-b38e-9f5d68e5d845",
+    "class": "plaza"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praca_5_de_outubro",
+   "kind": "park",
+   "name": "Praça 5 de Outubro",
+   "lat": 38.697052,
+   "lon": -9.420547,
+   "radius": 38,
+   "source": {
+    "layer": "base_land_use",
+    "id": "aa96db89-de4a-306e-8b85-885a52870760",
+    "class": "plaza"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "largo_cidade_vitoria",
+   "kind": "park",
+   "name": "Largo Cidade Vitória",
+   "lat": 38.698213,
+   "lon": -9.419651,
+   "radius": 23,
+   "source": {
+    "layer": "base_land_use",
+    "id": "fd39a97c-59e6-3f35-8110-18d38b3a8375",
+    "class": "pedestrian"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "largo_da_praia_da_rainha",
+   "kind": "park",
+   "name": "Largo da Praia da Rainha",
+   "lat": 38.699443,
+   "lon": -9.417915,
+   "radius": 29,
+   "source": {
+    "layer": "base_land_use",
+    "id": "23002241-1ed9-39fe-9e17-29f4fa262e1e",
+    "class": "pedestrian"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praca_de_armas",
+   "kind": "park",
+   "name": "Praça de Armas",
+   "lat": 38.693928,
+   "lon": -9.419368,
+   "radius": 20,
+   "source": {
+    "layer": "base_land_use",
+    "id": "43159df6-4024-300f-a5de-19ce7cb0190f",
+    "class": "plaza"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "largo_do_chafariz_da_alapraia",
+   "kind": "park",
+   "name": "Largo do Chafariz da Alapraia",
+   "lat": 38.706792,
+   "lon": -9.378134,
+   "radius": 20,
+   "source": {
+    "layer": "base_land_use",
+    "id": "a1fdaefc-eb2c-3720-8d52-d0d0bed0b628",
+    "class": "pedestrian"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "largo_da_assuncao",
+   "kind": "park",
+   "name": "Largo da Assunção",
+   "lat": 38.69484,
+   "lon": -9.42081,
+   "radius": 33,
+   "source": {
+    "layer": "base_land_use",
+    "id": "69db76e6-e2b1-31d9-bbba-aed39fd6e4aa",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "praca_da_carreira",
+   "kind": "park",
+   "name": "Praça da Carreira",
+   "lat": 38.701635,
+   "lon": -9.385699,
+   "radius": 27,
+   "source": {
+    "layer": "base_land_use",
+    "id": "de3e22b1-98bf-3a07-9f50-d92d197ff361",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "aguas_de_vale_de_cavalos",
+   "kind": "park",
+   "name": "Águas de Vale de Cavalos",
+   "lat": 38.753891,
+   "lon": -9.429605,
+   "radius": 109,
+   "source": {
+    "layer": "base_land_use",
+    "id": "a8c109ac-261a-3c8c-9b19-d1015a639520",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "parque_de_palmela",
+   "kind": "park",
+   "name": "Parque de Palmela",
+   "lat": 38.704971,
+   "lon": -9.413057,
+   "radius": 195,
+   "source": {
+    "layer": "base_land_use",
+    "id": "806e79f3-559e-33bb-bf8d-435ac1085fe6",
+    "class": "park"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "jardins_do_estoril",
+   "kind": "park",
+   "name": "Jardins do Estoril",
+   "lat": 38.705098,
+   "lon": -9.398031,
+   "radius": 108,
+   "source": {
+    "layer": "base_land_use",
+    "id": "5df6cb08-0f9d-32b5-875a-1830d2f35299",
+    "class": "park"
+   },
+   "verified": "mapped park between the Marginal and the casino; the public name without the business in it"
+  },
+  {
+   "id": "paredao",
+   "kind": "park",
+   "name": "Paredão",
+   "lat": 38.702016,
+   "lon": -9.395372,
+   "radius": 400,
+   "source": {
+    "layer": "base_land_use",
+    "id": "6fbfa4f6-99ab-3cc9-8d40-f52ef46743d9",
+    "class": "pedestrian"
+   },
+   "verified": "mapped pedestrian area of the seafront promenade"
+  },
+  {
+   "id": "mata_da_marinha",
+   "kind": "park",
+   "name": "Mata da Marinha",
+   "lat": 38.712774,
+   "lon": -9.475045,
+   "radius": 600,
+   "source": {
+    "layer": "base_land",
+    "id": "e9ce60a8-66d6-34c4-ba0b-65fe03f88a1d",
+    "class": "wood"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "station_cascais",
+   "kind": "station",
+   "name": "Cascais",
+   "lat": 38.70073,
+   "lon": -9.418456,
+   "radius": 60,
+   "source": {
+    "layer": "buildings_building",
+    "id": "475d8229-e666-482f-b16e-787a29fc2696",
+    "class": "train_station"
+   },
+   "verified": "mapped station building of this locality",
+   "buildings": [
+    "475d8229-e666-482f-b16e-787a29fc2696"
+   ]
+  },
+  {
+   "id": "station_monte_estoril",
+   "kind": "station",
+   "name": "Monte Estoril",
+   "lat": 38.703654,
+   "lon": -9.40658,
+   "radius": 60,
+   "source": {
+    "layer": "buildings_building",
+    "id": "6e6f75d0-73e9-4e40-bf43-f2bf0f75ef90",
+    "class": "train_station"
+   },
+   "verified": "mapped station building of this locality",
+   "buildings": [
+    "6e6f75d0-73e9-4e40-bf43-f2bf0f75ef90"
+   ]
+  },
+  {
+   "id": "station_estoril",
+   "kind": "station",
+   "name": "Estoril",
+   "lat": 38.703378,
+   "lon": -9.398713,
+   "radius": 60,
+   "source": {
+    "layer": "buildings_building",
+    "id": "fdaf1475-4ffb-40e8-90f5-49457d078ada",
+    "class": "train_station"
+   },
+   "verified": "mapped station building of this locality",
+   "buildings": [
+    "fdaf1475-4ffb-40e8-90f5-49457d078ada"
+   ]
+  },
+  {
+   "id": "station_sao_joao",
+   "kind": "station",
+   "name": "São João do Estoril",
+   "lat": 38.701397,
+   "lon": -9.386042,
+   "radius": 60,
+   "source": {
+    "layer": "buildings_building",
+    "id": "eccc1086-1997-44e3-bfad-e62912c88209",
+    "class": "train_station"
+   },
+   "verified": "mapped station building of this locality",
+   "buildings": [
+    "eccc1086-1997-44e3-bfad-e62912c88209"
+   ]
+  },
+  {
+   "id": "station_sao_pedro",
+   "kind": "station",
+   "name": "São Pedro do Estoril",
+   "lat": 38.695495,
+   "lon": -9.372896,
+   "radius": 60,
+   "source": {
+    "layer": "buildings_building",
+    "id": "8e28a756-f7cb-4e3f-b284-3400797bd85f",
+    "class": "train_station"
+   },
+   "verified": "mapped station building of this locality",
+   "buildings": [
+    "8e28a756-f7cb-4e3f-b284-3400797bd85f"
+   ]
+  },
+  {
+   "id": "station_parede",
+   "kind": "station",
+   "name": "Parede",
+   "lat": 38.689851,
+   "lon": -9.356331,
+   "radius": 60,
+   "source": {
+    "layer": "buildings_building",
+    "id": "d5191368-cf10-4955-aa0c-619281b86a1d",
+    "class": "train_station"
+   },
+   "verified": "mapped station building of this locality",
+   "buildings": [
+    "d5191368-cf10-4955-aa0c-619281b86a1d"
+   ]
+  },
+  {
+   "id": "pedra_do_sal",
+   "kind": "viewpoint",
+   "name": "Pedra do Sal",
+   "lat": 38.692845,
+   "lon": -9.372608,
+   "radius": 80,
+   "source": {
+    "layer": "base_land",
+    "id": "56285648-1983-3cb1-bee7-effd08df0ba9",
+    "class": "bare_rock"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "miradouro_da_pedra_do_sal",
+   "kind": "viewpoint",
+   "name": "Anfiteatro Natural da Pedra do Sal",
+   "lat": 38.69413,
+   "lon": -9.374238,
+   "radius": 30,
+   "source": {
+    "layer": "base_infrastructure",
+    "id": "f6898a90-c936-36cb-a463-e5d32a5ff4e1",
+    "class": "viewpoint"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "pedra_amarela",
+   "kind": "viewpoint",
+   "name": "Pedra Amarela",
+   "lat": 38.758439,
+   "lon": -9.433221,
+   "radius": 60,
+   "source": {
+    "layer": "base_infrastructure",
+    "id": "afc3dd1d-fa81-3e0d-8d9a-76cbd678af6e",
+    "class": "information"
+   },
+   "verified": "the map feature carries this name"
+  },
+  {
+   "id": "casino",
+   "kind": "casino",
+   "name": "",
+   "lat": 38.707188,
+   "lon": -9.397385,
+   "radius": 90,
+   "source": {
+    "layer": "buildings_building",
+    "id": "87d625d0-d033-4785-9e83-68aea162acfa",
+    "class": null
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "87d625d0-d033-4785-9e83-68aea162acfa"
+   ]
+  },
+  {
+   "id": "hospital",
+   "kind": "hospital",
+   "name": "",
+   "lat": 38.730216,
+   "lon": -9.418438,
+   "radius": 110,
+   "source": {
+    "layer": "buildings_building",
+    "id": "7dcb2a23-dc0e-435b-9b23-3eaa8de40b76",
+    "class": null
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "7dcb2a23-dc0e-435b-9b23-3eaa8de40b76"
+   ]
+  },
+  {
+   "id": "hospital_alcoitao",
+   "kind": "hospital",
+   "name": "",
+   "lat": 38.733585,
+   "lon": -9.400914,
+   "radius": 110,
+   "source": {
+    "layer": "buildings_building",
+    "id": "d9cf8a2c-21c0-4da4-a4f3-b2b0e3834705",
+    "class": "hospital"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "d9cf8a2c-21c0-4da4-a4f3-b2b0e3834705"
+   ]
+  },
+  {
+   "id": "market_cascais",
+   "kind": "market",
+   "name": "",
+   "lat": 38.702189,
+   "lon": -9.421568,
+   "radius": 60,
+   "source": {
+    "layer": "buildings_building",
+    "id": "3bfe5fb0-d311-4aa9-a7a6-1b701d1e5668",
+    "class": null
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "3bfe5fb0-d311-4aa9-a7a6-1b701d1e5668"
+   ]
+  },
+  {
+   "id": "stadium",
+   "kind": "stadium",
+   "name": "",
+   "lat": 38.715826,
+   "lon": -9.406392,
+   "radius": 90,
+   "source": {
+    "layer": "base_land_use",
+    "id": "f7815469-8055-35cd-b5fb-3f83d00a4631",
+    "class": "stadium"
+   },
+   "verified": "mapped stadium"
+  },
+  {
+   "id": "autodromo",
+   "kind": "circuit",
+   "name": "",
+   "lat": 38.750356,
+   "lon": -9.393675,
+   "radius": 500,
+   "source": {
+    "layer": "places_place",
+    "id": "d252ee34-042a-45f2-b6db-3189ab1f155b",
+    "class": "sport_or_fitness_facility"
+   },
+   "verified": "place of this name beside the pit building; the traced lap of overrides/autodromo.json goes round the position",
+   "buildings": [
+    "489eb406-1489-402b-87fb-f52d103560cf",
+    "203748c6-6a20-40c3-aead-c1b6731b032c",
+    "069a1d0c-cb26-4bbb-bf3f-383271c7a4df",
+    "3f278f6d-a056-49ec-9807-075e47952367",
+    "a540ac20-9ab9-4562-912a-59d4d1935d6f",
+    "6135c083-c605-4306-a26b-df3331f73244",
+    "0c9202b2-2832-40d3-a3fa-a4b71c5cd829",
+    "fe429547-f21e-415b-aa0b-009dc79da6ea"
+   ]
+  },
+  {
+   "id": "shopping_alcabideche",
+   "kind": "shopping",
+   "name": "",
+   "lat": 38.737886,
+   "lon": -9.399463,
+   "radius": 140,
+   "source": {
+    "layer": "buildings_building",
+    "id": "52b1c007-8cd4-4023-974e-a3c787564098",
+    "class": "retail"
+   },
+   "verified": "largest retail building of the map, between its two multi-storey car parks",
+   "buildings": [
+    "52b1c007-8cd4-4023-974e-a3c787564098"
+   ]
+  },
+  {
+   "id": "church_matriz",
+   "kind": "church",
+   "name": "",
+   "lat": 38.695169,
+   "lon": -9.420926,
+   "radius": 30,
+   "source": {
+    "layer": "buildings_building",
+    "id": "fb3208c5-3aab-48db-83fe-d8c5d8db92a0",
+    "class": "church"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "fb3208c5-3aab-48db-83fe-d8c5d8db92a0"
+   ]
+  },
+  {
+   "id": "church_misericordia",
+   "kind": "church",
+   "name": "",
+   "lat": 38.698629,
+   "lon": -9.418856,
+   "radius": 30,
+   "source": {
+    "layer": "buildings_building",
+    "id": "3d5d36c1-f3f2-4262-b474-5715ff72358f",
+    "class": "church"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "3d5d36c1-f3f2-4262-b474-5715ff72358f"
+   ]
+  },
+  {
+   "id": "church_navegantes",
+   "kind": "church",
+   "name": "",
+   "lat": 38.697587,
+   "lon": -9.422298,
+   "radius": 30,
+   "source": {
+    "layer": "buildings_building",
+    "id": "ed5f204b-b83d-4abc-9bd8-06c89e956274",
+    "class": "church"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "ed5f204b-b83d-4abc-9bd8-06c89e956274"
+   ]
+  },
+  {
+   "id": "church_boa_nova",
+   "kind": "church",
+   "name": "",
+   "lat": 38.709924,
+   "lon": -9.386803,
+   "radius": 30,
+   "source": {
+    "layer": "buildings_building",
+    "id": "ec8551ef-55de-4832-b70e-5d434c38a1f4",
+    "class": "church"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "ec8551ef-55de-4832-b70e-5d434c38a1f4"
+   ]
+  },
+  {
+   "id": "church_parede",
+   "kind": "church",
+   "name": "",
+   "lat": 38.687671,
+   "lon": -9.351957,
+   "radius": 30,
+   "source": {
+    "layer": "buildings_building",
+    "id": "77fbde1f-f68c-4451-adb0-cfee8320ab5a",
+    "class": "church"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "77fbde1f-f68c-4451-adb0-cfee8320ab5a"
+   ]
+  },
+  {
+   "id": "church_parque",
+   "kind": "church",
+   "name": "",
+   "lat": 38.692491,
+   "lon": -9.421205,
+   "radius": 30,
+   "source": {
+    "layer": "buildings_building",
+    "id": "d805ab6e-f6bb-44a3-b866-3efc1a8462c6",
+    "class": "chapel"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "d805ab6e-f6bb-44a3-b866-3efc1a8462c6"
+   ]
+  },
+  {
+   "id": "church_piedade",
+   "kind": "church",
+   "name": "",
+   "lat": 38.702441,
+   "lon": -9.39628,
+   "radius": 30,
+   "source": {
+    "layer": "buildings_building",
+    "id": "16dfd5dd-a42b-4057-96a6-20e6c8a94443",
+    "class": "chapel"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "16dfd5dd-a42b-4057-96a6-20e6c8a94443"
+   ]
+  },
+  {
+   "id": "church_malveira",
+   "kind": "church",
+   "name": "",
+   "lat": 38.752782,
+   "lon": -9.449741,
+   "radius": 30,
+   "source": {
+    "layer": "buildings_building",
+    "id": "80dd8607-4d86-445b-bc69-d27d5fb9915f",
+    "class": "chapel"
+   },
+   "verified": "mapped building of this kind, the name in the map confirms it",
+   "buildings": [
+    "80dd8607-4d86-445b-bc69-d27d5fb9915f"
+   ]
+  },
+  {
+   "id": "hotel_gardens",
+   "kind": "hotel",
+   "name": "",
+   "lat": 38.704775,
+   "lon": -9.396641,
+   "radius": 50,
+   "source": {
+    "layer": "buildings_building",
+    "id": "c0b7a13d-2830-4377-b202-4555af0da3c1",
+    "class": "hotel"
+   },
+   "verified": "mapped hotel building",
+   "buildings": [
+    "c0b7a13d-2830-4377-b202-4555af0da3c1"
+   ]
+  },
+  {
+   "id": "hotel_bay",
+   "kind": "hotel",
+   "name": "",
+   "lat": 38.697581,
+   "lon": -9.420284,
+   "radius": 50,
+   "source": {
+    "layer": "buildings_building",
+    "id": "2bb42147-5fe2-4f91-bf2c-bcf8fc963c18",
+    "class": "commercial"
+   },
+   "verified": "mapped hotel building",
+   "buildings": [
+    "2bb42147-5fe2-4f91-bf2c-bcf8fc963c18"
+   ]
+  },
+  {
+   "id": "hotel_guincho",
+   "kind": "hotel",
+   "name": "",
+   "lat": 38.728252,
+   "lon": -9.47617,
+   "radius": 50,
+   "source": {
+    "layer": "buildings_building",
+    "id": "703394d7-1626-4f70-9bac-555cc6ccd515",
+    "class": null
+   },
+   "verified": "mapped hotel building",
+   "buildings": [
+    "703394d7-1626-4f70-9bac-555cc6ccd515"
+   ]
+  }
+ ]
+}

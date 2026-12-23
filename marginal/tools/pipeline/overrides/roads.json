@@ -58,5 +58,15 @@
    "optional": true,
    "why": "The pit lane is driven in single file."
   }
+ ],
+ "drop": [
+  {
+   "segment": "37299daf-cdf6-4c05-9dfb-b3e6f3c997c2",
+   "why": "ramp to a parking deck on the roof of the shopping centre: the deck itself is not in the map, so the ramp ends in the air 6 to 7 m above the ground"
+  },
+  {
+   "segment": "64092a71-97e4-47dc-a85f-ec473d2d2c41",
+   "why": "ramp to a parking deck on the roof of the shopping centre: the deck itself is not in the map, so the ramp begins in the air 6 to 7 m above the ground"
+  }
  ]
 }

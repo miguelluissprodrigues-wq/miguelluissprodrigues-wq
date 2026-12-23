@@ -1,0 +1,22 @@
+{
+ "_note": "Corrections of names before they ship. Key = the name in the map, value = what ships instead; null = no name. Every key must exist in the map, or the stage fails.",
+ "streets": {
+  "Arcadas do Parque Nascente": null,
+  "Beco 1̣° Maio": "Beco 1 de Maio",
+  "Eduardo Schwalbach": null,
+  "José Inácio Roquete": null,
+  "Proceta Raul Proença": "Praceta Raul Proença",
+  "Ria da Almosquia": "Rua da Almosquia",
+  "Rotunda Grupo Desportivo Estoril Praia": null,
+  "Rua 1o de Maio": "Rua 1º de Maio",
+  "Rua 5 de Outobro": "Rua 5 de Outubro",
+  "Urbanização Village do Alto": null,
+  "Vila Bicuda Aldeamento Turístico": "Vila Bicuda",
+  "Vila Internacional": null,
+  "acesso para veiculos do Museu Paula Rego": null
+ },
+ "zones": {
+  "Largo Luis de Camões": "Largo Luís de Camões",
+  "Urbanização CHESOL": null
+ }
+}

@@ -228,26 +228,24 @@ function onDeck(decks, p) {
 }
 
 test('decks: no ground through the surface, no road that ends in the air', { skip }, async () => {
-  const { roads, ids, manifest: m } = world;
+  const { ids, manifest: m } = world;
   const through = [];
   const air = [];
-  for (let e = 0; e < roads.edges.count; e++) {
-    if (roads.edges.yStart[e] < 0) continue;
-    const half = roads.edges.width[e] / 2 - 0.3;
-    for (let s = 0; s <= roads.edges.length[e]; s += 1) {
-      const y = roads.heightAlong(e, s);
-      const up = Math.max(...[-half, 0, half].map((o) => {
-        const [x, z] = roads.pointAlong(e, s, [], o);
-        return world.heightAt(x, z) - y;
-      }));
-      const [x, z] = roads.pointAlong(e, s);
-      if (up > 0.3) through.push(`edge ${e} s ${s} (${x.toFixed(0)}, ${z.toFixed(0)}): ${up.toFixed(2)} m`);
-    }
-  }
   for (let k = 0; k < m.tiles.length; k += 2) {
     const { decks } = await world.loadTile(m.tiles[k], m.tiles[k + 1]);
     for (let i = 0; i < decks.count; i++) {
       if (decks.kind[i] !== ids.deckKind.road && decks.kind[i] !== ids.deckKind.rail) continue;
+      const half = decks.width[i] / 2 - 0.3;
+      for (let v = decks.vertStart[i]; v < decks.vertStart[i + 1] - 1; v++) {
+        const [ax, az, bx, bz] = decks.xz.slice(2 * v, 2 * v + 4);
+        const l = Math.hypot(bx - ax, bz - az);
+        const [dx, dz] = [(bx - ax) / l, (bz - az) / l];
+        for (let s = 0; s < l; s += 1) {
+          const y = decks.y[v] + ((decks.y[v + 1] - decks.y[v]) * s) / l;
+          const up = Math.max(...[-half, 0, half].map((o) => world.heightAt(ax + dx * s - dz * o, az + dz * s + dx * o) - y));
+          if (up > 0.2) through.push(`(${(ax + dx * s).toFixed(0)}, ${(az + dz * s).toFixed(0)}): ${up.toFixed(2)} m`);
+        }
+      }
       for (const [end, v] of [[decks.endA[i], decks.vertStart[i]], [decks.endB[i], decks.vertStart[i + 1] - 1]]) {
         const [x, z] = [decks.xz[2 * v], decks.xz[2 * v + 1]];
         const rise = decks.y[v] - Math.max(0, world.heightAt(x, z));

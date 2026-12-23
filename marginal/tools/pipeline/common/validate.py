@@ -822,7 +822,7 @@ class Validator:
         self.max_prop = np.zeros(len(self.id["propType"]), int)
         self.max_tree = np.zeros(len(self.id["treeSpecies"]), int)
         self.count = dict.fromkeys(SECTIONS, 0)
-        self.B, self.D, self.S, self.onDeck = [], [], {}, []
+        self.B, self.D, self.S, self.onDeck, self.around = [], [], {}, [], []
         for ix, iz in zip(m["tiles"][0::2], m["tiles"][1::2]):
             f = f"tiles/t_{ix}_{iz}.json"
             j = self.json(f, ["v", "ix", "iz", *SECTIONS])
@@ -952,6 +952,8 @@ class Validator:
                                    L.pts(i), y[L.start[i]:L.start[i + 1]]))
             elif s == "rail":
                 self.rail(w, c, L)
+            if n and s in ("trees", "props", "parking", "barriers"):
+                self.around.append((w, s, c, P if L is None else L))
             # maxima
             vals = {s: n}
             if ringed:
@@ -1057,7 +1059,7 @@ class Validator:
 
     def buildings(self):
         r, m, BF = self.r, self.m, self.id["bldFlag"]
-        polys, mass, key, names, party_pts, party_own = [], [], [], [], [], []
+        polys, mass, key, names, party_pts, party_own, foot, tall = [], [], [], [], [], [], [], []
         base = 0
         for w, c, L, first, pg, q, ix, iz in self.B:
             n = len(first)
@@ -1110,6 +1112,7 @@ class Validator:
             r.err(f"{w}.ref", "target does not exist", i[v >= limit])
             polys.append(pg)
             mass.append(c["mass"])
+            foot.append(c["base"]), tall.append(c["height"])
             key.append(np.column_stack([c["kind"], c["palette"], c["floors"], c["roof"], c["style"], annex]))
             names += [(w, i) for i in range(n)]
             base += n
@@ -1127,6 +1130,8 @@ class Validator:
             twice = u[1:, 0][u[1:, 0] == u[:-1, 0]]
             r.err("tiles/* bld", f"records of one mass differ in {what}; mass", np.unique(twice))
         self.bldTree = shapely.STRtree(polys)
+        self.bldFoot, self.bldTall = np.concatenate(foot).astype(float), np.concatenate(tall).astype(float)
+        self.bldKind, self.bldPalette = key[:, 0], key[:, 1]
         self.bldSolid = np.array([k["solid"] for k in m["classes"]["buildingKind"]], bool)[key[:, 0]]
         if party_pts:
             pts, own = np.concatenate(party_pts), np.concatenate(party_own)
@@ -1454,11 +1459,84 @@ class Validator:
             meet, spawn, respawn = (self.ident("anchorKind", k) for k in ("meet", "spawn", "respawn"))
             for i in np.nonzero(np.isin(self.A["kind"], (meet, spawn, respawn)))[0].tolist():
                 X, Z = self.A["xz"][2 * i:2 * i + 2]
-                if self.real and self.A["kind"][i] == meet and self.surface_at(X, Z) == self.ident("surface", "garden"):
-                    r.err("places.json anchors", f"{self.A['id'][i]} stands on class garden", [i])
+                # with a metre to spare: the game looks the surface up in cells of 1 m
+                around = ((0, 0), (10, 0), (-10, 0), (0, 10), (0, -10)) if self.real and self.A["kind"][i] == meet else ()
+                if self.ident("surface", "garden") in [self.surface_at(X + a, Z + b) for a, b in around]:
+                    r.err("places.json anchors", f"{self.A['id'][i]} stands on class garden, or less than 1 m from it", [i])
                 if self.bldTree is not None and \
                         self.bldSolid[self.bldTree.query(shapely.points(X, Z), predicate="intersects")].any():
                     r.err("places.json anchors", f"{self.A['id'][i]} stands inside a solid building", [i])
+            self.clear_ground([i for i, k in enumerate(self.A["kind"].tolist()) if k in (meet, spawn, respawn)])
+
+    def clear_ground(self, ids):
+        """Nothing solid within 2 m of the anchors `ids` that reaches into the 2 m above them, less
+        0.1 m for the rounding of both positions. Everything in dm."""
+        if not ids:
+            return
+        r, K, GROUND, HEAD = self.r, self.m["classes"], 19, 20
+        at = self.A["xz"].reshape(-1, 2)[ids].astype(float)
+        name = [self.A["id"][i] for i in ids]
+        ground = 10 * self.heights(at[:, 0] / 10, at[:, 1] / 10)
+        for i, v in zip(*self.sparse("places.json anchors.y", self.A["y"], len(self.A["id"]))):
+            if i in ids:
+                ground[ids.index(i)] = v
+
+        def test(w, what, a, d, bottom, height):
+            """Pairs: index of the anchor, distance of the surface, foot and height of the thing."""
+            bad = (d < GROUND) & (bottom < ground[a] + HEAD) & (bottom + height > ground[a])
+            for q in np.nonzero(bad)[0]:
+                r.err(w, f"{what} stands {max(d[q], 0) / 10:.2f} m from {name[a[q]]}, 2 m of clear ground are needed")
+
+        def box(a, P, hx, hz, heading):
+            t, v = np.radians(heading), at[a] - P
+            across = np.abs(v[:, 0] * np.cos(t) + v[:, 1] * np.sin(t)) - hx
+            along = np.abs(v[:, 0] * np.sin(t) - v[:, 1] * np.cos(t)) - hz
+            return np.hypot(np.maximum(across, 0), np.maximum(along, 0))
+
+        def column(enum, key, k):
+            return np.array([e.get(key) or 0 for e in K[enum]], float)[k]
+
+        for w, s, c, P in self.around:
+            if s == "barriers":
+                lines = shapely.linestrings(P.p.astype(float), indices=P.owner)
+                a, i = shapely.STRtree(lines).query(shapely.points(at), predicate="dwithin", distance=60.0)
+                k = c["type"][i]
+                solid = column("barrierType", "solid", k) > 0
+                a, i, k = a[solid], i[solid], k[solid]
+                near = shapely.get_coordinates(shapely.line_interpolate_point(lines[i], shapely.line_locate_point(lines[i], shapely.points(at[a]))))
+                d = np.hypot(*(near - at[a]).T) - 5 * column("barrierType", "thickness", k)
+                test(w, "a barrier", a, d, 10 * self.heights(near[:, 0] / 10, near[:, 1] / 10), c["height"][i])
+                continue
+            a, i = np.nonzero(np.abs(at[:, None] - P[None]).max(2) < 200)
+            if not len(a):
+                continue
+            foot = 10 * self.heights(P[:, 0] / 10, P[:, 1] / 10)
+            if "y" in c:
+                j, v = self.sparse(f"{w}.y", c["y"], len(P))
+                foot[j] = v
+            if s == "trees":
+                k, size = c["species"][i], c["scale"][i] / 100
+                d = np.hypot(*(at[a] - P[i]).T) - 10 * column("treeSpecies", "trunkR", k) * size
+                solid, height = column("treeSpecies", "solid", k) > 0, 10 * column("treeSpecies", "height", k) * size
+            elif s == "props":
+                k = c["type"][i]
+                boxed = np.array([e.get("shape") == "box" for e in K["propType"]])[k]
+                d = np.where(boxed, box(a, P[i], 10 * column("propType", "hx", k), 10 * column("propType", "hz", k), c["heading"][i]),
+                             np.hypot(*(at[a] - P[i]).T) - 10 * column("propType", "r", k))
+                solid = column("propType", "solid", k) > 0
+                height = 10 * np.where(boxed, 2 * column("propType", "hy", k), column("propType", "h", k))
+            else:
+                k = c["kind"][i]
+                d = box(a, P[i], 5 * column("parkingKind", "width", k), 5 * column("parkingKind", "length", k), c["heading"][i])
+                solid, height = np.ones(len(k), bool), np.full(len(k), HEAD)
+            what = {"trees": "a tree", "props": "a prop", "parking": "a parking slot"}[s]
+            test(w, what, a[solid], d[solid], foot[i][solid], height[solid])
+        if self.bldTree is not None:
+            a, i = self.bldTree.query(shapely.points(at), predicate="dwithin", distance=60.0)
+            d = shapely.distance(shapely.points(at[a]), self.bldTree.geometries[i])
+            k = self.bldSolid[i] & (d > 0)                       # inside one is an error of its own
+            a, i = a[k], i[k]
+            test("tiles/* bld", "a building", a, d[k], self.bldFoot[i], self.bldTall[i])
 
 
 def validate(root):

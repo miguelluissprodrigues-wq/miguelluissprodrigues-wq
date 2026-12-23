@@ -2141,8 +2141,7 @@ errors per rule, every one with `--all`, and names every rule it left out.
   × scale, half the barrier thickness, slot rectangle). Both positions are rounded to
   1 dm, so the check on the stored values allows 0.1 m. Only what reaches into the 2 m
   above the anchor counts, not what stands on or under another deck. Things in a tile
-  that is not part of the data are not looked for. `tests/lib/validate-world.mjs`
-  checks this rule; the pipeline's own validator gains it with the final assembly task.
+  that is not part of the data are not looked for.
 - A landmark's `name` is `""` exactly when its kind is `generic`.
 - Zones: `rings` sums to the length of `n`; a zone's first ring is not a hole;
   `area = 0` exactly when `rings = 0` (so a polygon zone has `area ≥ 1`).

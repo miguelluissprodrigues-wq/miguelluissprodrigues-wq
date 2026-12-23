@@ -50,7 +50,7 @@ district type.
 
 1. Footprints with their centroid outside the world, below ground or listed under `drop` go.
    So do machine-detected ones that lie more than 40 % on a mapped beach, pool, pond, sea or
-   sports pitch: the detector takes pools and beaches for roofs.
+   sports pitch, or on bare rock within 45 m of the sea: the detector takes pools, beaches and boulders for roofs.
 2. Courtyards under 4 m² are filled. Of a pair overlapping by more than 80 % the smaller goes;
    smaller overlaps are taken off the smaller one.
 3. Passages (`passages.parquet`) are cut at their width, every drivable centreline at ± 1.6 m

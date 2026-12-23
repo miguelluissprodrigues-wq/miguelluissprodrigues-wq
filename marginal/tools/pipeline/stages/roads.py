@@ -35,8 +35,9 @@ def run(ctx):
             segments += network.circuit(json.loads(track.read_text(encoding="utf-8")))
         else:
             ctx.log("no overrides/autodromo.json: the circuit is not in the network")
-        roads = [s for s in segments if s.kind == "road"]
         overrides = _Overrides(json.loads((ctx.overrides / "roads.json").read_text(encoding="utf-8")))
+        segments = overrides.without_dropped(segments)
+        roads = [s for s in segments if s.kind == "road"]
 
     with ctx.timer("crossings and decks"):
         crossings = separation.find_crossings(segments, _kept, _corridor_width)
@@ -121,6 +122,14 @@ class _Overrides:
         for r in self.rules:
             check(set(r) <= self.KEYS and "why" in r and ("name" in r or "segment" in r),
                   f"overrides/roads.json: bad rule {r}")
+        self.drop = data.get("drop", [])
+        check(all(set(r) == {"segment", "why"} for r in self.drop), "overrides/roads.json: a dropped segment needs `segment` and `why` only")
+
+    def without_dropped(self, segments):
+        gone = {r["segment"] for r in self.drop}
+        missing = gone - {s.id for s in segments}
+        check(not missing, f"overrides/roads.json: dropped segments that do not exist: {sorted(missing)}")
+        return [s for s in segments if s.id not in gone]
 
     def find(self, e):
         found = {}

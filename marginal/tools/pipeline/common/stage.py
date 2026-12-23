@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 import time
 
@@ -381,6 +382,45 @@ class Runner:
             print(f"[{name}] done in {seconds:.1f} s ({digest[:12]})", flush=True)
             self.results.append((name, "ran", seconds, digest))
             return True
+
+    def run_all(self, force=False, jobs=2):
+        """Every stage, up to `jobs` at a time, each in a process of its own. A stage starts when the
+        stages it reads have finished; the one with the most work behind it goes first."""
+        names = self.registry.order(self.registry.files)
+        reads = {n: {*self.registry[n].deps, *self.registry[n].optional} & set(names) for n in names}
+        old, behind = {}, {}
+        for n in names:
+            try:
+                old[n] = json.loads((self.stamps / f"{n}.json").read_text())["seconds"]
+            except (FileNotFoundError, json.JSONDecodeError, KeyError):
+                old[n] = 10.0
+        for n in reversed(names):
+            behind[n] = old[n] + max((behind[m] for m in names if n in reads[m]), default=0.0)
+        run = [sys.executable, str(paths.PIPELINE / "run.py")]
+        options = ["--stage-dir", str(self.root), "--out", str(self.data_out), "--overrides", str(self.overrides), *(["--force"] if force else [])]
+        done, busy, failed = set(), {}, []
+        while len(done) < len(names) and (busy or not failed):
+            ready = [n for n in names if n not in done and n not in busy and reads[n] <= done]
+            for n in sorted(ready, key=lambda n: (-behind[n], n))[:0 if failed else jobs - len(busy)]:
+                began = time.time()
+                busy[n] = (subprocess.Popen([*run, n, *options]), began)
+            if not busy:
+                break
+            os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOWAIT)  # until one of them ends; poll() then says which one
+            for n, (p, began) in sorted(busy.items()):
+                if p.poll() is None:
+                    continue
+                del busy[n]
+                s = self.stamp(n)
+                if p.returncode or not s:
+                    failed.append(n)
+                    continue
+                done.add(n)
+                ran = (self.stamps / f"{n}.json").stat().st_mtime >= began - 1
+                self.results.append((n, "ran" if ran else "current", s["seconds"] if ran else 0.0, s["output"]))
+        self.results.sort(key=lambda r: names.index(r[0]))
+        if failed:
+            raise StageError(f"failed: {', '.join(failed)}")
 
     def run(self, names, force=False, refresh_deps=False):
         """Run the named stages in dependency order.

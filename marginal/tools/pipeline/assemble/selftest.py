@@ -456,7 +456,19 @@ def validator_rejects():
     wide = next(f"tiles/t_{x}_{z}.json" for (x, z), o in T.items() if len(o["trees"]["scale"]) > 20)
     signal = next(f"tiles/t_{x}_{z}.json" for (x, z), o in T.items() if 2 in o["props"]["type"])
     terrace = "tiles/t_1_1.json"
+
+    def spawn_at(x, z):                                             # world metres
+        def f(o):
+            i = 2 * o["anchors"]["id"].index("spawn.default")
+            o["anchors"]["xz"][i:i + 2] = [round(10 * x), round(10 * z)]
+        return js("places.json", f)
+    m = json.loads(files["manifest.json"])
+    o = json.loads(files[signal])
+    k = o["props"]["type"].index(2)
+    post = [m["world"][w] + m["tileSize"] * o[i] + v / 10 for w, i, v in zip(("xMin", "zMin"), ("ix", "iz"), o["props"]["xz"][2 * k:])]
     tests = [
+        (spawn_at(-75, 33), "a building stands 1.00 m from spawn.default"),
+        (spawn_at(post[0] + 1, post[1]), "a prop stands"),
         (js(terrace, lambda o: o["bld"]["party"].__setitem__(0, o["bld"]["party"][0] ^ 1)), "party edge without another footprint"),
         (js(terrace, lambda o: o["bld"]["party"].__setitem__(0, 1 << 30)), "bit beyond the last vertex"),
         (js(terrace, lambda o: o["bld"]["palette"].__setitem__(o["bld"]["palette"].index(2), 5)), "differ in kind and palette"),

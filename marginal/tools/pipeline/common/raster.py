@@ -142,6 +142,29 @@ def height_at(height, x, z, grid=NODES):
                     h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11))
 
 
+def zero_contour(height, grid=NODES):
+    """The y = 0 line of the triangulated field as (n, 2, 2) segments, x and z."""
+    h = height.astype(np.float64)
+    out = []
+    j, i = np.nonzero(ndi.maximum_filter(h > 0, 3) & ndi.maximum_filter(h <= 0, 3))
+    ok = (j < grid.h - 1) & (i < grid.w - 1)
+    j, i = j[ok], i[ok]
+    for tri in (((0, 0), (1, 0), (0, 1)), ((1, 1), (0, 1), (1, 0))):          # (di, dj) of the corners
+        p = np.stack([np.column_stack([grid.x0 + (i + a) * grid.step, grid.z0 + (j + b) * grid.step]) for a, b in tri], axis=1)
+        v = np.stack([h[j + b, i + a] for a, b in tri], axis=1)
+        n = (v > 0).sum(1)
+        for k in range(3):                                                    # corner k alone on its side
+            one = v[:, k] > 0
+            m = np.where(one, n == 1, n == 2)
+            q = []
+            for o in ((k + 1) % 3, (k + 2) % 3):
+                t = v[m, k] / (v[m, k] - v[m, o])
+                q.append(p[m, k] + t[:, None] * (p[m, o] - p[m, k]))
+            out.append(np.stack(q, axis=1))
+    out = np.concatenate(out)
+    return out[np.hypot(*(out[:, 1] - out[:, 0]).T) > 1e-6]
+
+
 def nearest(raster, x, z, grid=NODES):
     """Value of the nearest sample (the rule of world.coverAt)."""
     i = np.clip(np.floor((np.asarray(x) - grid.x0) / grid.step + 0.5), 0, grid.w - 1).astype(np.int64)

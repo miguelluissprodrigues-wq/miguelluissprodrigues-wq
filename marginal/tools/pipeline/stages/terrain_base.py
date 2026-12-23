@@ -17,9 +17,15 @@ DEPS = ["fetch"]
 OVERRIDES = []
 
 SIGMA = 12.0                     # m, mask-normalised Gaussian
-COAST_MIN, COAST_SLOPE, COAST_CAP = 0.3, 0.06, 2.0
-SEA_MIN, SEA_SLOPE, SEA_CAP = 0.4, 0.04, 15.0
-HARBOUR_MIN = 2.5
+MIN = 0.02                       # m: least height of a land node, least depth of a sea node
+FORESHORE = 0.06                 # slope of land and sea bed at the coastline
+BERM, BERM_SLOPE = 1.5, 0.004    # the beach profile above the foreshore
+SEA_NEAR, SEA_AT, SEA_SLOPE, SEA_CAP = 5.0, 0.3, 0.04, 15.0
+FADE, FADE_BEACH = 10.0, 40.0    # m from the coastline over which the elevation source takes over
+HARBOUR_MIN, HARBOUR_EDGE = 2.5, 5.0
+FOOT = 7.1                       # m: the diagonal of a cell: sea nodes that share a triangle edge with land
+WALL_CAP = 2.5                   # m: greatest depth of the sea nodes at the foot of a steep shore
+ROAD_MIN, ROAD_SLOPE, ROAD_CAP = 1.2, 0.04, 2.0      # level that ways along the water start from
 PAD = 80                         # nodes (400 m) computed outside the rectangle, then cropped
 EXACT = 400.0                    # m: exact distance to the coastline up to here
 
@@ -29,9 +35,14 @@ def run(ctx):
     crop = (slice(PAD, -PAD), slice(PAD, -PAD))
 
     with ctx.timer("sea mask"):
-        water = geom.load_raw(ctx.raw("base_water"), subtypes=["ocean"])["geometry"]
+        t = geom.load_raw(ctx.raw("base_water"), ["class", "subtype"])
+        shapes = shapely.make_valid(t["geometry"])
+        water = shapes[t["subtype"] == "ocean"]
         area = world.rect(1000.0)
-        ocean = shapely.union_all(shapely.intersection(shapely.make_valid(water), area))
+        # a mapped piece of water that touches the sea is an arm of it (the chasm of Boca do Inferno), not a pond on a cliff
+        rest = (t["class"] == "water") & (shapely.get_dimensions(shapes) == 2)
+        inlets = shapes[rest][shapely.dwithin(shapes[rest], shapely.union_all(water), 0.01)]
+        ocean = shapely.union_all(shapely.intersection(np.concatenate([water, inlets]), area))
         land = shapely.difference(area, ocean)
         sea = raster.rasterize([ocean], grid)
 
@@ -52,16 +63,35 @@ def run(ctx):
         total = ndi.gaussian_filter(weight, sigma, mode="nearest", truncate=4)
         smooth = ndi.gaussian_filter(raw * weight, sigma, mode="nearest", truncate=4) / np.maximum(total, 1e-9)
 
-    height = np.where(sea, -np.minimum(SEA_CAP, SEA_MIN + SEA_SLOPE * dist),
-                      np.maximum(smooth, np.minimum(COAST_CAP, COAST_MIN + COAST_SLOPE * dist)))
+    # the height passes through zero at the coastline (DESIGN 5.2 step 3)
+    base = geom.load_raw(ctx.raw("base_land"), classes=["beach", "sand"], margin=500)["geometry"]
+    beach = raster.rasterize(geom.polygons(base), grid).astype(np.float64)
+    beach = ndi.gaussian_filter(beach, 2.0, mode="nearest")
+    t = np.clip(dist / (FADE + (FADE_BEACH - FADE) * beach), 0, 1)
+    # smooth on beaches; straight up elsewhere: only a height proportional to the distance puts
+    # the zero between two nodes where the coast is
+    t = beach * t * t * (3 - 2 * t) + (1 - beach) * t
+    profile = np.maximum(MIN, np.minimum(FORESHORE * dist, BERM + BERM_SLOPE * dist))
+    height = profile + (np.maximum(smooth, profile) - profile) * t
 
     infra = geom.load_raw(ctx.raw("base_infrastructure"), classes=["breakwater"], margin=500)["geometry"]
     use = geom.load_raw(ctx.raw("base_land_use"), classes=["marina"], margin=500)["geometry"]
     breakwaters, marinas = geom.polygons(infra), geom.polygons(use)
     harbour = raster.rasterize([*breakwaters, *marinas], grid) & ~sea
-    height[harbour] = np.maximum(height[harbour], HARBOUR_MIN)
+    height[harbour] = np.maximum(height, HARBOUR_MIN * np.clip(dist / HARBOUR_EDGE, 0, 1))[harbour]
+
+    # sea bed; at the foot of a steep shore as steep as the land above, so that the line where
+    # the triangles pass through zero stays on the coastline there too
+    steep = ndi.maximum_filter(np.where(sea, 0.0, height / np.maximum(dist, 0.5)), 3, mode="nearest")
+    wall = np.where(dist <= FOOT, np.minimum(WALL_CAP, steep * dist), 0.0)
+    far = SEA_AT + SEA_SLOPE * (dist - SEA_NEAR)
+    height = np.where(sea, -np.maximum(MIN, np.where(dist <= SEA_NEAR, np.maximum(FORESHORE * dist, wall), np.maximum(np.minimum(SEA_CAP, far), wall))), np.maximum(height, MIN))
+
+    # where a road or track along the water would lie: `grade` starts from this instead of the shore slope
+    shelf = np.where(harbour, HARBOUR_MIN, np.minimum(ROAD_CAP, ROAD_MIN + ROAD_SLOPE * dist))
 
     height, sea, dist = height[crop].astype(np.float32), sea[crop], dist[crop].astype(np.float32)
+    np.save(ctx.out / "shelf.npy", shelf[crop].astype(np.float32))
     np.save(ctx.out / "height.npy", height)
     np.save(ctx.out / "sea.npy", sea)
     np.save(ctx.out / "coast_dist.npy", dist)
@@ -77,6 +107,7 @@ def run(ctx):
 
     # step 5 and general sanity
     check(height.shape == world.GRID_SHAPE, f"height grid has shape {height.shape}")
+    line = _waterline(height, shore)
     check(np.isfinite(height).all() and np.isfinite(dist).all(), "height or coast distance not finite")
     for bad, what in ((~sea & (height <= 0), "land node(s) at or below 0"), (sea & (height >= 0), "sea node(s) at or above 0")):
         j, i = np.nonzero(bad)
@@ -86,11 +117,21 @@ def run(ctx):
         "height_max": round(float(height.max()), 2), "height_min": round(float(height.min()), 2),
         "land_mean": round(float(height[~sea].mean()), 2),
         "coastline_km": round(float(shapely.length(shore).sum()) / 1000, 2),
-        "land_polygons": int(len(land_in)), "harbour_nodes": int(harbour[crop].sum()),
-        "land_nodes_on_coast_formula": int((~sea & (height > smooth[crop] + 1e-4)).sum()),
+        "land_polygons": int(len(land_in)), "harbour_nodes": int(harbour[crop].sum()), "inlets": len(inlets),
+        "land_nodes_above_the_source": int((~sea & (height > smooth[crop] + 1e-4)).sum()),
+        "waterline_to_coast_m": line,
     }
     (ctx.out / "stats.json").write_text(json.dumps(stats, indent=1) + "\n")
     ctx.log(json.dumps(stats))
+
+
+def _waterline(height, shore):
+    """Distance from the mapped coast, sampled every 5 m, to the y = 0 contour of the triangles."""
+    lines = shapely.linestrings(raster.zero_contour(height))
+    pts = np.concatenate([shapely.line_interpolate_point(g, np.arange(0.0, g.length, 5.0)) for g in shore])
+    _, d = shapely.STRtree(lines).query_nearest(pts, return_distance=True, all_matches=False)
+    return {"samples": len(pts), "mean": round(float(d.mean()), 3), "p95": round(float(np.percentile(d, 95)), 3),
+            "max": round(float(d.max()), 2)}
 
 
 def _segments(line):

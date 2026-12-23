@@ -295,7 +295,10 @@ def _surfaces(e, half, flat, circuit, area, body):
         others = others[(rank[others] < rank[i]) & (e["surface"][others] != e["surface"][i])]
         g = shapely.buffer(e["geom"][i], half[i], quad_segs=4)       # round ends close the bends
         if len(others):
-            g = shapely.difference(g, shapely.union_all(shapely.buffer(e["geom"][others], half[others], quad_segs=4)))
+            g = shapely.difference(g, shapely.union_all(shapely.buffer(e["geom"][others], half[others], cap_style="flat", quad_segs=4)))
+            # the wedges that open between flat ends in a bend belong to the better street
+            thick = shapely.buffer(shapely.buffer(g, -0.4, join_style="mitre"), 0.45, join_style="mitre")
+            g = shapely.intersection(g, thick)
         by.setdefault(e["surface"][i], []).append(g)
     parts = {c: shapely.intersection(shapely.union_all(np.array(by[c], dtype=object)), area) for c in sorted(by)}
     single = {c: np.array([g for g in by[c] if not g.is_empty], dtype=object) for c in by}
@@ -450,7 +453,8 @@ def _pavements(ctx, e, n, rings, half, flat, area, centre, blocks, mass):
 
     width = np.zeros(len(mid))
     w = np.flatnonzero(want)
-    width[w] = _clear_width(ctx, mid[w], left[w], loops, blocks)
+    some = np.flatnonzero(want | island[lid])
+    width[some] = _clear_width(ctx, mid[some], left[some], loops, blocks)
     lines, widths, info = [], [], []
     for r in np.unique(lid[w]):
         q = np.flatnonzero(lid == r) if len(loops) < 50 else np.arange(np.searchsorted(lid, r), np.searchsorted(lid, r + 1))
@@ -481,17 +485,38 @@ def _pavements(ctx, e, n, rings, half, flat, area, centre, blocks, mass):
         street = bearing[q].mean() > 0.6 and (centre_of[h] >= 0 or urban[q].mean() > 0.3)
         free = not len(solid_tree.query(poly, predicate="intersects"))
         wd = 0.0
-        if whole and street and free and inner >= 1.0:
-            wd = float(PAVE_STEPS[PAVE_STEPS <= max(0.8, min(1.4 if centre_of[h] < 0 else 1.1, 0.8 * inner)) + 1e-9][-1])
-            lines.append(shapely.LineString(shapely.get_coordinates(loops[h]))), widths.append(wd), info.append(len(isl["kind"]))
+        # a kerb all round needs an island about twice as wide as the ribbon on average
+        most = min(1.4 if centre_of[h] < 0 else 1.1, 0.8 * inner, 0.55 * float(_width_of(poly)))
+        if whole and street and free and most >= PAVE_MIN:
+            wd = float(PAVE_STEPS[PAVE_STEPS <= most + 1e-9][-1])
+            fits = width[q] >= wd - 0.01
+            if fits.all():
+                runs = [shapely.get_coordinates(loops[h])]
+            else:                                     # not round the thin tips
+                runs = []
+                for i0, i1, _ in _runs(np.where(fits, wd, 0.0), ln[q]):
+                    take = q[0] + np.arange(i0, i1) % len(q)
+                    if ln[take].sum() < 10.0:         # the nose itself, seen lengthways
+                        continue
+                    runs.append(_original_vertices(np.vstack([a[take], b[take[-1]][None]]), loops[h]))
+            for c in runs:
+                lines.append(shapely.LineString(c)), widths.append(wd), info.append(len(isl["kind"]))
+            wd = wd if runs else 0.0
         isl["kind"].append("roundabout" if centre_of[h] >= 0 else "median")
         isl["ring"].append(int(centre_of[h])), isl["kerb"].append(wd)
         isl["area"].append(poly.area), isl["geom"].append(poly)
     kerbs = {"geom": np.array(lines, dtype=object), "width": np.array(widths), "island": np.array(info, np.int64)}
-    # DATA_FORMAT-left is shapely's right: negative single-sided distance
-    strip = shapely.buffer(kerbs["geom"], -kerbs["width"], single_sided=True, cap_style="flat", join_style="mitre", mitre_limit=2.0)
-    under = shapely.buffer(kerbs["geom"], UNDER, cap_style="flat", join_style="mitre", mitre_limit=2.0)
-    pavement = shapely.union_all([*shapely.make_valid(strip), *under])
+    # everything within the width of a kerb line, less the carriageway but for a strip under its edge
+    strip = shapely.buffer(kerbs["geom"], kerbs["width"], cap_style="flat", join_style="mitre", mitre_limit=2.0)
+    c, k = shapely.get_coordinates(kerbs["geom"], return_index=True)
+    a = np.flatnonzero(k[1:] == k[:-1])                 # each segment's own rectangle: whole at the ends too
+    d = c[a + 1] - c[a]
+    off = np.column_stack([d[:, 1], -d[:, 0]]) * (kerbs["width"][k[a]] / np.maximum(np.hypot(*d.T), 1e-9))[:, None]
+    along = d / np.maximum(np.hypot(*d.T), 1e-9)[:, None] * 0.15
+    first, last = np.r_[True, k[a][1:] != k[a][:-1]], np.r_[k[a][1:] != k[a][:-1], True]
+    p0, p1 = c[a] - along * first[:, None], c[a + 1] + along * last[:, None]
+    quads = shapely.polygons(np.stack([p0, p1, p1 + off, p0 + off], axis=1))
+    pavement = shapely.difference(shapely.union_all([*strip, *quads]), shapely.buffer(area, -UNDER, quad_segs=2))
     solid = blocks[np.unique(solid_tree.query(_dice(pavement), predicate="intersects")[1])]
     pavement = shapely.simplify(shapely.difference(pavement, shapely.union_all(solid)), 0.05)
     return kerbs, _tidy(pavement), sides, {k: np.array(v, dtype=object if k in ("geom", "kind") else None) for k, v in isl.items()}
@@ -512,7 +537,7 @@ def _clear_width(ctx, mid, left, loops, blocks):
     shore = raster.height_at(np.where(sea, -coast, coast), mid[:, 0], mid[:, 1])
     room = np.minimum(room, np.maximum(shore, 0))
     # half of the gap to the next carriageway edge straight ahead
-    ray = shapely.linestrings(np.stack([mid + 0.25 * left, mid + (2 * PAVE_MAX + 0.1) * left], axis=1))
+    ray = shapely.linestrings(np.stack([mid + 0.03 * left, mid + (2 * PAVE_MAX + 0.1) * left], axis=1))
     c, r = shapely.get_coordinates(loops, return_index=True)
     same = r[1:] == r[:-1]
     segs = shapely.linestrings(np.stack([c[:-1][same], c[1:][same]], axis=1))

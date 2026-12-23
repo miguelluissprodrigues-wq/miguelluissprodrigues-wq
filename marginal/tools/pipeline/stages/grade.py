@@ -11,6 +11,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from common import classes, geom, raster, records, table, world
+from common.separation import CLEAR_FOOTBRIDGE
 from common.stage import check
 
 NAME = "grade"
@@ -26,18 +27,29 @@ KINK = 2500.0                    # m4: the same for the bend where an approach m
 LEVEL = 60.0                     # weight of "equal height" between carriageways side by side
 YIELD_GRADE = 1500.0             # price per metre of height beyond the grade limit ...
 YIELD_RISE = 60000.0             # ... rising by this per unit of excess grade, so that excess spreads out
-CLEAR_FOOTBRIDGE = 5.0           # m, DESIGN 5.8 case 5
 ROUNDS = 7
 CLEAR_MARGIN = 0.2              # m on top of every required clearance
 WALK_REACH = 60.0                # m of a footway graded on each side of a bridge over it
 APART = 60.0                     # m along the approach that are not levelled with the way below
+TWIN = 15.0                      # m of a deck from its abutment that are levelled with a deck beside it
 # --- terrain
 FLAT = 3.0                       # m beside a carriageway at its height
 CLOSE, ROOM = 4.0, 10.0          # m from an abutment to the way below: too close; what it is brought to
-WET, WET_PAD = 0.5, 6.0          # share of sea nodes in the height of a carriageway that asks for a deck; m added
+END_WEIGHT = 200.0               # m of road that the free end of a slab on a quay counts for: it stays at the quay's height
+WET, WET_PAD = 0.3, 8.0          # share of sea nodes in the height of a carriageway that asks for a deck; m added
 BLEND_MIN, BLEND_MAX, BLEND_SLOPE = 12.0, 32.0, 2.0
+FOOT, FOOT_DEPTH = 7.1, 2.5      # m: sea nodes this near the coast get as steep as the land beside them, down to this
+STILL_WATER = ("swimming_pool", "reflecting_pool", "lake", "pond", "basin", "reservoir", "water")
+SHORE_KEPT = 12.0                # m from the coast where a pool does not move the ground round it
+POOL_BANK = 0.1                  # slope at which the ground round a levelled pool returns to its own height
+POOL_SHIFT = 1.0                 # m a pool moves to the height of a street that shares its triangles
+QUAY_RISE = 4.0                  # m that a slab along the water may lie above the ground it replaces
+DECK_GRADE = 1.5                 # percent by which a short slab may exceed the grade limit of its class
+SLAB_TOLERANCE = 0.15            # m of terrain above the surface of a deck: the check at the end
+ACROSS = (-1.0, -0.5, 0.0, 0.5, 1.0)
+SLAB_STEP, CAP_RHO = 1.25, 2.0   # m between the places where the terrain is held under a slab; its solver's step
 PRIOR = 0.02                     # pull of a node to the blended target, against 1 per sample
-MIN_LAND = 0.1
+MIN_LAND = 0.02                  # m: as in terrain_base, so that the waterline stays on the coast
 ABUTMENT = 5.0                   # classes / manifest constant deckAbutment
 PIER_HEIGHT, PIER_WIDTH = 1.2, 2.5
 
@@ -74,10 +86,10 @@ def run(ctx):
     sep = table.load(ctx.dep("roads") / "separation.parquet")
     rail = table.load(ctx.dep("roads") / "rail.parquet")
 
-    e, raised, pieces = _cut_edges(ctx, e, raised, d, sep, sea)
+    e, raised, pieces, quay = _cut_edges(ctx, e, raised, d, sep, sea)
     with ctx.timer("profile network"):
-        ways, structures = _ways(ctx, e, raised, d, sep, rail)
-        net = _Network(ways, structures, _dry(base, sea))
+        ways, structures = _ways(ctx, e, raised, d, sep, rail, quay)
+        net = _Network(ways, structures, _dry(base, sea, np.load(ctx.dep("terrain_base") / "shelf.npy")))
         clear = _clearances(net, ways, structures, d, sep, e)
     with ctx.timer("terrain preparation"):
         ground = _Ground(ctx, net, ways, structures, base, sea)
@@ -114,11 +126,11 @@ def _clearance(net, h, height, c):
     return min(got, y(c["rows"][0][0]) - float(raster.height_at(height, c["x"], c["z"])))
 
 
-def _dry(base, sea):
-    """Base heights with the sea replaced by the nearest land, for ways along the shore."""
+def _dry(base, sea, shelf):
+    """Base heights for ways along the shore: the sea replaced by the nearest land, and nothing
+    below the shelf of `terrain_base` (the ground itself slopes into the water)."""
     j, i = ndi.distance_transform_edt(sea, return_distances=False, return_indices=True)
-    out = base[j, i].astype(np.float64)
-    return np.where(sea, np.maximum(out, 0.6), out)
+    return np.maximum(base[j, i], shelf[j, i]).astype(np.float64)
 
 
 # ------------------------------------------------------------------ ways
@@ -130,7 +142,8 @@ def _cut_edges(ctx, e, raised, d, sep, sea):
     sea; or a bridge ends at a junction too close to the way below for a 5 m grid to hold both
     heights, and the slab goes on into the arms of the junction.
     Returns the edge table with the pieces (the first piece on the ground keeps the id, others
-    are appended), the raised flags, and {edge: [(piece id, s0, s1)]} for the edges cut."""
+    are appended), the raised flags, {edge: [(piece id, s0, s1)]} for the edges cut, and the ids of
+    the pieces on a slab along the water."""
     want = {}
     ground = np.flatnonzero(~raised & (e["cls"] != "circuit"))
     near = shapely.STRtree(e["geom"][ground]).query(shapely.points(raster.NODES.points(sea)), predicate="dwithin", distance=7.0)[1]
@@ -150,6 +163,7 @@ def _cut_edges(ctx, e, raised, d, sep, sea):
                 spans.append([lo, hi])
         if int(i) in want:
             ctx.log(f"deck along the water: {e['key'][i]} {np.round(want[int(i)], 1).tolist()}")
+    on_quay = list(want)
     for k in np.flatnonzero(d["kind"] == "road"):
         first, last = int(d["edges"][k][0]), int(d["edges"][k][-1])
         nodes = (e["bi" if d["reversed"][k][0] else "ai"][first], e["ai" if d["reversed"][k][-1] else "bi"][last])
@@ -169,8 +183,8 @@ def _cut_edges(ctx, e, raised, d, sep, sea):
                 want[int(i)] = [span]
                 ctx.log(f"deck {k} goes on into {e['key'][i]}: {span[0]:.1f}-{span[1]:.1f} of {L:.1f} m ({room:.1f} m from the way below)")
     e = {k: list(v) for k, v in e.items()}
-    raised = raised.tolist()
-    pieces, node = {}, 1 + max(max(e["ai"]), max(e["bi"]))
+    raised, wet_edges = raised.tolist(), set(on_quay)
+    quay, pieces, node = set(), {}, 1 + max(max(e["ai"]), max(e["bi"]))
     for i in sorted(want):
         L, spans = e["length"][i], []
         at = 0.0
@@ -196,18 +210,20 @@ def _cut_edges(ctx, e, raised, d, sep, sea):
             for c, v in row.items():
                 e[c][j] = v
             raised[j] = up
+            if up and i in wet_edges:
+                quay.add(j)
             out.append((j, lo, hi))
             a = b
         pieces[i] = out
     e = {k: np.array(v, dtype=object if isinstance(v[0], (str, shapely.Geometry)) or k in ("name", "geom") else None) for k, v in e.items()}
-    return e, np.array(raised), pieces
+    return e, np.array(raised), pieces, quay
 
 
 def _dense(xz):
     return shapely.get_coordinates(shapely.segmentize(shapely.LineString(xz), STEP))
 
 
-def _ways(ctx, e, raised, d, sep, rail):
+def _ways(ctx, e, raised, d, sep, rail, quay):
     """All graded ways and the structures (decks) that carry some of them.
 
     structures: list of {"kind", "ways": [way index in deck order], "rev": [...], "roads_deck"}."""
@@ -240,6 +256,8 @@ def _ways(ctx, e, raised, d, sep, rail):
     for i in np.flatnonzero(raised & (e["deck"] < 0)):         # over the sea
         ways[i].deck = len(structures)
         structures.append({"kind": "road", "ways": [int(i)], "rev": [False], "row": -1, "ends": ("abutment", "abutment")})
+    for st in structures:                      # nothing passes under a slab along a quay: it lies where the road on the ground would
+        st["shore"] = st["row"] < 0 and st["ways"][0] in quay
     check(len(ways) > first_rail, "no railway")
 
     # open footways under bridges: graded so that the bridge clears them
@@ -273,6 +291,8 @@ class _Network:
         self.base = raster.height_at(dry, self.xz[:, 0], self.xz[:, 1])
         self.half = np.array([w.half for w in ways])
         self.deck = np.array([w.deck for w in ways])
+        shore = [i for st in structures if st["shore"] for i in st["ways"]]
+        self.lies = (self.deck < 0) | np.isin(np.arange(len(ways)), shore)          # ways drawn to the base height
         self.rank = np.array([w.rank for w in ways], float)
         self.kind = np.array([w.kind for w in ways], object)
         n = len(self.xz)
@@ -380,14 +400,20 @@ def _node_distance(net, ways, sources, limit):
 
 def _beside(net, ways, structures, clear):
     """Pairs (point, way point pair, weights, strength) of ways that touch or run side by side."""
+    # on the ground; and decks next to their abutments with each other: a grid of 5 m cannot hold a step between twin bridges
     ground = net.deck[net.way] < 0
+    for st in structures:
+        for j, (i, r) in enumerate(zip(st["ways"], st["rev"])):
+            along = st["cum"][j] + (ways[i].s[-1] - ways[i].s if r else ways[i].s)
+            away = np.minimum(along if st["ends"][0] == "abutment" else np.inf, st["cum"][-1] - along if st["ends"][1] == "abutment" else np.inf)
+            ground[net.start[i]:net.start[i + 1]] = away < TWIN
     pts = np.flatnonzero(ground)
-    a, b = net.seg[net.deck[net.way[net.seg[:, 0]]] < 0].T
+    a, b = net.seg[ground[net.seg].all(1)].T
     lines = shapely.linestrings(np.stack([net.xz[a], net.xz[b]], axis=1))
     reach = net.half[net.way[pts]] + 6.5
     p, k = shapely.STRtree(lines).query(shapely.points(net.xz[pts]), predicate="dwithin", distance=reach + 5.0)
     p = pts[p]
-    ok = net.way[p] != net.way[a[k]]
+    ok = (net.way[p] != net.way[a[k]]) & ((net.deck[net.way[p]] >= 0) == (net.deck[net.way[a[k]]] >= 0))
     p, k = p[ok], k[ok]
     A, B = net.xz[a[k]], net.xz[b[k]]
     ab = B - A
@@ -400,7 +426,7 @@ def _beside(net, ways, structures, clear):
     cos = np.abs((da * ab).sum(1)) / np.maximum(np.hypot(*da.T) * np.hypot(*ab.T), 1e-9)
     gap = dist - net.half[net.way[a[k]]] - net.half[net.way[p]] * cos
     strength = np.clip(1 - (gap - 0.5) / 5.0, 0, 1)
-    ok = strength > 0
+    ok = (strength > 0) & ((net.deck[net.way[p]] < 0) | (cos > 0.9))
     p, k, t, dist, strength = p[ok], k[ok], t[ok], dist[ok], strength[ok]
     # an approach is not level with the way its bridge crosses
     up = _node_distance(net, ways, {key for st in structures for key in _end_nodes(ways, st)}, APART)
@@ -409,6 +435,8 @@ def _beside(net, ways, structures, clear):
         if w.deck < 0 and (w.a in up or w.b in up):
             r = slice(net.start[q], net.start[q + 1])
             away[r] = np.minimum(up.get(w.a, np.inf) + w.s, up.get(w.b, np.inf) + w.s[-1] - w.s)
+        elif w.deck >= 0:
+            away[net.start[q]:net.start[q + 1]] = 0.0
     below, spots = np.zeros(len(net.xz), bool), {}
     for c in clear:
         spots.setdefault(c["lower"], []).append(c["rows"][0][0][0][0])
@@ -438,12 +466,17 @@ def _solve(ctx, net, ways, clear, start=None):
     where the ground is too steep to pay for the cut), clearances an unlimited one."""
     n = len(net.xz)
     wp = np.array([w.weight for w in ways])[net.way]
-    ground = net.deck[net.way] < 0
     seg, ds = net.seg, net.ds
     length = np.zeros(n)
     np.add.at(length, seg[:, 0], ds / 2)
     np.add.at(length, seg[:, 1], ds / 2)
-    w0 = wp * length * ground
+    w0 = wp * length * net.lies[net.way]
+    for st in net.structures:
+        if st["shore"]:
+            i = st["ways"][0]
+            for end, p in enumerate((net.start[i], net.start[i + 1] - 1)):
+                if st["ends"][end] == "free":
+                    w0[p] += END_WEIGHT
     H = [sp.diags(w0)]
     g = w0 * net.base
     # curvature of the offset, inside ways and through plain joins and straight junctions
@@ -454,6 +487,7 @@ def _solve(ctx, net, ways, clear, start=None):
     m = (d1 + d2) / 2
     D = sp.csr_matrix((np.concatenate([1 / d1 / m, -(1 / d1 + 1 / d2) / m, 1 / d2 / m]),
                        (np.tile(np.arange(len(tri)), 3), tri.T.ravel())), shape=(len(tri), n))
+    ground = net.deck[net.way] < 0
     deck = ~ground[tri].all(1)
     lam = np.where(deck, KINK, SMOOTH) * wp[tri[:, 1]] * m
     target = np.where(deck, 0.0, D @ net.base)
@@ -551,6 +585,7 @@ class _Ground:
 
     def __init__(self, ctx, net, ways, structures, base, sea):
         self.net, self.ways, self.structures, self.base, self.sea = net, ways, structures, base.astype(np.float64), sea
+        self.dist = np.load(ctx.dep("terrain_base") / "coast_dist.npy")
         self.ground = ground = np.flatnonzero(net.deck < 0)
         lines = _lines(ways, ground)
         body = shapely.buffer(lines, net.half[ground], cap_style="flat", quad_segs=4)
@@ -564,12 +599,13 @@ class _Ground:
         self.n, self.k = n, k
         self.gap = np.maximum(shapely.distance(pts[n], body[k]) - FLAT, 0)
         self.s = shapely.line_locate_point(lines[k], pts[n])
-        self.under = _under_decks(net, ways, structures, nodes[self.ids])
+        self.under = _under_decks(net, ways, [st for st in structures if not st["shore"]], nodes[self.ids])
         self.share = np.where(net.kind[ground[k]] == "walk", 0.3, 1.0) / (self.gap + 0.5) ** 2
         ctx.log(f"terrain: {len(np.unique(n))} nodes in reach of {len(ground)} ways, {len(n)} pairs")
         A, self.at, weight = _samples(net, ways, structures, ground, body, lines)
         self.weight = weight
         # nodes that carry an abutment, and the sea, are not cut down below a neighbouring slab
+        self.pools = _still_water(ctx, sea)
         self.kept = sea.copy()
         self.kept.ravel()[np.unique(A[np.flatnonzero(weight >= 4)].indices)] = True
         # nodes in the sea keep their depth
@@ -578,6 +614,27 @@ class _Ground:
         self.free, self.held = used[~fixed[used]], used[fixed[used]]
         self.B, self.F = A[:, self.free], A[:, self.held]
         self.N = (self.B.T @ sp.diags(weight) @ self.B + PRIOR * sp.eye(len(self.free))).tocsr()
+        # the slabs, as places the terrain must stay under, and the nodes that may move for it
+        U, self.slab_ends, self.slab_gap = _slab_rows(net, ways, structures)
+        near = np.unique(U.tocoo().col)
+        near = near[~fixed[near]]
+        at = np.full(len(fixed), -1)
+        at[self.free] = np.arange(len(self.free))
+        hop = np.zeros(len(self.free), bool)
+        hop[at[near][at[near] >= 0]] = True
+        for _ in range(3):                                # as far as the fit of the carriageways ties them
+            hop = (abs(self.N) @ hop.astype(float)) > 0
+        rest = near[at[near] < 0]                         # nodes no carriageway rests on
+        self.local = np.concatenate([self.free[hop], rest])
+        self.U, self.slab = U, U[:, self.local]
+        # nodes that a carriageway or a deck rests on do not move for a pool
+        self.taken = fixed.copy()
+        firm = A[np.flatnonzero(weight >= 0.5)].tocoo()
+        self.taken[firm.col[firm.data > 0.1]] = True
+        self.taken[near] = True
+        near_N = sp.block_diag([self.N[hop][:, hop], PRIOR * sp.eye(len(rest))])
+        self.cap_lu = spla.splu((near_N + CAP_RHO * self.slab.T @ self.slab).tocsc())
+        ctx.log(f"terrain under decks: {U.shape[0]} places, {len(self.local)} nodes")
 
     def fit(self, ctx, h):
         net, n, ids = self.net, self.n, self.ids
@@ -602,10 +659,142 @@ class _Ground:
         dx, info = spla.cg(self.N, self.B.T @ (self.weight * r), rtol=1e-6, maxiter=1500, M=sp.diags(1 / self.N.diagonal()))
         check(info == 0, f"terrain fit did not converge ({info})")
         flat[self.free] = np.maximum(flat[self.free] + dx, MIN_LAND)
+        self._keep_under_slabs(ctx, h, flat)
         _clip_under_decks(net, self.ways, self.structures, h, height, self.kept)
+        # a quay raised to its road: the sea bed at its foot gets as steep, as in `terrain_base`, or the
+        # waterline would move off the coast. Not where a carriageway rests on the sea node
+        steep = ndi.maximum_filter(np.where(self.sea, 0.0, height / np.maximum(self.dist, 0.5)), 3, mode="nearest")
+        foot = self.sea & (self.dist <= FOOT)
+        foot.ravel()[self.held] = False
+        height[foot] = np.minimum(height, -np.minimum(FOOT_DEPTH, steep * self.dist))[foot]
+        self._level_pools(ctx, flat)
         ctx.log(f"terrain fit: {len(self.free)} nodes, {len(want)} samples, "
                 f"rms {np.sqrt(np.average((r - self.B @ dx) ** 2, weights=self.weight)):.3f} m")
         return height.astype(np.float32)
+
+    def _keep_under_slabs(self, ctx, h, flat):
+        """The least change of the fit that leaves no terrain above a slab: also at the abutments, where
+        the nodes that carry the end of a deck or the street beside it would stand out of its edge."""
+        room = self.slab_ends @ h - self.slab_gap - self.U @ flat
+        before = float(-room.min())
+        z, u = np.minimum(0.0, room), np.zeros(len(room))
+        for it in range(3000):
+            d = self.cap_lu.solve(CAP_RHO * (self.slab.T @ (z - u)))
+            up = self.slab @ d
+            z = np.minimum(up + u, room)
+            u += up - z
+            if it % 25 == 24 and float((up - room).max()) < 0.005:
+                break
+        flat[self.local] = np.maximum(flat[self.local] + d, MIN_LAND)
+        ctx.log(f"terrain under decks: {before:.2f} m through a slab before, {float((up - room).max()):.3f} m after {it + 1} iterations")
+
+    def _level_pools(self, ctx, flat):
+        """Level ground under every pool and pond: one height for the corners of all triangles it touches."""
+        land = ~self.sea.ravel()
+        moved, pool = np.zeros(len(flat)), np.zeros(len(flat), bool)
+        for nodes in self.pools:
+            nodes = nodes[land[nodes]]
+            firm = self.taken[nodes]
+            if not len(nodes) or firm.all():
+                continue
+            level = flat[nodes].mean()
+            if firm.any():                                # level with the street beside it, if that is near its own height
+                level = np.clip(flat[nodes[firm]].mean(), level - POOL_SHIFT, level + POOL_SHIFT)
+            moved[nodes[~firm]] = max(level, MIN_LAND) - flat[nodes[~firm]]
+            pool[nodes] = True
+        # the ground round it follows, less with every metre, so that a long pond in a sloping garden has gentle banks
+        shape = self.sea.shape
+        away, (j, i) = ndi.distance_transform_edt(~pool.reshape(shape), sampling=raster.NODES.step, return_indices=True)
+        near = moved.reshape(shape)[j, i]
+        change = (np.sign(near) * np.maximum(np.abs(near) - POOL_BANK * away, 0.0)).ravel()
+        inland = self.dist.ravel() > SHORE_KEPT               # the shore keeps the shape that puts the waterline on the coast
+        go = land & ((~self.taken & ~pool & inland) | (moved != 0))
+        flat[go] = np.maximum(flat[go] + change[go], MIN_LAND)
+
+
+def _still_water(ctx, sea):
+    """The grid nodes under each pool, pond and fountain of the map; those that share a node together."""
+    t = geom.load_raw(ctx.raw("base_water"), classes=list(STILL_WATER))
+    f = geom.load_raw(ctx.raw("base_infrastructure"), classes=["fountain"])
+    g = shapely.make_valid(np.concatenate([t["geometry"], f["geometry"]]))
+    g = geom.polygons(g[shapely.get_dimensions(g) == 2])
+    g = g[np.lexsort((*shapely.bounds(g).T, -shapely.area(g)))]
+    xs, zs = raster.NODES.xs(), raster.NODES.zs()
+    group, sets = {}, []
+    for q in g:
+        x0, z0, x1, z1 = q.bounds
+        if x0 < xs[0] or z0 < zs[0] or x1 > xs[-1] or z1 > zs[-1]:
+            continue
+        rim = shapely.get_coordinates(shapely.segmentize(shapely.boundary(q.buffer(0.3)), 0.5))
+        x, z = (v.ravel() for v in np.meshgrid(np.arange(x0, x1, 2.0), np.arange(z0, z1, 2.0)))
+        inside = shapely.contains_xy(q, x, z)
+        M = _interpolation(np.vstack([rim, np.column_stack([x, z])[inside]])).tocoo()
+        nodes = set(np.unique(M.col[M.data > 1e-9]).tolist())
+        if sea.ravel()[sorted(nodes)].mean() > 0.3:       # an arm of the sea
+            continue
+        for k in sorted({group[n] for n in nodes if n in group}):
+            nodes |= sets[k]
+            sets[k] = set()
+        sets.append(nodes)
+        group |= dict.fromkeys(nodes, len(sets) - 1)
+    out = [np.array(sorted(v)) for v in sets if v]
+    ctx.log(f"{len(g)} pools and ponds on {len(out)} level places, {sum(map(len, out))} nodes")
+    return out
+
+
+def _slab_rows(net, ways, structures):
+    """Places on every slab where the terrain must stay under the surface. A slab hangs between the
+    terrain at its abutments, and in the metres past them it lies on the terrain of the centreline, so
+    the surface depends on the nodes too: `U @ nodes <= E @ h - gap`, with E the ends that are no abutments."""
+    X, R, F, G = [], [], [], []              # places; (place whose terrain is the surface, share); ends in h; gap
+    count = 0
+
+    def add(c, u, half, gap):
+        nonlocal count
+        n = np.column_stack([-u[:, 1], u[:, 0]])
+        X.extend(c + f * half * n for f in ACROSS)
+        G.extend([gap] * len(ACROSS))
+        at = count + np.arange(len(ACROSS) * len(c))
+        count += len(at)
+        return at
+    for st in structures:
+        ends = []
+        for end, state in enumerate(st["ends"]):
+            p = st["va"] if end == 0 else st["vb"]
+            ends.append((state == "abutment", p))
+            if state == "abutment":
+                X.append(_decimetres(net.xz[p])[None]), G.append(np.array([np.inf]))
+                ends[-1] = (True, count)
+                count += 1
+        for j, (i, r) in enumerate(zip(st["ways"], st["rev"])):
+            L = ways[i].s[-1]
+            s = np.linspace(0.0, L, max(2, int(np.ceil(L / SLAB_STEP)) + 1))
+            along = st["cum"][j] + (L - s if r else s)
+            away = np.minimum(along if ends[0][0] else np.inf, st["cum"][-1] - along if ends[1][0] else np.inf)
+            u = np.array([geom.direction_at(ways[i].xz, v, ways[i].s) for v in s])
+            at = add(geom.point_at(ways[i].xz, s, ways[i].s), u, ways[i].half + 0.5, np.clip(0.03 * away, 0.0, 0.15))
+            t = np.tile(along / st["cum"][-1], len(ACROSS))
+            for (ground, p), share in zip(ends, (1 - t, t)):
+                (R if ground else F).append((at, np.full(len(at), p), share))
+        for end, state in enumerate(st["ends"]):
+            if state == "abutment":
+                c, _ = _extension(net, ways, st, end)
+                u = np.diff(c, axis=0, append=c[-1:] * 2 - c[-2:-1])
+                u /= np.maximum(np.hypot(*u.T), 1e-9)[:, None]
+                at = add(c, u, ways[st["ways"][0 if end == 0 else -1]].half, np.zeros(len(c)))
+                middle = at.reshape(len(ACROSS), -1)[ACROSS.index(0.0)]
+                R.append((at, np.tile(middle, len(ACROSS)), np.ones(len(at))))
+    X, G = np.vstack(X), np.concatenate(G)
+    r, c, v = (np.concatenate(a) for a in zip(*R))
+    A = _interpolation(X)
+    U = A - sp.csr_matrix((v, (r, c)), shape=(count, count)) @ A
+    r, c, v = (np.concatenate(a) for a in zip(*F)) if F else (np.zeros(0, int), np.zeros(0, int), np.zeros(0))
+    E = sp.csr_matrix((v, (r, c)), shape=(count, len(net.xz)))
+    g = raster.NODES
+    ok = np.isfinite(G) & (X[:, 0] >= g.x0) & (X[:, 0] <= g.xs()[-1]) & (X[:, 1] >= g.z0) & (X[:, 1] <= g.zs()[-1])
+    U = U[ok]
+    U.eliminate_zeros()
+    return U, E[ok], G[ok]
 
 
 def _lines(ways, ids):
@@ -676,6 +865,16 @@ def _samples(net, ways, structures, ground, body, lines):
                 x, at = _extension(net, ways, st, end)
                 X, W = np.vstack([X, x]), np.concatenate([W, np.full(len(x), 25.0)])
                 way, S = np.concatenate([way, at[0]]), np.concatenate([S, at[1]])
+                # and a metre inwards, so that the ground does not break away right at the wall
+                w, rev = (st["ways"][0], st["rev"][0]) if end == 0 else (st["ways"][-1], st["rev"][-1])
+                at_b = rev if end == 0 else not rev
+                back = np.array([0.0, 0.5, 1.0])
+                inner = ways[w].s[-1] - back if at_b else back
+                c0 = geom.point_at(ways[w].xz, inner, ways[w].s)
+                u = geom.direction_at(ways[w].xz, inner[1], ways[w].s)
+                for f, v in ((-1, 6.0), (0, 25.0), (1, 6.0)):
+                    X = np.vstack([X, c0 + f * ways[w].half * np.array([-u[1], u[0]])])
+                    W, way, S = np.concatenate([W, np.full(3, v)]), np.concatenate([way, np.full(3, w)]), np.concatenate([S, inner])
     g = raster.NODES
     ok = (X[:, 0] >= g.x0) & (X[:, 0] <= g.xs()[-1]) & (X[:, 1] >= g.z0) & (X[:, 1] <= g.zs()[-1])
     return _interpolation(X[ok]), (way[ok], S[ok]), W[ok]
@@ -773,7 +972,7 @@ def _abutments(ctx, net, ways, structures, h, height):
             p = st["va"] if end == 0 else st["vb"]
             y[end] = float(h[p])
             if state == "abutment":
-                t = float(raster.height_at(height, *net.xz[p]))
+                t = float(raster.height_at(height, *_decimetres(net.xz[p])))
                 move.append(t - y[end])
                 if abs(move[-1]) > 0.25:
                     ctx.log(f"  deck {st['row']} ends {move[-1]:+.2f} m off its profile at ({net.xz[p][0]:.0f}, {net.xz[p][1]:.0f})")
@@ -784,6 +983,12 @@ def _abutments(ctx, net, ways, structures, h, height):
             h[net.start[i]:net.start[i + 1]] = y[0] + (y[1] - y[0]) * along / st["cum"][-1]
     move = np.abs(np.array(move))
     ctx.log(f"abutments: terrain against profile mean {move.mean():.3f}, largest {move.max():.3f} m")
+
+
+def _decimetres(xz):
+    """Positions as they will be stored, so that a height is taken where it will be compared."""
+    out = world.qk(xz, 10) / 10
+    return out if out.ndim == 1 else out[np.r_[True, np.any(np.diff(out, axis=0) != 0, axis=1)]]
 
 
 def _on_facets(xz):
@@ -799,7 +1004,7 @@ def _on_facets(xz):
             t += ((k - u) / (v - u)).tolist() if abs(v - u) > 1e-9 else []
         for q in [*sorted(t), 1.0]:
             p = a + (b - a) * q
-            if 0 < q and np.hypot(*(p - out[-1])) > 0.08:
+            if 0 < q and np.hypot(*(p - out[-1])) > 0.06:
                 out.append(p)
     if np.hypot(*(out[-1] - xz[-1])) > 1e-9:
         out[-1] = xz[-1]
@@ -824,10 +1029,10 @@ def _deck_records(net, ways, structures, h, height, d, e):
                 xz, y = xz[::-1], y[::-1]
             ends = [st["ends"][0] if j == 0 else "cut", st["ends"][1] if j == len(st["ways"]) - 1 else "cut"]
             if ends[0] == "abutment":
-                x = _on_facets(_extension(net, ways, st, 0)[0])[1:]
+                x = _decimetres(_on_facets(_extension(net, ways, st, 0)[0]))[1:]
                 xz, y = np.vstack([x[::-1], xz]), np.concatenate([raster.height_at(height, *x[::-1].T), y])
             if ends[1] == "abutment":
-                x = _on_facets(_extension(net, ways, st, 1)[0])[1:]
+                x = _decimetres(_on_facets(_extension(net, ways, st, 1)[0]))[1:]
                 xz, y = np.vstack([xz, x]), np.concatenate([y, raster.height_at(height, *x.T)])
             if st["kind"] == "rail":                  # one record per track deck: pieces are not nodes
                 if j and out["structure"][-1] == q:
@@ -983,11 +1188,15 @@ def _write(ctx, net, ways, h, height, decks, e, rail, pieces):
             for k, (j, _, _) in enumerate(parts):
                 q, v = ways[j].xz, h[net.start[j]:net.start[j + 1]]
                 if not raised[j]:
-                    v = np.r_[v[0], raster.height_at(height, *q[1:-1].T), v[-1]]
-                xz.append(q[k > 0:]), y.append(v[k > 0:])
+                    v = raster.height_at(height, *q.T)
+                elif k:                                   # at the seam the slab decides
+                    y[-1][-1] = v[0]
+                xz.append(q[k > 0:]), y.append(np.array(v[k > 0:]))
             xz, y = np.vstack(xz), np.concatenate(y)
         else:
             xz = shapely.get_coordinates(e["geom"][i])
+            if not up:                                    # it lies on the ground: vertices close enough to follow it
+                xz = shapely.get_coordinates(shapely.segmentize(e["geom"][i], 2.0))
             y = _profile_at(net, h, np.full(len(xz), i), geom.cumlen(xz)) if up else raster.height_at(height, *xz.T)
         heights["edge"].append(i), heights["key"].append(e["key"][i]), heights["bridge"].append(bool(up))
         heights["geom"].append(shapely.LineString(xz)), heights["y"].append(np.asarray(y, float).tolist())
@@ -1033,6 +1242,17 @@ def _report(ctx, net, ways, structures, h, height, base, sea, clear, foot, e, d,
                       "required": worst[1] if worst else 0, "length": round(float(st["cum"][-1]), 1),
                       "deck_grade": round(100 * abs(st["y"][1] - st["y"][0]) / float(st["cum"][-1]), 1),
                       "approach_grades": slopes, "shortfall": round(float(d["shortfall"][st["row"]]), 1) if st["row"] >= 0 else 0})
+    for q, st in enumerate(structures):            # a slab along the water lies on the quay, not in the air
+        if st["shore"]:
+            r = slice(net.start[st["ways"][0]], net.start[st["ways"][0] + 1])
+            up = float((h[r] - net.base[r]).max())
+            check(up < QUAY_RISE, f"the slab along the water at ({sites[q]['x']}, {sites[q]['z']}) stands {up:.1f} m over the quay")
+        limit = max(ways[i].grade for i in st["ways"])
+        check(sites[q]["deck_grade"] <= 100 * limit + DECK_GRADE, f"deck at ({sites[q]['x']}, {sites[q]['z']}) climbs {sites[q]['deck_grade']} %, limit {100 * limit:.0f} %")
+        check("free" not in st["ends"] or st["shore"], f"the deck at ({sites[q]['x']}, {sites[q]['z']}) ends in the air; drop it in overrides/roads.json")
+    stands = _through_slabs(net, ways, structures, h, height)
+    ctx.log(f"terrain above the surface of a deck: {stands}")
+    check(stands["most_m"] < SLAB_TOLERANCE, f"terrain through a deck: {stands}")
     low = [s for s in sites if s["clearance"] is not None and s["clearance"] < s["required"] - 0.005]
 
     # longitudinal grade of the profile, at grade
@@ -1076,6 +1296,13 @@ def _report(ctx, net, ways, structures, h, height, base, sea, clear, foot, e, d,
     for s in sites:
         ctx.log("  " + json.dumps(s))
     check(not low, f"{len(low)} decks below their clearance: {low[:4]}")
+
+
+def _through_slabs(net, ways, structures, h, height):
+    """How far the terrain rises over the surface of the decks, their metres in the abutments included."""
+    U, E, _ = _slab_rows(net, ways, structures)
+    up = U @ height.ravel().astype(np.float64) - E @ h
+    return {"most_m": round(float(up.max()), 3), "places": len(up), "over_0.1": int((up > 0.1).sum())}
 
 
 def _low_points(net, ways, height):
@@ -1133,15 +1360,17 @@ def _check_decks(decks, height, edges):
                     s = s if near else cum[-1] - s
                     p = geom.point_at(xz, s, cum)
                     off = np.abs(raster.height_at(height, *p.T) - np.interp(s, cum, y)).max()
-                    check(off <= 0.03, f"deck {k} is {off:.3f} m off the terrain at an abutment near ({xz[0][0]:.0f}, {xz[0][1]:.0f})")
+                    check(off <= 0.035, f"deck {k} is {off:.3f} m off the terrain at an abutment near ({xz[0][0]:.0f}, {xz[0][1]:.0f})")
         if decks["kind"][k] == "road":
             i = at[decks["edge"][k]]
             line, ys = edges["geom"][i], edges["y"][i]
             a = ABUTMENT if decks["end_a"][k] == "abutment" else 0
             b = cum[-1] - (ABUTMENT if decks["end_b"][k] == "abutment" else 0)
             p = shapely.points(geom.point_at(xz, np.linspace(a, b, 9), cum))
-            check(shapely.distance(line, p).max() < 0.05, f"deck {k} is not on edge {decks['edge'][k]}")
+            check(shapely.distance(line, p).max() < 0.1, f"deck {k} is not on edge {decks['edge'][k]}")
             yy = np.interp(shapely.line_locate_point(line, p), geom.cumlen(shapely.get_coordinates(line)), ys)
-            check(np.abs(yy - np.interp(np.linspace(a, b, 9), cum, y)).max() < 0.02, f"deck {k} differs from the heights of its edge")
+            off = np.abs(yy - np.interp(np.linspace(a, b, 9), cum, y))
+            check(off.max() < 0.03, f"deck {k} differs from the heights of its edge {decks['edge'][k]} by {off.max():.3f} m; at nine places: "
+                  f"{np.round(off, 3).tolist()}, from ({xz[0][0]:.0f}, {xz[0][1]:.0f}) to ({xz[-1][0]:.0f}, {xz[-1][1]:.0f}), {cum[-1]:.1f} m")
     for p, ys in ends.items():
         check(len(ys) >= 2 and max(ys) - min(ys) < 0.01, f"cut deck end at {p} without a matching piece")

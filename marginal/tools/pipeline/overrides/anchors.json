@@ -1,0 +1,731 @@
+{
+ "about": "Hints for the anchors of docs/GAME_DESIGN.md section 9 and of the side activities. The stage `places` resolves each one against the map (stages/places.md). type / on: the kind of public ground wanted; footprint: [width, depth] of the invented structure in metres, front first; plot: [width, depth] of its yard; look: a point the anchor faces.",
+ "anchors": [
+  {
+   "id": "venue.nortada",
+   "kind": "venue",
+   "lat": 38.696955,
+   "lon": -9.420414,
+   "radius": 80,
+   "footprint": [
+    6,
+    4
+   ],
+   "terrace": [
+    8,
+    6
+   ],
+   "what": "kiosk with terrace tables on the open square by the bay"
+  },
+  {
+   "id": "venue.mare_store",
+   "kind": "venue",
+   "lat": 38.693829,
+   "lon": -9.418046,
+   "radius": 160,
+   "footprint": [
+    6,
+    12
+   ],
+   "what": "fishing-gear store on the quay"
+  },
+  {
+   "id": "venue.bia_yard",
+   "kind": "venue",
+   "lat": 38.73896,
+   "lon": -9.38879,
+   "radius": 700,
+   "footprint": [
+    12,
+    18
+   ],
+   "plot": [
+    30,
+    30
+   ],
+   "what": "workshop shed in a fenced yard, industrial area"
+  },
+  {
+   "id": "venue.quintela",
+   "kind": "venue",
+   "lat": 38.702702,
+   "lon": -9.455176,
+   "radius": 1200,
+   "footprint": [
+    22,
+    14
+   ],
+   "plot": [
+    40,
+    50
+   ],
+   "what": "walled compound on empty land"
+  },
+  {
+   "id": "venue.nigel_boat",
+   "kind": "venue",
+   "lat": 38.692884,
+   "lon": -9.418046,
+   "radius": 200,
+   "footprint": [
+    4,
+    12
+   ],
+   "what": "boat moored at a pontoon of the marina"
+  },
+  {
+   "id": "venue.site_cabin",
+   "kind": "venue",
+   "lat": 38.703153,
+   "lon": -9.414252,
+   "radius": 700,
+   "footprint": [
+    8,
+    3
+   ],
+   "plot": [
+    20,
+    20
+   ],
+   "what": "site cabin in a fenced yard on a vacant plot east of the old town"
+  },
+  {
+   "id": "venue.spray_west",
+   "kind": "venue",
+   "lat": 38.720719,
+   "lon": -9.477477,
+   "radius": 900,
+   "footprint": [
+    6,
+    9
+   ],
+   "tents": 1,
+   "what": "spray tent beside the Guincho road"
+  },
+  {
+   "id": "venue.spray_east",
+   "kind": "venue",
+   "lat": 38.699135,
+   "lon": -9.384916,
+   "radius": 400,
+   "footprint": [
+    6,
+    9
+   ],
+   "tents": 1,
+   "what": "spray tent on vacant ground at Sao Joao"
+  },
+  {
+   "id": "venue.garage_monte",
+   "kind": "venue",
+   "lat": 38.705045,
+   "lon": -9.406665,
+   "radius": 450,
+   "footprint": [
+    7,
+    9
+   ],
+   "what": "hillside garage at Monte Estoril"
+  },
+  {
+   "id": "venue.boat_shed",
+   "kind": "venue",
+   "lat": 38.691442,
+   "lon": -9.418621,
+   "radius": 250,
+   "footprint": [
+    8,
+    14
+   ],
+   "what": "boat shed on the hardstanding of the marina"
+  },
+  {
+   "id": "spawn.default",
+   "kind": "spawn",
+   "lat": 38.700342,
+   "lon": -9.418391,
+   "radius": 70,
+   "on": "forecourt",
+   "look": [
+    38.697748,
+    -9.41954
+   ],
+   "what": "station forecourt, Cascais"
+  },
+  {
+   "id": "meet.station",
+   "kind": "meet",
+   "lat": 38.70036,
+   "lon": -9.418529,
+   "radius": 70,
+   "type": "forecourt",
+   "what": "station forecourt, Cascais"
+  },
+  {
+   "id": "meet.fish_quay",
+   "kind": "meet",
+   "lat": 38.693829,
+   "lon": -9.417873,
+   "radius": 120,
+   "type": "quay",
+   "look": [
+    38.693334,
+    -9.417241
+   ],
+   "what": "fishing quay, Cascais"
+  },
+  {
+   "id": "meet.drop_beach",
+   "kind": "meet",
+   "lat": 38.702405,
+   "lon": -9.39325,
+   "radius": 250,
+   "type": "carpark",
+   "what": "beach car park, Estoril"
+  },
+  {
+   "id": "meet.drop_layby",
+   "kind": "meet",
+   "lat": 38.703964,
+   "lon": -9.408505,
+   "radius": 400,
+   "type": "layby",
+   "street": "Avenida Marginal",
+   "what": "lay-by on the Marginal, Monte Estoril"
+  },
+  {
+   "id": "meet.drop_square",
+   "kind": "meet",
+   "lat": 38.701667,
+   "lon": -9.385698,
+   "radius": 150,
+   "type": "square",
+   "what": "square at Sao Joao do Estoril"
+  },
+  {
+   "id": "meet.monte_view",
+   "kind": "meet",
+   "lat": 38.70436,
+   "lon": -9.408792,
+   "radius": 300,
+   "type": "viewpoint",
+   "on": "garden",
+   "what": "garden terrace above the sea, Monte Estoril"
+  },
+  {
+   "id": "meet.sprint_start",
+   "kind": "meet",
+   "lat": 38.70118,
+   "lon": -9.417425,
+   "radius": 300,
+   "type": "carpark",
+   "what": "seafront car park, Cascais"
+  },
+  {
+   "id": "meet.sprint_finish",
+   "kind": "meet",
+   "lat": 38.701667,
+   "lon": -9.390572,
+   "radius": 400,
+   "type": "carpark",
+   "what": "beach car park, Sao Joao do Estoril"
+  },
+  {
+   "id": "meet.malveira_layby",
+   "kind": "meet",
+   "lat": 38.756662,
+   "lon": -9.442991,
+   "radius": 500,
+   "type": "layby",
+   "street": "Estrada da Serra",
+   "what": "hill road above Malveira da Serra"
+  },
+  {
+   "id": "activity.circuit_grid",
+   "kind": "activity",
+   "lat": 38.7,
+   "lon": -9.42,
+   "radius": 0,
+   "what": "start line of the circuit: position and heading from overrides/autodromo.json"
+  },
+  {
+   "id": "meet.estoril_gardens",
+   "kind": "meet",
+   "lat": 38.704324,
+   "lon": -9.398101,
+   "radius": 120,
+   "type": "garden",
+   "what": "public gardens, Estoril"
+  },
+  {
+   "id": "meet.coast_view",
+   "kind": "meet",
+   "lat": 38.721908,
+   "lon": -9.478121,
+   "radius": 200,
+   "type": "viewpoint",
+   "on": "carpark",
+   "what": "viewpoint car park above the coast road"
+  },
+  {
+   "id": "meet.vans_1",
+   "kind": "meet",
+   "lat": 38.702081,
+   "lon": -9.422518,
+   "radius": 150,
+   "type": "carpark",
+   "what": "public car park, Cascais"
+  },
+  {
+   "id": "meet.vans_2",
+   "kind": "meet",
+   "lat": 38.708306,
+   "lon": -9.397228,
+   "radius": 150,
+   "type": "carpark",
+   "what": "public car park, Estoril"
+  },
+  {
+   "id": "meet.vans_3",
+   "kind": "meet",
+   "lat": 38.712774,
+   "lon": -9.440083,
+   "radius": 300,
+   "type": "carpark",
+   "what": "public car park, Birre"
+  },
+  {
+   "id": "meet.guincho_dunes",
+   "kind": "meet",
+   "lat": 38.727466,
+   "lon": -9.475006,
+   "radius": 200,
+   "type": "carpark",
+   "what": "dunes car park, Guincho"
+  },
+  {
+   "id": "meet.oldtown_square",
+   "kind": "meet",
+   "lat": 38.697928,
+   "lon": -9.420529,
+   "radius": 60,
+   "type": "square",
+   "what": "old-town square, Cascais"
+  },
+  {
+   "id": "meet.alcabideche_square",
+   "kind": "meet",
+   "lat": 38.73025,
+   "lon": -9.407619,
+   "radius": 150,
+   "type": "square",
+   "on": "pavement",
+   "what": "square at Alcabideche: a green round the church, the paving round it is too narrow to stand on"
+  },
+  {
+   "id": "meet.sao_pedro_station",
+   "kind": "meet",
+   "lat": 38.695316,
+   "lon": -9.372892,
+   "radius": 90,
+   "type": "forecourt",
+   "what": "station forecourt, Sao Pedro do Estoril"
+  },
+  {
+   "id": "meet.boca",
+   "kind": "meet",
+   "lat": 38.690992,
+   "lon": -9.430806,
+   "radius": 120,
+   "type": "viewpoint",
+   "what": "Boca do Inferno"
+  },
+  {
+   "id": "respawn.police",
+   "kind": "respawn",
+   "lat": 38.699117,
+   "lon": -9.423368,
+   "radius": 150,
+   "on": "pavement",
+   "what": "public pavement near the police station"
+  },
+  {
+   "id": "respawn.hospital",
+   "kind": "respawn",
+   "lat": 38.729727,
+   "lon": -9.418161,
+   "radius": 220,
+   "on": "pavement",
+   "what": "public pavement outside the hospital"
+  },
+  {
+   "id": "activity.race_1",
+   "kind": "activity",
+   "lat": 38.692902,
+   "lon": -9.36765,
+   "radius": 200,
+   "on": "carpark",
+   "what": "street race start: beach car park, Sao Pedro"
+  },
+  {
+   "id": "activity.race_2",
+   "kind": "activity",
+   "lat": 38.736943,
+   "lon": -9.470051,
+   "radius": 200,
+   "on": "carpark",
+   "what": "street race start: Guincho beach car park"
+  },
+  {
+   "id": "activity.race_3",
+   "kind": "activity",
+   "lat": 38.694154,
+   "lon": -9.423782,
+   "radius": 200,
+   "on": "carpark",
+   "what": "street race start: car park by the park, Cascais"
+  },
+  {
+   "id": "activity.race_4",
+   "kind": "activity",
+   "lat": 38.707585,
+   "lon": -9.39855,
+   "radius": 200,
+   "on": "carpark",
+   "what": "street race start: car park behind the gardens, Estoril"
+  },
+  {
+   "id": "activity.race_5",
+   "kind": "activity",
+   "lat": 38.736465,
+   "lon": -9.396814,
+   "radius": 200,
+   "on": "carpark",
+   "what": "street race start: car park, Alcoitao"
+  },
+  {
+   "id": "activity.race_6",
+   "kind": "activity",
+   "lat": 38.691893,
+   "lon": -9.358603,
+   "radius": 200,
+   "on": "carpark",
+   "what": "street race start: car park, Parede"
+  },
+  {
+   "id": "activity.trial_guincho",
+   "kind": "activity",
+   "lat": 38.724854,
+   "lon": -9.475557,
+   "radius": 250,
+   "on": "carpark",
+   "what": "time trial start: Guincho hill road"
+  },
+  {
+   "id": "activity.trial_oldtown",
+   "kind": "activity",
+   "lat": 38.691469,
+   "lon": -9.420241,
+   "radius": 150,
+   "on": "carpark",
+   "what": "time trial start: old-town sprint"
+  },
+  {
+   "id": "activity.taxi_station",
+   "kind": "activity",
+   "lat": 38.700405,
+   "lon": -9.418736,
+   "radius": 160,
+   "on": "forecourt",
+   "what": "taxi rank: station, Cascais"
+  },
+  {
+   "id": "activity.taxi_bay",
+   "kind": "activity",
+   "lat": 38.698153,
+   "lon": -9.41977,
+   "radius": 160,
+   "on": "square",
+   "what": "taxi rank: square by the bay"
+  },
+  {
+   "id": "activity.taxi_estoril",
+   "kind": "activity",
+   "lat": 38.703603,
+   "lon": -9.39871,
+   "radius": 160,
+   "on": "forecourt",
+   "what": "taxi rank: station, Estoril"
+  },
+  {
+   "id": "activity.taxi_sao_joao",
+   "kind": "activity",
+   "lat": 38.701621,
+   "lon": -9.385973,
+   "radius": 160,
+   "on": "forecourt",
+   "what": "taxi rank: station, Sao Joao"
+  },
+  {
+   "id": "activity.taxi_sao_pedro",
+   "kind": "activity",
+   "lat": 38.695676,
+   "lon": -9.372754,
+   "radius": 160,
+   "on": "forecourt",
+   "what": "taxi rank: station, Sao Pedro"
+  },
+  {
+   "id": "activity.taxi_parede",
+   "kind": "activity",
+   "lat": 38.690001,
+   "lon": -9.3562,
+   "radius": 160,
+   "on": "forecourt",
+   "what": "taxi rank: station, Parede"
+  },
+  {
+   "id": "activity.taxi_hospital",
+   "kind": "activity",
+   "lat": 38.729682,
+   "lon": -9.417873,
+   "radius": 160,
+   "on": "pavement",
+   "what": "taxi rank: hospital"
+  },
+  {
+   "id": "activity.taxi_alcabideche",
+   "kind": "activity",
+   "lat": 38.730132,
+   "lon": -9.407412,
+   "radius": 160,
+   "on": "pavement",
+   "what": "taxi rank: Alcabideche"
+  },
+  {
+   "id": "meet.deliver_market",
+   "kind": "meet",
+   "lat": 38.701982,
+   "lon": -9.42223,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: car park beside the market"
+  },
+  {
+   "id": "meet.deliver_marina",
+   "kind": "meet",
+   "lat": 38.693208,
+   "lon": -9.425828,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: car park west of the park"
+  },
+  {
+   "id": "meet.deliver_pampilheira",
+   "kind": "meet",
+   "lat": 38.70817,
+   "lon": -9.43184,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: car park, Pampilheira"
+  },
+  {
+   "id": "meet.deliver_juso",
+   "kind": "meet",
+   "lat": 38.723881,
+   "lon": -9.443911,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: car park, Aldeia de Juso"
+  },
+  {
+   "id": "meet.deliver_malveira",
+   "kind": "meet",
+   "lat": 38.752031,
+   "lon": -9.449072,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: car park, Malveira da Serra"
+  },
+  {
+   "id": "meet.deliver_janes",
+   "kind": "meet",
+   "lat": 38.73624,
+   "lon": -9.439807,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: car park, Murches"
+  },
+  {
+   "id": "meet.deliver_bicesse",
+   "kind": "meet",
+   "lat": 38.726259,
+   "lon": -9.381617,
+   "radius": 300,
+   "type": "square",
+   "what": "delivery point: washhouse square, Bicesse"
+  },
+  {
+   "id": "meet.deliver_alapraia",
+   "kind": "meet",
+   "lat": 38.706792,
+   "lon": -9.378134,
+   "radius": 300,
+   "type": "square",
+   "what": "delivery point: fountain square, Alapraia"
+  },
+  {
+   "id": "meet.deliver_livramento",
+   "kind": "meet",
+   "lat": 38.711062,
+   "lon": -9.37211,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: car park, Livramento"
+  },
+  {
+   "id": "meet.deliver_manique",
+   "kind": "meet",
+   "lat": 38.755364,
+   "lon": -9.361431,
+   "radius": 300,
+   "type": "square",
+   "what": "delivery point: square, Manique de Cima"
+  },
+  {
+   "id": "meet.deliver_tires",
+   "kind": "meet",
+   "lat": 38.705909,
+   "lon": -9.355649,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: car park, Tires road"
+  },
+  {
+   "id": "meet.deliver_parede",
+   "kind": "meet",
+   "lat": 38.686154,
+   "lon": -9.35643,
+   "radius": 300,
+   "type": "carpark",
+   "what": "delivery point: seafront car park, Parede"
+  },
+  {
+   "id": "meet.view_guia",
+   "kind": "meet",
+   "lat": 38.695343,
+   "lon": -9.447578,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: Guia cliffs"
+  },
+  {
+   "id": "meet.view_raso",
+   "kind": "meet",
+   "lat": 38.712963,
+   "lon": -9.484202,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: Cabo Raso coast"
+  },
+  {
+   "id": "meet.view_biscaia",
+   "kind": "meet",
+   "lat": 38.75568,
+   "lon": -9.47158,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: cliffs below Biscaia"
+  },
+  {
+   "id": "meet.view_bay",
+   "kind": "meet",
+   "lat": 38.698514,
+   "lon": -9.418402,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: above the bay"
+  },
+  {
+   "id": "meet.view_marina",
+   "kind": "meet",
+   "lat": 38.694631,
+   "lon": -9.416643,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: head of the marina quay"
+  },
+  {
+   "id": "meet.view_azarujinha",
+   "kind": "meet",
+   "lat": 38.701531,
+   "lon": -9.390583,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: above Azarujinha"
+  },
+  {
+   "id": "meet.view_pedra_do_sal",
+   "kind": "meet",
+   "lat": 38.692893,
+   "lon": -9.372076,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: Pedra do Sal"
+  },
+  {
+   "id": "meet.view_parede",
+   "kind": "meet",
+   "lat": 38.686127,
+   "lon": -9.356856,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: Parede seafront"
+  },
+  {
+   "id": "meet.view_airfield",
+   "kind": "meet",
+   "lat": 38.724556,
+   "lon": -9.353786,
+   "radius": 150,
+   "type": "viewpoint",
+   "what": "viewpoint: aircraft viewpoint"
+  },
+  {
+   "id": "meet.beach_tamariz",
+   "kind": "meet",
+   "lat": 38.702702,
+   "lon": -9.399423,
+   "radius": 250,
+   "type": "beach",
+   "what": "beach: Tamariz"
+  },
+  {
+   "id": "meet.beach_guincho",
+   "kind": "meet",
+   "lat": 38.735943,
+   "lon": -9.471959,
+   "radius": 250,
+   "type": "beach",
+   "what": "beach: Guincho"
+  },
+  {
+   "id": "meet.beach_conceicao",
+   "kind": "meet",
+   "lat": 38.700162,
+   "lon": -9.416482,
+   "radius": 250,
+   "type": "beach",
+   "what": "beach: Conceicao"
+  },
+  {
+   "id": "meet.beach_avencas",
+   "kind": "meet",
+   "lat": 38.688803,
+   "lon": -9.361534,
+   "radius": 250,
+   "type": "beach",
+   "what": "beach: Avencas"
+  }
+ ]
+}

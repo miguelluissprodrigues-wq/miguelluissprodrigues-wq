@@ -18,12 +18,30 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   On it the game must look like the High tier on a laptop — the full
   post-processing chain, shadows, environment reflections, the detailed vehicle and
   building materials — at 60 frames a second where it can and never under 30.
-- **A phone is not forced to Low.** It starts on `medium` when it reports six or more
+- **A phone is not forced to Low.** It starts on `high` when it reports six or more
   logical cores and a device pixel ratio of 3 or more, else on `low`. Auto-tiering
-  (§4.7) then moves it up to `high` or down by measured frame time, and the player
-  can choose any tier in the menu. Pixel budgets per tier are those of A.3, with the
-  device pixel ratio capped at 2 on phones. The dynamic render scale (§4.12) holds
-  the frame rate.
+  (§4.7) then moves it down, or up to `ultra`, by measured frame time, and the
+  player can choose any tier in the menu.
+- **Pixels.** The first skeleton drew about a quarter of the panel's pixels on the
+  owner's phone, which by itself makes any picture look poor. On a phone the
+  pixel-ratio cap of A.3 does not apply: the tier's pixel budget rules, so `high`
+  draws about 2.3 megapixels (ratio about 2.4 in landscape) and `ultra` about 2.8.
+  `ultra` on a phone uses no multisampling: it relies on the higher resolution and
+  the anti-aliasing pass.
+- **Holding the frame rate.** The render scale moves in steps of 0.05, down to 0.65
+  on a phone, on sustained frame time only. The target is a steady 60 frames a
+  second after ten minutes of play (a phone's GPU loses a third or more of its
+  speed once warm), with the scene at 2.0 megapixels or more in normal driving and
+  never under 1.3. Web views on iPhone draw at 60 Hz at most. A steady 33 ms is
+  treated as a possible cap by the system (low power mode), not as a slow GPU: it
+  must not push the tier down.
+- **Device report.** A page the owner can open from the pause menu and send as one
+  screenshot: callback rate, canvas size and render scale, frame times over the
+  first and the tenth minute (average, 1 % low), tier and why it was chosen, draw
+  calls, triangles, tracked GPU memory, maximum texture size and samples, the
+  extensions the build cares about, reversed depth on or off, whether a WebGPU
+  adapter is offered, the browser's version string. Nobody can run an iPhone where
+  the game is built, so this page is how the phone is tuned.
 - **Crash guard.** If a session on a tier that was just chosen or raised ends before
   `game:ready` or within 10 s after it (a crash or a kill by the system), the next
   boot starts one tier lower and says so in one line. A phone must never be left in
@@ -56,8 +74,9 @@ Core sets two attributes on `#app` and keeps them current:
 - **The deck** is a band along the bottom of the app box, `--deck-h` high:
   `clamp(248px, 38 % of the app height, 348px)` plus `env(safe-area-inset-bottom)`.
   It has a solid ground (`#163B6C`), never the 3D view behind it. Left: the stick.
-  Right: ACCEL above BRAKE in a vehicle; jump and attack on foot. Along its top edge,
-  a row of small buttons: handbrake, horn, camera, enter or exit, pause, map. A drag
+  Right: the pedals of §3 in a vehicle (handbrake above the brake pedal); jump and
+  attack on foot. Along its top edge, a row of small buttons: horn, camera, enter
+  or exit, pause, map. A drag
   on the view is look, as before.
 - **Sizes.** The renderer takes its size from the canvas box (a `ResizeObserver` on
   `#game`, not on `#app`); `gfx:resize { w, h, pixelRatio }` carries the view's size.

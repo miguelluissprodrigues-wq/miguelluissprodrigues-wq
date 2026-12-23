@@ -4,7 +4,8 @@ Everything here is original to this game. Names of people, companies, vehicles, 
 stations and venues are invented; if a name here turns out to match something real,
 change it. Real things in the game are limited to geography and public landmarks, under
 the originality rules of `docs/DESIGN.md` section 0. This document is frozen before
-build wave 2; the HUD and screen mock-ups of section 7 are binding for the UI.
+build wave 2; the HUD and screen mock-ups of section 7 are binding for the UI. On phones
+`docs/PHONE.md` wins where it differs.
 
 Every player-facing string exists in English and in European Portuguese (pt-PT spelling
 and vocabulary). Proper names are not translated.
@@ -50,7 +51,7 @@ the invented venues of section 9, referenced by anchor id.
 
 **Chapter 1 — Maré Baixa (Low Tide)**
 
-1. **Regresso** — Arrive by train at golden hour. Walk from the station forecourt to the
+1. **Regresso** — Arrive by train in the late afternoon, the light graded warm. Walk from the station forecourt to the
    square by the bay where *A Nortada* stands (on-foot tutorial: move, sprint, camera).
    Take Tia Graça's tired van to the fishing quay, load crates at the family store, and
    bring them back to the kiosk (driving tutorial: throttle, brake, handbrake, GPS).
@@ -222,9 +223,13 @@ wheels of any kind, no star ratings, no corner radar and no full-screen result b
 ### 7.1 Metrics, palette, lettering
 
 - **Design space:** 1280 × 720 CSS px. All positions and sizes below are in that space.
-  The HUD root is scaled by `s = clamp(min(w/1280, h/720), 0.6, 2)`; each block keeps
+  The HUD root is scaled to the size of the view, not of the window, through container
+  units: ten design px are one `em`, clamped so that no scale falls under 0.4 or rises
+  above 2 (`docs/PHONE.md` §2); no text is smaller than 11 CSS px. Each block keeps
   its corner (top-left, top-centre, top-right, bottom-left, bottom-centre,
-  bottom-right) and its margin × s. Safe margin 24 px, plus `env(safe-area-inset-*)`.
+  bottom-right) and its margin × the scale. Safe margin 24 px, plus
+  `env(safe-area-inset-*)`. A view higher than wide has a design space and an arrangement
+  of its own (7.17).
 - **Palette:**
 
   | name | value | use |
@@ -659,17 +664,27 @@ phone's album for the session.
 
 ### 7.17 Touch and small screens
 
-On touch devices the touch controls of `docs/DESIGN.md` 4.5 occupy the lower corners;
-their pause and map buttons (56 × 56 px) sit to the left of the tile map, at x 912 and
-x 976, y 24. While they are visible, the health and armour bars move to the top-left
-under the objective card (x 24, y 120 and 138), and the vehicle cluster moves up by
-168 px. In portrait orientation a card asks the player to rotate the device ("Roda o
-telemóvel" / "Rotate your phone").
+Both orientations are playable; no card asks the player to rotate the device.
+`docs/PHONE.md` §2 fixes the layouts and wins where it differs.
+
+- **Wide** (the view is at least as wide as high): the arrangement of 7.2. The touch
+  controls of `docs/DESIGN.md` 4.5 occupy the lower corners; their pause and map buttons
+  (56 × 56 px) sit to the left of the tile map, at x 912 and x 976, y 24. While the
+  controls are visible, the health and armour bars move to the top-left under the
+  objective card (x 24, y 120 and 138), and the vehicle cluster moves up by 168 px.
+- **Tall**: the controls, pause and map included, lie in a deck below the view and cover
+  nothing. The design space is 720 px wide and as high as the view allows. Tile map top
+  right with the street plate under it; objective card top left; health, armour and heat
+  under the objective, notifications below them; vehicle cluster bottom right and prompts
+  bottom centre of the view. The heading tape is hidden.
+
+On the first tall touch session one line in the deck says that landscape gives a wider
+view, once, for four seconds, in both languages.
 
 ## 8. First ten minutes
 
-Train doors open at Cascais at 18:00 in June. The player walks from the station
-forecourt into warm low sun, finds the kiosk on the square, takes the van around the
+Train doors open at Cascais at 18:30 in late June. The player walks from the station
+forecourt into the warm light of late afternoon, finds the kiosk on the square, takes the van around the
 bay to the quay with the sea on the left and traffic on the Marginal, and parks back at
 the square as the street lamps come on. By then they have walked, driven, used the tile
 map, heard the radio and seen the sun go down behind the citadel.
@@ -687,8 +702,8 @@ villain; the circuit is used only as a venue for time trials and the duel.
 
 | anchor id | what the game adds | footprint (m) | where |
 |---|---|---|---|
-| `venue.nortada` | *A Nortada*: a kiosk with a counter, an awning and a few terrace tables | 4 × 6 kiosk, 8 × 6 terrace | a public square by the bay, Cascais |
-| `venue.mare_store` | the Maré family's fishing-gear store; the first safehouse (the loft is its upgrade) | 6 × 12 | the fishing quay, Cascais |
+| `venue.nortada` | *A Nortada*: a kiosk with a counter, an awning and a few terrace tables | 4 × 6 kiosk, 8 × 6 terrace beside it | a public square by the bay, Cascais |
+| `venue.mare_store` | the Maré family's fishing-gear store; the first safehouse (the loft is its upgrade) | 6 × 12 | the fishing quay, Cascais (the north quay of the marina) |
 | `venue.bia_yard` | Bia's workshop: a shed and a fenced yard | 12 × 18 shed in a 30 × 30 yard | an industrial yard at Alcabideche |
 | `venue.quintela` | Quintela's modern walled compound | 14 × 22 house in a 40 × 50 walled plot | empty land in the Quinta da Marinha area |
 | `venue.nigel_boat` | Nigel's boat | 4 × 12 | moored at a marina pontoon |
@@ -702,7 +717,7 @@ villain; the circuit is used only as a venue for time trials and the duel.
 | anchor id | type | where | used by |
 |---|---|---|---|
 | `spawn.default`, `meet.station` | forecourt | Cascais station | new game, mission 1 |
-| `meet.fish_quay` | quay | the fishing quay, Cascais | mission 1 |
+| `meet.fish_quay` | quay | the fishing quay, Cascais (the north quay of the marina) | mission 1 |
 | `meet.drop_beach` | carpark | a beach car park, Estoril | mission 2 |
 | `meet.drop_layby` | layby | a lay-by on the Marginal, Monte Estoril | mission 2 |
 | `meet.drop_square` | square | a square at São João do Estoril | mission 2 |
@@ -723,3 +738,12 @@ villain; the circuit is used only as a venue for time trials and the duel.
 | `respawn.hospital` | — | public pavement outside the Hospital | knock-out |
 
 Side activities use further `meet` and `activity` anchors of the same public types.
+
+## Amendments
+
+**23 December 2026 — in line with the map as built, wave 2 and the phone addendum.**
+
+- 3 (mission 1), 8: the game starts at 18:30, in late afternoon light, not at golden hour.
+- 7.1: the display scales with the view through container units.
+- 7.17: portrait is playable; the rotate card is withdrawn; tall arrangement of the display.
+- 9: the fishing quay is the marina's north quay; the terrace of *A Nortada* lies beside the kiosk.

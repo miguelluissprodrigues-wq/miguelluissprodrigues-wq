@@ -202,7 +202,7 @@ only where the terrain is not the answer:
 | building base | stored per record (`base`): the lowest terrain height under the footprint, chosen by the pipeline |
 | building eave | stored as height above `base` |
 | decks, rail | stored per vertex (`y`): top surface of the deck, rail formation level |
-| road and path edges | derived, except edges on a deck or with level ≠ 0: stored per vertex (`y`) |
+| road and path edges | derived, except edges that are on a deck for some of their length or have level ≠ 0: stored per vertex (`y`) |
 | props, parking slots, anchors | derived, except records standing on a deck or floating: sparse `y` |
 | far buildings | stored (`base`, `height`), integer metres |
 
@@ -737,7 +737,8 @@ used by `zoneAt` only when nothing else matches (11.1).
 | 4 | quarter | 4 | false |
 
 (Overture subtypes: county → `county`; locality → `locality`; macrohood → `district`;
-neighborhood → `neighbourhood`; microhood → `quarter`.)
+neighborhood → `neighbourhood`; microhood → `quarter`. Parish polygons are stored as
+`county` whatever their subtype, 11.1.)
 
 **`landmarkKind`**. `generic: true` means the data carries no name for landmarks of
 this kind and the UI shows its own translated generic label (DESIGN.md section 0).
@@ -810,7 +811,7 @@ Pixel (i, j) is the node at `x = xMin + step·i`, `z = zMin + step·j`:
 | channel | meaning |
 |---|---|
 | R, G | `v = R·256 + G` (0…65535); `height = v·scale + offset` = `v·0.02 − 100` metres (−100…1210.7 m, step 2 cm) |
-| B | coarse cover class at the node: a `surface` id (0…25) |
+| B | coarse cover class at the node: a `surface` id (0…25). The real world holds natural ground only: `sea` and the classes of layer 0–2 (DESIGN.md 5.3) |
 
 Sea rule, per node: `B = 1` (sea) exactly when the height is negative. With
 `v0 = −offset/scale = 5000`: sea nodes have `v ≤ v0 − 1`, all other nodes
@@ -818,7 +819,8 @@ Sea rule, per node: `B = 1` (sea) exactly when the height is negative. With
 
 Worked example: pixel (1214, 1320) holds RGB (22, 18, 10). It is the node at
 `x = −6500 + 5·1214 = −430`, `z = −7000 + 5·1320 = −400`; `v = 22·256 + 18 = 5650`,
-height `5650·0.02 − 100 = 13.00 m`; cover class 10 (asphalt). A sea node 70 m off the
+height `5650·0.02 − 100 = 13.00 m`; cover class 10 (asphalt; the example shows the
+encoding only, class 10 does not occur in the real world's raster). A sea node 70 m off the
 shore holds (18, 229, 1): `v = 4837`, height −3.26 m.
 
 Decoded shape (DESIGN.md 5.9):
@@ -878,9 +880,11 @@ Node.
   covers `x ∈ [xMin + step·i, xMin + step·(i + 1)]`, `z` likewise. Texture
   coordinates: `u = (x − xMin)/(xMax − xMin)`, `v = (z − zMin)/(zMax − zMin)` with
   row 0 at `v = 0`, so the texture is uploaded with `flipY = false`.
-- Colours are sRGB. Content (pipeline `assemble`): each cell's `surface.color`,
-  shaded by the height field with light from the north-west, roads and roofs drawn
-  over it; the sea is `surface[sea].color` everywhere.
+- Colours are sRGB. Content (pipeline stage `overview`): the ground of each cell in land
+  colours quieter than `surface.color`, with a slight mottling, shaded by the height field
+  with weak light from the north-west, roads and roofs drawn over it; the sea is
+  `surface[sea].color` everywhere. The fixture, and a pipeline run without that stage,
+  use `surface.color` itself.
 
 Worked example: pixel (1214, 1320) covers `x ∈ [−430, −425]`, `z ∈ [−400, −395]`: the
 cell whose north-west node is the node of the example in section 4. World point
@@ -1109,6 +1113,9 @@ Footprints are NOT clipped: vertices may lie outside the tile.
   `palette` and — annex records excepted — the same `floors`, `roof` and `style`. A
   record with flag `annex` has `floors` 1, roof `flat` and style `blank`. A mass may
   span tiles.
+- A `canopy` is a mass of its own: it has no party walls and no far outline (10). A curated
+  building may be a mass of its own although it touches its neighbours; the walls between
+  them are then ordinary free edges.
 - `flags`: `shop` (shop fronts at street level), `annex` (1 floor, flat roof, no
   windows), `landmark`, `venue`, `blank` (no openings at all). With `landmark`, `ref`
   holds the index into `places.landmarks`; with `venue`, the index into
@@ -1170,9 +1177,10 @@ Example: `xz [1012,1166]`, `species 4`, `scale 115` → a plane tree at world
   heading (heading = the direction the face looks); a lamp's arm, a bench's sitter
   and a shelter's open side point along the heading; a boat's bow points along it.
 - No solid prop stands on a carriageway. The sign of a control record (8.4) stands
-  0.6 m outside the carriageway of its approach on the driver's right, clear of every
-  other carriageway and of the junction area (DESIGN.md 5.4); it need not stand at
-  the record's `s`.
+  beside the carriageway of its approach on the driver's right, clear of every
+  other carriageway and of the junction area: 0.38 m from the kerb on a pavement of 2 m,
+  behind the walking line on a narrower one, 0.6 m from the carriageway where there is no
+  pavement (DESIGN.md 5.4). It need not stand at the record's `s`.
 - `y` is present for props on a deck (lamps and signs on a bridge) and for floating
   props (boats: `y = 0`) **[D 17]**. Props on a raised pavement have no `y`: the
   renderer adds `surface.raise`.
@@ -1235,9 +1243,14 @@ at world (−275.9, −453.2), nose towards 99° (just south of east), standing 
 - A deck cut at a quadrant line has `cut` at the cut ends (**[D 5]**); abutment walls,
   stairs and end caps are built only where `ends` says so. A `road` deck is also cut
   at every road node that lies on it, so one record carries exactly one edge.
+- A `road` deck may cover only a part of its edge (a slab along a quay, or one that runs
+  on past a junction). The record is then the only place that says which part: outside it
+  the edge is an ordinary street on the ground (8.2).
 - At an `abutment` end the polyline runs `deckAbutment` metres past the end of the
-  span, on the graded terrain (13.5); for a `road` deck those metres lie beyond the
-  end of its edge, along the edge that follows. A quadrant line or tile border may cut
+  span, on the graded terrain (13.5). For a `road` deck that reaches the end of its edge
+  those metres lie beyond that end, along the edge that follows; when the deck ends
+  inside its edge they lie on that same edge, whose `y` is the terrain there.
+  A quadrant line or tile border may cut
   the deck inside those metres: then the short piece has the `abutment` end and the
   piece with the span has a `cut` end that already lies past the end of its edge, on
   the terrain. The runtime builds the abutment wall with the record that has the
@@ -1447,8 +1460,13 @@ fraction), the authored circuit edges after all others.
   such approach of the same best rank whose direction of arrival is more than 45°
   away from head-on; directions are taken over the last 10 m of each edge.
 - `y` is present exactly for edges with flag `bridge` or `level ≠ 0`; for all others
-  the road surface is `heightAt`. It is the same profile as the `decks` record that
-  carries the edge.
+  the road surface is `heightAt`. Where a `decks` record covers the edge, `y` is the
+  profile of that deck; everywhere else on the edge it is the terrain height.
+- Flag `bridge` means that some part of the edge is on a deck, not that all of it is. The
+  covered stretch is that of the `decks` records (7.10) that name the edge: in the present
+  build 4 of the 107 flagged edges are covered only in part, one of them a motorway edge
+  of 881 m with 13 m of deck. Do not treat the whole of a flagged edge as a bridge. An
+  edge with `level ≠ 0` and no flag has no deck; its `y` is the terrain.
 - `flags` as in DESIGN.md 5.6, plus `oneway` (bit 11).
 
 Example (edge 9051 between nodes 4711 and 4718): `nodes.xz` holds
@@ -1490,13 +1508,17 @@ Sorted by `de`, then `s`.
 | column | type | range | meaning |
 |---|---|---|---|
 | `de` | u32 | < 2·edges | directed edge whose traffic must obey |
-| `s` | u16 | 0…length·10 | position of the line along the edge, dm from node a |
+| `s` | u16 | 0…length·10 | where the traffic waits: the edge of the line nearer to the junction, dm from node a |
 | `kind` | u8 | 2, 3 | `control` id: `giveWay` or `stop` |
 
 Every record is matched by the `ctl` value of its directed edge (`giveWay` or `stop`;
 for an approach to a ring the record is `giveWay` and the `ctl` is `roundabout`). The
-sign prop and the line mark are separate tile records: the line at the record's `s`,
-the sign beside the approach near it (7.7).
+sign prop and the line mark are separate tile records: the sign beside the approach near
+`s` (7.7), and the line as a band that begins at `s` and lies behind it, away from the
+junction, 0.5 m (stop) or 0.6 m (give way) deep: `[s − depth, s]` for `dir` 0 and
+`[s, s + depth]` for `dir` 1. The mark can differ: where the edge has no room outside the
+junction area the line lies farther back or on the edge before, and some controls have
+none (DESIGN.md 5.4). Rules of the road read this record, not the mark.
 
 Example: `de 18102`, `s 930`, `kind 2` → traffic on edge 9051 heading for node b gives
 way at a line 93.0 m from node a (2 m before the junction).
@@ -1517,7 +1539,9 @@ its node, each once; approaches along the axis of the best-ranked road are group
 the others group 1.
 The two groups are never green together. A crossing signal lists the one or two
 permitted directions of its crossing's edge in group 0; its pedestrians are group 2
-(green while group 0 is red). Timing is runtime (`traffic`). Signal heads in tiles
+(green while group 0 is red). Timing is runtime (`traffic`): junction signals whose nodes
+are joined by an edge of 30 m or less run on one clock, which the runtime derives from the
+graph (DESIGN.md 5.6). Signal heads in tiles
 refer here with `4·signal + group` (7.7).
 
 Example: signal 17: `kind 0`, `ref 5120`, `n 3`, `de [18240, 18251, 18306]`,
@@ -1736,7 +1760,9 @@ are **integer metres**; coordinates are chunk-local (2.1).
 | `area` | u16 | mass | 20…65535 | footprint area of the mass in m², clamped |
 
 - A mass belongs to the tile that holds its centroid, so its outline may reach
-  beyond the chunk. Masses below `constants.farMinArea` are omitted.
+  beyond the chunk. Masses below `constants.farMinArea` and canopies are omitted.
+- No record tells the roof type, and the format has no bit for it: the runtime tells flat
+  from pitched roofs by the height and area of the prism.
 - **[D 15]** Within a tile, records are sorted by `area` DESCENDING, so a tier's
   area threshold (DESIGN.md Appendix A.5) selects a prefix of each tile's range.
 - The runtime sinks bases by 2 m and writes the per-vertex tile index
@@ -1814,7 +1840,8 @@ a zone by their first vertex (`z`, then `x`). `world.zoneAt(x, z)`, exactly:
 4. else `null`.
 
 **[D 16]** Step 3 exists because the county polygon contains every land point and
-would otherwise always win over the point zones.
+would otherwise always win over the point zones. For the same reason the parish polygons
+(Cascais e Estoril, Alcabideche, …), which cover several towns each, have kind `county`.
 
 Example: `name "Monte Estoril"`, `kind 3`, `label [20510, −3320]`, `area 4201`,
 `rings 1`, and in `n`/`xz` one ring `n 5`,
@@ -2155,11 +2182,12 @@ errors per rule, every one with `--all`, and names every rule it left out.
 - Every edge id, directed edge id, crossing index, signal reference, track index,
   landmark index and anchor index used in one file exists in the file it points to.
 - Every tile `rail` piece lies on its track; every `road` deck lies on its edge
-  (within 0.3 m) and has the heights of that edge's `y`, apart from the `deckAbutment`
-  metres beyond an `abutment` end, which lie on the neighbouring edge at terrain
-  height. Where a quadrant line or tile border cuts the deck inside those metres, BOTH
-  pieces are exempt from the on-edge rule there: the piece with the `abutment` end
-  over its whole abutment length, and the other piece from its `cut` end, which lies
+  (within 0.3 m) and has the heights of that edge's `y`, apart from the last `deckAbutment`
+  metres at an `abutment` end, which lie at terrain height: on the neighbouring edge
+  when the deck reaches the end of its edge, on the same edge when it ends inside it.
+  Where a quadrant line or tile border cuts the deck inside those metres, BOTH pieces are
+  exempt from the on-edge rule there: the piece with the `abutment` end over
+  its whole abutment length, and the other piece from its `cut` end, which lies
   past the end of the edge, back to the end of the edge; those metres are checked
   against the terrain instead (13.5). Skipped in a world without road edges.
 
@@ -2681,8 +2709,23 @@ and 10).
 | D 13 | `roads.json` additionally holds: the resolved control per directed edge (`ctlF`, `ctlR`; a junction signal wins over `roundabout`), the `oneway` flag bit, 13 road classes (service subclasses, motorway link and circuit are classes), synthetic crossing records at junctions, and a `rail` section with whole tracks and stations for the train and the maps. | 8 |
 | D 14 | `world.ids.<enum>.<name>` is added to the WorldData API; `manifest.classes` gains `deckEnd, parkingKind, control, signalKind, zoneKind, landmarkKind, facilityKind, anchorKind, meetType` and the flag enumerations `edgeFlag, nodeFlag, bldFlag, crossingFlag, busStopFlag`. `world.loadBackdrop()` is added. | 3 |
 | D 15 | Far chunks: chunk-local integer metres; the `tiles` table is flat with stride 4; records within a tile are sorted by area descending; masses under 20 m² are omitted; `tone` is the palette id; heights are integer metres. | 10 |
-| D 16 | `zoneAt` treats `county` zones as a fallback after the point zones. | 11.1 |
+| D 16 | `zoneAt` treats `county` zones as a fallback after the point zones; parish polygons are `county` zones. | 11.1 |
 | D 17 | Props, like parking slots and anchors, may carry an explicit `y` (on decks, afloat). | 7.7 |
 | D 18 | `surf` polygons lying only in a tile's 8 m margin are not written; where no polygon covers a cell the class grid holds `coverAt`. | 7.2 |
 | D 19 | The class table is one authored file, `tools/pipeline/overrides/classes.json`, copied into every manifest including the fixture's. | 3.2 |
 | D 20 | A turn restriction over more than two segments is stored as its last transition. | 8.3 |
+
+## Amendments
+
+**23 December 2026 — in line with the finished map pipeline.** No change of encoding;
+`format` stays 1.
+
+- 3.2 (`zoneKind`), 11.1, D 16: parish polygons are `county` zones, a fallback.
+- 4: in the real world the cover channel holds natural ground only; the worked example shows the encoding.
+- 2.8, 7.10, 8.2, 13.8: a road deck may cover only a part of its edge; what flag `bridge`, `y` and the abutment metres then mean.
+- 5: the overview uses quieter land colours and comes from the stage `overview`.
+- 7.5, 10: a canopy is a mass of its own without party walls or far outline; curated buildings may be separate masses.
+- 7.7: distance of control signs from the kerb.
+- 8.4: which edge of the line `s` marks; when the painted line lies elsewhere or is missing.
+- 8.5: signal nodes joined by 30 m or less share a clock, derived at runtime.
+- 10: no roof type is stored.

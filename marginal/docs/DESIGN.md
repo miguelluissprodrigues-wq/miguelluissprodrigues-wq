@@ -9,6 +9,8 @@ Companion documents:
 - `docs/DATA_FORMAT.md` — the exact encoding of every record under `data/`, with one
   worked example per record. It exists before wave 0; the loader, the fixture world and
   the pipeline all implement it. Only the integrator changes it.
+- `docs/PHONE.md` — what running on a phone asks of every system. Where it differs from
+  this file or from `GAME_DESIGN.md`, it wins.
 - `docs/systems/<system-id>.md` — written by each task for its own system: public API,
   events, debug commands, tier knobs.
 - `docs/SYSTEMS.md` — integrator-owned index of the files above, plus the "Hosting"
@@ -90,8 +92,10 @@ Mapzen Terrain Tiles on AWS (EU-DEM, SRTM, GMTED, ETOPO1)."
 ## 1. Platform rules (hard constraints)
 
 1. **Static site, no build step:** `index.html`, ES modules under `src/`, data under
-   `data/`. Plain modern JavaScript (ES2022), no TypeScript, no bundler, no minifier, no
-   transpiler. Code must be readable by the next editor.
+   `data/`. Plain modern JavaScript (ES2022), no TypeScript, no transpiler. The
+   repository runs from `index.html` as it is, for development and for every test. Only
+   the published page differs: it loads the code as a bundle that `tools/publish` makes
+   from the same files (rule 8). Code must be readable by the next editor.
 
 2. **Runtime libraries** come only through an import map, and exactly two are allowed:
    `three` 0.187.0 (`three`, `three/addons/…`) and `@dimforge/rapier3d-compat` 0.21.0.
@@ -198,16 +202,33 @@ Mapzen Terrain Tiles on AWS (EU-DEM, SRTM, GMTED, ETOPO1)."
    - Query strings exist only in local dev and tests. No player-facing feature may
      depend on a query parameter or on anything but a plain `#name` hash.
 
-6. **Target browsers:** current Chrome, Edge, Firefox, Safari on desktop; iOS Safari and
-   Android Chrome at the Low tier with touch controls.
+6. **Target browsers:** current Chrome, Edge, Firefox, Safari on desktop; on phones and
+   tablets iOS 16.4 or later (Safari and in-app web views) and Android with Chrome 110 or
+   later, with touch controls, in portrait and in landscape. The phone target binds in
+   every wave. A phone starts on `low` or `medium` (4.7). Reference device, budgets,
+   layouts and the list of browser features to avoid: `docs/PHONE.md`, which is the
+   contract.
+
+   As of 23 December 2026 the phone parts of this document are requirements, not a
+   description. Not built yet: `ctx.gfx.fovFor` (4.4, 4.12); the control deck and the
+   driving schemes (4.5; what exists is an overlay with a floating stick); the start on
+   `medium` and the crash guard (4.7; every phone starts on `low`); `data-layout`,
+   `data-touch`, the size taken from the canvas, container units, the restored graphics
+   context, the wake lock and the frame caps (4.12); the phone profiles and touch helpers
+   of the test library (9). Until they land, a caller of `ctx.gfx.fovFor` checks that it
+   exists and otherwise uses its own angle. `docs/systems/core.md` lists them once they do.
 
 7. **Everything procedural:** geometry, textures (canvas/shader generated), animation,
    audio (WebAudio synthesis). No downloaded art, models, sounds or fonts-as-files.
 
-8. **Publishing.** The published file set is `index.html`, `src/` and `data/` only;
-   never `node_modules`, `tests`, `tools` or `docs`. Files are published in batches of
-   at most 256 files and 64 MiB. The size and file-count budgets of Appendix A.9 are
-   enforced by the pipeline's `assemble` stage (data) and by a unit test (src).
+8. **Publishing.** One version of the hosted page may hold at most 512 files, so the code
+   is published as a bundle. The package that `tools/publish` builds holds `index.html`,
+   the import-map script, the bundled code and `data/` unchanged; never `node_modules`,
+   `tests`, `tools` or `docs`. The two libraries stay external imports from the CDN
+   (rule 2). Files are published in batches of at most 256 files and 64 MiB. The budgets
+   of Appendix A.9 are enforced by the pipeline's `assemble` stage (data) and by the
+   package build (the whole package). `docs/systems/publish.md` describes the build and
+   the republish procedure once the tool exists.
 
 ## 2. Repository layout and ownership
 
@@ -215,13 +236,18 @@ Mapzen Terrain Tiles on AWS (EU-DEM, SRTM, GMTED, ETOPO1)."
 marginal/
   index.html              page shell: importmap.js, inline first-paint title card, #app
   package.json            pinned deps (three, rapier); scripts serve, test, e2e
-  docs/                   DESIGN.md (this), DATA_FORMAT.md, GAME_DESIGN.md, SYSTEMS.md,
-                          systems/<system-id>.md
+  docs/                   DESIGN.md (this), DATA_FORMAT.md, GAME_DESIGN.md, PHONE.md,
+                          SYSTEMS.md, systems/<system-id>.md
   tools/
     pipeline/             Python world-data pipeline (run with .venv/bin/python)
       overrides/          authored inputs: classes.json, roads.json, autodromo.json,
-                          anchors.json, landmarks.json, buildings.json
-    preview/              2D map preview renderers for data QA
+                          anchors.json, landmarks.json, buildings.json, names.json
+      qa.py               checks the sections of a data root against each other (5.10)
+      list_names.py       lists every string that ships in a data root (5.10)
+    preview/              2D map preview renderers for data QA; layer `data` draws an
+                          assembled data root
+    publish/              builds the package of the published page: the code as a bundle,
+                          data/ copied (1.8, Appendix A.9)
     fixture/              generator of the fixture world (DATA_FORMAT.md section 15)
     serve.mjs             static dev server (and --hosted mode, section 9)
   data/                   GENERATED world data, committed (section 5); written only by
@@ -475,7 +501,9 @@ ctx.time = { now, dt, realNow, realDt, frame, scale, paused, alpha, clock, day }
 - `dt = paused ? 0 : realDt · scale`; `now` accumulates `dt` (simulation seconds).
   `scale` is the time scale (slow motion); it never slows `frame(rdt)` consumers.
 - `clock` is in-game hours 0–24 and `day` the day counter, owned by the environment
-  system (1 game hour = 2 real minutes, so one game day is 48 real minutes).
+  system (1 game hour = 2 real minutes, so one game day is 48 real minutes). A new game
+  starts on day 1 at 18:30 in late June: late afternoon, the sun 28° high, the light
+  graded warm.
 - Pause is reference-counted. `const release = ctx.game.pause(reason)`; reasons are
   `'menu' | 'map' | 'photo' | 'blur' | 'hidden' | 'loading'`. `ctx.time.paused` is true
   while at least one reason is held. `game:pause { reason }` fires on the 0-to-1
@@ -507,8 +535,12 @@ used (mixing them with a composer tone-maps twice). `logarithmicDepthBuffer` is 
   and high, 4 on ultra, depthTexture: new DepthTexture(w, h, FloatType) })`. The `post`
   system builds `EffectComposer(renderer, new WebGLRenderTarget(w, h, { type:
   HalfFloatType, depthBuffer: false }))` with passes in exactly this order:
-  `TexturePass(sceneRT.texture)`, `GTAOPass`, `UnrealBloomPass`, grading `ShaderPass`
-  (linear), `SMAAPass`, `OutputPass` last. It installs itself with
+  `TexturePass(sceneRT.texture)`, ambient occlusion, bloom, grading (linear),
+  antialiasing, output last. Only the first is the library's own pass. The others are
+  subclasses of `GTAOPass`, `UnrealBloomPass`, `ShaderPass`, `SMAAPass` and `OutputPass`
+  with patched or replaced shaders; what was changed and why is in
+  `docs/systems/post.md`. A patch throws when the library's text it expects is gone. The
+  system installs itself with
   `ctx.gfx.setRenderPipeline(fn)`; `fn()` is called by core after the scene has been
   rendered into `sceneRT`. Without a `post` system core draws `sceneRT` to the canvas
   with its own output pass (tone mapping and sRGB, the same result as `OutputPass`).
@@ -525,9 +557,10 @@ used (mixing them with a composer tone-maps twice). `logarithmicDepthBuffer` is 
 - Dynamic render scale changes in steps of 0.1, at most once every 2 s, because each
   change reallocates every target (4.12).
 
-**Camera and depth.** Core owns the projection: `ctx.camera` fov 60, near 0.3, far
-60 000, fixed; systems never change near, far or the projection matrix (the shadow range
-is `sun.shadow.camera.far`). `reversedDepthBuffer: true` is always requested; on medium
+**Camera and depth.** Core owns the projection: `ctx.camera` near 0.3, far 60 000, fixed,
+and fov 60 until the camera owner writes another (4.2; through `ctx.gfx.fovFor`, 4.12);
+systems never change near, far or the projection matrix (the shadow range is
+`sun.shadow.camera.far`). `reversedDepthBuffer: true` is always requested; on medium
 and above the scene target has a `FloatType` depth texture (32-bit float depth; the
 backdrop reaches 56.6 km). On Low, and on browsers without `EXT_clip_control`, depth is
 24-bit and core sets near to 0.5. These rules hold on every tier:
@@ -579,11 +612,18 @@ backdrop reaches 56.6 km). On Low, and on browsers without `EXT_clip_control`, d
 
 **Shadow policy.** Shadow distance D per tier is in Appendix A.4. `castShadow` is true
 only for geometry in quadrants whose nearest point is within D + 100 m of the focus;
-LOD1 geometry beyond that never casts. Terrain receives only. Every merged caster batch
-contains a shadow-proxy index range (buildings: plain footprint prism with flat or
-hipped top; trees: trunk plus an 8-triangle crown), selected with
-`geometry.setDrawRange` in `onBeforeShadow` and restored in `onAfterShadow`. Vehicles
-and characters cast within 60 m. Softness comes from `sun.shadow.radius`.
+LOD1 geometry beyond that never casts. Terrain receives only. Dense casters draw a
+simpler shadow proxy instead of their visible triangles, in one of two ways:
+
+- A mesh with a geometry of its own (instanced or not) keeps the proxy as an index range
+  behind the visible triangles, selected with `geometry.setDrawRange` in `onBeforeShadow`
+  and restored in `onAfterShadow` (vehicles).
+- A draw range has no effect inside a `BatchedMesh`. Its proxies are a separate batch or
+  pool that draws in the shadow pass only and makes no draw call in the main pass:
+  buildings (walls, roof planes, balcony slabs) and trees (trunk plus an 8-triangle
+  crown) do this.
+
+Vehicles and characters cast within 60 m. Softness comes from `sun.shadow.radius`.
 
 **Fog and environment.** Core creates `scene.fog = new FogExp2(…)` at boot from the
 default `ctx.env` and updates it every frame; it is never null. Core rewrites three's
@@ -644,7 +684,10 @@ exposure
     `totalEmissiveRadiance`.
   - `replace` may target only chunks present in both Lambert and Standard shaders:
     `begin_vertex, project_vertex, color_fragment, map_fragment, emissivemap_fragment,
-    lights_fragment_begin, opaque_fragment`.
+    lights_fragment_begin, opaque_fragment`. Any other bare chunk name is refused. A
+    target that is not a bare name is replaced as literal text; it must occur in one of the
+    two shaders, otherwise compiling the material throws. This is how a material changes
+    its normals (`'#include <beginnormal_vertex>'`).
   - `extendMaterial` always provides `varying vec3 vGfxWorldPos` (world position,
     including instancing and batching).
   - `key` is mandatory; the final program key (`customProgramCacheKey`) is the material
@@ -686,6 +729,27 @@ fog with `ctx.gfx.glsl.fog`, and its fragment shader ends with
 `#include <tonemapping_fragment>` then `#include <colorspace_fragment>` (no-ops when
 rendering into `sceneRT`, active on Low). `RawShaderMaterial` is not allowed for scene
 objects. Geometry batching rules are in section 7.
+
+**Conventions between systems** (render order, light, height). They hold in the build and
+every later system follows them:
+
+- Transparent objects use a `renderOrder` of −99 or more, so that they draw after the sky
+  (−100 and −101), and of 30 or more to show in front of vehicle glass, which draws at
+  `TRANSPARENT` (30).
+- Glow sprites use `depthWrite: false` and stay below an exposed brightness (value ×
+  `ctx.env.exposure`) of 4 by day; brighter ones are taken for the sun by the bloom.
+- `uFogColor` follows the camera: read it from `ctx.gfx.uniforms` at draw time, never
+  cache it. Glitter uses `ctx.env.sunDir`, which moves smoothly; the direction of the key
+  light moves in steps.
+- A system changes the post-processing in a layer named after itself,
+  `post.set(values, { layer: '<own system id>' })`, and sets it again on `game:ready` after
+  a tier change across Low.
+- Boats and everything else that floats and is seen take their height from
+  `ocean.drawnHeightAt(x, z)`; game rules take `ocean.heightAt`.
+- Street surfaces (raised pavements, decks) use `terrain.surfaceMaterial(…)`. It already
+  contains the wetness response: do not pass it to `registerMaterial`.
+- Traffic leaves its rails only where `vehicles.solidAt(x, z)` is true under the vehicle and
+  under both axles (6.3 R10f).
 
 ### 4.5 Input
 
@@ -830,19 +894,26 @@ shown only when the device is `'touch'` and the context is foot or vehicle):
 - Pointer Events tracked by `pointerId` with `setPointerCapture`; canvas and overlay
   have `touch-action: none`; `html` and `body` have `user-select: none;
   -webkit-touch-callout: none; overscroll-behavior: none`.
-- Left 45 % of the screen: floating stick, radius 56 CSS px. On foot it is move, with
-  sprint above 0.92 deflection. In a vehicle it is steer on X only.
-- Any other drag: look.
-- Vehicle buttons: ACCEL, BRAKE (reverse when stopped), handbrake, horn, camera,
-  enterExit.
-- Foot buttons: jump, attack; interact and enterExit appear only while a prompt is
-  active.
-- Top right, left of the tile map (`docs/GAME_DESIGN.md` 7.17): pause, map. No aim,
-  crouch or reload on touch (auto-reload). Until `ui` places its tile map the two
-  buttons sit 88 and 24 CSS px from the right edge; `ui` moves them with the CSS
-  variables `--touch-pause-right` and `--touch-map-right` on `#ui`.
-- Minimum target 56 CSS px; pad with `env(safe-area-inset-*)`; never show a fullscreen
-  control when `!document.fullscreenEnabled`.
+- **Where the controls are.** In the wide layout (4.12) they overlay the lower corners of
+  the view. In the tall layout they lie in the **deck**, a solid band below the view that
+  never covers it: stick or steering on the left, pedals or foot buttons on the right, and
+  a row of small buttons (handbrake, horn, camera, enter or exit, pause, map) along its
+  top edge. Sizes and the full arrangement: `docs/PHONE.md` §2.
+- **Driving.** The default scheme `buttons` has two steer buttons under the left thumb,
+  with eased steering, and an accelerate and a brake pedal (reverse when stopped) under
+  the right one. The scheme `stick`, chosen in the menu, has a fixed horizontal slider for
+  analog steering (`docs/PHONE.md` §3).
+- **On foot.** A floating stick in the left 45 % of the control area, radius 56 CSS px:
+  move, with sprint above 0.92 deflection. Buttons: jump, attack; interact and enterExit
+  appear only while a prompt is active.
+- Any other drag on the view: look.
+- In the wide layout pause and map sit at the top right, left of the tile map
+  (`docs/GAME_DESIGN.md` 7.17). No aim, crouch or reload on touch (auto-reload). Until
+  `ui` places its tile map the two buttons sit 88 and 24 CSS px from the right edge; `ui`
+  moves them with the CSS variables `--touch-pause-right` and `--touch-map-right` on `#ui`.
+- Minimum target 48 CSS px, 56 for driving controls, 8 px between them; pad with
+  `env(safe-area-inset-*)`. Fullscreen is not offered on touch devices.
+- Every player-facing action has an on-screen control or a menu entry.
 
 The three providers (keyboard/mouse, gamepad, touch) are part of wave-1 core. Rule for
 every menu and prompt written later: it works with
@@ -896,8 +967,11 @@ core-owned knobs (`lod0Radius`, `lod1Radius`, `terrainStep1`, `terrainStepFar`,
 changed with `await ctx.game.setQuality(tier)`, never by writing `ctx.config`: it
 remembers the choice and ends auto-tiering; an unknown tier rejects.
 
-- Initial tier: `low` if `ctx.flags.touch` or `ctx.flags.mobile`, or if the unmasked
-  renderer string matches `/SwiftShader|llvmpipe|Software/`; otherwise `medium`. Core
+- Initial tier: `low` if the unmasked renderer string matches
+  `/SwiftShader|llvmpipe|Software/`; on a phone `medium` when it reports six or more
+  logical cores and a device pixel ratio of 3 or more, else `low`; otherwise `medium`. A
+  crash guard starts the next session one tier lower when a tier just chosen or raised
+  ended the last one (`docs/PHONE.md` §1). Core
   then steps the tier down or up from the measured frame time over the first 5 s
   windows of play (at most three windows; never up to `ultra`; thresholds in
   `docs/systems/core.md`). A player-chosen tier disables auto-tiering.
@@ -1026,9 +1100,10 @@ Protocol:
 
 Far-field hand-off:
 
-- Terrain grid steps and skirts per tier are in Appendix A.2. Far terrain is drawn as
-  one mesh per 2.5 km chunk (the same 5 × 4 chunks as far buildings), frustum-culled,
-  all-sea chunks skipped; each chunk mesh is made of **one patch per 500 m tile, with a
+- Terrain grid steps and skirts per tier are in Appendix A.2. Far terrain is **one
+  `BatchedMesh` with one geometry per 2.5 km chunk** (the same 5 × 4 chunks as far
+  buildings), so it costs one draw call and is culled chunk by chunk; all-sea chunks have
+  no geometry. Each chunk geometry is made of **one patch per 500 m tile, with a
   vertical skirt on all four sides of every patch**, because a masked tile ends inside
   a chunk and would otherwise leave a crack along its border. Every other terrain mesh
   (LOD0 quadrant, LOD1 part) has a skirt on all four borders too, so differently
@@ -1167,7 +1242,7 @@ Core-owned and built in wave 1.
 
 The game runs as a frame inside another page.
 
-- DOM: `<div id="app">` contains `<canvas id="game" tabindex="0">` and
+- DOM: `<div id="app">` (`100dvh` high) contains `<canvas id="game" tabindex="0">` and
   `<div id="ui">`. The fullscreen target is `#app`; the pointer-lock target is the
   canvas.
 - Focus: every `pointerdown` inside `#app` that is not on a form control calls
@@ -1181,15 +1256,30 @@ The game runs as a frame inside another page.
   resume" is shown; the click calls `ctx.game.resumeInterrupted()`. Not applied when
   `ctx.flags.test`. While the tab is hidden during loading, loading waits, because it
   runs on animation frames.
-- Size: a `ResizeObserver` on `#app` drives `renderer.setSize(w, h, false)`, the camera
-  aspect and event `gfx:resize { w, h, pixelRatio }`. Skip rendering when w < 2 or
-  h < 2.
+- **Layout.** Core keeps two attributes on `#app`: `data-layout`, `"wide"` when the app box
+  is at least as wide as high, else `"tall"`, and `data-touch`, present while the input
+  device is touch. In the tall layout with touch the canvas and `#ui` take the box above
+  the control deck (4.5); otherwise the whole box (`docs/PHONE.md` §2).
+- Size: a `ResizeObserver` on the canvas `#game`, not on `#app`, drives
+  `renderer.setSize(w, h, false)`, the camera aspect and event
+  `gfx:resize { w, h, pixelRatio }`, which carries the size of the view. Skip rendering
+  when w < 2 or h < 2.
+- `#ui` is a size container. Everything in it takes its size from container units (`cqw`,
+  `cqh`), never from `vw` or `vh`.
+- **Field of view.** `ctx.gfx.fovFor(verticalDegrees)` returns the vertical angle to use in a
+  view of the present shape: wider in a narrow view, at most 80°. Every camera owner
+  passes its angle through it, and again on `gfx:resize`.
 - Pixel ratio: `min(devicePixelRatio, maxPixelRatio, sqrt(maxPixels / (w · h))) ·
   renderScale`, with `maxPixelRatio` and `maxPixels` per tier from Appendix A.3.
   Dynamic `renderScale` runs from 0.6 to 1.0 in steps of 0.1, changing at most once per
-  2 s. Re-evaluate when the resolution media query changes.
-- On `webglcontextlost`: `preventDefault`, pause, and show a "click to reload graphics"
-  card.
+  2 s. Re-evaluate when the resolution media query changes. On phones the device pixel
+  ratio counts as at most 2.
+- On `webglcontextlost`: `preventDefault` and pause. On `webglcontextrestored` core runs
+  `ctx.game.reinit()` and waits for a tap to continue; a card that offers a reload shows
+  only when the context is not back within 3 s (`docs/PHONE.md` §4).
+- A screen wake lock is held while playing and released on pause; a refusal is silent.
+- Frame cap: on a touch device Low draws at most 60 frames a second; the setting
+  `frame.cap30` ("Battery saver") caps at 30.
 
 ## 5. World data (`data/`, `tools/pipeline`, `src/world/data`)
 
@@ -1287,24 +1377,42 @@ ungraded field; `grade`: step 4, then step 5 again on the result):
    road grading; real relief is about 30 m.
 3. With d = distance to the mapped coastline in metres, the height is continuous
    through zero AT the coastline, so that the y = 0 contour of the triangulated field
-   follows the real shore to well under a metre on beaches instead of stepping along
-   the 5 m grid. On land the beach profile is
-   `p = max(0.02, min(0.06·d, 1.5 + 0.004·d))` (6 cm per metre for the first 27 m,
-   then very gently), and `h = p + (max(h_dem, p) − p)·smoothstep(0, W, d)`: the DEM
-   fades in over W = 10 m (cliffs rise within two cells of the water) and over
-   W = 40 m inside mapped beach and sand polygons (beaches slope into the water).
-   Breakwater polygons and marina land use are at least 2.5 m beyond 5 m from the
-   water. In the sea, ignoring DEM values, `h = −max(0.02, 0.06·d)` for d ≤ 5 m and
-   `h = −min(15, 0.3 + 0.04·(d − 5))` beyond. The pipeline may tune W; the
-   requirement is the continuity at the coastline.
-4. Road grading: every drivable, rail and circuit edge has a height profile (5.8). For
-   each cell within the fitted half-width + 3 m of a centreline, the height is the
-   profile height at the nearest centreline point; it blends linearly to the height of
-   step 3 over the next 15 m. Where corridors overlap, the higher road class wins, then
-   the lower edge id. Under a deck the terrain is graded to the lower way only. Along
-   the abutment metres of a deck (5.8) the terrain is graded exactly to the deck's own
-   profile, at every grid node within about 9 m of them, because the terrain is
-   interpolated between nodes 5 m apart and the deck must lie on it there.
+   follows the real shore instead of stepping along the 5 m grid (mean distance 0.4 m, 95 %
+   within 1.6 m; on sand 0.15 m and 0.5 m).
+   - Land: the beach profile is `p = max(0.02, min(0.06·d, 1.5 + 0.004·d))` (6 cm per
+     metre for the first 27 m, then very gently), and `h = p + (max(h_dem, p) − p)·f(d)`.
+     Inside mapped beach and sand polygons `f` is a smoothstep over 40 m (beaches slope
+     into the water). Elsewhere it is a **linear** ramp over 10 m (cliffs rise within two
+     cells of the water): only a height proportional to d puts the zero between two nodes
+     where the coast is.
+   - Land inside breakwater polygons and marina land use rises by 0.5 m per metre to at
+     least 2.5 m.
+   - Sea, ignoring DEM values: `h = −max(0.02, 0.06·d)` for d ≤ 5 m and
+     `h = −min(15, 0.3 + 0.04·(d − 5))` beyond. Within about 7 m (the diagonal of a cell)
+     of a steep shore the sea bed is as steep as the land beside it, down to 2.5 m of
+     depth, so that the waterline stays on the coast there too.
+   - A mapped piece of water that touches the ocean (the chasm of Boca do Inferno) is sea.
+   - The ground near the water is therefore low. Ways do not start from it but from a
+     shelf level, 1.2 m at the coast rising by 4 cm per metre to 2.0 m, and 2.5 m on
+     breakwaters and in the marina (step 4, 5.8 case 7).
+
+   The numbers are in `tools/pipeline/stages/terrain_base.md`.
+4. Road grading: every drivable, rail and circuit edge has a height profile (5.8), solved
+   from the height of step 3 or from the shelf level, whichever is higher.
+   - The target of a node is the mean of the profile heights of the carriageways near it,
+     each weighted by 1/(d + 0.5 m)². Here d is counted from the outer edge of a flat strip
+     3 m wide beside the carriageway and is 0 on the carriageway and on the strip, so every
+     way within 3 m of a node weighs the same. A graded footway (one under a bridge) has
+     0.3 of that weight. The target holds in full where d = 0; from the edge of the strip
+     it blends to the height of step 3 over a width of twice the height difference, at
+     least 12 m and at most 32 m.
+   - The nodes under carriageways are then fitted by least squares so that the triangles
+     are level across the whole width of the carriageway. Inside a better-ranked
+     carriageway that one alone counts, so a side street can be tilted at its mouth.
+   - Under a deck only the lower way counts. The metres a way shares with the abutment of a
+     deck (5.8) weigh most; the deck then takes its heights there from the finished
+     terrain, so that it lies on it.
+   - The rules in full: `tools/pipeline/stages/grade.md`.
 5. Validation: no land cell ≤ 0 and no sea cell ≥ 0.
 
 ### 5.3 Surface classes
@@ -1325,9 +1433,13 @@ polygons (`world.surfaceAt`):
 Hard-edged classes (10–14, 17, 20, 21, 23, 25) need crisp anti-aliased edges at runtime;
 natural classes may blend with noise (6.4).
 
-The coarse cover raster is built from `base/land` and `base/land_use` polygons;
-`base/land_cover` is used only as a fallback where nothing else covers a cell, taking
-the smallest-area polygon at that point.
+The coarse cover raster holds **natural ground only** (classes 0–8, 15, 16, 19 and 22):
+streets, paving, pitches and fresh water have fine polygons everywhere, and in the raster
+they would bleed up to 3.5 m past their edges. Under a hard surface it holds what lies
+around it, so a `forest` node may lie under a street: test `surfaceAt` before planting. It
+is built from `base/land` and `base/land_use` polygons; `base/land_cover` is used only as
+a fallback where nothing else covers a cell, taking the smallest-area polygon at that
+point, and steep unmapped ground by the sea is rock.
 
 ### 5.4 Tile content (semantic — encoding in DATA_FORMAT.md)
 
@@ -1350,9 +1462,10 @@ tile borders and at the two 250 m quadrant lines, so every record lies in one qu
     roundabout keeps a centre island of radius `max(1.5 m, ring radius − carriageway
     width)` — except a ring that is a one-way loop around a building (5.6), which gets
     none.
-  - An edge carried by a deck paints nothing on the ground: under a deck only the lower
-    way paints, so no asphalt strip of a bridge lies on the bank or the street beneath
-    its span.
+  - The stretch of an edge that a deck covers paints nothing on the ground: under a deck
+    only the lower way paints, so no asphalt strip of a bridge lies on the bank or the
+    street beneath its span. The rest of an edge that is only partly covered is painted
+    as usual.
   - Asphalt minus buildings, except: asphalt is never subtracted inside centreline
     ± 1.4 m. A footprint still intersecting that core is cut by the core strip, or
     dropped if less than 12 m² remains. Canopies are never subtracted from asphalt.
@@ -1360,6 +1473,9 @@ tile borders and at the two 250 m quadrant lines, so every record lies in one qu
     pavement when the edge class is primary…living_street and a building mass ≥ 30 m²
     lies within 25 m on that side in a 50 m window; width = `min(2.0 m, clear distance
     to footprints − 0.2 m)`, omitted below 0.8 m.
+  - Roundabout islands, and medians between streets of those classes in built-up places,
+    get a raised kerb ribbon 0.8–1.4 m wide around their edge, where the island is wide
+    enough for it.
   - Also plazas, paths, parking, pools, pitches, sand, rock, gardens, the circuit
     (class 21, 5.7).
 - **`kerbs`**: polylines along the asphalt edge wherever a raised pavement exists,
@@ -1374,9 +1490,16 @@ tile borders and at the two 250 m quadrant lines, so every record lies in one qu
   no geometry: it is `(type, edge, s0, s1, o0, o1, dir)`, a region in the coordinates of
   a road edge (arc length `s` and lateral offset `o`, positive to the right of a→b),
   and the runtime builds its outline with the shared builder `buildMarkOutline` (5.9),
-  draped with `roads.heightAlong`. Never inside junction areas. Zebra marks only for
-  crossings without `crossing=unmarked`, perpendicular to the edge, length = fitted
-  carriageway width. Parking-bay lines are not marks: the runtime paints them around
+  draped with `roads.heightAlong`. Never inside junction areas and never on unpaved
+  streets; these two rules win over the line of a stop or give-way control. Where the edge
+  of a control has no room outside the junction area its line moves back, or onto the edge
+  before; where that has none either, or the street is unpaved, the control has a sign and
+  no line (28 of 1 296 in build `5d4c8a7414eb0ff4`). Traffic therefore reads the control
+  record (5.6), never the mark. Narrow, cobbled, covered and shared streets (living street,
+  service, driveway, parking aisle, alley) carry no lines along the street, only marks
+  across it. Zebra marks
+  only for crossings without `crossing=unmarked`, perpendicular to the edge, length =
+  fitted carriageway width. Parking-bay lines are not marks: the runtime paints them around
   `parking` slots whose kind is marked.
 - **`bld`**: buildings whose centroid is in the tile. The footprints are building
   fragments, so the pipeline groups them into **masses**: connected components over a
@@ -1403,7 +1526,9 @@ tile borders and at the two 250 m quadrant lines, so every record lies in one qu
   - A fragment under 12 m² attached to a mass is an annex (1 floor, flat roof, no
     windows); a standalone fragment under 6 m² is dropped.
   - Class `roof`/`shelter`/`carport` becomes kind `canopy` (posts and a slab, no ground
-    collider).
+    collider). A canopy is a mass of its own, without party walls and without a far
+    outline (5.5). A curated building may be a separate mass too, although it touches its
+    neighbours.
   - Passages: where a non-service tunnel or covered road part lies inside a footprint,
     a carriageway-wide passage is cut out of the building (5.8 case 2).
   - Invented venue structures (5.7) are `bld` records with the venue flag.
@@ -1420,23 +1545,29 @@ tile borders and at the two 250 m quadrant lines, so every record lies in one qu
   solid and their collider shape.
   - Mapped: crossings, give-way and stop signs, signals, bus stops (737 with a
     shelter), power poles, recycling points, hydrants, viewpoints.
-  - No solid prop stands on a carriageway. A give-way or stop sign stands 0.6 m outside
-    the carriageway of its approach on the driver's right, facing the approaching
-    traffic, set back along the approach as far as needed to be clear of every other
-    carriageway and of the junction area: never on the crossing road or on a ring.
+  - No solid prop stands on a carriageway. A give-way or stop sign stands beside the
+    carriageway of its approach on the driver's right, facing the approaching traffic, set
+    back along the approach as far as needed to be clear of every other carriageway and of
+    the junction area: never on the crossing road or on a ring. On a pavement of 2 m it
+    stands 0.38 m from the kerb and on a narrower one behind the walking line, because the
+    walking line of `paths.json` keeps 0.6 m free on both sides; without a pavement 0.6 m
+    from the carriageway.
   - Synthesised by the pipeline: street lamps on every pavement-bearing edge (30 m
     spacing, alternating sides; 40 m single-side on unclassified; motorway central
     reserve 50 m), with mapped lamps within 15 m suppressing synthetic ones; bins and
     benches at bus stops and plazas; bollards at pedestrian-street ends; terrace tables
     and moored boats at venue anchors (5.7).
 - **`barriers`**: polylines with type and height: wall, retaining wall, fence, hedge,
-  guard rail, garden wall. Mapped barrier lines, plus synthesised garden walls
-  1.2–1.8 m on plot frontages of villa-kind masses. No barrier crosses a carriageway or
+  guard rail, garden wall. Mapped barrier lines, plus synthesised garden walls (some of
+  them hedges or fences) 1.2–1.8 m high on the street frontages of villas and of detached
+  houses outside the old town. No barrier crosses a carriageway or
   a driveway opening (a wall that a road passes through is two records with a
   carriageway-wide gap); an enclosure is a closed loop.
 - **`parking`**: parked-car slots `(x, z, heading, kind)` along kerbs and in car parks.
-  Slots that lie on a deck carry an explicit `y`. A `kerb` slot exists only where the
-  fitted carriageway leaves a lane free beside it.
+  Slots that lie on a deck carry an explicit `y`. A `kerb` slot exists only on
+  residential, unclassified and living streets with a raised pavement on that side, where
+  the fitted carriageway leaves at least 3.5 m free beside it (3.0 m on a one-way street).
+  That is one shared lane: two cars do not pass beside a row of parked ones.
 - **`decks`**: centreline polylines with per-vertex height, one width and a kind `road |
   rail | foot | pier` (5.8). Each end of a record has a state: `cut` (the deck
   continues in another record: build nothing), `abutment` (the runtime builds the
@@ -1445,7 +1576,8 @@ tile borders and at the two 250 m quadrant lines, so every record lies in one qu
   ground, in treads of 0.30 m and risers of 0.17 m; the `steps` edges of `paths.json`
   follow that flight, from the deck end to the ground behind the last tread) or `free`
   (end cap and railing: pier heads). A `road` deck names the road
-  edge it carries. Pier lines (marina pontoons and jetties, which lie over water)
+  edge it carries; it may cover only a part of that edge, and the rest lies on the
+  ground. Pier lines (marina pontoons and jetties, which lie over water)
   become decks of kind `pier`, flat at y = 1.2 m, width 2.5 m; a pier mapped as a
   polygon is converted to a centreline and its width. Piers are not `surf`. Grip on a
   deck is that of `deckKind.surface`, because `world.surfaceAt` reports what lies under
@@ -1462,7 +1594,7 @@ For the skyline beyond LOD1: one simplified outline per building **mass** (not p
 footprint): at most 8 vertices in integer metres relative to the chunk's min corner,
 with base height and prism height in integer metres, a tone (the palette id of the
 mass) and the footprint area, so the runtime can filter per tier (thresholds in
-Appendix A.5). Masses under 20 m² are omitted. One file per 2.5 km chunk,
+Appendix A.5). Masses under 20 m² and canopies are omitted. One file per 2.5 km chunk,
 `data/far/f_{cx}_{cz}.json`; records are sorted by 500 m tile with a flat table `tiles`
 of rows `ix, iz, start, count` (stride 4), and within a tile by area descending, so a
 tier's area threshold selects a prefix of each tile's range. A far building belongs to
@@ -1480,7 +1612,9 @@ edge), speed limit (km/h), fitted carriageway width, flags (`bridge, tunnel, lin
 roundabout, unpaved, private, deadEnd, narrow, garage, worldEdge, circuit, oneway`),
 level, the resolved control of each direction (below), and optionally `y`: per-vertex
 road-surface height in decimetres (the solved profile of 5.8) for every edge with the
-bridge flag or level ≠ 0; absent means `world.heightAt`. Plus the name table, turn
+bridge flag or level ≠ 0; absent means `world.heightAt`. Flag `bridge` means that SOME part
+of the edge is on a deck, not all of it: the `decks` records say which stretch, and on the
+rest `y` is the terrain and the street is an ordinary one. Plus the name table, turn
 restrictions (from `prohibited_transitions`), signal records, give-way/stop records,
 crossing records, bus-stop records, and a `rail` section: the railway as whole tracks
 with their heights and the stations along them, for the train and the maps.
@@ -1564,10 +1698,20 @@ but no centre island is painted in them (5.4).
 
 - A give-way or stop point applies to traffic moving in its direction tag relative to
   segment digitisation (forward = towards the end); if absent, towards the nearer
-  junction node. Stored as `{ edge, s, dir }`.
-- Signals: cluster the signal points within 45 m; a cluster within 30 m of a node of
-  degree ≥ 3 is a junction signal (phase groups by approach bearing, two groups);
-  otherwise it is a pedestrian-crossing signal attached to the nearest crossing record.
+  junction node. Stored as `{ edge, s, dir }`; `s` is the edge of the painted line nearer to
+  the junction (`docs/DATA_FORMAT.md` 8.4).
+- Signals. A vehicle signal point within 30 m of a junction makes it a junction signal; a
+  junction here has three or more arms of class primary to livingStreet, so driveways and
+  service roads do not count. Except: a point that stands on a mapped crossing away from
+  the junction (within 1 m of the crossing and more than 10 m from the junction, or within
+  6 m and more than 20 m) belongs to that crossing, whose signal it becomes. The node on
+  the opposite carriageway joins the junction when an edge of 22 m or less links the two.
+  Phase group 0 is the best-ranked approach and whoever meets it head-on (within 45°); every other approach is group 1. A point tagged as a
+  pedestrian-crossing signal never makes a junction signal: it belongs to its crossing
+  record, or to the junction when the crossing lies within 25 m of a signalled node.
+  Signals at a roundabout are left out; its entries give way. Signal nodes joined by an
+  edge of 30 m or less run on one clock; the data does not say so, `traffic` derives it.
+  The rule in full: `tools/pipeline/stages/graph_roads.md`.
 - Bus stops snap to the nearest edge within 15 m and keep their side.
 - Crossing records come from connectors shared with footways (above); the pipeline
   adds synthetic crossing records (flagged as such) at junctions where the pedestrian
@@ -1589,7 +1733,9 @@ edge passes through a solid building: it is routed around it or ends at the door
   containing `division_area` polygon of the smallest area, county polygons excepted;
   else the nearest division point within 800 m; else the containing county polygon
   (a fallback: it contains every land point and would otherwise always win). It
-  returns the name shown on the HUD, or null.
+  returns the name shown on the HUD, or null. Parish polygons (Cascais e Estoril,
+  Alcabideche, …) cover several towns and are stored with kind `county`, so they are
+  fallback zones too.
 - **`landmarks`**: curated list (id, kind, name, x, z, radius), coordinates verified
   against the data. Labels follow the originality rules of section 0: for the
   commercial and institutional kinds the data carries no name and the UI shows its own
@@ -1627,7 +1773,8 @@ edge passes through a solid building: it is routed around it or ends at the door
   - Every `spawn`, `respawn` and `meet` anchor has 2 m of clear ground around it: no
     tree trunk, pole or other solid prop, barrier or parking slot within 2 m, and a way
     out for a person and for a car. Where one is in the way the pipeline moves the tree
-    or prop, not the anchor.
+    or prop, not the anchor. Viewpoint and beach anchors may have only a footway, with a
+    street within 130 m: a car cannot always reach them.
   - `activity.circuit_grid` takes its position and heading from `start` in
     `overrides/autodromo.json` (the start/finish line).
 - **Circuit.** The circuit does not exist as a road feature in the data. It is authored
@@ -1659,9 +1806,13 @@ after splitting at level/flag `between` boundaries:
    a carriageway-wide passage out of the building.
 3. Pedestrian tunnels: no geometry; `paths.json` edge kind `underpass`, drawn as an
    at-grade crossing of the road or rail.
-4. Bridge spans with nothing crossing beneath: plain graded terrain, no deck — except
-   a span over the sea (one case: the avenue across the Santa Marta cove), which gets a
-   `road` deck and the `bridge` flag.
+4. Bridge spans with nothing crossing beneath: plain graded terrain, no deck. A road whose
+   ground would reach the sea gets a `road` deck and the `bridge` flag whether or not it is
+   mapped as a bridge: the avenue across the Santa Marta cove, and three quay roads so close
+   to the water that the triangles under them reach sea nodes (the fishing quay, the mole of
+   the bay and a marina quay, near (31, 452), (139, 311) and (288, 602)). Nothing passes
+   under a quay slab. It lies at the height the road on the ground would have, and one that
+   ends at the head of a mole has the end state `free`.
 5. Footbridges over a way: deck kind `foot` over the `is_bridge` span, 5 m clear,
    runtime stairs (5.4), no terrain change.
 6. Drivable or rail crossings (about 44 sites): deck = the `is_bridge` span of the
@@ -1671,17 +1822,31 @@ after splitting at level/flag `between` boundaries:
    are runtime geometry, never height-field slopes. The upper edge is split at the
    two ends of the deck span (not only at the `is_bridge` boundaries), and the part on
    the deck carries the `bridge` flag and `y`, so `roads.heightAlong` never dips to the
-   terrain under a deck.
+   terrain under a deck. A deck can still cover only a part of its edge: a slab along a
+   quay, or one that runs on 8 m past a junction at the end of a bridge (four edges in this
+   release, one of them a motorway edge of 881 m with 13 m of slab). The whole edge then
+   carries the flag and `y`, and `y` follows the terrain on the rest; such an edge takes its
+   line from `grade` (`edge_heights`), the same line with more vertices.
 7. Profiles: solve offsets from the smoothed DEM for both ways on the graph, minimising
    `Σ w·offset²` subject to `z_upper − z_lower ≥ 6.5 m` (3.5 m over footways). Weights:
    motorway and rail 10, primary 3, others 1. Maximum grade: motorway and rail 4 %,
-   primary 6 %, others 10 %. Skip where the DEM already gives the clearance.
+   primary 6 %, others 10 %. The clearance is a hard constraint of the solution and a grade
+   limit is not: that gives way where the ground is much steeper over hundreds of metres
+   (about 1 % of road length, nearly all round Malveira da Serra, 14.6 % at most). On the
+   stored data, under the whole slab, road and rail clearances hold to about 0.2 m (6.28 m
+   is the least over a road, 6.58 m over the railway, and 4.93 m under a footbridge over a
+   road). Paths are not safe to rely on: some footpaths beside the ends of a bridge have
+   less than 3.5 m, a few meet the slab. `tools/pipeline/qa.py` measures and lists them
+   (figures of build `5d4c8a7414eb0ff4`). Carriageways side by side are held level with
+   each other. Near the water a way starts from the shelf level of 5.2 step 3 (1.2–2.5 m),
+   because the ground itself slopes to zero at the coast. Skip where the DEM already gives
+   the clearance.
 
 Deck polylines extend 5 m into each abutment and match the graded terrain there within
 ± 5 cm, measured on unrounded heights. Deck heights are stored in whole decimetres,
 which alone uses up to 5 cm, so the checks on the stored files allow 0.06 m
-(`docs/DATA_FORMAT.md` 13.5) and `grade` grades the terrain exactly to the deck profile
-there (5.2 step 4). The solved profile is also stored on the road edges (`y`, 5.6),
+(`docs/DATA_FORMAT.md` 13.5) and `grade` reads the deck heights there from the finished
+terrain (5.2 step 4). The solved profile is also stored on the road edges (`y`, 5.6),
 because `world.heightAt` returns the terrain under a bridge.
 
 ### 5.9 `ctx.world` (WorldData) API — three-free, runs in Node
@@ -1813,29 +1978,32 @@ each gives `assemble` an `--out` of its own and never `data/`).
 | stage | produces | reads |
 |---|---|---|
 | `fetch` | makes sure the inputs exist: the map extract in `.cache/raw/` and the elevation tiles in `.cache/dem/` (z14 for the world, z10 for the backdrop), with their hashes; always runs | the network, only for a missing file |
-| `terrain_base` | the height field before road grading on the 5 m nodes (5.2 steps 1–3 and 5), sea mask, coast distance, coastline, land polygons | `fetch`: elevation, `base/water` |
-| `roads` | edges, nodes, classes, fitted widths, lanes, one-way, roundabouts, connectors and crossing points, the grade-separation cases of 5.8 with deck spans, dropped garage tunnels, passages, plain bridges, the non-drivable ways and rail pieces, the circuit edges (5.6) | `fetch`: segments, connectors, infrastructure, buildings; overrides `roads.json`, `autodromo.json` |
-| `streets` | carriageway and raised-pavement `surf` polygons, `kerbs`; for other stages the junction areas (where no mark is painted), per-edge half-widths and 5 m coverage rasters (5.4) | `roads`, `terrain_base`, buildings |
-| `grade` | solved road, rail and circuit profiles; the final graded height field (5.2 step 4); `decks` records of all four kinds; per-vertex heights of every edge with a deck or a non-zero level (5.8) | `roads`, `terrain_base`, `streets`, infrastructure (piers) |
-| `buildings` | cleaned footprints, masses, party walls, the inference of 5.4, canopies, passages | `roads`, `terrain_base`, buildings, places, land use, water; override `buildings.json` |
-| `buildings_heights` | base and eave heights of every footprint on the final terrain; the one stage that hands over the `bld` records | `buildings`, `grade` (else `terrain_base`) |
+| `terrain_base` | the height field before road grading on the 5 m nodes (5.2 steps 1–3 and 5), the shelf level, sea mask, coast distance, coastline, land polygons | `fetch`: elevation, `base/water` |
+| `roads` | edges, nodes, classes, fitted widths, lanes, one-way, roundabouts, connectors and crossing points, the grade-separation cases of 5.8 with deck spans, dropped garage tunnels, passages, plain bridges, the non-drivable ways and rail pieces, the circuit edges (5.6) | `fetch`; overrides `roads.json`, `autodromo.json` |
+| `streets` | carriageway and raised-pavement `surf` polygons, `kerbs`; for other stages the junction areas (where no mark is painted), per-edge half-widths and 5 m coverage rasters (5.4) | `fetch`, `roads`, `terrain_base`; override `roads.json` |
+| `grade` | solved road, rail and circuit profiles; the final graded height field (5.2 step 4); `decks` records of all four kinds; per-vertex heights of every edge with a deck or a non-zero level (5.8) | `fetch`, `roads`, `terrain_base`, `streets` |
+| `buildings` | cleaned footprints, masses, party walls, the inference of 5.4, canopies, passages | `roads`, `terrain_base`; override `buildings.json` |
+| `buildings_heights` | base and eave heights of every footprint on the final terrain; the one stage that hands over the `bld` records | `buildings`, `terrain_base`, `grade` |
 | `far_buildings` | the `far` outlines of 5.5 | `buildings`, `buildings_heights` |
-| `graph_roads` | the content of `roads.json`: nodes and edges as `roads` made them, with `y` from `grade` and flag `bridge` added to a plain bridge that got a deck; turn restrictions; give-way and stop, signal, crossing and bus-stop records | `roads`, `grade`, `streets`, infrastructure |
-| `graph_paths` | the content of `paths.json` (5.6) | the ways of `roads`, `streets`, `graph_roads`, `grade` |
-| `places` | zones, landmarks, facilities, anchors; the invented venue structures as `bld`, `props` and `barriers` records (5.7) | divisions, places, `streets`, `buildings`, `graph_roads`, the surface stages; overrides `landmarks.json`, `anchors.json` |
-| `landmark_link` | which building masses a landmark designates (flag and `ref`, 5.4) | `places`, `buildings` |
-| `surfaces` | every `surf` polygon that is not carriageway or raised pavement: beaches, rock, parks, gardens, pools, plazas, paths, car parks, quays and the rest (5.4) | land, land use, water, infrastructure, the ways of `roads`, `streets`, `buildings` |
-| `cover` | the coarse cover raster (5.3) | land, land use, land cover, `terrain_base` |
-| `marks` | `marks` records (5.4) | `graph_roads`, `streets` |
-| `rail` | whole tracks with formation heights and the stations for `roads.json`; ballast and platform surfaces | the rail pieces of `roads`, `grade` |
-| `overview` | the overview picture (5.2) | `cover`, `grade`, `roads`, `buildings` |
-| `backdrop` | backdrop heights and land mask (5.2) | elevation z10, `base/water` |
-| `chart` | land rings, beach outlines, depth contours for `chart.json` | `terrain_base`, `grade`, `surfaces` |
-| `trees` | `trees` records (5.4) | land, land use, `streets`, `surfaces`, `buildings` |
-| `props` | `props` records (5.4) | infrastructure, `graph_roads`, `streets`, `grade` |
-| `barriers` | `barriers` records (5.4) | infrastructure, `buildings`, `streets` |
-| `parking` | `parking` records (5.4) | `streets`, `surfaces`, `graph_roads`, `grade` |
+| `graph_roads` | the content of `roads.json`: nodes and edges as `roads` made them, with `y` from `grade` and flag `bridge` added to a plain bridge that got a deck; turn restrictions; give-way and stop, signal, crossing and bus-stop records | `fetch`, `roads`, `streets`, `grade`; override `names.json` |
+| `graph_paths` | the content of `paths.json` (5.6) | `fetch`, `roads`, `streets`, `grade`, `graph_roads`, `buildings`, `terrain_base` |
+| `marks` | `marks` records (5.4) | `roads`, `streets`, `graph_roads` |
+| `rail` | whole tracks with formation heights and the stations for `roads.json`; ballast and platform surfaces | `fetch`, `roads`, `grade`, `buildings` |
+| `surfaces` | every `surf` polygon that is not carriageway or raised pavement: beaches, rock, parks, gardens, pools, plazas, paths, car parks, quays and the rest (5.4) | `fetch`, `roads`, `terrain_base`, `streets`, `buildings`, `rail`, `grade` |
+| `chart` | land rings, beach outlines, depth contours for `chart.json` | `terrain_base`, `surfaces`, `grade` |
+| `cover` | the coarse cover raster (5.3) | `fetch`, `terrain_base`, `surfaces`, `grade` |
+| `overview` | the overview picture (5.2) | `terrain_base`, `surfaces`, `streets`, `cover`, `grade`, `buildings`, `roads` |
+| `backdrop` | backdrop heights and land mask (5.2) | `fetch`: elevation z10, `base/water` |
+| `places` | zones, landmarks, facilities, anchors; the invented venue structures as `bld`, `props` and `barriers` records (5.7) | `fetch`, `roads`, `streets`, `grade`, `buildings`, `graph_roads`, `graph_paths`, `surfaces`, `terrain_base`; overrides `landmarks.json`, `anchors.json`, `autodromo.json`, `names.json` |
+| `landmark_link` | which building masses a landmark designates (flag and `ref`, 5.4) | `places`, `buildings`; override `landmarks.json` |
+| `parking` | `parking` records (5.4) and the street frontages of houses | `fetch`, `terrain_base`, `roads`, `streets`, `grade`, `buildings`, `graph_roads`, `graph_paths`, `places` |
+| `props` | `props` records (5.4) | as `parking`, and `parking` |
+| `barriers` | `barriers` records (5.4) | as `props`, and `props` |
+| `trees` | `trees` records (5.4) | as `barriers`, and `barriers` |
 | `assemble` | everything under the data root: tiles and quadrants, cutting, clipping, rounding, sorting, ids, encoding, the resolved control of every directed edge, derived flags, the manifest; validates the result against `docs/DATA_FORMAT.md` 13, enforces Appendix A.9 | the records and rasters of every stage above |
+
+The last four before `assemble` share the module `stages/_furniture.py`, which is no stage;
+each keeps clear of what the ones before it placed.
 
 The "reads" column names the main inputs; the binding list is each stage's `DEPS` and
 `OPTIONAL` (`run.py --list`). `assemble` depends on no stage: any subset assembles,
@@ -1844,10 +2012,14 @@ rules a partial world has nothing for (`docs/DATA_FORMAT.md` 13). `assemble` kno
 stages by the literal list in `stages/assemble.py`: a stage that writes records and is
 not in it is an error. A failed run leaves the data root as it was.
 
-The result is checked three ways: by `assemble` itself and
+The result is checked four ways: by `assemble` itself and
 `.venv/bin/python -m tools.pipeline.common.validate <root>` (an independent decoder
 with every rule of DATA_FORMAT 13); by `node tools/pipeline/check_with_loader.mjs <root>`
-(the game's loader plus `tests/lib/validate-world.mjs`); and by the pipeline unit
+(the game's loader plus `tests/lib/validate-world.mjs`); by
+`.venv/bin/python tools/pipeline/qa.py [root]`, which cross-checks the sections over the
+whole world, for what the format does not demand (nothing solid on a carriageway or in the
+sea, no terrain above a deck, roads above the sea, the waterline on the mapped coast), and
+exits with 1 when a check fails; and by the pipeline unit
 tests (`tests/unit/pipeline.*.test.mjs`, reading `data/` or an `--out` directory and
 skipped when it is absent), which assert at least: the roundabout counts of 5.6, no
 land cell ≤ 0 and no sea cell ≥ 0, every record's `(edge id, s)` within range, every
@@ -1856,8 +2028,12 @@ anchor of `docs/GAME_DESIGN.md` present, and the budgets of Appendix A.9.
 `tools/pipeline/overrides/autodromo.json` is authored by its own wave-1 task;
 `landmarks.json` (the curated landmark list of 5.7), `anchors.json` and
 `buildings.json` (curated floors and kinds of notable masses, located by coordinate)
-are authored by the tasks that own the `places` and `buildings` stages.
-`tools/preview/` renders 2D previews of any stage for QA.
+are authored by the tasks that own the `places` and `buildings` stages. `names.json`
+corrects street and zone names of the map or leaves them out (`null`); an entry that
+matches nothing fails the stage. `.venv/bin/python tools/pipeline/list_names.py [root]`
+lists every string that ships, with its place and count: read it before publishing.
+`tools/preview/` renders 2D previews of any stage for QA; its layer `data` draws an
+assembled data root from the stored files.
 
 ## 6. Systems
 
@@ -1871,7 +2047,7 @@ is the init and update order (4.2).
 | `freedrive` | `src/dev/freedrive.js` | 1 | integrator-owned drive loop for the wave-1 and wave-2 builds (section 10); removed from the manifest when `player` lands |
 | `environment` | `src/env/index.js` | 2 | clock, sun/moon, sky, clouds, weather, fog, environment capture, shadow configuration; writes `ctx.env`, creates no lights |
 | `post` | `src/gfx/post.js` | 2 | composer of 4.4: AO, bloom, grading, AA, output |
-| `terrain` | `src/world/terrain/index.js` | 2 | LOD0 quadrants (vertices on the 5 m nodes with the R4 diagonal, on every tier), LOD1 tiles, far terrain (chunk meshes of per-tile patches, 4.8), the backdrop (`backdrop.png`, drawn outside the world rectangle and stitched to the far grid at the border), surface maps (6.4) |
+| `terrain` | `src/world/terrain/index.js` | 2 | LOD0 quadrants (vertices on the 5 m nodes with the R4 diagonal, on every tier), LOD1 tiles, far terrain (one batched mesh, a geometry of per-tile patches per chunk, 4.8), the backdrop (`backdrop.png`, drawn outside the world rectangle and stitched to the far grid at the border), surface maps (6.4) |
 | `ocean` | `src/world/ocean/index.js` | 2 | every water surface: the sea at y = 0, shore foam, pool and fresh-water basins and surfaces, wave height query |
 | `buildings` | `src/world/buildings/index.js` | 2 | masses: extrusion, roofs, façade shader, canopies, LODs, far buildings |
 | `flora` | `src/world/flora/index.js` | 2 | trees (placed + scattered forest), shrubs, grass |
@@ -1910,11 +2086,15 @@ Ownership rules that cross systems:
   18 and 23 `surf` polygon in an LOD0 quadrant, `terrain` discards
   its fragments inside the polygon (water coverage channel, 6.4) and `ocean` draws the
   basin (floor 0.6 m below the rim height, vertical walls) and the water surface
-  0.15 m below the rim. At LOD1 `terrain` paints those classes as flat water colour and
+  0.15 m below the rim. A pool also gets a stone rim, 0.32 m wide and 5 cm high, outside
+  its polygon. At LOD1 `terrain` paints those classes as flat water colour and
   `ocean` draws nothing for them. The terrain collider stays at rim height under pools
   and ponds (a 5 m grid cannot hold a basin): a character standing on class 18 or 23
   is drawn wading — its owner lowers the visual by the basin depth and limits it to
-  walking speed — and vehicles simply cross at rim height.
+  walking speed — and vehicles simply cross at rim height. The height of the sea is asked
+  from `ocean`: `heightAt(x, z)`, waves included, for game rules, and
+  `drawnHeightAt(x, z)`, the surface as it is drawn from the present camera on the present
+  tier, for everything that floats and is seen (`docs/systems/ocean.md`).
 - **Buildings and landmarks.** `buildings` skips `bld` records that carry a landmark or
   venue id; `landmarks` draws those. Their colliders are the ordinary building prisms.
 - **Lights, renderer, camera projection, fog, environment objects** belong to core
@@ -2003,7 +2183,8 @@ this frame (colliders and mass are offset; centre of mass = (0, comHeight, comZ)
 `comZ` negative toward the front). `spawn` and `setPose` x, y, z refer to this origin;
 y defaults to the ground height. Wheel order: front to rear, left before right within
 an axle: 4 wheels FL FR RL RR; 2 wheels F R; 3 wheels F RL RR; 6 wheels FL FR R1L R1R
-R2L R2R.
+R2L R2R. With six wheels the two rear axles stand 2.6 wheel radii apart, centred on
++wheelbase/2 (no catalogue entry uses them).
 
 **Vehicle visual (`src/vehicles/visual/index.js`).**
 `createVehicleVisual(ctx, typeId, { color, plate, seed })` → `{ object3D, wheels:
@@ -2014,6 +2195,9 @@ localDir, amount), setOccupants(mask), lod(distance), dispose(), bounds }`.
 - `setWheel`: `steer` in radians, positive steers right; `spin` is the accumulated
   rolling angle in radians, positive rolling forward; `travel` is suspension compression
   in metres from static ride height, positive toward the body.
+- `setLights` shows the indicators as given: the caller blinks them (for a vehicle entity
+  the vehicles system does). A siren above 0 flashes by itself.
+- `setDamage(0)` is a full repair: it also removes the dents of `deform`.
 - `setOccupants(mask)` takes a bit mask of seats that show a built-in dummy.
 - The vehicles system adds and removes `visual.object3D`, calls `visual.lod(d)` at most
   once per frame and `dispose()` on despawn; the visual never touches the scene.
@@ -2028,7 +2212,8 @@ plate, parked })` → Vehicle. Dynamics follow 6.3 R9–R10; Rapier's
   +1 right, handbrake 0..1. The input is latched and consumed by `vehicles.fixedUpdate`
   (up to one tick, 16.7 ms, of latency).
 - `vehicle.state`: `{ speed (m/s, signed), rpm, gear (−1, 0 or 1..n), slip: [per wheel],
-  onGround, steerAngle, health 0..1, wrecked, inWater, upsideDown }`. `upsideDown`
+  onGround, steerAngle, health 0..1, wrecked, inWater, upsideDown }`. `onGround` is the
+  number of wheels that touch, 0 to the number of wheels. `upsideDown`
   (boolean) is true once the body's up axis has been more than 80° from vertical for
   1 s (on its side or roof), and false again as soon as it is within 60°; the automatic
   reset of the driving layer reads it. A vehicle whose catalogue entry has `reverse: 0` has no
@@ -2040,11 +2225,17 @@ plate, parked })` → Vehicle. Dynamics follow 6.3 R9–R10; Rapier's
 - A seat `{ x, y, z }` is the hip point: the origin of a character playing `sit` or
   `drive`, parented to `vehicle.object3D` with zero rotation.
 - `vehicles.list`, `vehicles.nearest(x, z, r, filter)`.
+- `vehicles.solidAt(x, z)` → boolean: the quadrant there is at LOD0 and its static
+  colliders exist. A dynamic vehicle moves only while that is true under its origin and
+  both axles; otherwise it freezes where it is and goes on by itself (6.3 R10f).
 - Events: `vehicle:spawn`, `vehicle:despawn`, `vehicle:wrecked`, and
   `vehicle:impact { vehicle, other, impulse, point, normal }` — impulse in N·s (peak
   per-tick contact impulse), other = tag object (`{ kind: 'vehicle' | 'character' |
   'prop' | 'static', entity }`), point/normal in world space or null, emitted at most
-  once per pair per 0.25 s and only above `2·mass·9.81·h`.
+  once per pair per 0.25 s and only above `2·mass·9.81·h`. Physics sends no impact between
+  a vehicle and a person, because the two never exchange forces: the system that owns the
+  person (`player`, `peds`) detects the hit and emits `vehicle:impact` with an `other` of
+  kind `'character'` itself.
 - If the visual module is missing, a box stand-in is used so dynamics can be developed
   and tested alone.
 
@@ -2055,11 +2246,24 @@ dispose() }`.
 
 - Character frame: origin on the ground midway between the feet in standing clips, +Y
   up, facing −Z, metres, `object3D.scale` always 1 (size variation is in the skeleton;
-  `height` 1.50–1.95 m). In `sit`, `drive`, `lieTowel` and `swim` the origin is the hip
-  point.
+  `height` 1.50–1.95 m). In `sit`, `drive`, `lieTowel`, `swim` and `tread` the origin is
+  the hip point.
 - Clips are in place: there is no root motion and the caller moves `object3D`.
 - `setLocomotion(speed, turn)` takes m/s and rad/s and blends idle, walk, run and sprint
   at reference speeds 0 / 1.4 / 3.5 / 6.0 m/s, scaling playback so feet do not slide.
+  `turn` is positive to the right (the heading grows).
+- **Who has the body.** A clip keeps the body until it ends; `setLocomotion` may be called
+  all the time and takes over:
+
+  | clips | when |
+  |---|---|
+  | `jump, land, exitCar, punch, shoot, hit, getUp, wave` | at the first call after the clip has ended |
+  | `idle, walk, run, sprint, flee, turn, aim, handsUp, cower, phone, talk` | at the first call with a speed or a turn above 0.05 |
+  | `sit, drive, enterCar, knockdown, fall, lieTowel, swim, tread` | never: `play` something else or `stop()` |
+
+- For `drive` the caller passes the depth of the floor below the hip point and the hub,
+  radius and tilt of the steering wheel; they come from the vehicle visual of each type
+  (`cockpitOf(typeId)`, `docs/systems/vehiclevisual.md`).
 - `play(name, opts)` returns a Promise resolving true when a non-looping clip ends (it
   then holds the last frame) or false if interrupted; `clipInfo(name)` returns
   `{ duration, loop }`.
@@ -2068,7 +2272,8 @@ dispose() }`.
 - `lookAt` takes a world-space point. `attach` bones: `head, chest, hips, handL, handR,
   footL, footR`.
 - The characters system advances every live character in its own `update` and selects
-  LOD itself in `preRender`.
+  LOD itself in `preRender`. Near figures are a mesh each; all mid-level figures share one
+  instanced draw call, and so do all far ones.
 - Physics: character bodies are kinematic; they never exchange solver forces with
   vehicles. The character origin is the bottom of its capsule (6.3 R11).
 - Clips: `idle, walk, run, sprint, jump, fall, land, turn, sit, drive, enterCar,
@@ -2286,7 +2491,11 @@ newtons and N·m for one tick in this way.
   (the lower road, or the sea under a pier). The forces are applied in
   one-tick-implicit form. Lateral:
   `Fy = -sign(vLat) * min(curve(alpha)*N, |vLat|*mw/h)`,
-  `alpha = atan2(vLat, max(|vLong|, 2))`, mw = mass × static load share. Longitudinal,
+  `alpha = atan2(vLat, max(|vLong|, 2))`, mw = mass × static load share. On a cross-slope
+  the component of gravity along the axle joins the implicit solution: the force that
+  stops the side slip also carries that weight, within the same limit. The curve alone
+  would give no force without slip, so towards standstill the limit rises to the full
+  grip, and a standing vehicle does not creep sideways. Longitudinal,
   with wheel spin w as JS state and inertia Iw:
   `w1 = w + (Tdrive - Tbrake)*h/Iw; Fx = clamp((w1*r - vLong) / (h*(r*r/Iw + 1/mw)), -mu*N, mu*N); w = w1 - Fx*r*h/Iw`.
   `state.slip[i] = (w*r - vLong)/max(|vLong|, 3)`. Explicit integration of slip-ratio or
@@ -2299,8 +2508,10 @@ newtons and N·m for one tick in this way.
   exists. A plain `body.sleep()` right after creating or moving a body does not hold,
   because Rapier wakes such a body in its next step. They wake by contact. A vehicle is
   dynamic only inside a quadrant at stream LOD0 (beyond it only the terrain is solid,
-  R5); elsewhere traffic moves it on rails along `world.roads`, at
-  `world.roads.heightAlong`.
+  R5) whose colliders have been built: `quad:lod` to 0 comes before them. Where
+  `vehicles.solidAt` is false under its origin or an axle, a dynamic vehicle is put to
+  sleep where it is and goes on once they exist. Elsewhere traffic moves it on rails along
+  `world.roads`, at `world.roads.heightAlong`.
 
 **R11 Characters.** Capsule `ColliderDesc.capsule(height/2 − 0.30, 0.30)` (half-height
 of the cylinder part, radius; `capsule(0.55, 0.30)` for a 1.70 m character), offset so
@@ -2331,19 +2542,31 @@ The terrain renders the fine surface classes from textures built at runtime from
 tile `surf` polygons.
 
 - **Unit:** the 250 m quadrant. Resolutions per tier and distance are in Appendix A.6
-  (1024 × 1024 = 0.244 m per texel near the focus, 512 × 512 for other LOD0 quadrants,
-  one 256 × 256 per LOD1 tile).
+  (1024 × 1024 = 0.25 m per texel near the focus, 512 × 512 for other LOD0 quadrants,
+  one 256 × 256 per LOD1 tile = 2 m per texel). A coverage map reaches beyond its square on
+  every side, by 4 m for a quadrant and 8 m for a tile, so that filtering shows no seam.
 - **Coverage texture:** RGBA8, linear with mipmaps, anisotropy 4. R = carriageway
   family (classes 10, 20, 21, 25), G = hardscape family (11, 12, 13, 14, 17, 24),
-  B = water and pool (18, 23), A = sand, rock and dune (2, 3, 19).
-- **Id texture:** RG8, NEAREST, quarter resolution. R = hard class id, G = natural
-  class id. It is filled from the tile's 1 m class grid (5.9) by nearest sampling, never
-  from a canvas (anti-aliased fills would blend ids); where the top class is not
-  natural, G is the coarse cover class of the cell.
-- **Shader:** selects the family with
-  `smoothstep(0.5 - fwidth(c), 0.5 + fwidth(c), c)` and takes material parameters from
-  a 26-entry class table. Class ids are never linearly filtered. Terrain adds at most
-  6 samplers of its own (phones expose 16 texture units).
+  B = water and pool (18, 23), A = sand, rock and dune (2, 3, 19). The value is the
+  coverage times a **level of the class** (asphalt 1, parking 0.85, cobble 0.7; pavement 1,
+  plaza 0.85, concrete 0.7, gravel 0.55; the full list is `LEVEL` in
+  `src/world/terrain/maps.js`), so that two classes of one family meet in a crisp line too.
+- **Id texture:** RG8, NEAREST, 256 × 256 per LOD0 quadrant and per LOD1 tile, whatever the
+  size of the coverage map: 250 cells across the square (1 m and 2 m) and a gutter of 3
+  cells on each side. R packs one class code per hard family: bits 0–1 road, 2–4
+  hardscape, 5 water, 6–7 sand. G holds the id of the natural class in bits 0–4 and the
+  family of the cell itself in bits 5–7 (0 natural, 1…4 = R, G, B, A). Each family holds
+  the class of its nearest cell, because an edge crosses cells whose centre lies on its
+  other side; far from natural ground G is the coarse cover class. It is filled from the
+  tile's 1 m class grid (5.9) by nearest sampling, never from a canvas (anti-aliased fills
+  would blend ids).
+- **Shader:** divides each channel by the level of its class (at most 1), gives what is
+  left of 1 to natural ground, takes the two strongest of these five families and sharpens
+  the border between them to about one pixel (less on the 2 m maps of LOD1 tiles, where a
+  pavement is one texel wide). Two classes of one family are told apart by the level in the
+  channel. Material parameters come from a 26-entry class table. Class ids are never
+  linearly filtered. Terrain adds at most 6 samplers of its own (phones expose 16 texture
+  units).
 - **Rasterisation:** Canvas2D path fills in painter's order, one channel colour per
   family, uploaded per quadrant through `ctx.scheduler` (no single upload above
   4.2 MB). A 2D canvas stores premultiplied alpha, so alpha cannot carry data: draw two
@@ -2378,10 +2601,12 @@ stages.
    manifest maxima), not one `Mesh` per tile. A `BatchedMesh` draws all its geometries
    in one call per pass and culls per geometry.
 2. Repeated objects: one world-global `InstancedMesh` per (type, LOD) with a capacity
-   knob; tiles own slot ranges; never one `InstancedMesh` per tile.
+   knob; tiles own slot ranges; never one `InstancedMesh` per tile. An
+   `InstancedBufferGeometry` with instance attributes of its own counts as instancing and
+   follows the same rule (`flora` uses it).
 3. Share materials; no unique material per object. Every light source other than the
    sun, the hemisphere light and the pool is emissive or a sprite (4.4).
-4. Shadow casters follow the shadow policy of 4.4 (distance limit and proxy ranges).
+4. Shadow casters follow the shadow policy of 4.4 (distance limit and shadow proxies).
 
 **UI direction:** our own identity, drawn from the place: cobalt azulejo blue, calçada
 black and white, terracotta, sea turquoise, and the flat lithograph style of 1930s
@@ -2409,7 +2634,7 @@ lives in `src/content/`.
   directory argument): pure
   logic — data decoding, graphs and routing, physics invariants (Rapier runs in Node),
   mission state machines, and the repository checks named in this document (import
-  specifiers, `localStorage` use, `data-cdn`, i18n completeness, src file count).
+  specifiers, `localStorage` use, `data-cdn`, i18n completeness, file types).
   Shared helpers are in `tests/lib/`: `node-world.mjs` (`loadFromDisk(root?)`, the
   world from disk, by default the fixture), `validate-world.mjs` (DATA_FORMAT.md 13)
   and `physics-rig.mjs` (`rig(…)`: the real physics system, stream and scheduler in
@@ -2453,10 +2678,14 @@ lives in `src/content/`.
     error).
   - Rules for agents: one browser per agent at a time. Functional tests render at most
     20 frames. Look-review screenshots are 1280 × 720, at most 8 per run, saved to
-    `tests/out/<system-id>/`; for touch layouts phone-size pictures (844 × 390,
-    landscape) are allowed as well, within the same 8. Use `page.screenshot` only;
+    `tests/out/<system-id>/`; phone pictures (390 × 844 and 844 × 390) count within the
+    same 8. Use `page.screenshot` only;
     code that reads the canvas back (photo mode, pause blur) must render and read in
     the same task, because the drawing buffer is not preserved.
+  - **Phone profiles.** The lib offers an iPhone and an Android profile in portrait and
+    landscape, and touch helpers. Every system with a screen presence or an input is
+    tested on a phone profile in both orientations on Low, with its feature driven by
+    touch (`docs/PHONE.md` §7).
   - `node tests/e2e/run.mjs [prefix…]` runs the scripts whose name starts with a
     prefix. A script that needs the real world prints SKIPPED and passes while
     `data/manifest.json` does not exist.
@@ -2525,8 +2754,9 @@ lives in `src/content/`.
 ## 10. Build waves
 
 After each wave an integration pass wires the new systems into the manifest, runs the
-whole game, fixes cross-system defects, updates `docs/SYSTEMS.md` and republishes
-(`index.html`, `src/`, `data/`).
+whole game, runs the full phone pass of `docs/PHONE.md` §7 (after every wave, not only
+in the last one), fixes cross-system defects, updates `docs/SYSTEMS.md` and republishes the
+package that `tools/publish` builds (1.8).
 
 **Wave 0 — data contract.** `docs/DATA_FORMAT.md` already exists. One executor builds
 the three-free loader in `src/world/data/` (`loadWorld`, `png.js`, tile decoding,
@@ -2567,7 +2797,8 @@ against the R4 formula, route across the fixture graph and probe `surfaceAt`.
    emulator with the two libraries copied beside the page as
    `npm/three@0.187.0/` and `npm/@dimforge/rapier3d-compat@0.21.0/` and
    `data-cdn="npm/"` set on the importmap script (for this check only, in a temporary
-   copy; never committed), then published as `index.html`, `src/` and `data/` only. The `host`
+   copy; never committed), then published (at that time as plain files; later versions as
+   the package of 1.8). The `host`
    results (section 9) from the emulator and, where available, from the published page
    in Chrome, Safari and Firefox are recorded in `docs/SYSTEMS.md` under "Hosting".
    Wave 2 does not start until module loading and wasm compilation pass on the real
@@ -2606,7 +2837,7 @@ work; republished.
 work; republished.
 
 **Wave 5 — QA and polish.** Scenario tests, performance against Appendix A on every
-tier, visual review tours, device passes (a phone on the Low tier with touch; gamepad),
+tier, visual review tours, device passes (phones as in `docs/PHONE.md` §1; gamepad),
 review of both languages, weather polish, onboarding, more landmarks, fixes.
 *Exit:* release build published.
 
@@ -2621,8 +2852,8 @@ cut in this order:
 5. Activities other than races and delivery.
 6. Radio beyond 2 stations.
 7. The `ultra` tier.
-8. Phones as a release gate: keep touch input working and reword 1.6 to "Low tier boots
-   and drives on a recent phone; not a release blocker".
+
+Phones are not on this list: the target of 1.6 binds in every wave (`docs/PHONE.md`).
 
 ## Appendix A. Budgets
 
@@ -2657,9 +2888,10 @@ the title menu and after play starts.
 
 LOD0 terrain is on the 5 m nodes on every tier (6.3 R4): the step is not a tier knob.
 Triangles: an LOD0 quadrant is 5 000; an LOD1 tile is 5 000 at 10 m and 800 at 25 m.
-Skirt depth: LOD0 6 m, LOD1 12 m, far 25 m. Far terrain is 20 chunk meshes of 2.5 km,
-frustum-culled, all-sea chunks skipped (the sea is 30 % of the rectangle), each made of
-one patch per 500 m tile with a skirt on all four sides (4.8). A patch at step s has
+Skirt depth: LOD0 6 m, LOD1 12 m, far 25 m. Far terrain is one batched mesh, one draw
+call, with a geometry per 2.5 km chunk (at most 20, culled one by one, all-sea chunks left
+out; the sea is 30 % of the rectangle), each made of one patch per 500 m tile with a skirt
+on all four sides (4.8). A patch at step s has
 n = 500/s cells a side and 2n² + 8n triangles: 64 at 125 m, 280 at 50 m, 960 at 25 m.
 The table counts all 475 tiles.
 
@@ -2672,8 +2904,10 @@ The table counts all 475 tiles.
 | high | 1.5 | 2.3 Mpx | 0 | full chain |
 | ultra | 2.0 | 4.2 Mpx | 4 | full chain |
 
-`renderScale` 0.6–1.0 in steps of 0.1, at most one change per 2 s. Post memory at
-1080p: about 60 MB without MSAA, about 180 MB with 4×.
+`renderScale` 0.6–1.0 in steps of 0.1, at most one change per 2 s. On phones the device
+pixel ratio counts as at most 2 (`docs/PHONE.md` §1). Post memory at 1080p, scene target
+included: about 75 MB without MSAA (51 MB of the passes, 24 MB of the scene target), about
+175 MB with 4×.
 
 ### A.4 Shadows and lights
 
@@ -2694,10 +2928,10 @@ pass on High: ≤ 350 k triangles and ≤ 200 draw calls.
 
 | tier | minimum mass area | drawn as | masses in the world above the threshold |
 |---|---|---|---|
-| low | 250 m², and only within 3 km of the focus | 4-vertex oriented box, no floor (10 triangles) | at most about 4 000 in view (40 k triangles) |
-| medium | 80 m² | outline prism | about 21 000 |
-| high | 40 m² | outline prism | about 25 000 |
-| ultra | 20 m² | outline prism | about 29 500 |
+| low | 270 m², and only within 3 km of the focus | 4-vertex oriented box, no floor (10 triangles) | at most about 4 000 in view (40 k triangles) |
+| medium | 80 m² | outline prism | about 21 600 |
+| high | 40 m² | outline prism | about 25 800 |
+| ultra | 20 m² | outline prism | about 30 400 |
 
 An outline prism of n ≤ 8 vertices is 3n − 2 triangles (walls and roof, no floor).
 
@@ -2712,7 +2946,9 @@ Distance = from the focus to the nearest point of the quadrant.
 | other LOD0 quadrants | 512 × 512 | 512 × 512 | 512 × 512 |
 | LOD1 tile | one 256 × 256 | one 256 × 256 | one 256 × 256 |
 
-Texel sizes: 1024 = 0.244 m, 512 = 0.49 m, 256 per tile = 1.95 m. Memory with mips:
+Texel sizes, the overlap of 6.4 included: 1024 = 0.25 m, 512 = 0.5 m, 256 per tile = 2 m.
+At 2 m the edges of pavements bead: a tile that touches the LOD0 ring may have 512 × 512
+where the memory of the tier allows it (no tier does so yet). Memory with mips:
 1024² 5.6 MB, 512² 1.4 MB, 256² 0.35 MB. Totals: about 80 MB on High
 (9 × 5.6 + 15 × 1.4 + 24 × 0.35), ≤ 40 MB on Low. On Low too the quadrants around the
 focus are 1024 × 1024: at 512 × 512 street edges are blurred from the driver's height.
@@ -2735,13 +2971,17 @@ Low tier (phone):
 
 - triangles ≤ 400 k, draw calls ≤ 150, both whole-frame totals;
 - GPU memory ≤ 160 MB;
+- on a phone JavaScript heap + WASM memory + `gpuMB` together ≤ 550 MB;
 - materials, environment map, shadows and post-processing restricted as stated in 4.4.
 
 Low triangle allocation (sum 400 k): terrain 60 k, far terrain 30 k, buildings 125 k,
 far buildings 40 k, flora 40 k, streets 25 k, vehicles 50 k, characters 20 k, other
 10 k.
 
-Medium must stay within the High budgets; ultra has no budget of its own.
+Medium must stay within the High budgets; ultra has no budget of its own. On a phone,
+`medium` and `high` keep the High budgets with heap, WASM memory and `gpuMB` together
+≤ 850 MB. On every phone tier at most 14 MB are transferred before first play, the
+libraries not counted (`docs/PHONE.md` §1).
 
 ### A.8 Scheduler and physics
 
@@ -2757,7 +2997,8 @@ Medium must stay within the High budgets; ultra has no budget of its own.
 ### A.9 Data sizes and file counts
 
 - `data/`: at most 48 MiB and 420 files; no file over 4 MiB except `height.png`.
-- `src/`: at most 220 files.
+- A hosted page holds at most 512 files in one version. The published package (1.8), code
+  bundle and `data/` together: at most 440 files. `src/` has no file limit of its own.
 - Publish batches: at most 256 files and 64 MiB per call.
 - Tile files: the pipeline fails if any tile exceeds 600 KB and warns if all tiles
   together exceed 25 MB.
@@ -2771,5 +3012,31 @@ Medium must stay within the High budgets; ultra has no budget of its own.
 - First-paint title card under 1 s.
 - Playable in 6 s or less on desktop at 20 Mbit/s.
 - Boot steps 1–4 transfer at most 8 MB (the libraries are 314 KB + 1 196 KB with
-  brotli).
+  brotli). Phones: the ceiling of A.7.
 - Canvas text waits for fonts at most 1.5 s.
+
+## Amendments
+
+**23 December 2026 — in line with the finished map pipeline, wave 2, the phone addendum and
+the publishing limit.**
+
+- 1.1, 1.8, 2, 9, A.9: published page loads a bundle; at most 512 files hosted, 440 in the package.
+- 1.6, 4.5, 4.7, 4.12, 9, 10, A.3, A.7, A.10: phones as in `docs/PHONE.md`; 1.6 lists what is not built yet.
+- 2, 5.10: `qa.py`, `list_names.py`, `names.json`, preview layer `data`; real stage inputs.
+- 4.3: the game starts at 18:30, late afternoon.
+- 4.4: `replace` also takes literal shader text; post passes are subclasses; two forms of shadow proxy; camera fov; conventions between systems.
+- 4.8, 6 (table), A.2: far terrain is one batched mesh with a geometry per chunk.
+- 5.2: step 3 (linear fade, steep sea bed, shelf level) and step 4 (weighted, levelled grading).
+- 5.3: the cover raster holds natural ground only.
+- 5.4: island kerbs, marks and controls without a line, canopies as masses, sign positions, garden walls, kerb parking; under a partial deck only the covered stretch is unpainted.
+- 5.5: canopies have no far outline.
+- 5.6: flag `bridge` means some part is on a deck; `s` of a control; signal rule, points on crossings, common clocks.
+- 5.7: parish polygons are fallback zones; reach of viewpoint and beach anchors.
+- 5.8: quay decks (case 4), partial decks, grade limits that give way, measured clearances, shelf level, deck heights at abutments.
+- 6 (water): pool rim, `drawnHeightAt`.
+- 6.1: six wheels, lights and repair, `onGround`, `solidAt`, impacts with people; character clips and levels.
+- 6.3: R10d on cross-slopes; R10f freezing until colliders exist.
+- 6.4, A.6: class levels, how the shader selects a family, id packing, map overlap, texel sizes, optional 512 × 512 LOD1 maps.
+- 7: rule 2 counts instanced buffer geometry; rule 4 wording.
+- 10: wave 1 exit item 4 (how it was published); phone pass after every wave; phones are no longer an overrun cut.
+- A.3: post memory 75 MB. A.5: Low threshold 270 m², counts of the real data.

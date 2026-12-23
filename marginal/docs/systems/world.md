@@ -17,11 +17,15 @@ const world = await loadWorld({
   baseUrl: 'data/',                 // with trailing slash; prefixed to every path
   fetchJson: ctx.assets.json,       // (path) => Promise<object>
   fetchBytes: ctx.assets.bytes,     // (path) => Promise<ArrayBuffer | Uint8Array>
-  tileCacheSize: 96,                // optional
+  tileCacheSize: 48,                // optional; 48 is the default
+  onWarning: (text) => {},          // optional: told when height.png needed the second decoder
 });
 ```
 
 Reads `manifest.json`, `terrain/height.png`, `roads.json`, `places.json`, nothing else.
+`heightDecoder` is `'browser'`, or `'own'` when the browser could not inflate `height.png` or gave bytes that do not match the checksum
+of the zlib stream; then `inflate.js` has done it (about 0.7 s instead of 0.4 in Node). If that fails too, or a height probe of the manifest
+(`terrain.height.probes = [i, j, value, …]`, optional, not written by the pipeline yet) reads another value, `loadWorld` throws.
 Throws on a format other than 1. The overview picture is not loaded here:
 `ctx.assets.bitmap(world.manifest.terrain.overview.file)`.
 
@@ -233,7 +237,7 @@ RAPIER.ColliderDesc.trimesh(m.positions, m.indices, RAPIER.TriMeshFlags.FIX_INTE
   moved by `offset · (mx, mz)` lies on the line `offset` metres to the right, with mitred corners.
   At corners sharper than about 130° of turn the mitre is cut short. Physics builds barriers with it.
 
-Also exported: `decodePng(bytes, { inflate? }) → { width, height, channels, data }`,
+Also exported: `decodePng(bytes, { inflate?, fallback?, onFallback? }) → { width, height, channels, data }`,
 `decodeTile`, `emptyTile`, `createRoadGraph`, `createPedGraph`, `RoadGraph`, `PedGraph`, `FORMAT`.
 
 ## Fixture world and validator

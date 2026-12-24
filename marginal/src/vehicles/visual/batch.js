@@ -5,6 +5,7 @@
  */
 import { Frustum, Matrix4, Object3D, Quaternion, Sphere, Vector3 } from 'three';
 import { STRIDE, packPair, packSteer } from './material.js';
+import { modelName } from './models.js';
 import { Motion, VEHICLE_KNOBS, chooseLevel, groundOf, hasOverlay, instanceBuffer, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
 
 const UP = new Vector3(0, 1, 0);
@@ -53,13 +54,13 @@ export class VehicleBatch {
   /**
    * Add a vehicle.
    * @param {{ type: string, x: number, y: number, z: number, heading?: number, quaternion?: Quaternion,
-   *   color?: number, plate?: string, seed?: number, dirt?: number }} o origin of the vehicle frame
+   *   color?: number, plate?: string, seed?: number, dirt?: number, livery?: 'police'|'unmarked' }} o origin of the vehicle frame
    * @returns {number} id
    * @throws {RangeError} unknown type @throws {TypeError} a coordinate that is not a finite number
    */
   add(o) {
     checkPose(o);
-    const item = { id: this._next++, type: o.type, matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, head: 0, motion: new Motion() };
+    const item = { id: this._next++, type: modelName(o.type, o.livery), matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, head: 0, motion: new Motion() };
     this._writeLook(item.data, 0, o.type, o);
     this._items.set(item.id, item);
     this.setPose(item.id, o);
@@ -85,13 +86,13 @@ export class VehicleBatch {
     item.motion.spin = spin;
   }
 
-  /** Lamps, values 0..1; all fields are set: `{ head, brake, reverse, indL, indR, siren }`. */
-  setLights(id, { head = 0, brake = 0, reverse = 0, indL = 0, indR = 0, siren = 0 }) {
+  /** Lamps, values 0..1; all fields are set: `{ head, brake, reverse, indL, indR, siren, beacon }`. */
+  setLights(id, { head = 0, brake = 0, reverse = 0, indL = 0, indR = 0, siren = 0, beacon = 0 }) {
     const item = this._items.get(id);
     if (!item) return;
     const a = item.data;
     a[5] = item.head = +head; a[6] = +brake; a[7] = +reverse;
-    a[8] = packPair(+indL, +indR); a[10] = +siren;
+    a[8] = packPair(+indL, +indR); a[10] = packPair(+siren, +beacon);
   }
 
   /** Dummies on the seats, a bit mask. */
@@ -143,7 +144,7 @@ export class VehicleBatch {
   update(camera = this.ctx.camera) {
     const k = VEHICLE_KNOBS[this.ctx.config.quality];
     const lib = this._libraryOf(this.ctx);
-    lib.handover(k.near);
+    lib.handover(k);
     const eye = camera.position;
     const { now } = this.ctx.time;
     camera.updateMatrixWorld();

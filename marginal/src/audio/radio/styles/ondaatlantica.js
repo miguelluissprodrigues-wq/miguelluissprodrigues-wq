@@ -22,6 +22,7 @@ export default {
     for (const s of P.sections) {
       const guitar = P.voiced(s, 'guitar', 3, 62, 79); const organ = P.voiced(s, 'organ', 3, 57, 74); const of = (list, b) => list[s.chords.indexOf(P.chordAt(s, b))].v;
       for (let bar = 0; bar < s.bars; bar++) {
+        if (bar && bar % 2 === 0) yield;
         if (P.closing(s, bar)) break; const at = bar * 4; const turn = P.turning(s, bar);
         P.drum('kick', s, bar, turn ? '9.....7.9.......' : kick, 0.95); P.drum('snare', s, bar, turn ? '...7..8.6.7.8.88' : snare, 0.72); P.drum('scraper', s, bar, '8355835583558355', 0.5); P.drum('shaker', s, bar, '..5...5...5...5.', 0.5);
         if (P.has(s, 'clap', bar)) P.drum('clap', s, bar, '....6.......6...', 0.55); if (bar === 0) P.drum('crash', s, bar, '6...............', 0.6);
@@ -37,10 +38,10 @@ export default {
       }
       yield;
       if (s.kind === 'A' || s.kind === 'B' || s.last) {
-        const o = { lo: 64, hi: s.kind === 'B' ? 83 : 79, cells: this.cells, leap: 0.12 }; const t = s.last ? P.tune({ ...s, pass: 0 }, { ...o, bars: 4 }) : P.tune(s, o); P.sing('reed', s, t, 0.85, { hold: 0.92 });
+        const o = { lo: 64, hi: s.kind === 'B' ? 83 : 79, cells: this.cells, leap: 0.12 }; const t = s.last ? yield* P.tune({ ...s, pass: 0 }, { ...o, bars: 4 }) : yield* P.tune(s, o); P.sing('reed', s, t, 0.85, { hold: 0.92 });
         // The second voice a third below, in the scale of the chord.
         if (P.has(s, 'third')) for (const n of t) { if (P.closing(s, Math.floor(n.b / 4))) continue; const c = P.chordAt(s, n.b); let p = P.inScale(s, n.b, n.n - 3, 52, 80, -1); if (n.strong) { p = n.n - 1; while (!c.tones.includes(p % 12)) p--; } P.add('third', s, n.b, n.d * 0.9, p, 0.6, { double: true }); }
-      } else if (s.kind === 'C') P.sing('lead', s, P.tune(s, { name: 'middle', lo: 60, hi: 79, cells: ['x-------x---x---', 'x-----x-x-------', '..x-x---x---x---'], leap: 0.1 }), 0.8);
+      } else if (s.kind === 'C') P.sing('lead', s, yield* P.tune(s, { name: 'middle', lo: 60, hi: 79, cells: ['x-------x---x---', 'x-----x-x-------', '..x-x---x---x---'], leap: 0.1 }), 0.8);
       if (s.last) P.close(s, [['kick', 0], ['bass', 1, 33, 45], ['reed', 1, 72, 84], ['organ', 3, 57, 74], ['guitar', 3, 62, 79, { roll: 0.04 }], ['conga', 0]], 0.8, 1.6);
       yield;
     }

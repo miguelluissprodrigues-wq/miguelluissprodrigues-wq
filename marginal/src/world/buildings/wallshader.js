@@ -34,12 +34,13 @@ void bLean(inout vec2 x, inout vec2 y, float k) {
 /**
  * Where layers end, in metres of wall across a pixel, [gone, whole]; a phone held level has about 1.1 mm a pixel for every metre of distance.
  * grain: plaster and roughcast; blocks: ashlar, rubble, bricks, ribs; tiles, letters; home, shop: rooms; street: houses mirrored in a pane;
- * front: the furniture in a room; lean: most times a read is longer than wide on a wall seen from the side (samples of the filter).
+ * front: the furniture in a room; lean: most times a read is longer than wide on a wall seen from the side (samples of the filter);
+ * reveal: the depth of an opening. On Medium the streaks of plaster come in over the same distances over which its grain goes, so that a wall is never bare paint.
  */
 export const REACH = {
   0: { stains: [0.60, 0.40], letters: [0.16, 0.10], tiles: [0.16, 0.10] },
   1: { stains: [0.60, 0.40], letters: [0.16, 0.10], tiles: [0.16, 0.10] },
-  2: { stains: [0.60, 0.40], letters: [0.14, 0.09], tiles: [0.14, 0.09], grain: [0.020, 0.012], blocks: [0.13, 0.08], shop: [0.040, 0.030], street: [0.06, 0.04], front: [0.028, 0.020], lean: 2 },
+  2: { stains: [0.60, 0.40], letters: [0.14, 0.09], tiles: [0.14, 0.09], grain: [0.020, 0.012], blocks: [0.13, 0.08], shop: [0.040, 0.030], street: [0.040, 0.028], reveal: [0.10, 0.05], front: [0.028, 0.020], lean: 2 },
   3: { stains: [0.60, 0.40], letters: [0.16, 0.10], tiles: [0.16, 0.10], grain: [0.070, 0.045], blocks: [0.17, 0.11], home: [0.030, 0.022], shop: [0.052, 0.040], street: [0.08, 0.05], front: [0.026, 0.018], lean: 4 },
   4: { stains: [0.60, 0.40], letters: [0.16, 0.10], tiles: [0.16, 0.10], grain: [0.10, 0.07], blocks: [0.22, 0.15], home: [0.050, 0.040], shop: [0.060, 0.050], street: [0.12, 0.08], front: [0.040, 0.030], lean: 8 },
 };
@@ -256,7 +257,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
     float bSee = bHid || bTiled || bBandOn ? 0.0 : bSmooth ? ${fade('grain')} : ${fade('blocks')};
     if (bSee > 0.0) bSurf = mix(bSurf, matTexGrad(bLayer, bP / bSpan, bGx / bSpan, bGy / bSpan), bSee);
     #if DETAIL == 2
-      bRead = bRead && bSee <= 0.0 && !bTiled && !bBandOn;                               // one read a wall: what it is made of near by, its streaks further away
+      bRead = bRead && !bTiled && !bBandOn && (bSmooth ? bSee < 1.0 && !(bSee > 0.0 && (open > 0.0 || bTrading && bY > bH - 0.75)) : bSee <= 0.0);      // one read a wall: what it is made of near by, its streaks further away; both only where one gives way to the other, not at the edge of a pane or under lettering
     #endif
     bTilt = -matSlope(bSurf) * bDeep * bClose;
     float bGrain = bSurf.r - 0.5;
@@ -271,7 +272,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   {
     float seen = bRead ? ${fade('stains')} : 0.0;
     #if DETAIL == 2
-      if (bSmooth) seen *= smoothstep(0.020, 0.030, bM);
+      if (bSmooth) seen *= 1.0 - bSee;
     #endif
     if (seen > 0.0) bSt = mix(bSt, matTexGrad(MAT_STAINS, bP / 11.0, bGx / 11.0, bGy / 11.0), seen);
   }
@@ -462,20 +463,25 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
     float sunlit = 1.0;
     #if DETAIL > 1
       float depth = entry ? 0.45 : shop ? 0.12 : 0.18;
-      if (bFine > 0.0) {
+      #if DETAIL == 2
+        float deep = ${fade('reveal')};
+      #else
+        float deep = bFine;
+      #endif
+      if (deep > 0.0) {
       float into = max(-dot(bView, bN3), 0.12);
-      g += vec2(dot(bView, bT), bView.y) * depth / into * bFine;
+      g += vec2(dot(bView, bT), bView.y) * depth / into * deep;
       vec2 past = abs(g) - h;
       reveal = open * step(0.0, max(past.x, past.y));
       inner = mix(wall, stone, frame > 0.0 ? 0.8 : 0.0) * (past.x > past.y ? 0.72 : g.y < 0.0 ? 0.95 : 0.42);
       float sn = dot(uSunDir, bN3);
       if (sn > 0.05) {
         vec2 s = abs(g + vec2(dot(uSunDir, bT), uSunDir.y) * depth / sn) - h;
-        sunlit = 1.0 - 0.6 * bFine * smoothstep(-0.02, 0.02, max(s.x, s.y));
+        sunlit = 1.0 - 0.6 * deep * smoothstep(-0.02, 0.02, max(s.x, s.y));
       }
       if (reveal < 0.5) {                            // things stand in the corner of a reveal: a little dark along its edge
         vec2 c = h - abs(g);
-        sunlit *= 1.0 - 0.22 * bFine * smoothstep(0.10, 0.0, min(c.x, c.y));
+        sunlit *= 1.0 - 0.22 * deep * smoothstep(0.10, 0.0, min(c.x, c.y));
       }
       }
     #endif
@@ -633,6 +639,9 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   #ifdef STANDARD
     roughnessFactor = mix(bRough, 0.12, glass);
     metalnessFactor = mix(bMetal, 0.0, glass);
+  #endif
+  #ifdef MATTE
+    diffuseColor.rgb = bMatte(diffuseColor.rgb, 1.0 - glass);
   #endif`,
     fragmentEmissive: `
   #if DETAIL > 1
@@ -645,7 +654,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
     #if DETAIL > 0
       n = normalize(bN3 + (vec3(bCell, bCell2, fract(bCell * 13.0)) - 0.5) * 0.05);     // no two panes hang quite alike
     #endif
-    #if DETAIL > 1
+    #if DETAIL > 2
       if (bOld) n = normalize(n + bT * (0.010 * bFine * sin(4.3 * vB.x + 1.7 * vB.y + bSeed)) + vec3(0.0, 0.008 * bFine * sin(3.1 * vB.y - 1.3 * vB.x + bSeed), 0.0));      // old glass is not flat
     #endif
     vec3 r = reflect(bView, n);

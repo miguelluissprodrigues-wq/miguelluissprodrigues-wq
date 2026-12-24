@@ -126,9 +126,9 @@ export default function create(ctx) {
   function stopRuntime() { own?.dispose(); own = null; town?.dispose(); others?.dispose(); beds?.dispose(); voices?.dispose(); voices = others = beds = moments = steps = town = null; for (const h of held) h.inner = null; }
   function tearDown() { stopRuntime(); if (meter) { graph.nodes.drop(meter); meter = null; } graph?.dispose(); graph = null; }
 
-  function volumes(now = shared.context.currentTime) {
+  function volumes(now = shared.context?.currentTime ?? 0) {
     if (!graph) return; const g = graph.glide; const v = (k) => volume(Number(config.get(k, SETTINGS[k])));
-    const e = v('audio.effects'); g.master.to(blurred ? 0 : v('audio.master'), now); g.effects.to(e, now); g.menus.to(e, now); g.music.to(v('audio.music'), now);
+    const e = v('audio.effects'); g.master.to(blurred || !config.get('audio.on', true) ? 0 : v('audio.master'), now); g.effects.to(e, now); g.menus.to(e, now); g.music.to(v('audio.music'), now);
   }
 
   // ---- the world ---------------------------------------------------------------------------------------------------
@@ -325,7 +325,7 @@ export default function create(ctx) {
       }
       page = ctx.game.shell?.page('audio', { title: 'audio.title', rows: () => {
         const slider = (key) => ({ type: 'range', key: 'audio.' + key, min: 0, max: 1, step: 0.05, big: 0.1, get: () => Number(config.get('audio.' + key, SETTINGS['audio.' + key])), set: (v) => config.set('audio.' + key, v), format: (v) => Math.round(v * 100) + ' %' });
-        const rows = [slider('master'), slider('effects'), slider('music')]; if (!ctx.flags.mobile) rows.push({ type: 'toggle', key: 'audio.unfocused', get: () => config.get('audio.muteUnfocused', true), set: (v) => config.set('audio.muteUnfocused', v) });
+        const rows = [{ type: 'toggle', key: 'audio.on', get: () => config.get('audio.on', true), set: (v) => config.set('audio.on', v) }, slider('master'), slider('effects'), slider('music')]; if (!ctx.flags.mobile) rows.push({ type: 'toggle', key: 'audio.unfocused', get: () => config.get('audio.muteUnfocused', true), set: (v) => config.set('audio.muteUnfocused', v) });
         if (!able || shared.denied) rows.unshift({ type: 'action', key: 'audio.none', run() {} }); return rows;
       } }) || null;
 

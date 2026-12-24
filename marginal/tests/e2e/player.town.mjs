@@ -111,6 +111,22 @@ await run({ task: 'player.town', sys: SYS, at: 'spawn.default', quality: 'medium
   for (let i = 0; i < 3; i++) { await page.keyboard.press('KeyV'); await game.step(45); feet.push((await state(game)).views.foot); }
   assert.deepEqual(feet, ['wide', 'first', 'near']);
 
+  // Put elsewhere while he is getting in: he goes alone, stays in one piece, and nobody is left at the wheel. The same with no health left.
+  const me = await game.eval(() => { window.me = window.__game.ctx.systems.player.character; return window.me.object3D.uuid; });
+  await page.keyboard.press('KeyF');
+  for (let i = 0; i < 80 && (await state(game)).cabin !== 'board'; i++) await game.step(3);
+  assert.equal((await state(game)).cabin, 'board');
+  await game.teleport(-60, 128, Math.PI); await game.step(10);
+  assert.deepEqual(await game.eval((n) => {
+    const { ctx } = window.__game; const { player, vehicles, characters } = ctx.systems; const v = vehicles.list.find((o) => o.id === n);
+    return [player.state, player.character.object3D.uuid, player.character.alive, player.character.object3D.parent === characters.root, player.character.object3D.visible, v ? v.driver : null];
+  }, id), ['foot', me, true, true, true, null]);
+  await game.cmd('player.hurt', 1000); await game.step(60);
+  assert.deepEqual([(await state(game)).state, (await state(game)).health], ['down', 0]);
+  await game.teleport(-60, 128, Math.PI); await game.step(10);
+  assert.deepEqual([(await state(game)).state, (await state(game)).health], ['foot', 100]);
+  await game.eval(() => { window.told = window.told.filter(([t]) => t !== 'player:hurt'); });
+
   // Over the footbridge.
   await game.teleport(-60, 128, Math.PI); await game.step(10);
   let top = 0; let air = 0;

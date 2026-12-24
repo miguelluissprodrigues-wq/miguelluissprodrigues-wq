@@ -1,7 +1,7 @@
 /**
- * The published package (`npm run dist`) as its host serves it: boot, Play, 300 m by keyboard and
- * 300 m by touch (steer buttons and pedal, real touches), every system present, and the same picture and counts as the plain modules.
- * Then the reference phone as most owners hold it, upright and on `high`: boot, Play and the pedal, the package alone.
+ * The published package (`npm run dist`) as its host serves it: boot, Play, on foot to the car that waits and into it, then 300 m by
+ * keyboard and 300 m by touch (steer buttons and pedal, real touches), every system present, and the same picture and counts as the plain modules.
+ * Then the reference phone as most owners hold it, upright and on `high`: boot, Play, into the car and the pedal, the package alone.
  * Prints SKIPPED without `data/`.
  */
 import assert from 'node:assert/strict';
@@ -75,6 +75,36 @@ async function drive(game, hold) {
   await hold({ gas: false, steer: 0 });
   assert.ok(metres >= 300 && off < 6 && last.upright > 0.9 && last.health > 0.95, JSON.stringify({ metres, off, last }));
   return { metres, off };
+}
+
+/**
+ * The opening of the game: on foot at the start, the car waits within 15 m; the stick to it, the button, at the wheel.
+ * @param {{ walk(on: boolean): Promise<void>, enter(): Promise<void> }} hands
+ */
+async function board(game, hands) {
+  const s = await game.cmd('player.state');
+  assert.deepEqual([s.state, s.vehicle], ['foot', null]);
+  const far = await game.eval(() => { const { freedrive, player } = window.__game.ctx.systems; const c = freedrive.waiting.body.translation(); const p = player.position; return Math.hypot(c.x - p.x, c.z - p.z); });
+  assert.ok(far <= 15, `the car waits ${far} m away`);
+  await hands.walk(true);
+  for (let i = 0; i < 60; i++) {
+    // The view is turned to the driver's door; the stick or the key only goes ahead.
+    const left = await game.eval(() => {
+      const { ctx, cmd, step } = window.__game; const { freedrive, player } = ctx.systems;
+      const v = freedrive.waiting; const c = v.body.translation(); const f = v.forward; const w = v.spec.dims.width / 2 + 0.8; const p = player.position;
+      const x = c.x + f.z * w - p.x; const z = c.z - f.x * w - p.z;
+      cmd['player.look'](Math.atan2(x, -z), -0.12); step(6);
+      return Math.hypot(x, z);
+    });
+    if (left < 0.9) break;
+  }
+  await hands.walk(false);
+  await game.step(10);
+  const t = await game.cmd('player.state');
+  assert.equal(t.prompt?.action, 'enterExit', JSON.stringify(t));
+  await hands.enter();
+  let ticks = 0;
+  while ((await game.cmd('player.state')).state !== 'vehicle') { assert.ok((ticks += 4) < 260, 'he does not get in'); await game.step(4); }
 }
 
 /** Centre of an element, in the coordinates of the page: the game's frame fills it. */
@@ -159,6 +189,20 @@ async function session(launcher, form, profile, after = async () => {}) {
   return out;
 }
 
+/** `board` by touch: the floating stick and the button with the car. */
+const thumbs = ({ frame, touch, page }) => {
+  let stick = null;
+  return {
+    async walk(on) {
+      if (!on) { await stick.up(); return; }
+      const { width, height } = page.viewportSize();
+      stick = await touch.down(width > height ? [width * 0.2, height * 0.62] : [width * 0.22, height * 0.82]);
+      await stick.by(0, -40, 3);
+    },
+    enter: async () => touch.tap(await centre(frame, '[data-touch=enterExit]')),
+  };
+};
+
 const { repo, dist, built, launcher, close } = await stage();
 try {
   assert.ok(built.files.length + 1 <= MAX_FILES, built.files.length + ' files');
@@ -166,6 +210,7 @@ try {
   const packed = await launcher(dist);
   const drives = {
     async desktop({ page, game, shot }) {
+      await board(game, { walk: (on) => page.keyboard[on ? 'down' : 'up']('KeyW'), enter: () => page.keyboard.press('KeyF') });
       const keys = { KeyW: false, KeyA: false, KeyD: false };
       const set = async (key, on) => {
         if (keys[key] !== on) await page.keyboard[on ? 'down' : 'up'](key);
@@ -180,7 +225,9 @@ try {
       await shot('desktop-drive');
       return r;
     },
-    async phone({ frame, touch, game, shot }) {
+    async phone(s) {
+      const { frame, touch, game, shot } = s;
+      await board(game, thumbs(s));
       const fingers = {};
       const set = async (id, on) => {
         if (on && !fingers[id]) fingers[id] = await touch.down(await centre(frame, `[data-touch=${id}]`));
@@ -201,9 +248,11 @@ try {
       await shot('phone-drive');
       return r;
     },
-    async upright({ frame, touch, game }) {
+    async upright(s) {
+      const { frame, touch, game } = s;
       const size = await game.eval(() => { const { view } = window.__game.ctx.input; return [innerWidth, innerHeight, view.layout]; });
       assert.deepEqual(size, [430, 932, 'tall'], 'the frame has the size of the phone');
+      await board(game, thumbs(s));
       const from = await game.cmd('freedrive.state');
       const gas = await touch.down(await centre(frame, '[data-touch=throttle]'));
       await game.step(120);

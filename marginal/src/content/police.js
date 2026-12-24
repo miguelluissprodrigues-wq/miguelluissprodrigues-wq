@@ -1,0 +1,149 @@
+/**
+ * Alert and police: every number and every list. Ids never change. Metres, seconds, m/s unless a name says otherwise.
+ * Rules: docs/systems/heat.md and docs/systems/police.md.
+ */
+
+/**
+ * What counts as a crime. `level`: the alert it raises to by itself; `points`: how much it adds to the mayhem that carries the
+ * alert further; `cap`: the highest level it can lead to; `delay`: s that a witness needs to phone it in; `gone`: the call comes
+ * to nothing when the player is further than this from the place by then; `arrest`: at level 1 a stop ends in an arrest instead of a warning.
+ */
+export const CRIMES = {
+  // driving, only where a patrol sees it
+  speeding: { level: 1, points: 2, cap: 1, patrol: true },
+  wrongWay: { level: 1, points: 2, cap: 1, patrol: true },
+  redLight: { level: 1, points: 2, cap: 1, patrol: true },
+  pavement: { level: 1, points: 4, cap: 2, patrol: true },
+  // seen by anybody
+  parkedCar: { level: 1, points: 4, cap: 2, delay: 7, gone: 55 },
+  crash: { level: 1, points: 5, cap: 2, delay: 6, gone: 60 },
+  punch: { level: 1, points: 6, cap: 2, delay: 6, gone: 45, arrest: true },
+  carTheft: { level: 1, points: 8, cap: 2, delay: 8, gone: 70, arrest: true },
+  threat: { level: 1, points: 10, cap: 3, delay: 6, gone: 60, arrest: true },
+  hitAndRun: { level: 2, points: 26, cap: 3, delay: 6, gone: 110 },
+  carjack: { level: 2, points: 20, cap: 3, delay: 6, gone: 110 },
+  assault: { level: 2, points: 16, cap: 3, delay: 6, gone: 80 },
+  failToStop: { level: 2, points: 10, cap: 2, patrol: true },
+  // against the police: they know at once
+  officerPunch: { level: 2, points: 18, cap: 3, police: true },
+  policeHit: { level: 1, points: 16, cap: 4, police: true, arrest: true },
+  policeRammed: { level: 3, points: 16, cap: 4, police: true },
+  policeCarTheft: { level: 3, points: 30, cap: 4, police: true },
+  officerDown: { level: 3, points: 45, cap: 5, police: true },
+  policeWrecked: { level: 3, points: 45, cap: 5, police: true },
+  gunfire: { level: 3, points: 9, cap: 5, delay: 4, gone: 200 },
+  explosion: { level: 3, points: 60, cap: 5, delay: 3, gone: 260 },
+  killing: { level: 3, points: 45, cap: 5, delay: 4, gone: 200 },
+};
+/** Other names under which systems report the same thing. */
+export const ALIASES = { shot: 'gunfire', shooting: 'gunfire', gunshot: 'gunfire', brawl: 'punch', melee: 'punch', hit: 'punch', personHurt: 'assault', personDown: 'assault', runOver: 'hitAndRun', kill: 'killing', murder: 'killing', aim: 'threat' };
+/** A kind nobody has told us about: judged by its severity 1…3. */
+export const BY_SEVERITY = { 1: 'crash', 2: 'assault', 3: 'gunfire' };
+export const SAME = { seconds: 6, metres: 30 };              // two reports of one kind within this are one crime
+
+export const HEAT = {
+  /** Mayhem at which a level is reached, and what it falls by in a second. */
+  mayhem: [0, 0, 20, 90, 200, 380], cool: 0.35,
+  /** s without sight until the search begins; then how long it lasts by level; radius of the zone at its start. */
+  lost: 1.4,
+  search: [0, 14, 24, 36, 50, 70],
+  zone: [0, 90, 130, 180, 240, 300], shrink: 0.35,
+  /** The bar falls slower inside the zone, faster outside; and in a safehouse. */
+  inside: 0.75, outside: 1.5, hidden: 3,
+  respray: 2,                                                 // clears up to this level
+  fines: [0, 60, 150, 300, 600, 1000], hospital: 200,
+  resisting: { speed: 7, seconds: 8 },                        // after the order at level 1: faster than this for so long is flight
+  crashFrom: 1.6, parkedFrom: 1.4, policeFrom: 2,             // change of speed (m/s) from which a collision counts
+  hits: { count: 3, seconds: 45 },                            // so many blows at police vehicles are ramming
+  leave: { metres: 45, seconds: 25, stop: 2.5 },              // hit somebody and be so far away without having stopped
+};
+
+/** Driving in sight of a patrol. */
+export const DRIVING = {
+  over: 1.4, plus: 12,                                        // limit · over + plus, km/h
+  speeding: 1.6, wrongWay: 1.8, wrongSide: 5, pavement: 1.1,  // s that it has to last
+  slow: 6,                                                    // m/s: slower than this nothing of it counts
+  again: 20,                                                  // s until the same offence counts again
+};
+
+/**
+ * Kinds of police. `sight` m by day ahead, `back` behind; `speed` km/h, the most they drive; `role` see pursuit.js; `crew`:
+ * how many sit in the vehicle; `out`: how many of them get out. `outfit` replaces parts of the preset `police` until the
+ * people system has a preset of the name in `preset`; `livery`: clothes of the vehicle models for an ordinary type.
+ */
+// White, navy and coral, as on the vehicles.
+const SHIRT = 0xE9E4D6; const NAVY = 0x1B2F5C; const CORAL = 0xE8603C; const DARK = 0x16181B;
+export const KINDS = {
+  patrol: {
+    vehicle: ['police_a', 'police_b'], prefer: [], crew: 2, out: 1, sight: 85, back: 45, speed: 165, role: 'chase', health: 100,
+    preset: 'policePatrol',
+    outfit: { top: { kind: 'shirt', color: SHIRT, sleeve: 0.42, tuck: true, badge: true }, bottom: { kind: 'trousers', color: NAVY, cut: 'regular' }, shoes: { kind: 'boot', color: DARK }, hat: { kind: 'police', color: NAVY, trim: CORAL }, items: ['dutybelt', 'radio'] },
+  },
+  traffic: {
+    vehicle: ['moto_a'], prefer: ['police_moto_a'], crew: 1, out: 0, sight: 90, back: 40, speed: 190, role: 'shadow', health: 100, color: 0xECEDE6, livery: 'police', mainRoads: true,
+    preset: 'policeTraffic',
+    outfit: { top: { kind: 'shirt', color: 0xE8E6DA, sleeve: 1, tuck: true, badge: true }, over: { kind: 'hivis', color: 0xE6D23A }, bottom: { kind: 'trousers', color: NAVY, cut: 'slim', bands: true }, shoes: { kind: 'boot', color: DARK, tall: true }, hat: { kind: 'helmet', color: 0xECEDE6, trim: NAVY }, items: ['gloves', 'dutybelt'] },
+  },
+  foot: {
+    crew: 1, sight: 50, back: 14, health: 100, role: 'foot',
+    preset: 'policeFoot',
+    outfit: { top: { kind: 'polo', color: SHIRT, badge: true }, bottom: { kind: 'trousers', color: NAVY, cut: 'regular' }, shoes: { kind: 'shoe', color: DARK }, hat: { kind: 'cap', color: NAVY, trim: CORAL }, items: ['dutybelt', 'radio'] },
+  },
+  detective: {
+    vehicle: ['sedan_a'], prefer: ['police_plain_a'], crew: 2, out: 1, sight: 80, back: 45, speed: 190, role: 'flank', health: 100, livery: 'unmarked', colors: [0x23282E, 0x4A4F55, 0x3A2A2C],
+    preset: 'policeDetective',
+    outfit: { top: { kind: 'shirt', color: 0xDDD6C6, sleeve: 0.62, tuck: true }, over: { kind: 'gilet', color: 0x5A4A3C }, bottom: { kind: 'trousers', color: 0x5B5548, cut: 'regular' }, shoes: { kind: 'shoe', color: 0x3A2A20 }, hat: null, glasses: { kind: 'sun', color: 0x1A1715, lens: 0x15181C }, items: ['lanyard', 'belt'] },
+  },
+  intervention: {
+    vehicle: ['van_a'], prefer: ['police_van_a'], crew: 3, out: 2, sight: 75, back: 45, speed: 145, role: 'chase', health: 160, color: 0x1D2940, livery: 'police',
+    preset: 'policeIntervention',
+    outfit: { top: { kind: 'knit', color: 0x20262A }, over: { kind: 'gilet', color: 0x15191B, trim: CORAL }, bottom: { kind: 'trousers', color: 0x20262A, cut: 'wide' }, shoes: { kind: 'boot', color: DARK, tall: true }, hat: { kind: 'helmet', color: 0x1B2022, trim: CORAL }, items: ['dutybelt', 'gloves', 'radio'] },
+  },
+};
+
+/**
+ * What comes at each level. `units`: most of a kind at once, in the order in which they are sent; `every`: s between two; `ram`,
+ * `pit`: may push the player's vehicle; `box`: try to enclose it; `block`: road blocks at once, `blockEvery` s, `heavy` with the van, `spikes`;
+ * `arms`: officers may fire; `heli`.
+ */
+export const RESPONSE = [
+  { units: {}, every: 0 },
+  { units: { patrol: 1 }, every: 0 },
+  { units: { patrol: 2, traffic: 1 }, every: 5, box: true },
+  { units: { patrol: 3, traffic: 1, detective: 1 }, every: 6, box: true, ram: true, pit: true, block: 1, blockEvery: 38, arms: true },
+  { units: { patrol: 3, detective: 2, traffic: 1, intervention: 1 }, every: 6, box: true, ram: true, pit: true, block: 1, blockEvery: 30, heavy: true, spikes: true, arms: true, heli: true },
+  { units: { patrol: 4, intervention: 2, detective: 2, traffic: 2 }, every: 4, box: true, ram: true, pit: true, block: 2, blockEvery: 20, heavy: true, spikes: true, arms: true, heli: true, close: true },
+];
+
+/**
+ * Per tier: `units` with a vehicle at most by level, `patrols` that drive the town, `officers` on foot at most, `appear` m from
+ * the camera beyond which a unit may come and go in plain view.
+ */
+export const TIERS = {
+  low: { units: [1, 2, 3, 4, 5, 6], patrols: 1, officers: 4, posts: 1, appear: 175 },
+  medium: { units: [1, 2, 3, 5, 6, 8], patrols: 1, officers: 6, posts: 2, appear: 240 },
+  high: { units: [2, 2, 3, 5, 7, 9], patrols: 2, officers: 7, posts: 2, appear: 280 },
+  ultra: { units: [2, 2, 3, 5, 7, 9], patrols: 2, officers: 7, posts: 2, appear: 350 },
+};
+
+export const POLICE = {
+  spawn: { near: 85, far: 260, clear: 9, ahead: 0.5 },        // m; nothing within `ahead` rad of his nose nearer than 160 m
+  leave: 90,                                                  // m: units that give up go when nobody sees them and they are this far
+  lostAt: 420,                                                // m: too far behind to be of use
+  stop: { near: 22, still: 1.2, talk: 3.2 },                  // the warning at level 1: m, m/s, s
+  arrest: { still: 1.3, unit: 10, officer: 3.4, seconds: 3.6, alone: 5, ease: 0.6 },
+  grab: { reach: 1.35, seconds: 0.9, loose: 4.6 },            // on foot: m, s, m/s of the player at which he tears himself away
+  surrender: { still: 0.5, seconds: 1.4, near: 16 },
+  baton: { reach: 1.5, every: 1.5, harm: [0, 0, 6, 9, 11, 11], leaves: 12 },
+  fire: { from: 6, to: 38, every: 1.6 },
+  officer: { walk: 1.5, run: 5.7, height: 1.78, back: 14, forget: 70 },
+  pit: { from: 9, to: 24, every: 7 },                         // m/s
+  block: { ahead: [130, 330], gap: 3.4, room: 14, keep: 130, life: 55 },
+  spikes: { grip: 0.62, top: 0.6 },
+  crumbs: { step: 2.5, count: 160, reach: 13 },
+  look: 6,                                                    // ticks between two looks of one unit
+  hoursLater: 4, night: 0.72, unknown: 0.45, crouch: 0.65,
+};
+
+/** Where officers stand about: public places, by anchor. */
+export const POSTS = ['meet.station', 'respawn.police', 'meet.oldtown_square', 'meet.fish_quay', 'meet.beach_conceicao', 'meet.estoril_gardens', 'meet.beach_tamariz', 'meet.drop_square', 'meet.sao_pedro_station', 'meet.alcabideche_square', 'meet.boca'];

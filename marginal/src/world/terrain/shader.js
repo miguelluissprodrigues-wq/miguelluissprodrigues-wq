@@ -7,6 +7,7 @@
  * e2e test `terrain.reads` counts it while drawing and fails above the budget.
  */
 import { FAMILIES, FAMILY_ORDER, ID_GUTTER, ID_SIZE, ID_SPAN, LEVEL, codeExpression, naturalCodes } from './maps.js';
+import { STRIDE } from './looks.js';
 import { CONCRETE, PLAZA, PLAZA_YARD } from './facts.js';
 
 /** `#define`s of a tier. */
@@ -29,20 +30,45 @@ vec2 terFarTone(vec2 p) {
   return 0.5 + 0.17 * vec2(a + 0.7 * b, b - 0.7 * a);
 }`;
 
-/** Uniform names the library needs: uTerClass, uTerMean, uMatlib, uTime, uWetness, uRain. `mat`: the material library in use. */
+/** Rows (uvec4) that hold one number for each class. */
+const rowsOf = (world) => Math.ceil(world.classes.surface.length / 4);
+
+/** What all of the ground shares, far ground included. Uniform names: uMatlib, uWetness. `mat`: the material library in use. */
+function common(mat) {
+  return `
+${mat.glsl}
+uniform float uWetness;
+
+// Sand with darker beds of weed, bluer with depth.
+vec3 terSeabed(float y, vec4 mac) {
+  vec3 bed = mix(vec3(0.42, 0.37, 0.25), vec3(0.24, 0.25, 0.17), smoothstep(0.4, 0.8, 0.6 * mac.r + 0.4 * mac.b));
+  return mix(vec3(0.02, 0.075, 0.09), bed, exp(min(y, 0.0) * 0.28)) * (0.92 + 0.16 * mac.a);
+}
+
+// Four noises of the place; tone: terFarTone there.
+vec4 terMacro(vec2 p, vec2 gx, vec2 gy, vec2 tone) {
+  vec4 m = matTexSoft(MAT_NOISE, p / 83.0, gx / 83.0, gy / 83.0);
+  m.rg = clamp(0.5 + (m.rg - 0.5) * 0.8 + (tone - 0.5) * 0.7, 0.0, 1.0);
+  return m;
+}
+`;
+}
+
+/** Uniform names the library needs: those of `common`, uTerClass, uTerMean, and, on tiers with rings (high and ultra), uTime and uRain. */
 export function library(world, mat) {
   const styles = [['PLAZA', PLAZA], ['CONCRETE', CONCRETE]].flatMap(([group, list]) => Object.entries(list)
     .map(([name, v]) => `const int S_${group}_${name.toUpperCase()} = ${v};`)).join('\n');
   return `
-${mat.glsl}
+${common(mat)}
 ${idConstants(world)}
 ${styles}
 const int S_YARD = ${PLAZA_YARD};
-uniform vec4 uTerClass[${world.classes.surface.length * 4}];
-uniform vec2 uTerMean[${world.classes.surface.length}];  // average of lightness and mask of each class
+uniform uvec4 uTerClass[${world.classes.surface.length * STRIDE}];     // looks.js: 16-bit floats, two to a number
+uniform uvec4 uTerMean[${rowsOf(world)}];      // average of lightness and mask of each class, one number a class
+#ifdef TER_RINGS
 uniform float uTime;
-uniform float uWetness;
 uniform float uRain;
+#endif
 
 #ifdef TER_RICH
 #define TER_REPEAT 1.2
@@ -216,15 +242,17 @@ void terSplash(inout Ter t, vec3 wp, vec4 mac) {
  * dist: metres from the camera; wear, edge: 0…1, wheel tracks and the border of the paving; mac: four large noises.
  */
 Ter terSurface(int cls, vec3 wp, vec2 uv, vec2 gx, vec2 gy, vec3 n, float dist, float wear, float edge, vec4 mac) {
-  vec4 a = uTerClass[cls * 4];
-  vec4 b = uTerClass[cls * 4 + 1];
-  vec4 e = uTerClass[cls * 4 + 2];
-  vec4 k = uTerClass[cls * 4 + 3];
+  uvec4 ab = uTerClass[cls * 2];
+  uvec4 ek = uTerClass[cls * 2 + 1];
+  vec4 a = vec4(unpackHalf2x16(ab.x), unpackHalf2x16(ab.y));
+  vec4 b = vec4(unpackHalf2x16(ab.z), unpackHalf2x16(ab.w));
+  vec4 e = vec4(unpackHalf2x16(ek.x), unpackHalf2x16(ek.y));
+  vec4 k = vec4(unpackHalf2x16(ek.z), unpackHalf2x16(ek.w));
   float px = length(gx) + length(gy);
   bool road = cls == C_ASPHALT || cls == C_PARKING || cls == C_TRACK;
   bool laid = cls == C_PAVEMENT || cls == C_PLAZA || cls == C_COBBLE || cls == C_CONCRETE;
   float layer = b.a;
-  float scale = k.x;
+  float scale = 100.0 / k.x;
   bool drawn = cls == C_PLAZA && terStyle >= S_PLAZA_WAVES && terStyle <= S_PLAZA_SCALES;
   vec2 along = vec2(cos(terTurn), sin(terTurn));
   vec2 turned = vec2(dot(uv, along), dot(uv, vec2(-along.y, along.x)));
@@ -241,7 +269,7 @@ Ter terSurface(int cls, vec3 wp, vec2 uv, vec2 gx, vec2 gy, vec3 n, float dist, 
   }
   // From afar one pixel covers a whole stretch of the layer.
   float detail = terDetail * smoothstep(5.0, 3.0, px);
-  vec4 d = vec4(uTerMean[cls], 0.5, 0.5);
+  vec4 d = vec4(unpackHalf2x16(uTerMean[cls >> 2][cls & 3]), 0.5, 0.5);
   if (detail > 0.004) d = mix(d, terTex(layer, q, dx, dy), detail);
   if (rows) d.ba = 0.5 + vec2(along.x * (d.b - 0.5) - along.y * (d.a - 0.5), along.y * (d.b - 0.5) + along.x * (d.a - 0.5));
 #ifdef TER_RICH
@@ -422,19 +450,6 @@ Ter terSurface(int cls, vec3 wp, vec2 uv, vec2 gx, vec2 gy, vec3 n, float dist, 
 Ter terMix(Ter a, Ter b, float w) {
   return Ter(mix(a.color, b.color, w), mix(a.rough, b.rough, w), mix(a.slope, b.slope, w), mix(a.flat_, b.flat_, w), mix(a.high, b.high, w));
 }
-
-// Sand with darker beds of weed, bluer with depth.
-vec3 terSeabed(float y, vec4 mac) {
-  vec3 bed = mix(vec3(0.42, 0.37, 0.25), vec3(0.24, 0.25, 0.17), smoothstep(0.4, 0.8, 0.6 * mac.r + 0.4 * mac.b));
-  return mix(vec3(0.02, 0.075, 0.09), bed, exp(min(y, 0.0) * 0.28)) * (0.92 + 0.16 * mac.a);
-}
-
-// Four noises of the place; tone: terFarTone there.
-vec4 terMacro(vec2 p, vec2 gx, vec2 gy, vec2 tone) {
-  vec4 m = matTexSoft(MAT_NOISE, p / 83.0, gx / 83.0, gy / 83.0);
-  m.rg = clamp(0.5 + (m.rg - 0.5) * 0.8 + (tone - 0.5) * 0.7, 0.0, 1.0);
-  return m;
-}
 `;
 }
 
@@ -530,7 +545,7 @@ uniform vec4 uTerSpan;       // span, margin, texels of map A, texels of map B
 uniform vec4 uTerFade;       // overview from, to; bump until; 1: the ocean draws the water
 uniform int uTerDebug;       // 0 none, 1 classes, 2 LOD, 3 coverage
 uniform vec3 uTerTint;
-uniform vec3 uTerFlat[${world.classes.surface.length}];
+uniform uvec4 uTerFlat[${rowsOf(world)}];     // 0xRRGGBB of each class on the map, sRGB
 vec3 terTilt;
 vec3 terN;
 vec3 terDebugColor;
@@ -765,7 +780,13 @@ ${knobs.rich ? `        if (px < 0.6 && terDetail > 0.0 && beside.g >> 5 != own)
   terTilt = -t.slope * relief;
   terN = mix(terN, vec3(0.0, 1.0, 0.0), 0.8 * t.flat_);
 
-  terDebugColor = uTerDebug == 1 ? uTerFlat[share < 0.5 ? second : top] : t.color * uTerTint;
+  terDebugColor = t.color * uTerTint;
+  if (uTerDebug == 1) {
+    int cls = share < 0.5 ? second : top;
+    uint flat_ = uTerFlat[cls >> 2][cls & 3];
+    vec3 c = vec3(uvec3(flat_ >> 16u, flat_ >> 8u, flat_) & 255u) / 255.0;
+    terDebugColor = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+  }
 }
 `;
 
@@ -782,7 +803,7 @@ export function farShader(world, knobs, mat) {
     vertexTransform: 'vTerN = normal; if (texelFetch(uTileMask, ivec2(aTile + 0.5), 0).r > 0.5) transformed = vec3(0.0);',
     fragmentHead: `${defines({ rich: knobs.rich })}
 varying vec3 vTerN;
-${library(world, mat)}
+${common(mat)}
 uniform sampler2D uTerOverview;
 uniform vec4 uTerWorld;
 uniform int uTerDebug;
@@ -813,7 +834,7 @@ export function backdropShader(world, knobs, mat) {
     vertexTransform: 'vTerN = normal;',
     fragmentHead: `${defines({ rich: knobs.rich })}
 varying vec3 vTerN;
-${library(world, mat)}
+${common(mat)}
 ${TONE}
 uniform sampler2D uTerOverview;
 uniform vec4 uTerWorld;`,

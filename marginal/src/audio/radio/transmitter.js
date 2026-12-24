@@ -9,13 +9,15 @@ import { ident } from './desks.js';
 /** Notes are placed this far ahead at least, s; further when the calls come slowly, up to `FAR`. */
 export const AHEAD = 0.25;
 export const FAR = 0.8;
+/** The hall is made for this sample rate before there is a context to ask, Hz; made again when that was wrong. */
+const USUAL = 48000;
 /** A piece with less than this left is not joined again, s. */
 const TAIL = 14;
 
 export class Transmitter {
   /**
    * @param {object} o
-   * @param {(fn: () => Generator, label: string) => Promise<any>} o.run jobs @param {import('./samples.js').Samples} o.samples
+   * @param {(fn: () => Generator, label: string, idle?: boolean) => Promise<any>} o.run jobs @param {import('./samples.js').Samples} o.samples
    * @param {() => object} o.tier the row of `TIERS` @param {() => number} o.random @param {(piece: object) => void} o.onTrack a piece begins, or is joined
    */
   constructor({ run, samples, tier, random, onTrack }) {
@@ -30,10 +32,19 @@ export class Transmitter {
   slot(station) { return (this.dial[station] ||= { n: Math.floor(this.random() * CATALOGUE), began: null, length: 0 }); }
 
   /** Compose a piece, or find it: the last few stay. @returns {Promise<object>} */
-  sheet(station, n) {
-    const key = station + n; let p = this.sheets.get(key); if (!p) { p = this.run(() => composing(station, n), 'radio.piece'); this.sheets.set(key, p); p.then((piece) => { if (!piece) this.sheets.delete(key); }, () => this.sheets.delete(key)); if (this.sheets.size > 3) this.sheets.delete(this.sheets.keys().next().value); }
+  sheet(station, n, idle = false) {
+    const key = station + n; let p = this.sheets.get(key); if (!p || (p.idle && !idle)) { p = this.run(() => composing(station, n), 'radio.piece', idle); p.idle = idle; this.sheets.set(key, p); const lost = () => { if (this.sheets.get(key) === p) this.sheets.delete(key); }; p.then((piece) => { if (piece) p.idle = false; else lost(); }, lost); if (this.sheets.size > 3) this.sheets.delete(this.sheets.keys().next().value); }
     return p;
   }
+
+  /** Compose and render what a station needs before anybody listens, while there is nothing else to do. */
+  warm(station) {
+    if (this.air) return; const n = this.slot(station).n;
+    this.sheet(station, n, true).then((piece) => { if (!piece || this.air || this.slot(station).n !== n) return; const all = this.needs(piece); this.samples.keep(all); this.samples.want(all, true); if (this.tier().hall) this.samples.wantHall(this.nodes?.context.sampleRate || USUAL, true); }, () => {});
+  }
+
+  /** What a piece and the ident after it are played on. */
+  needs(piece) { const all = needs(piece); for (const k of needs(ident(piece.station))) all.add(k); return all; }
 
   /** Go to a station; what plays now is faded out. */
   on(station) {
@@ -45,7 +56,7 @@ export class Transmitter {
 
   prepare(air, n, take) {
     const again = () => { if (air === this.air) air.coming = false; }; air.coming = true;
-    this.sheet(air.station, n).then((piece) => { again(); if (!piece || air !== this.air) return; take(piece); const all = needs(piece); for (const k of needs(ident(air.station))) all.add(k); air.keys = all; this.samples.keep(all, air.now || []); this.samples.want(all); }, () => { again(); air.failed = (air.failed || 0) + 1; });
+    this.sheet(air.station, n).then((piece) => { again(); if (!piece || air !== this.air) return; take(piece); const all = this.needs(piece); air.keys = all; this.samples.keep(all, air.now || []); this.samples.want(all); }, () => { again(); air.failed = (air.failed || 0) + 1; });
   }
 
   /** Leave the air. @param {number} [fade] s @param {boolean} [dead] the context is gone */

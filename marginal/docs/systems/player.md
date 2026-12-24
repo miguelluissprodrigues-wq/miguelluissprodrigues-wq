@@ -28,12 +28,12 @@ Alone: `tests/harness/index.html?sys=physics,debugworld,vehicles,characters,play
 | `character`, `body` | his Character (preset `tico`), or null; the capsule, null in a vehicle |
 | `health`, `armour` | 0…100. After 8 s without harm health below 50 comes back by 1 a second, up to 50, without an event: read it every frame |
 | `hurt(amount, { cause, by })` → health | armour takes two thirds, except of a `'fall'`. At 0: `player:down` |
-| `heal(amount = 100)`, `addArmour(amount = 100)` | → the new value; `heal` does nothing at 0 health |
+| `heal(amount = 100)`, `addArmour(amount = 100)` | → the new value; `heal` does nothing at 0 health. These, `hurt`, `shake` and `knockDown` throw a TypeError that names the method for anything but finite numbers |
 | `knockDown({ x, z }, { speed = 3.5, up = 1.2, damage = 0, cause, by })` → boolean | falls that way, slides, lies, gets up after about 0.7 s of rest + 1.25 s. In a vehicle: false. In the water only the damage counts |
-| `respawn(anchorId \| { x, z, y?, heading? }, { health = 100, armour = 0, keepHealth })` → Promise | on foot, whole, somewhere else |
+| `respawn(anchorId \| { x, z, y?, heading? }, { health = 100, armour = 0, keepHealth })` → Promise | on foot, whole, somewhere else. `keepHealth` does not count when he has none |
 | `autoRespawn` | true: 4.5 s after `player:down` he wakes at `respawn.hospital`. Not while a system `combat` exists, nor when somebody sets it false; then call `respawn` |
-| `lock(reason)` → `unlock()`, `unlock(reason)`, `locked` | takes the controls away for a scene; he stands, a vehicle brakes. The camera stays his unless another owner is set |
-| `enter(vehicle, { now })` → boolean | goes to it and gets in, or sits in it at once |
+| `lock(reason)` → `unlock()`, `unlock(reason)`, `locked` | takes the controls away for a scene; he stands, a vehicle brakes. Whoever is on his way to a door, or forcing it, gives up (out of a narrow gap he walks first, under 1 s); once it is open he gets in and the vehicle stands. The camera stays his unless another owner is set |
+| `enter(vehicle, { now })` → boolean | goes to it and gets in, or sits in it at once (whole again when he had no health). False: no door can be reached |
 | `leave()` → boolean | as the button |
 | `reset({ heading?, sunk? })` | his vehicle back on the nearest public road |
 | `interactables.add(o)` → `{ remove() }` | below |
@@ -72,14 +72,14 @@ he takes another one; `traffic` therefore keeps it. While its owner is `'traffic
 ## Events
 
 Emitted: `player:spawn { x, y, z, heading }`, `player:enterVehicle { vehicle }` (he sits), `player:exitVehicle { vehicle }`, `player:state { state, prev }`, `player:zone { name }`, `player:street { name }` (null: none;
-a new name has to last 0.7 s, the first after a start or teleport comes at once), `player:hurt { amount, cause, by, health, armour }`, `player:down { cause, by, x, y, z }`, `player:respawn { x, y, z, health }`,
+a new name has to last 0.7 s, the first after a start or teleport comes at once), `player:hurt { amount, cause, by, health, armour }`, `player:down { cause, by, x, y, z }`, `player:respawn { x, y, z, health }` (also when a teleport or `enter(…, { now: true })` finds him with no health: he is whole again there),
 `player:heal { amount, health, armour }`, `player:knockdown { cause, by, speed }`, `player:land { speed, water }`, `player:attack { armed, x, y, z, heading }`, `player:prompt { prompt }`,
 `player:alarm { vehicle, x, z }`. Causes: `vehicle fall jump crash debug other` and whatever others pass.
 
-Also `crime { kind: 'carjack', severity: 2 }` or `{ kind: 'carTheft', severity: 1 }` with `x z vehicle witnessed: false` when he opens the door (`witnessed` is for who saw it to say), and
+Also `crime { kind: 'carjack', severity: 2 }` or `{ kind: 'carTheft', severity: 1 }` with `x z vehicle witnessed: false` when he opens the door (`witnessed` is for who saw it to say; a vehicle he has had before is no new theft), and
 `vehicle:impact` with `other: { kind: 'character', entity: player }` when a vehicle hits him.
 
-Consumed: `game:ready`, `game:teleport`, `vehicle:impact`, `vehicle:despawn` (his vehicle is taken away: he stands there), `i18n:change`, `contact:start` of physics (the train).
+Consumed: `game:ready`, `game:teleport`, `vehicle:impact`, `vehicle:despawn` (his vehicle is taken away: he stands there), `game:teleport` (at the wheel the vehicle goes with him; on the way in or out he goes alone, and the vehicle has no driver), `i18n:change`, `contact:start` of physics (the train).
 
 ## On foot — measured (`player.walker.test.mjs`, real physics, 60 Hz)
 
@@ -90,19 +90,25 @@ Consumed: `game:ready`, `game:teleport`, `vehicle:impact`, `vehicle:despawn` (hi
 | turn about | under 0.45 s to within 11°; he goes where he faces, sideways slip under 1.4 m/s while turning |
 | jump | 0.66 m high, 0.6 s in the air, 3 to 4.6 m at a sprint; leaves the ground 0.085 s after the button; asked for 0.13 s too early or 0.1 s too late it still counts |
 | steps, slopes | 0.35 m; up to 45°, slides from 47°; stands on 35 % without creeping (under 5 mm in 8 s) |
-| stairs of the footbridge | no tick in the air, the drawn height changes by at most 8.5 cm a tick |
+| stairs of the footbridge | no tick in the air. The figure as drawn, per frame at 60 Hz with any share between two ticks: at most 4.3 cm up at a run, 6.8 cm at a sprint, never more than 0.6 cm down; at 120 Hz 2.1 and 3.4 cm |
 | climbing | jump at a wall up to 1.35 m; out of the water up to 2.4 m above his feet (about 1.2 m above the sea), by itself |
 | falls | hurt from 3.3 m: 5 m about 20, 8 m about 55, 14 m all |
 | water | wading slows him with the depth; swims from 1.08 m of water, stands again at 0.92 m; 1.5 m/s, 2.5 m/s with sprint. Pools and ponds: drawn 0.6 m lower, 1.4 m/s |
+
+Steps are taken out of the picture and fade in (`Walker.lift`, m to add to the height of the body; `liftBefore`: of the tick before). Whoever draws him takes `liftBefore + (lift − liftBefore) · ctx.time.alpha`, as
+the body itself is interpolated. A step is what a move goes up or down beside the slope of the ground under him.
 
 Gravity on foot is 14 m/s²: with 9.81 a jump of this height hangs in the air. `Walker._move` repeats a move 5 cm higher when the controller stops dead on a seam between ground triangles.
 
 ## Vehicles
 
-- **Offered** (`enterExit`, prompt): the nearest within 4.2 m of its body, slower than 3 m/s (with a driver 4.5), upright, not wrecked, not in the water. A two-wheeler that lies is picked up.
-- **Doors.** Driver's side, else through the passenger's door and across (0.24 s more); two-wheelers and the three-wheeler from both sides. A door counts when there is room to stand and nothing solid between.
-  He walks round the vehicle; pushing the stick or the button again gives the way up.
-- **Times**, all 19 vehicles, from beside the door: at most 1.2 s to driving, out in at most 0.9 s. With a driver to pull out about 1.9 s; a locked door 0.7 s more. The base context changes when the door opens:
+- **Offered** (`enterExit`, prompt): the nearest within 4.2 m of its body, slower than 3 m/s (with a driver 4.5), upright, not wrecked, not in the water, **and with a door that he can walk to**: `enter`
+  takes whatever is offered. A two-wheeler that lies is picked up.
+- **Doors.** Driver's side, else through the passenger's door and across; two-wheelers and the three-wheeler from both sides. A door counts when there is 0.66 m to the next vehicle or wall, nothing solid between, and a free way there.
+  He walks round the vehicle; pushing the stick or the button again gives the way up. On a slope he stands further from the side that leans towards him.
+- **Car parks.** Where no door has that room, 0.2 m beside the vehicle are enough: he goes in sideways from its nose or tail (3 m/s, `squeeze`), without collisions there, and out again the same way. Less than that on both sides: not offered.
+  Tested in rows at 2.3 and 2.4 m with every type but the bus, which does not fit into one: from behind the car to driving in 1.7 to 3.1 s.
+- **Times**, all 19 vehicles, from beside the door (0.35 m), either side, flat or on slopes across and along of up to 28 %: at most 1.2 s to driving (driver's side 1.15, across from the passenger's seat 1.13, two wheels 0.8), out in at most 0.9 s, from a narrow gap up to 2.6 s until he is free. With a driver to pull out about 1.9 s; a locked door 0.7 s more. The base context changes when the door opens:
   a pedal pressed while he gets in counts at once.
 - **Locks.** 28 % of parked cars of four wheels, the same ones each time; 45 % of the forced ones sound an alarm for 13 s (horn and hazard lamps, `audio.play('alarm', { x, y, z, vehicle })`).
 - **The driver pulled out** stumbles aside, then runs (65 %) or walks; as a person of `peds` when it exists (`spawnScripted`, `runTo`, `release`), else here, until 55 m away.
@@ -121,7 +127,7 @@ On foot a standing vehicle higher than 1.75 m brings the camera closer, with his
 
 - **On foot**: 3.1 m or 5.2 m behind, over the right shoulder; aiming 1.55 m. While the pointer is not locked (touch, pad, drag mode) the view comes round behind him as he goes.
 - **Chase**: 2.6 m + 1.2 × length; from 6 to 40 m/s up to 24 % further and 8° wider; looks into the bend and along a slide, takes up half the slope, shows the ground when reversing, swings back 2 s after a look-drag. `lookBack` turns it.
-  Below 7 m/s it steps up to 18° aside for posts and trunks; faster, they pass.
+  Below 7 m/s it steps up to 18° aside for posts and trunks; faster, they pass. On foot he gets the same at any speed, but not while he aims; walking goes by `rig.yaw` as before, `aim()` along the picture.
 - **Bonnet** (at the front of vans and buses, at the eyes of a rider), **roadside** (new place every 9 s, or when the vehicle has passed or is hidden).
 
 ## Touch
@@ -158,14 +164,15 @@ high +2 main calls and 0.5 MB (167 calls, 1.04 M + 237 k, 416 MB in all; the tra
 - **Crouching is slow walking with a lower camera**: `characters` has no crouched pose, so the figure stays upright and the capsule keeps its height.
 - Doors do not open in the picture: the models have none.
 - He walks through pedestrians (the controller does not see characters); they step aside.
-- Posts and trunks are avoided, not faded: neither `streets` nor `flora` can fade one.
+- Posts and trunks are avoided on foot and below 7 m/s, never faded: neither `streets` nor `flora` can fade one. From a fast vehicle they flick past.
 - The `drive` clip has no setting for how far ahead the feet are: on the scooter his toes come through the foot of the shield.
 - While aiming he walks sideways with the clip for walking ahead.
 - Head lamps and radio have no button in the touch layouts, nor has the camera on foot.
+- In a narrow gap between two parked cars his shoulders may touch them in the picture.
 - He does not ride along on top of a moving vehicle.
 
 ## Tests
 
 `tests/unit/player.{walker,vehicle,logic}.test.mjs`; rig `tests/lib/player-rig.mjs` (`playerRig`: real physics, vehicles and player, input set by the test). `tests/e2e/player.town.mjs` (fixture, keyboard), `player.phone.mjs` (thumbs, both layouts),
-`player.data.mjs` (real town with traffic; parts `street oldtown views`), `player.frames.mjs` (the chase camera on seven types at 0, 60 and 150 km/h or 95 % of the top speed, him in the seat of seven, the camera under the footbridge;
+`player.data.mjs` (real town with traffic; parts `street carpark oldtown views`), `player.frames.mjs` (the chase camera on seven types at 0, 60 and 150 km/h or 95 % of the top speed, him in the seat of seven, the camera under the footbridge;
 parts `speed seat bridge`), `player.game.mjs` (`index.html`: title, menu, save). Pictures: `tests/out/player/`.

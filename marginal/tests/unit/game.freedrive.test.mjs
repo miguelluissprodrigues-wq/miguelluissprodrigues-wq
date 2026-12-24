@@ -1,24 +1,21 @@
-/** The helpers of `freedrive`, in Node: input mapping, the way back to a road, heights, camera framing. */
+/**
+ * Free roam in Node: places at the kerb on the map, and with real physics, vehicles and player the waiting car, a vehicle brought,
+ * a change of vehicle at the wheel, saves of both forms. Input mapping, road spots and heights: player.logic, player.vehicle, below.
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { driveInput, framing, roadSpot, standHeight } from '../../src/dev/freedrive.js';
+import { existsSync } from 'node:fs';
+import createFreedrive, { PLACES, kerbSpots } from '../../src/dev/freedrive.js';
+import { roadSpot, standHeight } from '../../src/player/index.js';
 import { VEHICLES } from '../../src/content/vehicles.js';
+import { loadFromDisk } from '../lib/node-world.mjs';
 import { rig } from '../lib/physics-rig.mjs';
+import { playerRig } from '../lib/player-rig.mjs';
 
 const EAST = Math.PI / 2;
-
-test('driveInput: brake becomes reverse at a standstill, throttle brakes a rolling-back car', () => {
-  const input = (gas, brake, steer = 0, hand = false) => ({
-    axis: (n) => ({ throttle: gas, brake, steer })[n], down: (n) => n === 'handbrake' && hand,
-  });
-  const map = (i, speed) => { const o = driveInput(i, speed); return [o.throttle, o.brake, o.steer, o.handbrake]; };
-  assert.deepEqual(map(input(1, 0, -0.5), 10), [1, 0, -0.5, 0]);
-  assert.deepEqual(map(input(0, 0.8), 10), [0, 0.8, 0, 0]);
-  assert.deepEqual(map(input(0, 0.8), 0.2), [-0.8, 0, 0, 0]);
-  assert.deepEqual(map(input(0, 1), -5), [-1, 0, 0, 0]);
-  assert.deepEqual(map(input(1, 0), -5), [0, 1, 0, 0]);
-  assert.deepEqual(map(input(1, 1, 0, true), 0), [1, 1, 0, 1]);
-});
+const real = existsSync(new URL('../../data/manifest.json', import.meta.url)) ? await loadFromDisk('data/') : null;
+const skip = !real && 'data/ does not exist';
+const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
 test('roadSpot: right-hand lane, permitted direction, deck or street by height', async () => {
   const r = await rig();
@@ -88,11 +85,130 @@ test('standHeight: street, bridge deck, pier decks of any height', async () => {
   r.done();
 });
 
-test('framing: the whole vehicle is in the picture, a bus from further off than a scooter', () => {
-  const distance = (id, view) => framing(VEHICLES[id].dims, view).distance;
-  for (const id of Object.keys(VEHICLES)) {
-    const { length } = VEHICLES[id].dims;
-    for (const view of [0, 1, 2]) assert.ok(distance(id, view) > length / 2 + 1.5, `${id}, view ${view}: ${distance(id, view)} m`);
+/** What a kerb place promises, on any map. */
+function checkKerbs(world, x, z, dims) {
+  const { roads, ids } = world;
+  const spots = kerbSpots(world, x, z, dims, { y: world.heightAt(x, z) });
+  for (const s of spots) {
+    const hit = roads.nearestEdge(s.x, s.z, { y: s.y });
+    const { width, length, flags, cls } = roads.edges;
+    // At a junction another edge may be the nearer one: then it is off that street altogether.
+    if (Math.abs(hit.offset) + dims.width / 2 <= width[hit.edge] / 2 && hit.s > 1 && hit.s < length[hit.edge] - 1) {
+      const dir = Math.cos(roads.pointAlong(hit.edge, hit.s)[2] - s.heading) > 0 ? 0 : 1;
+      if (turn(roads.pointAlong(hit.edge, hit.s)[2] + dir * Math.PI, s.heading) < 0.2) assert.ok(roads.isPermitted(2 * hit.edge + dir), 'against a one-way street');
+    }
+    assert.equal(flags[hit.edge] & roads.flagMask('garage'), 0);
+    assert.notEqual(cls[hit.edge], ids.roadClass.motorway);
   }
-  assert.ok(distance('bus_a', 0) > 12 && distance('scooter_a', 0) < 6 && Math.abs(distance('hatch_a', 0) - 7.5) < 0.5);
+  return spots;
+}
+
+test('kerbSpots: beside the kerb, nose with the traffic, his side first, nothing at junctions and crossings', async () => {
+  const r = await rig();
+  const { world } = r;
+  const { dims } = VEHICLES.hatch_a;
+  // A two-way street, he stands on its south side.
+  const spots = checkKerbs(world, 0, -240, dims);
+  assert.ok(spots.length > 4);
+  const [s] = spots;
+  const hit = world.roads.nearestEdge(s.x, s.z);
+  const half = world.roads.edges.width[hit.edge] / 2;
+  assert.ok(Math.abs(Math.abs(hit.offset) + dims.width / 2 + 0.2 - half) < 0.05, `${hit.offset} of ${half}`);
+  assert.ok(s.z > hit.z && turn(s.heading, EAST) < 0.2, 'on the south side, eastbound');
+  const { edgeStart, s: at } = world.roads.crossings;
+  for (const p of spots) {
+    const h = world.roads.nearestEdge(p.x, p.z);
+    for (let i = edgeStart[h.edge]; i < edgeStart[h.edge + 1]; i++) assert.ok(Math.abs(at[i] - h.s) > 7);
+  }
+  assert.deepEqual(spots.map((p) => p.score), spots.map((p) => p.score).sort((a, b) => a - b));
+  r.done();
+});
+
+test('the real world: every place of the page exists, and all but a few have a kerb or bay for a hatchback', { skip }, () => {
+  const { dims } = VEHICLES.hatch_a;
+  for (const { id } of PLACES) assert.ok(real.anchor(id), id);
+  const without = PLACES.filter(({ id, track }) => { const a = real.anchor(id); return !track && !checkKerbs(real, a.x, a.z, dims).length; }).map((p) => p.id);
+  console.log('no street within reach:', without.join(' ') || 'none');
+  assert.ok(without.length <= 6);
+});
+
+/** `playerRig` and free roam on top of it. */
+async function roam({ saved, ...o } = {}) {
+  const r = await playerRig(o);
+  const { ctx } = r;
+  const lines = [];
+  ctx.game.shell = { page: (id, { rows }) => { r.rows = rows; return { remove() {} }; }, line: () => ({ set: (t) => lines.push(t), remove() {} }) };
+  ctx.i18n ??= { register() {} };
+  const system = createFreedrive(ctx);
+  if (saved) system.deserialize(saved);
+  system.init();
+  ctx.systems.freedrive = system;
+  ctx.events.emit('player:spawn', {});
+  return { ...r, system, lines, frames(n) { for (let i = 0; i < n; i++) { r.go(1 / 60); system.update(1 / 60); } }, quit() { system.dispose(); r.end(); } };
+}
+const gap = (v, p) => { const t = v.body.translation(); return Math.hypot(t.x - p.x, t.z - p.z); };
+
+test('on foot a car waits within 15 m; he gets in without a crime and it is his', async () => {
+  const r = await roam({ at: [0, -240] });
+  const { system, player } = r;
+  const car = system.waiting;
+  assert.ok(car && player.state === 'foot' && system.car === null);
+  assert.ok(gap(car, player.position) <= 15 && gap(car, player.position) > 1.5, `${gap(car, player.position)} m`);
+  assert.equal(car.free, true);
+  // Another one is brought: the first goes.
+  const van = system.bring('van_a');
+  r.frames(3);
+  assert.deepEqual([van.type, car.alive, system.waiting === van], ['van_a', false, true]);
+  player.enter(van, { now: true });
+  r.frames(3);
+  assert.equal(system.car, van);
+  assert.equal(system.waiting, null);
+  assert.equal(van.owner, 'player');
+  assert.equal(r.heard('crime').length, 0);
+  // One brought to him at the wheel does not touch the one he drives.
+  const moto = system.bring('moto_a');
+  r.frames(3);
+  assert.ok(moto && van.alive && system.car === van);
+  assert.throws(() => system.bring('spaceship'), RangeError);
+  r.quit();
+});
+
+test('drive: at the wheel at once, another vehicle in place of this one', async () => {
+  const r = await roam({ at: [0, -240] });
+  const { system, player } = r;
+  assert.equal(r.cmd['freedrive.state'](), null);
+  r.cmd['freedrive.reset']();
+  r.frames(3);
+  const first = system.car;
+  const s = r.cmd['freedrive.state']();
+  assert.equal(first.type, 'hatch_a');
+  assert.ok(s.upright > 0.95 && s.id === first.id && s.onGround >= 3, JSON.stringify(s));
+  assert.ok(world_dist(r, s) < 4, 'on a road');
+  r.cmd['freedrive.vehicle']('bus_a');
+  r.frames(6);
+  const t = r.cmd['freedrive.state']();
+  assert.deepEqual([t.type, first.alive, player.state], ['bus_a', false, 'vehicle']);
+  assert.ok(Math.hypot(t.x - s.x, t.z - s.z) < 1 && turn(t.heading, s.heading) < 0.1);
+  r.quit();
+});
+const world_dist = (r, s) => r.ctx.world.roads.nearestEdge(s.x, s.z).dist;
+
+test('saves: the waiting car comes back where it stood; the old form puts him at its wheel', async () => {
+  const r = await roam({ at: [0, -240] });
+  r.system.bring('classic_a');
+  r.frames(30);
+  const part = JSON.parse(JSON.stringify(r.system.serialize()));
+  assert.equal(part.v, 2);
+  r.quit();
+  const again = await roam({ at: [0, -240], saved: part });
+  assert.equal(again.system.waiting.type, 'classic_a');
+  assert.ok(Math.abs(gap(again.system.waiting, part.gift)) < 0.3);
+  assert.ok(turn(part.gift.heading, again.system.serialize().gift.heading) < 0.05);
+  again.quit();
+
+  const old = await roam({ at: [0, -248], saved: { v: 1, type: 'van_a', color: 0x123456, view: 1 } });
+  old.frames(3);
+  assert.deepEqual([old.player.state, old.system.car.type, old.system.car.color, old.system.waiting], ['vehicle', 'van_a', 0x123456, null]);
+  old.quit();
+  assert.throws(() => createFreedrive(r.ctx).deserialize({ v: 9 }), /version 9/);
 });

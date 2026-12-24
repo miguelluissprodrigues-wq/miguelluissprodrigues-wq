@@ -12,7 +12,7 @@ const LONGEST = 40;                     // s
 const AHEAD = 2.2;                      // m looked ahead for walls
 
 export class Evicted {
-  /** @param {object} o `{ ctx, physics, position() → { x, y, z } of the player }` */
+  /** @param {object} o `{ ctx, physics, position() → { x, y, z } of the player, own() → his Character, never to be sent away }` */
   constructor(o) { Object.assign(this, o); this.list = []; }
 
   /**
@@ -26,7 +26,7 @@ export class Evicted {
     const { service, wheels } = vehicle.spec;
     const preset = wheels === 2 ? 'biker' : { police: 'police', ambulance: 'paramedic' }[service] || characters.pickPreset('street', ctx.rng.value('player.driver', seed));
     let who = vehicle.driver;
-    if (!who?.object3D || !who.play || who.actor) who = characters.create({ seed: seed % 40, preset });
+    if (!who?.object3D || !who.play || who.actor || who === this.own()) who = characters.create({ seed: seed % 40, preset });
     characters.root.add(who.object3D);
     const o = who.object3D;
     o.position.set(out.x, out.y, out.z);

@@ -64,12 +64,12 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
   each. `nearBars` holds rails, aerials and washing: the only material with `discard`, so that roofs and trim do not pay for it.
   Positions are 16-bit numbers around the middle of a piece (8 bytes a vertex, 2 mm in 130 m), scaled by the matrix of its instance. LOD1 is one piece per quadrant, hidden while that quadrant shows LOD0. A removed piece leaves its range
   to the next that fits; when nothing fits the buffers are compacted, a few pieces per slice, then grown (one
-  slice). Both happen inside a build job; between two slices the batch is whole and can be drawn and changed. First capacities are `KNOBS.room` (on a phone `ultra` has nearly those of `high`, because it has its rings), vertices per footprint vertex of the fullest quadrant or tile (`manifest.max`): what the fullest place of the real world needs, with a little for tiles that leave late.
+  slice). When the tier goes up every batch is asked to have the first size of the new tier (`Batch.want`) and grows to it once: one batch a frame (`grow`, in `preRender`), or when a piece finds no room before that. Both happen inside a build job; between two slices the batch is whole and can be drawn and changed. First capacities are `KNOBS.room` (on a phone `ultra` has nearly those of `high`, because it has its rings), vertices per footprint vertex of the fullest quadrant or tile (`manifest.max`): what the fullest place of the real world needs, with a little for tiles that leave late.
 - **Shadows.** `nearShadow` is a batch of bare positions that draws in the shadow pass only (it empties its draw
   list in `onBeforeRender`): walls, roof planes with soffits, balcony slabs. It takes the place of the proxy index
   range of DESIGN 4.4, which `setDrawRange` cannot select inside a `BatchedMesh`. Shown for LOD0 quadrants within
   `shadowDistance` + 100 m of the focus. LOD1 and far never cast.
-  Into the third cascade (65 m and more away, texels of 40 cm) only walls and roofs are drawn: the small things (balconies, soffits, chimneys, insides of parapets) come last
+  Into the last cascade (65 m and more away on High, 35 m on Medium; texels of 30 to 40 cm) only walls and roofs are drawn: the small things (balconies, soffits, chimneys, insides of parapets) come last
   in the index of a piece (`Writer.fine`, `core` of a piece), and the batch shortens its ranges while that cascade is drawn (`distant`).
 - **Façades** are drawn by one shader from bytes in the vertices. Storeys hang from the eave; the rest down to the
   ground is a closed base. Storeys inside a slope have no openings. Bays keep 0.4 m from both ends of a wall.
@@ -81,17 +81,18 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
   in the first storey above the ground (`low` of the panel). A garage goes beside it where the ground is within −0.45 to +0.35 m of the floor, else there is none.
   Steps lead up to every house and shop door more than 12 cm above the ground: a flight, or on Low one block with a slope (`steps` in details.js).
   Curtain walls (`glass`) have a door of two glass leaves and never shops.
-- **Surfaces.** Every wall reads one layer of the material library (`plaster`, `roughcast`, `flaked`, `ashlar`, `rubble`, `concrete`,
-  `ribbed`; by style and by the age a house gets from its seed) for tone and relief, `stains`, and on High `noise`. Medium the same without `noise`;
-  Low and LOD1 `stains` only, no relief. Dirt has causes: streaks under the eave and under sills, damp at the foot, lichen on walls
+- **Surfaces.** A wall has one layer of the material library (`plaster`, `roughcast`, `flaked`, `ashlar`, `rubble`, `concrete`,
+  `ribbed`; by style and by the age a house gets from its seed) for tone and relief, and `stains`. High reads both, Medium **one of the two**: plaster its grain
+  within about 8 m and its streaks beyond 14 m, some of both between them (two reads, there alone), masonry and sheet always their own layer; Low and LOD1 `stains` only. A tiled front reads its design in place of the layer.
+  Layers fade to their mean (`MEANS`, `TILE_MEANS`) and are then not read, see Cost. Dirt has causes: streaks under the eave and under sills, damp at the foot, lichen on walls
   that look north, rust under old rails; plaster comes off old houses low down, under the eave and near sea level. Shops look after their front.
 - **Openings.** Recessed by a parallax step (not on Low, not at LOD1). Within `kit[0]` metres of the camera surrounds with sills, shutters (one
   pair in seven closed) and roller boxes are instances (`kit.js`); the shader leaves out what stands there (`uKit`: centre and reach),
   and both use the rule of `openings.js`. The list is made anew every 7 m in a job, and changes places in one step with the uniform.
   They cast shadows within `kit[1]` metres, not into the third cascade.
 - **Glass.** A pane mirrors a row of houses 12 to 20 m opposite (hashed, lit by the key light), the road and `uEnvMap` above the roofs.
-  When G3's reflections or a scene cube exist, `bStreet` in `wallshader.js` is the one function to replace. Within 42 to 55 m there is a room behind
-  the glass: a box with a picture on its back wall, one plane of furniture, a lamp, daylight that falls off inwards; curtains and nets on the pane.
+  When G3's reflections or a scene cube exist, `bStreet` in `wallshader.js` is the one function to replace; beyond some 60 m a pane mirrors the captured sky alone. Where a pane is large on the screen (homes within about 22 m of a phone
+  held level, shops within about 40 m) there is a room behind the glass: a box with a picture on its back wall, one plane of furniture, a lamp, daylight that falls off inwards; curtains and nets on the pane.
   Which room: `roomAt(seed, storey, col)` for homes, the trade for shops: **interiors that get built must use the same rule.** At night floors are
   livelier or darker by hash, one lit window in twenty is a television.
 - **Shops.** Records with the shop flag, and by chance (16 % per lively facility within 130 m, 72 % at most) ground floors of terraces, townhouses, flats and commercial
@@ -132,15 +133,98 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
 | real balconies, cornices, awnings | no (painted balconies) | no (painted) | LOD0 | LOD0 |
 | chimneys | plain, LOD0 | full; plain at LOD1 | full; plain | full; plain |
 | roof clutter, solar panels | no | LOD0 | LOD0 | both |
-| relief, glass that mirrors the street, weathering | no | yes | yes | yes |
-| rooms behind panes | no | shops only | all, offices behind curtain walls too | as high |
-| kit: built within, casts shadows within | – | – | 60 m, 36 m | 90 m, 30 m |
+| relief, glass that mirrors the street, weathering | no | yes, relief or streaks, mirrored houses without windows | yes | yes |
+| rooms behind panes | no | shops only | all, offices behind curtain walls too | as high, further away |
+| kit: built within, casts shadows within | – | – | 48 m, 32 m | 90 m, 30 m |
 | doors of sheds | painted | with frame and window; painted at LOD1 | same | same |
 | paving round houses | coarse | with edges | with edges | with edges |
 | hanging signs, aerials, air conditioners, dishes, washing | no | LOD0 | LOD0 | LOD0 |
 | tile designs and rooms | 8 × 128² | 16 × 256² | 16 × 256² | 16 × 256² |
 | sign atlas (one channel) | 512 × 832 | 1024 × 1664 | same | same |
 | far threshold | 270 m², boxes, within 3 km | 80 m² | 40 m² | 20 m² |
+
+## Cost of a pixel
+
+`tests/e2e/buildings.cost.mjs` counts every texture read of the fragment shaders as they run (it instruments the shaders on their way to WebGL), at the size of the phone's
+picture, held level (High 2233 × 1030, Medium 1803 × 832, Low 1375 × 634); `UPRIGHT=1` holds it upright. It fails when a pixel reads more of its own than below.
+Rules of the façade shader: what fills a bay is worked out before anything is read; behind a pane or a door leaf the wall is not read; a room is read only in pixels that are
+all pane; a layer below a pixel's size gives way to its mean. `REACH` in `wallshader.js` holds all distances, as metres of wall across a pixel.
+
+Most reads in one pixel, own reads (the light of core comes on top: at most 8 in the overlap of two cascades and 3 for the sky, on High and Medium):
+
+| | high before | high now | medium before | medium now | low before | low now | ultra now |
+|---|---|---|---|---|---|---|---|
+| wall near | 4 (streaks, noise, layer, letters or number) | 3 (streaks, layer or tiles, letters or number) | 3 | 2 | 2 | 2 | 3 |
+| pane near | 6, on tiles 7 | 3 (sky, room, furniture) | 5, on tiles 6 | 2 (room and furniture, or sky) | 2 to 3 | 1, edge 2 to 3 | 3 |
+| roofs, trim near | 2 | 2, one beyond the grain | 2 | 1, a pane or panel's edge 2 | 2 | 1 to 2 | 2 |
+| kit | 1 | 1 within 15 m, then 0 | – | – | – | – | 1 |
+| rails | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| LOD1 walls | 2 to 3 | 1, with panes 2 | same | same | same | same | same |
+| far field | 0 (one in the vertex shader) | 0 | 0 | 0 | 0 | 0 | 0 |
+
+Mean own reads over the pixels of the buildings, before → now, and milliseconds of software rendering of the buildings alone with the same light code (a rough measure of arithmetic, not
+of a phone; best of five, on a shared machine):
+
+| view | high reads | ms | medium reads | ms | low reads | ms |
+|---|---|---|---|---|---|---|
+| camoes | 3.53 → 1.82 | 1823 → 1481 | 2.76 → 0.96 | 979 → 659 | 1.76 → 1.58 | 269 → 206 |
+| trad3m | 2.78 → 1.76 | 1362 → 1118 | 2.23 → 0.99 | 684 → 517 | 1.12 → 0.96 | 154 → 140 |
+| shop3m | 3.05 → 1.76 | 2552 → 1878 | 2.56 → 1.03 | 1368 → 905 | 1.29 → 0.97 | 366 → 256 |
+| oldstreet | 2.82 → 1.71 | 2382 → 1756 | 2.43 → 0.91 | 1323 → 788 | 1.38 → 1.11 | 285 → 220 |
+| apartments | 2.81 → 1.62 | 843 → 600 | 2.07 → 0.91 | 394 → 254 | 1.10 → 0.92 | 104 → 78 |
+| villa | 2.55 → 1.64 | 1143 → 892 | 1.92 → 0.94 | 693 → 457 | 1.03 → 0.96 | 138 → 128 |
+| suburb | 2.08 → 1.06 | 992 → 688 | 1.59 → 0.88 | 603 → 411 | 1.03 → 0.87 | 128 → 110 |
+| roofs | 2.01 → 1.03 | 2050 → 1305 | 1.65 → 0.89 | 1176 → 759 | 1.23 → 0.87 | 309 → 235 |
+
+**All reads of a pixel**, the light of core included (sun's shadow map, captured sky, three's table for the gleam), mean over the pixels of the buildings, phone held level. Medium was 76 to 91 % of High
+until the afternoon of 24 December, because both paid the same light; it is now lit by Lambert's law with one shadow comparison (`MATTE`, `ONE_TAP` in shaders.js), and the test holds it to 60 % in every view:
+
+| view | high before → now | medium before → now | medium / high | low |
+|---|---|---|---|---|
+| camoes | 8.12 → 7.97 | 7.32 → 2.87 | 36 % | 1.58 |
+| trad3m | 7.89 → 7.82 | 7.19 → 3.06 | 39 % | 0.96 |
+| shop3m | 4.51 → 4.42 | 3.41 → 2.09 | 47 % | 0.97 |
+| oldstreet | 6.22 → 6.15 | 5.39 → 2.48 | 40 % | 1.11 |
+| apartments | 7.05 → 7.01 | 6.30 → 2.74 | 39 % | 0.92 |
+| villa | 5.23 → 5.11 | 4.40 → 2.39 | 47 % | 0.96 |
+| suburb | 6.44 → 6.30 | 5.29 → 2.58 | 41 % | 0.87 |
+| roofs | 5.91 → 5.78 | 4.77 → 2.50 | 43 % | 0.87 |
+| glass3m | 4.39 → 4.38 | 3.55 → 1.82 | 42 % | 0.83 |
+
+(Before: with the light pass, before this change.) The most a pixel of a building reads is 14 on High (limit 22), 5 on Medium (13; it was 10) and 3 on Low (8). Rails and aerials fell from 11 to 3 on High, LOD1 walls from
+9 to 7, the far field from 2 to 1. Arithmetic: software rendering takes on Medium about 60 to 77 % of High's time a pixel once the time of the vertices is taken off (it was 63 to 100 %, vertices included);
+that is a rough figure of a loaded machine, not of a phone, and in the views from above it stays over 60 %.
+
+What is lit without a gleam (Lambert): façades, roofs and trim on Medium; LOD1, the far field, rails and the kit on every tier. `bMatte` adds what the gleam of a rough surface gives on average, so tiers and LODs meet in tone (mean difference in
+sRGB under 2 % by day). High and Ultra keep the full light on façades, roofs and trim near the camera: there it costs one read of eight and 1 to 10 % of the time in software.
+
+Reads of a vertex: batches 6 (`BatchedMesh`: 1 for the index of the instance, 4 for its matrix; 1 for the shade of the clouds), casters 5, kit 1, far field 2 (tile mask, clouds); on Low, which has no cloud shade, 5, –, 0 and 1.
+
+A read on a wall seen from the side is at most 4 times longer than wide on High (2 on Medium, 8 on Ultra), which bounds the samples of the filter.
+
+Sheets with holes (`nearBars`): counted whole and as if no wall hid them, a covered pixel has 1.1 to 1.7 of them on average on High, 1.0 to 1.2 on Medium, none on Low (`cost-sheets-*.png`). Nothing is blended.
+
+What each knob buys, for a pace keeper that sheds load in steps:
+
+| knob | saves |
+|---|---|
+| `REACH[3].home`, `.shop`, `.front` (rooms) | 2 reads a pane; `front` alone 1 |
+| `REACH[3].street` | arithmetic in every pane, no read; not measured apart |
+| `REACH[3].grain`, `.blocks` | 1 read on every wall nearer than that |
+| `REACH[*].lean` | samples of the filter on walls seen from the side |
+| `kit` (metres built, metres casting) | 48 m: 3 main and up to 4 shadow calls, 6 000 to 28 000 triangles |
+| `near.balconies` | slabs, rails, cornices and awnings: triangles, and the only sheets with holes that are common; not measured apart, needs a rebuild |
+| `shader` 3 → 2 | façades, roofs and trim: 1.5 own reads and 3 to 5 in all a pixel; compiled beside the game, no rebuild needed |
+| `REACH[2].street`, `.reveal` | arithmetic of the mirrored houses beyond some 28 m and of the depth of openings beyond some 70 m |
+| `lightOf(3)` → matte (not used) | 1 read and the gleam of lamps on tiles and wet walls on High |
+
+No hitch (`tests/e2e/buildings.hitch.mjs`): all programs are compiled behind the loading screen, the far field's too (a triangle of no size stands in for it); the shadow casters no longer
+compile a façade shader they never used. After a change of tier the old façades draw until the new shader is ready. In Node no part of the work on the fullest tile takes more than 0.4 ms
+between two yields (best of four passes; a unit test holds it under 4 ms), pieces cut, packed and put into the batch included.
+
+What was given up: rooms of homes beyond 22 m and of shops beyond 45 m show a lit or dark pane with the shade of a room; large soft blotches of the old noise layer; on Medium wall relief and streaks
+at once, trims with grain, windows in the mirrored houses; relief of plaster beyond some 60 m. On Medium also: the gleam of street lamps on tiled fronts, of wet walls and of metal sheets, old glass that is not quite flat, and soft
+shadow edges on houses: within a few metres of a wall the edge of a shadow shows the texels of the map as teeth. The ground (not ours) keeps the soft filter.
 
 ## Measured
 
@@ -151,20 +235,34 @@ Birre), `tests/e2e/buildings.data.mjs`. `gpuMB` includes core's own targets (78 
 | tier | main calls | main triangles | shadow triangles | `gpuMB` |
 |---|---|---|---|---|
 | low | 11 | 130 500, far boxes included (A.7: 125 k + 40 k) | none | 34 |
-| medium | 22 | 608 000 | 155 000 | 143 |
-| high | 25 (A.7: 30) | 723 000 | 206 000 (of 350 000 for everyone; all cascades) | 182 |
-| ultra | 25 | 1 042 000 | 336 000 | 286 |
+| medium | 22 | 610 000 | 87 000 | 153 |
+| high | 25 (A.7: 30) | 713 000 | 118 000 (of 350 000 for everyone; all cascades) | 175 |
+| ultra | 25 | 1 047 000 | 237 000 | 274 |
+
+Before the detail pass (23 December, afternoon) High had 21 calls, 651 000 and 211 000 triangles. The four calls and a tenth more triangles are the surrounds, sills and shutters built near the
+camera (three calls) and the rails in a batch of their own, which keeps `discard` out of roofs and trim.
 
 That is the system alone. The shadow map of the whole picture, with environment, post, terrain, ocean, vegetation and streets, all three cascades drawn in one frame
-(`tests/e2e/buildings.shadow.mjs`; High, four places, 17:00 and 20:00, four directions): highest 308 000 triangles in a street in Parede at 20:00, 249 000 of them buildings; before the
-lighter third cascade it was 391 000. A frame in which only the due cascades are drawn has about 210 000 there. Traffic and people are not in these figures: 42 000 are left for them.
+(`tests/e2e/buildings.shadow.mjs`; High, four places, 17:00 and 20:00, four directions): highest 301 000 triangles in a street in Parede at 20:00, 246 000 of them buildings; before the
+lighter third cascade it was 391 000. A frame in which only the due cascades are drawn has about 204 000 there. Traffic and people are not in these figures: 49 000 are left for them.
 
 Of the own memory the pictures take 5.3 MB, the sign atlas 2 MB. The buffers shrank by about 30 MB on High (16-bit positions, first sizes measured again over the
-whole map with a 125 m grid of places). The kit: 230 to 970 surrounds, up to 430 pairs of shutters, 10 000 to 42 000 triangles, 3 main calls, 2 calls for
-every shadow map. Texture units bound, with shadow and environment maps: façades 10 (6 on Low), roofs and trim 9, rails 6, kit 5, far field 5.
+whole map with a 125 m grid of places). The kit: 6 000 to 28 000 triangles, 3 main calls, 2 calls for
+every shadow map. Texture units bound, with shadow and environment maps: façades 10 (Medium 9, Low 6), roofs and trim 9 (8, 5), rails 5, kit 4, far field 4.
+
+At the size of the reference phone's picture, the system alone, worst of the same places and directions (`PHONE=wide` or `upright` of `buildings.data`; shadow: every cascade in one frame):
+
+| tier, picture | main calls | main triangles | shadow triangles | `gpuMB` |
+|---|---|---|---|---|
+| high, 2233 × 1030 | 25 | 728 000 | 119 000 | 191 |
+| high, 1030 × 2233 | 20 | 569 000 | 108 000 | 191 |
+| medium, 1803 × 832 | 22 | 626 000 | 99 000 | 160 |
+| medium, 832 × 1803 | 17 | 504 000 | 82 000 | 160 |
+| low, 1375 × 634 | 11 | 138 000 | none | 34 |
+| low, 634 × 1375 | 9 | 92 000 | none | 34 |
 
 Building in Node on the loaded build machine: 0.5 ms a record at LOD0 of High on average; in the five fullest tiles no step between two yields takes 0.5 ms
-(best of four passes). In Chromium with software GL beside a dozen processes the fullest tile (`12_14`) takes 280 to 520 ms of job time, the longest slice was 14 to 18 ms.
+(best of four passes; wall clock on a machine with twice as many processes as cores is another matter). In Chromium with software GL beside a dozen processes the fullest tile (`12_14`) takes 280 to 520 ms of job time, the longest slice was 14 to 18 ms.
 No frame time has been measured on a GPU.
 
 ## Tests
@@ -173,13 +271,17 @@ No frame time has been measured on a GPU.
 the real map, every shop door of it against the ground, winding of everything built); `node tests/e2e/run.mjs buildings`: `stream` (S5 after every slice,
 hand-off, teleports, tiers, commands, disposal), `look` (pictures of the fixture with `physics` and `debugworld`),
 `data` (budgets on the real world), `shadow` (the dearest frame of the shadow map with everything in the picture),
-`views` (the evidence pictures by day and at night, on High on an upright and a wide phone too, texture units; `data`, `shadow` and `views` print SKIPPED without `data/`). Pictures: `tests/out/buildings/`.
+`cost` (texture reads of every pixel and vertex, Medium against High, sheets over each other, software timing with `COST_TIME=1`), `walls` (no bare plaster on Medium between 6 and 32 m), `hitch` (no program compiled in play, change of tier, batches grow once),
+`views` (the evidence pictures by day and at night, on High on an upright and a wide phone too, texture units; `data`, `shadow`, `cost`, `hitch` and `views` print SKIPPED without `data/`). Pictures: `tests/out/buildings/`.
 
 ## Known limits
 
-- No frame rate has been measured on a real GPU. The façade shader is the most expensive part: on High 3 reads of the library, one more on tiles and letters, 2 to 3 more on panes with a room.
-- Medium has a shorter façade shader than High: the first change between the two compiles it.
-- Growing a batch is one slice (copy of all its buffers), up to 15 ms. With the capacities above it no longer happens on the real world.
+- `TILE_MEANS` and `MEANS` were measured once from the drawn layers: whoever redraws a design or a wall layer measures them again, or walls change tone with distance.
+- No frame rate has been measured on a real GPU. The façade shader is the most expensive part: see Cost of a pixel.
+- Growing a batch is one slice (copy of all its buffers), up to 15 ms. With the capacities above it does not happen on the real world while the tier stays
+  (`data` checks it at the four densest places). A change of tier upwards grows every batch once, one a frame: 0.5 to 7 ms of copying on the loaded build machine, and that frame uploads the whole new buffer, up to about 30 MB (roofs and trim).
+  Going down keeps the larger buffers.
+- `distant` reads `_cameras` of the sun's shadow, a private field of core. If it goes, `init` reports an error (every test that opens the towns fails) and the small things are drawn into the last cascade as well.
 - 989 of 60 122 buildings with windows have no door: 565 have no free wall wide enough, the rest no wall where the
   ground and the neighbours allow one.
 - The painted plinth of a house whose ground falls away more than 0.6 m below its floor ends in mid-wall.

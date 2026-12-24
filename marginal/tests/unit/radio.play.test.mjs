@@ -105,3 +105,14 @@ test('memory: every piece fits, and going round the dial stays below 12 MB', asy
 });
 
 test('tiers, dial, strings', () => { assert.equal(TIERS.low.voices, 16); assert.equal(TIERS.high.voices, 28); assert.deepEqual(DIAL, ['off', ...STATION_IDS]); assert.deepEqual(Object.keys(STRINGS.en).sort(), Object.keys(STRINGS.pt).sort()); });
+
+test('warmed before anybody listens: the first station plays at the first call', async () => {
+  const { t, settle, told } = rig(); const kinds = []; const { run } = t; t.run = (fn, label, idle) => { kinds.push([label, Boolean(idle)]); return run(fn, label, idle); };
+  t.warm('marginal98'); await settle(); assert.deepEqual(kinds, [['radio.piece', true]]); assert.equal(t.air, null); t.on('marginal98'); await Promise.resolve(); await Promise.resolve(); assert.equal(kinds.length, 1, 'not written twice'); t.pump(0); assert.ok(t.playing()); assert.equal(told.length, 1);
+});
+
+test('who listens does not wait behind idle work: what is still to be done is asked for again', async () => {
+  const jobs = []; const t = new Transmitter({ run: (fn, label, idle = false) => { jobs.push([label, idle]); return new Promise(() => {}); }, samples: null, tier: () => TIERS.high, random: () => 0.5, onTrack() {} }); t.warm('linhanoite'); t.on('linhanoite'); assert.deepEqual(jobs, [['radio.piece', true], ['radio.piece', false]]);
+  const asked = []; const s = new Samples((fn, label, idle) => { asked.push(idle); return new Promise(() => {}); }); s.want(['kick:60'], true); s.want(['kick:60'], true); s.want(['kick:60']); s.want(['kick:60']); assert.deepEqual(asked, [true, false]);
+  s.wantHall(48000, true); s.wantHall(48000, true); s.wantHall(48000); s.wantHall(48000); assert.deepEqual(asked, [true, false, true, false]);
+});

@@ -156,7 +156,7 @@ Before = the build the owner called slow (24 December, with core's nine comparis
 Ultra pays what high pays. Besides the reads the pixel lost: the physical model for every lamp and the sun (kept for the gloss of the sun on near leaves on high), the second and third cascade, the mask of the tiles.
 Medium pays 43, 50, 50, 67 and 40 % of high: `cover` is above the 60 % asked for, on 0 to 2 % of the picture there.
 
-What each knob buys, for the pace keeper (high, view `wood` unless named):
+What each knob buys, for the pace keeper (high, view `wood` unless named; worked out from the counts of the view, not measured one by one):
 
 | knob | saves |
 |---|---|
@@ -175,24 +175,40 @@ What each knob buys, for the pace keeper (high, view `wood` unless named):
 `FLORA_OVERDRAW=1 FLORA_SIZE=640x360` of `flora.views`, terrain and flora alone: layers on the pixels where they are, and pictures of the count (`tests/out/flora/odf-*-{runs,kept,cut}.png`, 25 grey levels a layer).
 `cut`: cut-out leaves that stay; `kept`: with wood, grass and cores; `runs`: how often a shader runs, with the parts it cuts away (an upper bound: a piece of 20 triangles does not hide itself).
 
-@@OVERDRAW@@
+| view | low: runs / kept / cut | medium | high |
+|---|---|---|---|
+| wood | 2.98 / 1.42 / 1.34 | 4.86 / 2.29 / 1.63 | 4.09 / 2.19 / 1.72 |
+| avenue | 2.50 / 1.64 / 1.56 | 2.93 / 2.07 / 1.57 | 2.99 / 2.22 / 1.63 |
+| hedge | 2.29 / 1.51 / 1.36 | 3.12 / 2.08 / 1.65 | 3.26 / 2.28 / 1.63 |
 
-So no pixel holds more than two cut-out layers on average, but the shader still runs three to five times where crowns stand; half of those runs end after one read. Before the order of drawing, the cores, the
-narrow stems and the shorter `near` it ran 4.5 to more than 6.3 times.
+So no pixel holds more than two cut-out layers on average, but the shader still runs three to five times where crowns stand; half of those runs end after one read. With culling and the shorter `near`
+in place, but before the cores, the order of the cards and the narrow stems, the tool counted 6.3 (wood), 4.5 (avenue) and 4.6 (hedge) on high, in coarser pieces that overstate it; the slow build itself was not counted this way.
 
 ## Measured (24 December, after the cost pass)
 
 `tests/e2e/flora.views.mjs`, 1280 × 720 (phone: 932 × 430), real world, with sky, ground, sea, buildings, streets and one car. Share of flora: main calls + shadow calls,
 main triangles, triangles in the near cascade:
 
-@@TABLE@@
+| view | low | medium | high | high, phone upright (430 × 932) | ultra on a phone |
+|---|---|---|---|---|---|
+| avenue | 10 + 0, 7 k, 0 | 12 + 10, 46 k, 7 k | 14 + 11, 116 k, 19 k | 13 + 11, 90 k, 19 k | |
+| hedge | 12 + 0, 12 k, 0 | 23 + 13, 72 k, 10 k | 26 + 15, 154 k, 24 k | 22 + 15, 135 k, 24 k | 27 + 15, 163 k, 24 k |
+| wood | 9 + 0, 16 k, 0 | 11 + 6, 112 k, 22 k | 12 + 8, 259 k, 39 k | 11 + 8, 214 k, 39 k | 12 + 8, 282 k, 39 k |
+| lawn | 5 + 0, 2 k, 0 | 5 + 6, 36 k, 3 k | 6 + 9, 127 k, 7 k | | |
+| shade | | | 22 + 20, 122 k, 20 k | | |
+| palms | | | 10 + 10, 42 k, 7 k | | |
+| villa | | | 20 + 10, 80 k, 19 k | | |
+| corner | | | 20 + 14, 186 k, 14 k | | |
+
+The wide phone view of 932 × 430 on high: wood 282 k, hedge 163 k main triangles; on medium 121 k and 77 k. Shadow calls vary by the cascades that are due in the frame. Ultra on a computer was not measured again.
 
 High before this pass (the slow build): avenue 18 + 30, 228 k, 21 k; hedge 27 + 43, 344 k, 28 k; wood 12 + 18, 496 k, 43 k; shade 26 + 44, 326 k, 23 k; lawn 8 + 15, 235 k, 8 k.
-On 23 December (the fast build): avenue 13 + 2, 148 k, 39 k; wood 11 + 2, 303 k, 72 k; lawn 10 + 2, 142 k, 14 k. So the triangles, main and shadow, are below those of the fast build; the calls are not:
-the shadow pass has 6 to 13 more on average (up to 18), all but three of them in the near cascade: one a tree species that stands within 36 m, for the shadow of its own leaves on road and car. The main pass has up to 12 more in garden streets, for hedges, beds, creepers and trees with twigs.
+On 23 December (the fast build): avenue 13 + 2, 148 k, 39 k; wood 11 + 2, 303 k, 72 k; lawn 10 + 2, 142 k, 14 k. So the triangles in the main pass and in the near cascade are below those of the fast build in these places; the calls are not:
+the shadow pass has 6 to 18 more, all but three of them in the near cascade: one a tree species that stands within 36 m, for the shadow of its own leaves on road and car. The main pass has up to 12 more in garden streets, for hedges, beds, creepers and trees with twigs.
 
-Tracked memory (MB): leaves 10.7 + normals 5.3, bark 1.7, impostors 18.0, meshes 5.4, ground colours 0.4: 42 on medium, high and ultra. Low: leaves 2.7, impostors 10.1,
-meshes 0.5: 13. Texture units on High, those of core counted, in the fragment shader: meshes 5, impostors 3, cover 2, grass 2.
+Tracked memory (MB): leaves 10.7 + normals 5.3, bark 1.7, impostors 16.0, meshes 4.0, ground colours 0.4: 38 on medium, high and ultra (42 before). Low: leaves 2.7, impostors 9.0,
+meshes 0.4: 12. Texture units on High, those of core and of the vertex shader counted: meshes 6, impostors 5, cover 4, grass 4, casters 1; on Low 2 at most. Six programs, all compiled
+and drawn once behind the loading screen (`flora.world` checks that none comes later).
 
 Hooks of flora on the loaded build machine, camera moving 0.4 m and turning 1° a frame: median 0.4 ms. Every 5 m the casters and the colours of the ground come on top. In play the jobs of tiles and quadrants run in slices of 0.06 and 0.2 ms on average;
 28 of 11 449 and 34 of 2 345 took more than 4 ms with the machine twice overloaded. The jobs of the loading screen are coarser: a cell of the leaf atlas or a tree with twigs is made in one piece, 5 to 50 ms there. They run at `init` only (start, and a change to or from Low).

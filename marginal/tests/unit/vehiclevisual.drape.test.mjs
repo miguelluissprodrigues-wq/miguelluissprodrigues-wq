@@ -63,9 +63,9 @@ for (const id of Object.keys(DESIGNS)) {
       const share = sunk(m, body, over);
       assert.ok(share < 0.02, `${(share * 100).toFixed(1)} % of them are under the paint`);
       if (DESIGNS[id].livery === 'police') {
-        const yellow = triangles(m, (i) => mat[4 * i] === MAT.fixed && m.col[4 * i] === 0xe9 && m.col[4 * i + 1] === 0xd2);
-        assert.ok(yellow.length > 0);
-        assert.equal(sunk(m, body, yellow), 0, 'the yellow line');
+        const coral = triangles(m, (i) => mat[4 * i] === MAT.fixed && m.col[4 * i] === 0xe8 && m.col[4 * i + 1] === 0x60);
+        assert.ok(coral.length > 0);
+        assert.equal(sunk(m, body, coral), 0, 'the coral line');
       }
     });
   }

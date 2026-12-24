@@ -185,7 +185,7 @@ export class Shell {
   cast(x, y, n, dx, dy, dn, max = 2.4) {
     let a = 0;
     let b = max;                                              // the body is convex along such a line
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 14; i++) {                            // to a twentieth of a millimetre: less shows in what a bumper mirrors
       const m = (a + b) / 2;
       if (this.inside(x + dx * m, y + dy * m, n + dn * m)) a = m;
       else b = m;
@@ -218,8 +218,9 @@ export class Shell {
       let i = 0;
       while (i < pts.length - 2 && a > len[i + 1]) i++;
       const t = clamp((a - len[i]) / Math.max(len[i + 1] - len[i], 1e-6), 0, 1);
-      const j = Math.max(0, i - 1); const k = Math.min(pts.length - 1, i + 2);
-      const tx = pts[k][0] - pts[j][0]; const tn = pts[k][1] - pts[j][1];
+      // The direction of the outline, blended from point to point: steps in it would show in what a bumper mirrors.
+      const [a0, a1, b0, b1] = [pts[Math.max(i - 1, 0)], pts[i + 1], pts[i], pts[Math.min(i + 2, pts.length - 1)]];
+      const tx = lerp(a1[0] - a0[0], b1[0] - b0[0], t); const tn = lerp(a1[1] - a0[1], b1[1] - b0[1], t);
       const l = Math.hypot(tx, tn) || 1;
       const s = f ? 1 : -1;
       return [lerp(pts[i][0], pts[i + 1][0], t), lerp(pts[i][1], pts[i + 1][1], t), (s * tn) / l, (-s * tx) / l];

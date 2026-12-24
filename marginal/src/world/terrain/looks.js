@@ -1,8 +1,11 @@
 /**
  * The class table of the terrain material: how each of the 26 surface classes looks. One authored
  * entry per class; `classUniforms` packs them into the `uTerClass` uniform array. Runs in Node.
+ *
+ * Uniform vectors are scarce (WebGL 2 promises a fragment shader 224), so the tables travel as 16-bit floats, two to a number:
+ * the shader takes them apart with `unpackHalf2x16`. They keep 11 bits, which is an eighth of a step of the screen or less.
  */
-import { Color } from 'three';
+import { Color, DataUtils } from 'three';
 import { LAYERS } from '../../gfx/matlib/layers.js';
 
 /**
@@ -43,44 +46,56 @@ export const LOOKS = {
 /** Whether `name` is a surface class with a look; false for names every object inherits. */
 export const hasLook = (name) => Object.hasOwn(LOOKS, name);
 
-/** Vec4s per class in `uTerClass`. */
-export const STRIDE = 4;
+/** Rows (uvec4) of a class in `uTerClass`. */
+export const STRIDE = 2;
 
-/**
- * Pack the table for the shader, in the order of the class ids:
- * [a, rough] [b, detail layer] [c, accent] [1 / tile, contrast, bump, soak]. Colours are linear.
- * @param {object[]} surface `world.classes.surface`
- * @param {(name: string) => number} layer number of a layer in the texture (`matlib.layer`)
- * @returns {Float32Array} surface.length · 16 numbers
- */
-export function classUniforms(surface, layer) {
-  const out = new Float32Array(surface.length * STRIDE * 4);
-  const colour = new Color();
-  surface.forEach((entry, id) => {
-    const k = LOOKS[entry.name];
-    if (!hasLook(entry.name)) throw new Error(`terrain has no look for surface class ${entry.name}`);
-    const o = id * STRIDE * 4;
-    colour.set(k.a).toArray(out, o);
-    out[o + 3] = k.rough;
-    colour.set(k.b).toArray(out, o + 4);
-    out[o + 7] = layer(k.detail);
-    colour.set(k.c).toArray(out, o + 8);
-    out[o + 11] = k.accent;
-    out[o + 12] = 1 / k.tile;
-    out[o + 13] = k.contrast;
-    out[o + 14] = k.bump;
-    out[o + 15] = k.soak;
-  });
+/** The nearest 16-bit float. three's own conversion cuts off instead of rounding. */
+function half(value) {
+  const h = DataUtils.toHalfFloat(value);
+  const off = (x) => Math.abs(DataUtils.fromHalfFloat(x) - value);
+  return off(h + 1) < off(h) ? h + 1 : h;
+}
+
+/** @param {ArrayLike<number>} values an even number of them @returns {Uint32Array} what `unpackHalf2x16` takes apart, filled up to whole rows of four */
+export function packHalves(values) {
+  const out = new Uint32Array(4 * Math.ceil(values.length / 8));
+  for (let i = 0; i < values.length; i++) out[i >> 1] |= half(values[i]) << (i & 1 ? 16 : 0);
   return out;
 }
 
 /**
+ * Pack the table for the shader, in the order of the class ids:
+ * [a, rough] [b, detail layer] [c, accent] [100 · tile, contrast, bump, soak]. Colours are linear. The tile is a whole number of
+ * centimetres because it must be exact: it is multiplied with places kilometres from the origin.
+ * @param {object[]} surface `world.classes.surface`
+ * @param {(name: string) => number} layer number of a layer in the texture (`matlib.layer`)
+ * @returns {Uint32Array} `packHalves` of 16 numbers a class
+ */
+export function classUniforms(surface, layer) {
+  return packHalves(surface.flatMap(({ name }) => {
+    if (!hasLook(name)) throw new Error(`terrain has no look for surface class ${name}`);
+    const k = LOOKS[name];
+    const tile = Math.round(100 * k.tile);
+    if (Math.abs(tile - 100 * k.tile) > 1e-6 || tile > 2048) throw new RangeError(`terrain: tile of ${name} must be whole centimetres, at most 20.48 m`);
+    const colour = (hex) => new Color(hex).toArray();
+    return [...colour(k.a), k.rough, ...colour(k.b), layer(k.detail), ...colour(k.c), k.accent, tile, k.contrast, k.bump, k.soak];
+  }));
+}
+
+/**
  * Average lightness and mask of the detail layer of each class, by id: what stands for it where it is no longer read.
- * @returns {Float32Array} 2 numbers a class
+ * @returns {Uint32Array} one number a class, `packHalves` of the two
  */
 export function detailMeans(surface) {
   const mean = Object.fromEntries(LAYERS.filter((l) => l.mean).map((l) => [l.name, l.mean]));
-  return Float32Array.from(surface.flatMap((c) => mean[LOOKS[c.name].detail]));
+  return packHalves(surface.flatMap((c) => mean[LOOKS[c.name].detail]));
+}
+
+/** Colours of the classes on the map, for `terrain.showClasses`. @returns {Uint32Array} 0xRRGGBB a class, sRGB, filled up to whole rows of four */
+export function flatColours(surface) {
+  const out = new Uint32Array(4 * Math.ceil(surface.length / 4));
+  surface.forEach((c, id) => { out[id] = new Color(c.color).getHex(); });
+  return out;
 }
 
 /** Average colour of a class as the shader paints it, linear. */

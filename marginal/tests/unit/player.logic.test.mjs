@@ -74,6 +74,24 @@ test('on foot: behind the right shoulder, looking where the player looks, never 
   for (let i = 0; i < 90; i++) { w.rig.update(1 / 60, w.subject); assert.ok(w.camera.position.x > -1.2 + 0.3, 'x ' + w.camera.position.x); }
 });
 
+test('on foot: steps aside for a post behind him, looks along the line again when he aims', () => {
+  const post = { x: 0.42, z: 2 };                                                 // behind his right shoulder, between him and the camera
+  const thin = (o, d, l) => {
+    const t = (post.x - o.x) * d.x + (post.z - o.z) * d.z; const h = Math.hypot(d.x, d.z) ** 2; const k = t / h;
+    return k > 0 && k < l && Math.hypot(o.x + d.x * k - post.x, o.z + d.z * k - post.z) < 0.3 ? { distance: k } : null;
+  };
+  const s = scene();
+  s.rig.thin = thin;
+  s.rig.cut(0); s.go(2);
+  const c = s.camera.position;
+  const from = new Vector3(0, 1.5, 0); const dir = c.clone().sub(from); const l = dir.length(); dir.divideScalar(l);
+  assert.equal(thin(from, dir, l), null, 'he is in sight');
+  assert.ok(Math.abs(s.rig.dodge) > 0.08 && Math.abs(s.rig.dodge) < 0.35, 'aside by ' + s.rig.dodge);
+  assert.equal(s.rig.yaw, 0, 'he walks as before');
+  s.subject.aiming = true; s.go(1);
+  assert.ok(Math.abs(s.rig.dodge) < 0.005);
+});
+
 test('a look by hand is kept in third person; without a free pointer the view comes round behind him', () => {
   const s = scene();
   s.rig.cut(0);

@@ -1,6 +1,6 @@
 /**
  * The real world, when it is there: budgets of A.7 at the densest places, Low and High (TIERS=medium,ultra for the others).
- * The system alone; the shadow map of the whole picture: buildings.shadow.mjs.
+ * The system alone; the shadow map of the whole picture: buildings.shadow.mjs. PHONE=wide or upright: at the size of the reference phone's picture.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -11,11 +11,16 @@ const PLACES = { townNorth: [400, -1800], oldTown: [-49, 215], parede: [5250, -2
 const HIGH = { calls: 30, triangles: 900000, shadow: 350000 };
 const LIMIT = { low: { calls: 30, triangles: 165000, shadow: 0 }, medium: HIGH, high: HIGH, ultra: { ...HIGH, triangles: 1200000 } };
 
+const LONG = { low: [1375, 634], medium: [1803, 832], high: [2233, 1030], ultra: [2464, 1137] };         // the pixels of the tier on a phone held level
+const phone = process.env.PHONE;
+
 const there = await access('data/manifest.json').then(() => true, () => false);
 if (!there) console.log('SKIPPED: no data/manifest.json');
 else {
   for (const quality of (process.env.TIERS || 'low,high').split(',')) {
-    await run({ task: 'buildings.data', sys: 'buildings', world: 'data', at: '-49,215', quality, viewport: { width: 1280, height: 720 } }, async ({ game }) => {
+    const [long, short] = LONG[quality];
+    const viewport = phone === 'wide' ? { width: long, height: short } : phone === 'upright' ? { width: short, height: long } : { width: 1280, height: 720 };
+    await run({ task: 'buildings.data', sys: 'buildings', world: 'data', at: '-49,215', quality, viewport }, async ({ game }) => {
       for (const [name, [x, z]] of Object.entries(PLACES)) {
         await game.teleport(x, z);
         const worst = { calls: 0, triangles: 0, shadow: 0 };
@@ -36,7 +41,9 @@ else {
         for (const k of Object.keys(worst)) assert.ok(worst[k] <= LIMIT[quality][k], `${quality} ${name}: ${k} ${worst[k]}`);
         assert.deepEqual(await game.cmd('buildings.check'), []);
       }
-      console.log(quality, 'slowest job', JSON.stringify((await game.cmd('buildings.count')).worst));
+      const count = await game.cmd('buildings.count');
+      console.log(quality, 'slowest job', JSON.stringify(count.worst));
+      for (const [name, b] of Object.entries(count)) if (b?.capacity) assert.equal(b.growths, 0, `${quality}: ${name} grew; KNOBS.${quality}.room is too small`);
     });
   }
 }

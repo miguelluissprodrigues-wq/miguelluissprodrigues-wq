@@ -91,7 +91,7 @@ export class Config {
     this._settings = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
     this._quality = 'medium';
     this._began = false;
-    /** Why the tier is what it is, for the device report: 'fixed' | 'player' | 'start' | 'raised' | 'lowered' | 'device' | 'crash'. */
+    /** Why the tier is what it is, for the device report: 'fixed' | 'player' | 'start' | 'held' | 'raised' | 'lowered' | 'device' | 'crash'. */
     this.reason = 'start';
     /** True while core may change the tier by itself. */
     this.autoTier = false;
@@ -103,6 +103,8 @@ export class Config {
     this.phone = false;
     /** `(tier) => tier`: what the graphics device can do; set by `Gfx`. */
     this.admit = null;
+    /** Tier that held in the last session on this phone (`gfx/pace.js`), null when there is none. */
+    this.held = null;
     /** Crash guard (docs/PHONE.md §1), null where nothing is stored. */
     this.guard = persist ? new TierGuard({ storage, events }) : null;
     if (this.guard && this.guard.fallen) this._fall();
@@ -177,8 +179,10 @@ export class Config {
   applyQuality(tier) {
     if (!TIERS.includes(tier)) throw new RangeError('unknown quality tier: ' + tier);
     const prev = this._quality;
+    const held = !this._began && this.phone && this.autoTier && this.held && this.held !== tier;
+    if (held) tier = this.held;
     const step = TIERS.indexOf(tier) - TIERS.indexOf(prev);
-    let reason = this.fixedPixelRatio ? 'fixed' : this.get('core.quality') === tier ? (this.get(FELL) ? 'crash' : 'player') : !this._began ? 'start'
+    let reason = this.fixedPixelRatio ? 'fixed' : this.get('core.quality') === tier ? (this.get(FELL) ? 'crash' : 'player') : held ? 'held' : !this._began ? 'start'
       : step > 0 ? 'raised' : step < 0 ? 'lowered' : this.reason;
     tier = this.allowed(tier, (to, why) => { reason = why; });
     if (this.guard && !this.fixedPixelRatio) this.guard.arm(tier, (tier === 'low') !== (prev === 'low'));

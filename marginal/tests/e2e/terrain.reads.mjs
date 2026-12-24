@@ -41,7 +41,7 @@ function hook() {
   };
   window.__wrap = wrap;
   WebGL2RenderingContext.prototype.shaderSource = function count(shader, source) {
-    if (source.includes('uTerClass') && source.includes('void main() {') && this.getShaderParameter(shader, this.SHADER_TYPE) === this.FRAGMENT_SHADER) {
+    if (source.includes('vec4 terMacro(') && source.includes('void main() {') && this.getShaderParameter(shader, this.SHADER_TYPE) === this.FRAGMENT_SHADER) {
       // What the ground's own code reads is written between its helpers and the first chunk of light.
       const main = source.lastIndexOf('void main() {');
       const from = source.indexOf('uniform highp sampler2DArray uMatlib;');

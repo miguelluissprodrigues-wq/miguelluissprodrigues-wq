@@ -41,7 +41,7 @@ const KNOBS = {
   medium: {
     near: { overhang: true, trim: true, steps: 2, balconies: false, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false, sheds: 1, apron: 0, things: false },
-    shader: 2, kit: [0, 0], signs: 1024, pictures: 256, farArea: 80, farBoxes: false, farRange: Infinity, room: { nearWall: 44, nearSolid: 200, nearShadow: 97, nearBars: 7, midWall: 54, midSolid: 45 },
+    shader: 2, kit: [0, 0], signs: 1024, pictures: 256, farArea: 80, farBoxes: false, farRange: Infinity, room: { nearWall: 44, nearSolid: 235, nearShadow: 97, nearBars: 7, midWall: 54, midSolid: 45 },
   },
   high: {
     near: { overhang: true, trim: true, steps: 2, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
@@ -65,6 +65,7 @@ const MODES = ['kind', 'floors', 'mass', 'lod', 'style', 'roof', 'palette'];
 const LAYERS = ['wall', 'solid', 'shadow', 'bars'];
 const NEAR = ['nearWall', 'nearSolid', 'nearShadow', 'nearBars'];
 const MID = ['midWall', 'midSolid', null, null];
+const INDICES = { nearWall: 1.45, nearSolid: 1.6, nearShadow: 1.55, nearBars: 1.6, midWall: 1.6, midSolid: 1.7 };      // to a vertex
 const SHADOW = 2;                                   // place of the casters in the lists of ids
 
 export default function create(ctx) {
@@ -163,8 +164,11 @@ export default function create(ctx) {
   /** What `layoutRecord` needs to know about the surroundings of the records of a tile. */
   const siteOf = (bld) => ({ ...site, eaveAt: eaveIn(bld), other: otherIn(bld) });
 
-  /** Is this the camera of the third cascade, 65 m and more away? Its texels are 40 cm wide: walls and roofs will do. */
-  const distant = (camera) => camera === ctx.gfx.lights.sun.shadow._cameras[2];
+  /** Is this the camera of the last cascade (65 m and more away on High, 35 m on Medium)? Its texels are 30 to 40 cm wide: walls and roofs will do. */
+  const distant = (camera) => {
+    const { _cameras: cameras, splits } = ctx.gfx.lights.sun.shadow;
+    return splits?.length > 1 && !!cameras && camera === cameras[splits.length - 1];
+  };
 
   const drawn = (bld, i) => landmarks || !(bld.flags[i] & site.skip);
 
@@ -602,21 +606,22 @@ export default function create(ctx) {
     return texture;
   }
 
-  function createBatches() {
+  /** First capacities of a batch on the present tier. */
+  function caps(name) {
     const { max } = ctx.world.manifest;
-    const { room } = knobs;
-    const caps = (name, ratio) => {
-      const vertices = (name.startsWith('near') ? max.quad : max.tile).bldVerts * room[name];
-      return { pieces: 64, vertices: Math.ceil(vertices / 256) * 256, indices: Math.ceil((vertices * ratio) / 512) * 512 };
-    };
+    const vertices = (name.startsWith('near') ? max.quad : max.tile).bldVerts * knobs.room[name];
+    return { pieces: 64, vertices: Math.ceil(vertices / 256) * 256, indices: Math.ceil((vertices * INDICES[name]) / 512) * 512 };
+  }
+
+  function createBatches() {
     batches = {
-      nearWall: new Batch('buildings.near.wall', materials.wall, caps('nearWall', 1.45)),
-      nearSolid: new Batch('buildings.near.solid', materials.solid, caps('nearSolid', 1.6)),
+      nearWall: new Batch('buildings.near.wall', materials.wall, caps('nearWall')),
+      nearSolid: new Batch('buildings.near.solid', materials.solid, caps('nearSolid')),
       nearShadow: ctx.config.knobs.shadowDistance > 0
-        ? new Batch('buildings.near.shadow', materials.shadow, { ...caps('nearShadow', 1.55), casts: true, distant }) : null,
-      nearBars: new Batch('buildings.near.bars', materials.bars, caps('nearBars', 1.6)),
-      midWall: new Batch('buildings.mid.wall', materials.wallFar, caps('midWall', 1.6)),
-      midSolid: new Batch('buildings.mid.solid', materials.solidFar, caps('midSolid', 1.7)),
+        ? new Batch('buildings.near.shadow', materials.shadow, { ...caps('nearShadow'), casts: true, distant }) : null,
+      nearBars: new Batch('buildings.near.bars', materials.bars, caps('nearBars')),
+      midWall: new Batch('buildings.mid.wall', materials.wallFar, caps('midWall')),
+      midSolid: new Batch('buildings.mid.solid', materials.solidFar, caps('midSolid')),
     };
     for (const b of Object.values(batches)) if (b) root.add(b.mesh);
   }
@@ -628,6 +633,8 @@ export default function create(ctx) {
 
     init() {
       const { world, events, debug, config } = ctx;
+      const { shadow } = ctx.gfx.lights.sun;
+      if (!Array.isArray(shadow._cameras) || !Array.isArray(shadow.splits)) debug.error('buildings', new Error('the shadow of the sun keeps its cascades elsewhere now: `distant` cannot tell the last one, which would draw every small thing'), 'shadows');
       knobs = knobsOf(config);
       const tab = tables(world);
       const pal = palettes(world);
@@ -671,6 +678,7 @@ export default function create(ctx) {
         knobs = knobsOf(config);
         kit.setReach(...knobs.kit);
         changeMaterials(nearMaterials(knobs.shader));
+        for (const [name, batch] of Object.entries(batches)) if (batch) batch.want(caps(name));       // grown one a frame, in preRender
         rebuild();
       });
 
@@ -692,6 +700,7 @@ export default function create(ctx) {
     },
 
     preRender() {
+      Object.values(batches).some((batch) => batch?.grow());                         // new buffers go to the GPU whole: one batch a frame
       for (const rec of records.values()) casters(rec);
       far.update();
       const { elements } = ctx.camera.matrixWorld;

@@ -59,7 +59,7 @@ const drive = (game, [x, z], seconds) => game.eval(async ([tx, tz, limit]) => {
       if (!p || p.done) break;
     }
   } finally {
-    delete scheduler._slice;
+    scheduler._slice = slice;                      // the book of hitches times them, too
     g.cmd['vehicles.follow'](car.id, []);          // let go, or it drives on from the next place
   }
   for (const k of ['top', 'slowest', 'step']) out[k] = Math.round(out[k] * 10) / 10;

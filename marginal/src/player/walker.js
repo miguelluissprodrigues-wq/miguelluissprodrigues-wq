@@ -32,7 +32,8 @@ const OFFSET = 0.02;                        // the controller rides this far abo
 const SEAM = 0.05;                          // m that a move is lifted to get over a seam of the ground
 const STAIR = 0.36;                         // m down that is still a step, not a fall
 const STEEP = 0.68;                         // upward part of the normal of ground that still holds him: 47°
-const STEP = 0.03;                          // m in one tick, steeper than any slope: a step
+const STEP = 0.004;                         // m in one tick beside the slope of the ground: a step
+const FADE = 30;                            // 1/s: how fast a step fades into the picture, twice in a row
 
 const P = { x: 0, y: 0, z: 0 };
 const D = { x: 0, y: 0, z: 0 };
@@ -58,8 +59,11 @@ export class Walker {
     this.phase = 'ground';
     /** m/s over the ground as it really was, smoothed over a few ticks; rad/s, + to the right. */
     this.speed = 0; this.turn = 0;
-    /** m to add to the drawn height: smooths steps, sinks into pools. */
-    this.lift = 0;
+    /**
+     * m to add to the drawn height: smooths steps, sinks into pools. It belongs to the newest tick as the pose of the body does, and
+     * `liftBefore` to the one before: whoever draws between two ticks takes the same share of both, or steps show as jerks.
+     */
+    this.lift = 0; this.liftBefore = 0;
     this.grounded = true;
     /** Deep enough to slow him: 0…1. */
     this.wet = 0;
@@ -67,11 +71,12 @@ export class Walker {
     this.events = [];
     this.v = 0;                              // m/s along the heading
     this.vx = 0; this.vz = 0; this.vy = 0;
-    this.wish = 0; this.windUp = -1; this.airTime = 0; this.jumped = false; this.step = 0; this.sunk = 0; this.idle = 0;
+    this.wish = 0; this.windUp = -1; this.airTime = 0; this.jumped = false; this.step = 0; this.fading = 0; this.sunk = 0; this.idle = 0;
     this.climb = null; this.rest = 0; this.reach = 0; this.gap = 0;
     this.out = { x: 0, y: 0, z: 0, grounded: false };
     this.R = physics.RAPIER;
     this.ball = new this.R.Ball(0.22);
+    this.whole = new this.R.Capsule(Math.max(height / 2 - 0.45, 0.2), 0.3);      // for "can he walk there"
     this.shape = new this.R.Capsule(Math.max(height / 2 - 0.45, 0.2), 0.27);     // for "is there room": a little smaller than he is
   }
 
@@ -82,7 +87,7 @@ export class Walker {
     else this.body = physics.createCharacterBody(this.height, { x, y: y + OFFSET, z, heading, entity: this.entity });
     this.x = x; this.y = y; this.z = z; this.heading = heading;
     this.phase = 'ground'; this.grounded = true; this.climb = null;
-    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.step = this.sunk = this.lift = 0;
+    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.step = this.fading = this.sunk = this.lift = this.liftBefore = 0;
     this.windUp = -1; this.wish = 0; this.airTime = 0; this.jumped = false; this.idle = 0; this.wet = 0;
     this.events.length = 0;
     return this.body;
@@ -102,6 +107,16 @@ export class Walker {
     return !physics.shapeCast(this.shape, A, null, UP, 0.02, STATIC | TERRAIN | VEHICLE | PROP, exclude ? { exclude } : undefined);
   }
 
+  /** Is the straight way between two places on the ground free for him to walk? Vehicles, walls and posts count, loose things do not. */
+  clear(a, b, exclude) {
+    const { physics } = this;
+    const { STATIC, VEHICLE } = physics.GROUPS;
+    const dx = b.x - a.x; const dy = b.y - a.y; const dz = b.z - a.z; const l = Math.hypot(dx, dy, dz);
+    if (l < 0.02) return true;
+    A.x = a.x; A.y = a.y + this.height / 2 + 0.14; A.z = a.z;
+    return !physics.shapeCast(this.whole, A, null, { x: dx / l, y: dy / l, z: dz / l }, l, STATIC | VEHICLE, exclude ? { exclude } : undefined);
+  }
+
   /** Throw him: velocity in m/s. He slides to a stop; `events` gets `rest` once he lies still. */
   throw(vx, vy, vz) {
     this.phase = 'thrown'; this.climb = null; this.windUp = -1;
@@ -115,15 +130,18 @@ export class Walker {
    * One fixed step.
    * @param {number} h s
    * @param {{ dx: number, dz: number, push: number, sprint?: boolean, crouch?: boolean, jump?: boolean, face?: number|null,
-   *   strafe?: number, pushX?: number, pushZ?: number }} c `dx`, `dz`: wanted direction, unit; `push` 0…1 of the stick; `face`: heading to hold;
-   *   `strafe`: m/s straight in that direction without turning first; `pushX`, `pushZ`: m by which something solid moves him in this tick
+   *   strafe?: number, pushX?: number, pushZ?: number, glide?: { x, y, z }|null }} c `dx`, `dz`: wanted direction, unit; `push` 0…1 of the stick; `face`: heading to hold;
+   *   `strafe`: m/s straight in that direction without turning first; `pushX`, `pushZ`: m by which something solid moves him in this tick;
+   *   `glide`: where his feet are after this tick, whatever stands there (sideways between two parked cars)
    */
   tick(h, c) {
+    this.liftBefore = this.lift;
     this.body.translation(P);
     this.x = P.x; this.y = P.y - OFFSET; this.z = P.z;
     const before = this.heading;
     this.wish = c.jump ? GAIT.buffer : this.wish - h;
-    if (this.phase === 'climb') this._climb(h);
+    if (c.glide) this._glide(h, c);
+    else if (this.phase === 'climb') this._climb(h);
     else {
       this._water();
       if (this.phase === 'swim') this._swim(h, c);
@@ -132,10 +150,24 @@ export class Walker {
     }
     this.turn += (angleTo(before, this.heading) / h - this.turn) * 0.35;
     // Steps fade out of the picture; a pool takes him in.
-    this.step *= Math.exp(-15 * h);
+    const k = share(FADE, h);
+    this.fading -= this.fading * k;
+    this.step += (this.fading - this.step) * k;
     this.sunk += ((this._pool ? -GAIT.basin : 0) - this.sunk) * share(9, h);
     this.lift = this.step + this.sunk - OFFSET;
     this.body.setNextKinematicRotation(this.physics.headingQuat(this.heading));
+  }
+
+  _glide(h, c) {
+    const { out } = this; const { glide: g } = c;
+    out.x = g.x - P.x; out.y = g.y + OFFSET - P.y; out.z = g.z - P.z;
+    this.phase = 'ground'; this.grounded = true; this.jumped = false; this.airTime = 0; this.idle = 0; this.wish = 0; this.windUp = -1;
+    this.v = this.vx = this.vz = this.vy = 0;
+    if (Number.isFinite(c.face)) this._face(c.face, h);
+    A.x = g.x; A.y = g.y + OFFSET; A.z = g.z;
+    this.body.setNextKinematicTranslation(A);
+    this._stepped();
+    this._settle(Math.hypot(out.x, out.z) / h, h);
   }
 
   /** How deep the water is, and whether that is swimming or wading. */
@@ -245,7 +277,7 @@ export class Walker {
 
     // ---- what became of it
     const went = Math.hypot(out.x, out.z);
-    if (this.grounded && out.grounded && !up && Math.abs(out.y) > STEP && Math.abs(out.y) > went * 1.05) this.step = clamp(this.step - out.y + Math.sign(out.y) * went * 0.4, -0.5, 0.5);
+    if (this.grounded && !up) this._stepped();
     const real = went / h;
     if (!shoved && real < this.v - 0.4) {                                        // a wall: he does not run against it
       this.v += (Math.max(real, 0.5 * GAIT.walk * (moves ? 1 : 0)) - this.v) * 0.2;
@@ -300,6 +332,18 @@ export class Walker {
     out.y = Math.min(out.y, 0.002);
     A.x += out.x; A.y += out.y; A.z += out.z;
     this.body.setNextKinematicTranslation(A);
+  }
+
+  /** What a move went up or down beside the slope he stands on is a step: taken out of the picture here, it fades in from there. */
+  _stepped() {
+    const { out, physics } = this;
+    A.x = P.x + out.x; A.y = P.y + out.y + 0.3; A.z = P.z + out.z;
+    const ground = physics.raycast(A, DOWN, 0.3 + STAIR, physics.GROUPS.mask.ground);
+    if (!ground || ground.normal.y < STEEP) return;
+    const { normal: n } = ground;
+    const off = out.y + (n.x * out.x + n.z * out.z) / n.y;
+    if (Math.abs(off) < STEP) return;
+    this.step = clamp(this.step - off, -0.5, 0.5); this.fading = clamp(this.fading - off, -0.5, 0.5);
   }
 
   _settle(real, h) { this.speed += (real - this.speed) * share(22, h); if (this.speed < 0.02) this.speed = 0; }

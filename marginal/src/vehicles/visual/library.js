@@ -4,10 +4,10 @@
  */
 import {
   Box3, BufferAttribute, BufferGeometry, Camera, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Mesh, MeshBasicMaterial,
-  Scene, Sphere, Vector3,
+  DoubleSide, Object3D, Scene, Sphere, Vector3,
 } from 'three';
 import { createAtlas } from './atlas.js';
-import { BOUNDS } from './bounds.js';
+import { boundsOf } from './bounds.js';
 import { Followed, followRange, followScore } from './followed.js';
 import { SLOT, STRIDE, createMaterial, packThree } from './material.js';
 import { LEVELS, buildModel, buildModelSteps } from './models.js';
@@ -19,13 +19,13 @@ import { StreetCube } from './street.js';
  * distance of the game's chase camera for its length (`followed.js`); 0: none does. `spot`: a vehicle
  * asks for a real headlamp within this distance; `beam`: lamps without one lighten the road as far as this; `blob`: strength
  * of the contact shadow in sunshine; `shadow`: vehicles cast within this distance; `cube`: pixels per face of the reflection
- * cube round the vehicle drawn at `hero`.
+ * cube round the vehicle drawn at `hero`; `rich`: the metal under the lacquer mirrors a blurred sky of its own (one read).
  */
 export const VEHICLE_KNOBS = {
-  low: { hero: 0, near: 0, mid: 15, far: 70, box: 320, spot: 0, beam: 60, blob: 0.75, shadow: 0, cube: 0 },
-  medium: { hero: 0, near: 14, mid: 50, far: 220, box: 550, spot: 35, beam: 90, blob: 0.45, shadow: 60, cube: 0 },
-  high: { hero: 2.2, near: 27, mid: 75, far: 320, box: 800, spot: 45, beam: 120, blob: 0.45, shadow: 60, cube: 256 },
-  ultra: { hero: 2.6, near: 35, mid: 110, far: 450, box: 1100, spot: 45, beam: 150, blob: 0.45, shadow: 60, cube: 256 },
+  low: { hero: 0, near: 0, mid: 15, far: 70, box: 320, spot: 0, beam: 70, blob: 0.75, shadow: 0, cube: 0, rich: 0 },
+  medium: { hero: 0, near: 14, mid: 50, far: 220, box: 550, spot: 35, beam: 90, blob: 0.45, shadow: 60, cube: 0, rich: 0 },
+  high: { hero: 2.2, near: 27, mid: 75, far: 320, box: 800, spot: 45, beam: 120, blob: 0.45, shadow: 60, cube: 320, rich: 1 },
+  ultra: { hero: 2.6, near: 35, mid: 110, far: 450, box: 1100, spot: 45, beam: 150, blob: 0.45, shadow: 60, cube: 320, rich: 1 },
 };
 
 /** Index of the finer `near` in `LEVELS`. */
@@ -79,25 +79,67 @@ class Library {
     const range = followRange(reach, visual._dims.length);
     if (distance >= range * 1.2) { this.releaseHero(visual); return false; }
     const { time, camera } = this.ctx;
-    const score = visual.followed ? -1 : followScore(camera, visual._matrix, BOUNDS[visual.type], distance);
+    const score = visual.followed ? -1 : followScore(camera, visual._matrix, boundsOf(visual.model), distance);
     const had = this.followed.owner;
     const has = this.followed.ask(visual, score, distance, range, time.frame, time.now);
     if (had && had !== this.followed.owner) this.street?.leave(had);
     if (!has) return false;
-    const key = visual.type + HERO;
+    const key = visual.model + HERO;
     if (this.models.has(key)) return true;
     this.building ??= new Set();
     if (!this.building.has(key)) {
       this.building.add(key);
-      const lib = this; const { type } = visual;
+      const lib = this; const type = visual.model;
       this.scheduler.add(function* () { yield* lib.modelSteps(type, HERO); }, { priority: 3, label: 'vehicles.hero' });
     }
     return false;
   }
 
-  /** Metres at which near models give way to coarser ones: their windows darken towards it. */
-  handover(near) {
+  /**
+   * What of the knobs the shaders want to know: `near`, the metres at which near models give way to coarser ones (their windows
+   * darken towards it), and `rich`.
+   */
+  handover({ near, rich }) {
+    if (near === this._near && rich === this._rich) return;
+    this._near = near; this._rich = rich;
     this.glass.userData.vehNear.value = near || 1e6;
+    for (const pair of this.dress) for (const { userData } of pair) userData.vehRich.value = rich;
+  }
+
+  /**
+   * Compile the programs, that of the shadows too, before a vehicle is in the picture. three picks a program by what it finds on
+   * the mesh, so these are meshes as the game draws them; they are never drawn.
+   */
+  async compile() {
+    const { gfx, ctx } = this;
+    const { renderer } = gfx;
+    if (!renderer.compileAsync) return;
+    const holder = new Object3D();
+    const model = this.model('scooter_a', 3);                 // the smallest there is
+    const data = instanceBuffer(1);
+    const shade = new Object3D();
+    const add = (material, shadow, holder) => {
+      const mesh = new InstancedMesh(wrapGeometry(model, data), material, 1);
+      mesh.receiveShadow = shadow;
+      holder.add(mesh);
+    };
+    for (const material of new Set(this.dress.flat())) add(material, !this.low, holder);
+    if (!this.low) { const depth = this.material.userData.depthMaterial; depth.side = DoubleSide; add(depth, false, shade); }   // as the shadow pass sets it
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(gfx.sceneRT ?? null);
+    try {
+      const done = [renderer.compileAsync(holder, ctx.camera, ctx.scene)];
+      if (!this.low) {                                        // the shadow pass knows neither fog nor sky
+        const { scene } = ctx; const { fog, environment } = scene;
+        scene.fog = scene.environment = null;
+        try { done.push(renderer.compileAsync(shade, ctx.camera, scene)); } finally { scene.fog = fog; scene.environment = environment; }
+      }
+      renderer.setRenderTarget(before);
+      await Promise.all(done);
+    } finally {
+      renderer.setRenderTarget(before);
+      for (const mesh of [...holder.children, ...shade.children]) { releaseGeometry(mesh.geometry, model); mesh.dispose(); }
+    }
   }
 
   /** A vehicle is gone or far away. */

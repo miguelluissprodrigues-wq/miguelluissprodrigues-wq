@@ -57,6 +57,7 @@ export class Batch {
     this.live = new Map();                          // instance id → piece
     this.free = [];                                 // { geometry, vertices, indices }
     this.gaps = false;
+    this.wanted = null;                             // larger capacities still to come, see `want`
     this.compactions = 0;
     this.growths = 0;
   }
@@ -122,11 +123,34 @@ export class Batch {
       yield;
       if (fits()) return;                           // another job made room meanwhile
     }
+    if (this.grow() && fits()) return;
     if (mesh._nextVertexStart + v > this.vertices) this.vertices = roundUp(Math.max(this.vertices * 1.35, mesh._nextVertexStart + v), ROUND);
     if (mesh._nextIndexStart + n > this.indices) this.indices = roundUp(Math.max(this.indices * 1.35, mesh._nextIndexStart + n), ROUND);
-    if (mesh._geometryInitialized && this.live.size) mesh.setGeometrySize(this.vertices, this.indices);
-    else this._reset();
+    this._resize();
     this.growths++;
+  }
+
+  /** The tier needs buffers this large: they grow to it once, at the next `grow()` or when a piece finds no room. */
+  want({ vertices, indices }) {
+    this.wanted = { vertices, indices };
+  }
+
+  /** Grow to the wanted size in one step; what is in the buffers stays. @returns {boolean} there was something to do */
+  grow() {
+    if (!this.wanted) return false;
+    const { vertices, indices } = this.wanted;
+    this.wanted = null;
+    if (vertices <= this.vertices && indices <= this.indices) return false;
+    this.vertices = Math.max(this.vertices, vertices);
+    this.indices = Math.max(this.indices, indices);
+    this._resize();
+    return true;
+  }
+
+  _resize() {
+    const { mesh } = this;
+    if (mesh._geometryInitialized && (this.live.size || this.free.length)) mesh.setGeometrySize(this.vertices, this.indices);
+    else this._reset();
   }
 
   /**

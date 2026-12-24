@@ -1,0 +1,180 @@
+/**
+ * The two systems on real physics, vehicles, traffic and player, in Node on the fixture: a stop at level 1, flight, an arrest in the car and on foot,
+ * who sees what, crimes and witnesses, a taken patrol car, officers struck. No pictures, no people of `characters`.
+ */
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { PerspectiveCamera } from 'three';
+import createPlayer from '../../src/player/index.js';
+import createHeat from '../../src/gameplay/heat.js';
+import createPolice from '../../src/ai/police/index.js';
+import { puncture } from '../../src/ai/police/block.js';
+import { HEAT } from '../../src/content/police.js';
+import { FakeInput } from '../lib/player-rig.mjs';
+import { H, trafficRig } from '../lib/traffic-rig.mjs';
+
+/** Everything in the order of the registry. `econ`: a wallet of the test. */
+async function rig({ at = [0, 0], cars = 0, systems = {} } = {}) {
+  const r = await trafficRig({ at, systems }); const { ctx } = r;
+  const input = new FakeInput(); input.push = () => () => {};
+  Object.assign(ctx, {
+    input, camera: new PerspectiveCamera(60, 1.78, 0.1, 3000), t: (k) => k,
+    game: { phase: 'play', start: { x: at[0], z: at[1], heading: 0 }, setSubject(fn) { this.subject = fn; }, setCameraOwner(id) { this.cameraOwner = id; }, async teleport(x, z, h, y) { await r.go(x, z); ctx.events.emit('game:teleport', { x, y, z, heading: h }); } },
+  });
+  Object.assign(ctx.time, { realDt: H, scale: 1 });
+  const make = async (id, create) => { const s = create(ctx); await s.init(); ctx.systems[id] = s; return s; };
+  const player = await make('player', createPlayer); const heat = await make('heat', createHeat); const police = await make('police', createPolice);
+  ctx.debug.cmd['traffic.force'](cars);
+  const told = []; for (const type of ['heat:change', 'heat:crime', 'heat:report', 'police:order', 'police:arrest', 'police:spawn', 'player:hurt', 'crime']) ctx.events.on(type, (e) => told.push([type, e]));
+  ctx.events.emit('game:ready', {});
+  const step = (seconds, each = () => {}) => {
+    for (let i = 0; i < Math.round(seconds / H); i++) {
+      r.tick(1, () => { r.vehicles.fixedUpdate(H); player.fixedUpdate(H); r.traffic.fixedUpdate(H); heat.fixedUpdate(H); police.fixedUpdate(H); }, () => r.vehicles.postPhysics(H));
+      ctx.time.now += H; player.update(H); r.traffic.update(H); police.update(H);
+      const p = player.position; const h = player.heading; ctx.camera.position.set(p.x - Math.sin(h) * 8, p.y + 3, p.z + Math.cos(h) * 8); ctx.camera.rotation.set(0, -h, 0); ctx.camera.updateMatrixWorld(true);
+      input.edges.clear();
+      if (each(i) === false) return true;
+    }
+    return false;
+  };
+  const kinds = (type) => told.filter(([t]) => t === type).map(([, e]) => e.kind ?? e.level);
+  return { ...r, ctx, player, heat, police, input, told, step, kinds, cmd: ctx.debug.cmd, end() { police.dispose(); heat.dispose(); player.dispose(); r.end(); } };
+}
+
+const r = await rig(); after(() => r.end());
+const { roads } = r.world;
+/** A long straight street with two directions, and a pose on it. */
+const street = (() => { let best = null; for (let e = 0; e < roads.edges.count; e++) { const l = roads.edges.length[e]; if (roads.isPermitted(2 * e + 1) && !(roads.edges.flags[e] & roads.flagMask('circuit', 'bridge', 'private')) && (!best || l > best.l)) best = { e, l }; } return best; })();
+const pose = (s) => { const p = roads.lanePoint(2 * street.e, 0, s); return { x: p[0], z: p[1], heading: p[2] }; };
+
+async function scene({ units = [], s = 70, foot = false } = {}) {
+  r.heat.clear('arrest'); r.cmd['police.clear'](); if (r.player.vehicle) { r.player.leave(); r.step(1.5); }
+  for (const v of [...r.vehicles.list]) v.despawn();
+  r.step(0.1);
+  const p = pose(s); await r.go(p.x, p.z);
+  let car = null;
+  if (foot) r.cmd['player.place'](p.x, p.z, p.heading); else { car = r.vehicles.spawn('hatch_a', p); r.player.enter(car, { now: true }); }
+  r.input.axes = {}; r.input.held.clear(); r.step(0.3);
+  const list = units.map(([kind, back, turn = 0]) => { const q = pose(s - back); return r.police.spawnUnit(kind, { ...q, heading: q.heading + turn }); });
+  r.told.length = 0;
+  return { car, units: list, p };
+}
+
+/** Until an arrest has put him before the station. */
+async function settled() { for (let i = 0; i < 100 && r.heat.level; i++) { await new Promise((q) => setTimeout(q, 20)); r.step(H); } for (let i = 0; i < 5; i++) await new Promise((q) => setTimeout(q, 5)); r.step(0.2); }
+
+test('he stops for the patrol: an officer walks to the door, a word, a small fine, over', async () => {
+  await scene({ units: [['patrol', 15]] });
+  const owed = r.heat.owed;
+  r.heat.add('speeding', { seen: true });
+  let near = Infinity;
+  const over = r.step(18, () => { for (const o of r.police.officers) near = Math.min(near, o.d); return r.heat.level > 0; });
+  assert.ok(over, JSON.stringify(r.police.stats())); assert.ok(near < 2.6, `an officer came to ${near.toFixed(1)} m`);
+  assert.equal(r.heat.owed - owed, HEAT.fines[1]); assert.deepEqual(r.kinds('heat:change'), [1, 0]); assert.equal(r.kinds('police:order').length + r.told.filter(([t]) => t === 'police:order').length > 0, true);
+});
+
+test('for a thief a stop is an arrest', async () => {
+  const { p } = await scene({ units: [['patrol', 15]] });
+  r.heat.add('carTheft', { ...p, seen: true });
+  let done = null; r.ctx.events.once('police:arrest', (e) => { done = e; });
+  r.step(18, () => !done); assert.deepEqual(done, { level: 1, fine: HEAT.fines[1] });
+  await settled();
+  assert.equal(r.heat.level, 0); assert.equal(r.player.vehicle, null); assert.ok(r.police.units.every((u) => u.mode === 'patrol'));
+});
+
+test('he drives on: level 2 after a while, and they stay with him', async () => {
+  const { car, units: [u] } = await scene({ units: [['patrol', 14]], s: 30 });
+  r.heat.add('speeding', { seen: true });
+  const goal = roads.nearestEdge(...[pose(street.l - 5)].map((q) => [q.x, q.z])[0]);
+  r.cmd['vehicles.driveTo'](car.id, goal.x, goal.z, { speed: 60, analogue: true });
+  let far = 0;
+  const grown = r.step(16, () => { far = Math.max(far, u.d); return r.heat.level < 2 && !(r.player.speed < 1 && r.ctx.time.now % 60 > 59); });
+  if (r.heat.level === 2) { assert.ok(grown); assert.ok(r.kinds('heat:crime').includes('failToStop')); } else assert.ok(far < 45);    // the street of the fixture may end first
+  assert.ok(far < 45, `${far.toFixed(0)} m behind`);
+});
+
+test('at level 2 a car that stands among them is taken; two are quicker than one', async () => {
+  const time = async (units) => { await scene({ units }); r.cmd['heat.set'](2, true); let t = 0; let at = null; r.ctx.events.once('police:arrest', () => { at = t; }); r.step(25, () => { t += H; return at === null; }); await settled(); return at; };
+  const two = await time([['patrol', 13], ['patrol', 22]]); const one = await time([['traffic', 13]]);
+  assert.ok(two > 2.5 && two < 12, `${two}`); assert.ok(one === null || one > two, `${one}`);
+  assert.equal(r.heat.level, 0); const a = r.world.anchor('respawn.police'); assert.ok(Math.hypot(r.player.position.x - a.x, r.player.position.z - a.z) < 3);
+});
+
+test('on foot: who gives up is not touched; who runs from a hand is struck, never below what leaves him standing', async () => {
+  await scene({ foot: true, units: [['patrol', 18]] });
+  r.cmd['heat.set'](2, true);
+  let taken = false; r.ctx.events.once('police:arrest', () => { taken = true; });
+  r.step(20, () => !taken); assert.ok(taken); assert.equal(r.told.filter(([t]) => t === 'player:hurt').length, 0);
+  await settled();
+  await scene({ foot: true }); r.cmd['heat.set'](2, true);
+  const p = r.player.position; r.cmd['police.officer']('foot', p.x + 1.1, p.z, 0); r.player.heal(); r.player.hurt(80); r.told.length = 0;
+  let caught = false; r.ctx.events.once('police:arrest', () => { caught = true; });
+  let k = 0; r.step(14, (i) => { if (i % 40 === 0) k += 2.2; r.input.held.add('sprint'); const yaw = r.cmd['player.state']().yaw; r.input.axes.moveY = Math.cos(k - yaw); r.input.axes.moveX = Math.sin(k - yaw); return !caught; });
+  const blows = r.told.filter(([t, e]) => t === 'player:hurt' && e.cause === 'baton');
+  assert.ok(caught || blows.length > 0, 'something came of it'); assert.ok(r.player.health >= 12, JSON.stringify(r.told.filter(([t]) => t === 'player:hurt').map(([, e]) => [e.cause, +e.amount.toFixed(1), e.by?.type ?? e.by?.kind])));
+  await settled(); r.input.axes = {}; r.input.held.clear();
+});
+
+test('sight: ahead far, behind near, not through houses; another car out of sight is not known', async () => {
+  const { units: [u] } = await scene({ units: [['patrol', 60]] });
+  u.mode = 'free'; u.stop(); r.step(0.3); assert.equal(r.police.sees, true);
+  const q = pose(70 - 60); u.vehicle.setPose(q.x, undefined, q.z, q.heading + Math.PI); r.step(0.3); assert.equal(r.police.sees, false, 'he looks the other way');
+  // A house between them: somewhere off the street behind one.
+  let hidden = null; for (let a = 0; a < 6.28 && !hidden; a += 0.1) for (let d = 30; d < 70; d += 5) { const p = r.player.position; const x = p.x + Math.sin(a) * d; const z = p.z - Math.cos(a) * d; if (r.physics.raycast({ x: p.x, y: p.y + 1.2, z: p.z }, { x: x - p.x, y: 0.2, z: z - p.z }, d, r.physics.GROUPS.STATIC)?.tag.source === 'building' && r.vehicles.solidAt(x, z) && r.physics.groundAt(x, z, 60) < r.world.heightAt(x, z) + 0.5) { hidden = [x, z, a + Math.PI]; break; } }
+  if (hidden) { u.vehicle.setPose(hidden[0], undefined, hidden[1], hidden[2]); r.step(0.3); assert.equal(r.police.sees, false, 'not through a house'); }
+  // At level 2, unseen, into another car: at the same distance they do not know him.
+  const back = pose(70 - 50); u.vehicle.setPose(back.x, undefined, back.z, back.heading); r.cmd['heat.set'](2, true); r.step(0.3); assert.equal(r.police.sees, true);
+  u.vehicle.setPose(back.x, undefined, back.z, back.heading + Math.PI); r.step(0.3);
+  const p = pose(74); const other = r.vehicles.spawn('van_a', p); r.player.enter(other, { now: true }); r.step(0.3);
+  u.vehicle.setPose(back.x, undefined, back.z, back.heading); r.step(0.3); assert.equal(r.police.sees, false, 'a van nobody has seen him get into');
+  const near = pose(74 - 25); u.vehicle.setPose(near.x, undefined, near.z, near.heading); r.step(0.3); assert.equal(r.police.sees, true, 'near enough they see who it is');
+});
+
+test('crimes: before a patrol at once; else somebody has to phone; without anybody nobody knows', async () => {
+  const { p, units: [u] } = await scene({ units: [['patrol', 20]] });
+  u.mode = 'free'; u.stop(); r.step(0.3);
+  r.ctx.events.emit('crime', { kind: 'carTheft', severity: 1, x: p.x, z: p.z, witnessed: false }); assert.equal(r.heat.level, 1); assert.equal(r.heat.state, 'seen');
+  r.heat.clear('t'); const release = r.police.suspend('test'); r.cmd['police.clear'](); r.step(7);
+  r.ctx.events.emit('crime', { kind: 'carTheft', severity: 1, x: p.x, z: p.z, witnessed: false }); r.step(12); assert.equal(r.heat.level, 0, 'nobody saw it');
+  r.ctx.events.emit('crime', { kind: 'carjack', severity: 2, x: p.x, z: p.z, witnessed: false }); assert.equal(r.heat.level, 0); r.step(7); assert.equal(r.heat.level, 2, 'the driver phones'); assert.equal(r.heat.state, 'search');
+  r.heat.clear('t'); r.step(7);
+  r.ctx.events.emit('crime', { kind: 'hitAndRun', severity: 2, x: p.x, z: p.z, witnessed: true, by: {} }); assert.equal(r.heat.level, 2, 'a pedestrian has phoned');
+  r.heat.clear('t'); r.step(7);
+  r.ctx.events.emit('crime', { kind: 'something new', severity: 2, x: p.x, z: p.z, witnessed: true }); assert.equal(r.heat.level, 2, 'an unknown kind goes by its severity');
+  r.heat.clear('t'); release();
+});
+
+test('a patrol car: ramming it is level 3, taking it too, and it stays his', async () => {
+  const { car, units: [u] } = await scene({ units: [['patrol', -14, 0]] });
+  u.mode = 'free'; u.stop(); r.step(0.5);
+  for (let i = 0; i < 3; i++) {
+    const q = pose(70 + 14 - 11); car.setPose(q.x, undefined, q.z, q.heading); const s = pose(84); u.vehicle.setPose(s.x, undefined, s.z, s.heading); r.step(0.1); car.setSpeed(9); r.step(1.2);
+  }
+  assert.ok(r.kinds('heat:crime').includes('policeHit'), JSON.stringify(r.kinds('heat:crime'))); assert.equal(r.kinds('heat:crime').at(-1), 'policeRammed'); assert.equal(r.heat.level, 3);
+  assert.ok(r.told.some(([t, e]) => t === 'crime' && e.witnessed), 'the street hears of it');
+  r.heat.clear('t'); r.player.enter(u.vehicle, { now: true }); r.step(0.5);
+  assert.equal(r.police.unitOf(u.vehicle), null); assert.equal(u.vehicle.owner, 'player'); r.input.axes.throttle = 1; r.step(2); r.input.axes.throttle = 0; assert.ok(r.player.speed > 3, 'it obeys him');
+});
+
+test('an officer who is struck: punched he answers, run over he lies, and it counts', async () => {
+  await scene({ foot: true }); const p = r.player.position;
+  r.cmd['police.officer']('foot', p.x + Math.sin(r.player.heading) * 1.2, p.z - Math.cos(r.player.heading) * 1.2, 0); r.step(0.2);
+  r.input.edges.add('attack'); r.step(0.1); assert.deepEqual(r.kinds('heat:crime'), ['officerPunch']); assert.equal(r.heat.level, 2);
+  const { car } = await scene({}); const q = pose(82); r.cmd['police.officer']('patrol', q.x, q.z, 0); r.step(0.2); car.setSpeed(12); r.step(1.6);
+  assert.ok(r.kinds('heat:crime').includes('officerDown')); assert.equal(r.heat.level, 3); assert.equal(r.police.officers[0].down, true);
+});
+
+test('spikes: half the grip, until the repair', async () => {
+  const { car } = await scene({}); const { grip } = car.tuning;
+  puncture(car); assert.ok(car.tuning.grip < grip * 0.7); puncture(car); assert.ok(car.tuning.grip > grip * 0.5, 'once is enough');
+  car.repair(); assert.equal(car.tuning.grip, grip); assert.equal(car.punctured, null);
+});
+
+test('never more vehicles than the tier allows, never fewer rules: a minute of each level', async () => {
+  for (const level of [1, 2, 3, 4, 5]) {
+    const { car } = await scene({ units: [['patrol', 12]], s: 40 }); r.ctx.debug.cmd['heat.lock'](level); r.step(0.2);
+    let most = 0; r.step(12, (i) => { if (i % 30 === 0) { const s = r.police.stats(); most = Math.max(most, s.units.filter((u) => ['chase', 'search'].includes(u.mode)).length); } return r.police.holding < 0.9; });
+    assert.ok(most <= 9 && most >= 1, `${level}: ${most}`); assert.ok(r.police.officers.length <= 7); assert.ok(car.alive); r.ctx.debug.cmd['heat.lock'](null);
+  }
+  r.heat.clear('arrest');
+});

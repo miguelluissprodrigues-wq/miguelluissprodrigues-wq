@@ -40,9 +40,11 @@ const LOCKED = 0.28; const ALARMED = 0.45;  // of parked cars; of those that are
 const OVERTURNED = 1.2;                     // s
 const KEEP = 90;                            // m: a vehicle he has left is part of his save within this
 
-const at = { x: 0, y: 0, z: 0 }; const vel = { x: 0, y: 0, z: 0 }; const loc = { x: 0, y: 0, z: 0 }; const tmp = { x: 0, y: 0, z: 0 };
+const at = { x: 0, y: 0, z: 0 }; const vel = { x: 0, y: 0, z: 0 }; const loc = { x: 0, y: 0, z: 0 }; const foot = { x: 0, y: 0, z: 0 }; const tmp = { x: 0, y: 0, z: 0 };
 const quat = new Quaternion(); const quat2 = { x: 0, y: 0, z: 0, w: 1 };
 const LOW_ROOF = 1.75;                      // m: over a vehicle no higher than this the camera looks
+/** A number, or an error that names the method. */
+function number(method, value, what = 'amount') { if (!Number.isFinite(value)) throw new TypeError(`player.${method}: ${what} is ${value}`); }
 const NO_LOOK = Object.freeze({ dx: 0, dy: 0 });
 
 export default function create(ctx) {
@@ -66,9 +68,10 @@ export default function create(ctx) {
   const offs = [];
   const locks = new Set();
   const forced = new WeakSet();              // vehicles whose lock he has broken, or that are his
+  const taken = new WeakSet();               // vehicles he has had already: to take one again is no new crime
   const alarms = new Map();                  // vehicle → s left
   const drive = {}; const assist = new SteerAssist();
-  const command = { dx: 0, dz: 0, push: 0, sprint: false, crouch: false, jump: false, face: null, strafe: undefined, pushX: 0, pushZ: 0 };
+  const command = { dx: 0, dz: 0, push: 0, sprint: false, crouch: false, jump: false, face: null, strafe: undefined, glide: null, pushX: 0, pushZ: 0 };
   const position = { x: 0, y: 0, z: 0 };
   const interactables = new Interactables();
   const subject = { mode: 'foot', x: 0, y: 0, z: 0, heading: 0, speed: 0, look: NO_LOOK, lookBack: false, aiming: false, sprinting: false, crouching: false, lying: false, swimming: false, size: 1.75, recentre: 0, quaternion: quat, spec: null, turn: 0, slide: 0, seat: null };
@@ -145,7 +148,7 @@ export default function create(ctx) {
         const l = saved.left;
         if (Math.hypot(l.x - place.x, l.z - place.z) < KEEP && vehicles.solidAt(l.x, l.z) && !vehicles.nearest(l.x, l.z, 2.5)) {
           mine = vehicles.spawn(l.type, { x: l.x, y: standHeight(physics, world, l.x, l.z, l.y) + 0.02, z: l.z, heading: l.heading, color: l.color, plate: l.plate, seed: l.seed, parked: true });
-          mine.owner = 'player'; forced.add(mine);
+          mine.owner = 'player'; forced.add(mine); taken.add(mine);
         }
       }
     }
@@ -159,10 +162,18 @@ export default function create(ctx) {
     emit('player:spawn', { x: position.x, y: position.y, z: position.z, heading });
   }
 
+  /** Whole again without the hospital: somebody has put him elsewhere while he lay there. `respawn` sees to its own. */
+  function revive() {
+    down = null; health = 100; armour = 0; unhurt = 0;
+    const p = where();
+    emit('player:respawn', { x: p.x, y: p.y, z: p.z, health });
+  }
+
   function onTeleport({ x, y, z, heading: h }) {
     if (!started) return;
     evicted.clear();
-    if (cabin.busy) { if (cabin.inside || cabin.phase === 'pull') { cabin.jump(true); car = null; } else cabin.cancel(); }
+    if (cabin.busy) vacate();
+    if (health === 0 && !respawning) revive();
     if (car) {
       car.setPose(x, standHeight(physics, world, x, z, y) + 0.02, z, h);
       lastSpeed = 0; overturned = sinking = 0;
@@ -186,7 +197,7 @@ export default function create(ctx) {
     if (mine && mine !== vehicle && mine.alive && mine.owner === 'player') mine.owner = null;
     mine = vehicle;
     vehicle.owner = 'player';
-    forced.add(vehicle);
+    forced.add(vehicle); taken.add(vehicle);
   }
 
   function onCabin(type, o) {
@@ -200,7 +211,7 @@ export default function create(ctx) {
     } else if (type === 'held') {
       v.body.translation(at);
       if (o.occupied) emit('crime', { kind: 'carjack', x: at.x, z: at.z, severity: 2, witnessed: false, vehicle: v });
-      else if (v !== mine && v.owner !== 'player' && !v.free) emit('crime', { kind: 'carTheft', x: at.x, z: at.z, severity: 1, witnessed: false, vehicle: v });
+      else if (v !== mine && v.owner !== 'player' && !v.free && !taken.has(v)) emit('crime', { kind: 'carTheft', x: at.x, z: at.z, severity: 1, witnessed: false, vehicle: v });
       claim(v);
       v.driver = who ?? player;
       input.setPrompt('enterExit', false);
@@ -235,6 +246,13 @@ export default function create(ctx) {
     }
     input.setVehicleSpeed?.(0);
     if (drove) emit('player:exitVehicle', { vehicle });
+  }
+
+  /** Out of whatever he sits in, is getting into or out of, or is on his way to: he stands beside it, and it has no driver. */
+  function vacate() {
+    if (!cabin.inside && cabin.phase !== 'pull') { cabin.cancel(true); return; }
+    const v = cabin.vehicle; const o = cabin.jump(true);
+    release(v); stepOut(o.x, o.y, o.z, o.heading);
   }
 
   function stepOut(x, y, z, h) {
@@ -381,6 +399,7 @@ export default function create(ctx) {
    * @returns {number} health left
    */
   function hurt(amount, { cause = 'other', by = null } = {}) {
+    number('hurt', amount);
     if (!(amount > 0) || (down && health === 0)) return health;
     unhurt = 0;
     let rest = amount;
@@ -393,7 +412,7 @@ export default function create(ctx) {
   }
 
   function die(cause, by) {
-    if (car) { const v = cabin.vehicle; const o = cabin.jump(true); release(v); stepOut(o.x, o.y, o.z, o.heading); }
+    if (car) vacate();
     if (!down) knock({ x: Math.sin(heading) * -0.5, z: Math.cos(heading) * 0.5 }, { cause, exact: true });
     down ||= { t: 0, cause, rising: 0 };
     down.for = Infinity;
@@ -404,7 +423,7 @@ export default function create(ctx) {
    * Knock him down. `direction` {x, z}: the way he is pushed; `speed` m/s, or `exact`: `direction` is a velocity.
    */
   function knock(direction, { speed = 3.5, up = 1.2, damage = 0, cause = 'other', by = null, exact = false } = {}) {
-    if (cabin.busy) { if (cabin.inside || cabin.phase === 'pull') { const v = cabin.vehicle; const o = cabin.jump(true); release(v); stepOut(o.x, o.y, o.z, o.heading); } else cabin.cancel(); }
+    if (cabin.busy) vacate();
     if (car) return false;
     const l = Math.hypot(direction.x, direction.z) || 1;
     const k = exact ? 1 : speed / l;
@@ -461,11 +480,14 @@ export default function create(ctx) {
       if (!body || !physics.isAlive(body)) continue;
       body.translation(at);
       if (Math.abs(at.x - walker.x) > 9 || Math.abs(at.z - walker.z) > 9) continue;
-      toLocal(at, body.rotation(quat), walker.x, walker.y + 0.9, walker.z, loc);
+      if (cabin.close && v === cabin.vehicle) continue;                          // he goes to its door: a leaning body is not to push him off
+      toLocal(at, body.rotation(quat), walker.x, walker.y, walker.z, foot);
+      toLocal(at, quat, walker.x, walker.y + 0.9, walker.z, loc);
       const box = boxOf(v.spec.dims);
       if (loc.y < -0.2 || loc.y - 0.9 > v.spec.dims.height - 0.25) continue;
       const w = box.w * (v.spec.wheels === 2 ? 0.6 : 0.97);
-      const inX = w + r - Math.abs(loc.x); const inZ = Math.min(loc.z - box.nose, box.tail - loc.z) + r;
+      // Upright beside one that leans on a slope: inside is only who is inside with his feet and with his middle.
+      const inX = w + r - Math.max(Math.abs(loc.x), Math.abs(foot.x)); const inZ = Math.min(loc.z - box.nose, box.tail - loc.z, foot.z - box.nose, box.tail - foot.z) + r;
       if (inX <= -0.06 || inZ <= -0.06) continue;
       body.linvel(vel);
       const wx = Math.sin(walker.heading) * walker.v; const wz = -Math.cos(walker.heading) * walker.v;
@@ -526,10 +548,10 @@ export default function create(ctx) {
   }
 
   function walking(h) {
-    if (down) { struck(h); if (down) lying(h); command.push = 0; command.jump = false; command.face = null; command.strafe = undefined; walker.tick(h, command); heard(); return; }
+    if (down) { struck(h); if (down) lying(h); command.push = 0; command.glide = null; command.jump = false; command.face = null; command.strafe = undefined; walker.tick(h, command); heard(); return; }
     let c = null;
     if (cabin.busy) {
-      if (active() && cabin.phase === 'walk' && cabin.t > 0.45 && Math.hypot(input.axis('moveX'), input.axis('moveY')) > 0.6 && steered) cabin.cancel();
+      if (active() && (cabin.phase === 'walk' || cabin.phase === 'squeeze') && cabin.t > 0.45 && Math.hypot(input.axis('moveX'), input.axis('moveY')) > 0.6 && steered) cabin.cancel();
       c = cabin.busy ? cabin.tick(h) : null;
       if (!walker.body) return;
     }
@@ -581,17 +603,19 @@ export default function create(ctx) {
     } else {
       stroke = '';
       if (walker.phase === 'ground' && !down) who.setLocomotion(walker.speed, walker.turn);
-      o.position.y += walker.lift;
+      o.position.y += walker.liftBefore + (walker.lift - walker.liftBefore) * ctx.time.alpha;
     }
     if (armed && subject.aiming !== gun) { gun = subject.aiming; if (gun) who.play('aim', { layer: 'upper', fade: 0.15 }); else who.stop({ layer: 'upper', fade: 0.2 }); }
     if (!cabin.busy && subject.aiming && rig) { aimPoint(aimed); who.lookAt(aimed); } else who.lookAt(null);
   }
   let gun = false; const aimed = { x: 0, y: 0, z: 0 };
+  /** Where the middle of the picture points: on foot the camera may stand a little aside. */
+  const sightYaw = () => rig.yaw + (car ? 0 : rig.dodge);
   /** 30 m along the view. */
   function aimPoint(out) {
     const c = ctx.camera.position;
-    const cp = Math.cos(rig.pitch);
-    out.x = c.x + Math.sin(rig.yaw) * cp * 30; out.y = c.y + Math.sin(rig.pitch) * 30; out.z = c.z - Math.cos(rig.yaw) * cp * 30;
+    const cp = Math.cos(rig.pitch); const yaw = sightYaw();
+    out.x = c.x + Math.sin(yaw) * cp * 30; out.y = c.y + Math.sin(rig.pitch) * 30; out.z = c.z - Math.cos(yaw) * cp * 30;
     return out;
   }
 
@@ -772,20 +796,21 @@ export default function create(ctx) {
       respawning = true;
       judge();
       try {
-        if (cabin.vehicle) { const v = cabin.vehicle; if (cabin.inside || cabin.phase === 'pull') { const p = cabin.jump(true); release(v); stepOut(p.x, p.y, p.z, p.heading); } else cabin.cancel(); }
+        if (cabin.phase) vacate();
         await ctx.game.teleport(a.x, a.z, a.heading ?? 0, a.y);
         down = null;
-        if (!o.keepHealth) { health = clamp(o.health ?? 100, 1, 100); armour = clamp(o.armour ?? 0, 0, 100); }
+        if (!o.keepHealth || health === 0) { health = clamp(o.health ?? 100, 1, 100); armour = clamp(o.armour ?? 0, 0, 100); }
       } finally {
         respawning = false;
       }
       judge();
       emit('player:respawn', { x: walker.x, y: walker.y, z: walker.z, health });
     },
-    /** Take the controls away, for a scene. Counted by reason; a vehicle brakes. @returns {() => void} the same as `unlock(reason)` */
+    /** Take the controls away, for a scene. Counted by reason; a vehicle brakes, and he gives up the way to one whose door is still shut. @returns {() => void} the same as `unlock(reason)` */
     lock(reason) {
       if (!reason) throw new TypeError('player.lock: a reason');
       locks.add(reason); hop = false;
+      cabin?.cancel();                                                           // whoever has not opened the door yet lets it be
       return () => player.unlock(reason);
     },
     unlock(reason) { locks.delete(reason); },
@@ -795,8 +820,9 @@ export default function create(ctx) {
     enter(vehicle, { now = false } = {}) {
       if (!vehicle?.alive) throw new TypeError('player.enter: a vehicle that exists');
       if (!now) return !car && !down && begin(vehicle);
-      if (car) { const v = cabin.vehicle; const o = cabin.jump(true); release(v); stepOut(o.x, o.y, o.z, o.heading); } else if (cabin.busy) cabin.cancel();
+      if (cabin.phase) vacate();
       down = null;
+      if (health === 0) revive();
       sit(vehicle);
       rig?.cut(heading);
       judge();
@@ -808,11 +834,15 @@ export default function create(ctx) {
     reset,
     hurt,
     /** @returns {number} health */
-    heal(amount = 100) { if (health > 0 && amount > 0) { health = Math.min(100, health + amount); emit('player:heal', { amount, health, armour }); } return health; },
+    heal(amount = 100) { number('heal', amount); if (health > 0 && amount > 0) { health = Math.min(100, health + amount); emit('player:heal', { amount, health, armour }); } return health; },
     /** @returns {number} armour */
-    addArmour(amount = 100) { armour = clamp(armour + amount, 0, 100); emit('player:heal', { amount: 0, health, armour }); return armour; },
+    addArmour(amount = 100) { number('addArmour', amount); armour = clamp(armour + amount, 0, 100); emit('player:heal', { amount: 0, health, armour }); return armour; },
     /** `knockDown({ x, z }, { speed, up, damage, cause, by })`: he falls that way, lies, gets up. False in a vehicle. */
-    knockDown: (direction, o = {}) => started && knock(direction, { ...o, exact: false }),
+    knockDown(direction, o = {}) {
+      if (!Number.isFinite(direction?.x) || !Number.isFinite(direction.z)) throw new TypeError('player.knockDown: a direction { x, z }');
+      for (const key of ['speed', 'up', 'damage']) if (o[key] !== undefined) number('knockDown', o[key], key);
+      return started && knock(direction, { ...o, exact: false });
+    },
     /**
      * A weapon in hand, or null. Any object of the combat system: here it only means that he holds both hands at it while he
      * aims, and that `attack` is left to `player:attack`.
@@ -820,8 +850,8 @@ export default function create(ctx) {
     setArmed(weapon) { armed = weapon || null; if (!armed && gun) { gun = false; who?.stop({ layer: 'upper' }); } },
     /** Where the player looks: `{ origin, dir, yaw, pitch }`, for shots. */
     aim() {
-      const p = ctx.camera.position; const cp = Math.cos(rig.pitch);
-      return { origin: { x: p.x, y: p.y, z: p.z }, dir: { x: Math.sin(rig.yaw) * cp, y: Math.sin(rig.pitch), z: -Math.cos(rig.yaw) * cp }, yaw: rig.yaw, pitch: rig.pitch };
+      const p = ctx.camera.position; const cp = Math.cos(rig.pitch); const yaw = sightYaw();
+      return { origin: { x: p.x, y: p.y, z: p.z }, dir: { x: Math.sin(yaw) * cp, y: Math.sin(rig.pitch), z: -Math.cos(yaw) * cp }, yaw, pitch: rig.pitch };
     },
     /** Read or choose the cameras: `view({ foot: 'near' | 'wide' | 'first', vehicle: 'chase' | 'close' | 'bonnet' | 'cinema' })`. */
     view(o = {}) {
@@ -830,7 +860,7 @@ export default function create(ctx) {
       return { foot: rig.footView, vehicle: rig.vehicleView };
     },
     /** A blow to the camera, 0…1 (explosions, impacts nearby). */
-    shake(amount) { rig?.shake(amount); },
+    shake(amount) { number('shake', amount); rig?.shake(amount); },
 
     async init() {
       ({ physics, vehicles } = ctx.systems);
@@ -844,7 +874,7 @@ export default function create(ctx) {
         physics, world, walker, vehicles: () => vehicles, who: () => who, home: () => ctx.systems.characters.root, cockpitOf: (type) => cockpitOf(type), locked: isLocked,
         pull: (v, out) => evicted.add(v, out, ctx.rng.hash('player.driver', v.type, String(v.plate ?? v.id))), on: onCabin,
       });
-      evicted = new Evicted({ ctx, physics, position: where });
+      evicted = new Evicted({ ctx, physics, position: where, own: () => who });
       places = new Whereabouts(world, emit);
       rig = new CameraRig({
         camera: ctx.camera, world, free, thin, roofAt, seaAt, fovFor: (d) => ctx.gfx?.fovFor?.(d) ?? d, tall: () => Boolean(ctx.gfx) && ctx.gfx.height > ctx.gfx.width,
@@ -868,10 +898,7 @@ export default function create(ctx) {
       events.on('vehicle:despawn', ({ vehicle }) => {                            // whoever takes it away, he stays
         alarms.delete(vehicle);
         if (vehicle !== cabin.vehicle) return;
-        if (!cabin.inside && cabin.phase !== 'pull') { cabin.cancel(); return; }
-        const o = cabin.jump(true);
-        release(vehicle);
-        stepOut(o.x, o.y, o.z, o.heading);
+        vacate();
       });
       offs.push(physics.events.on('contact:start', onContact));
       commands();
@@ -880,6 +907,7 @@ export default function create(ctx) {
     fixedUpdate(h) {
       if (!started) return;
       unhurt += h;
+      walker.liftBefore = walker.lift;                                           // also in a tick in which he is not moved
       if (health > 0 && health < HARM.mendTo && unhurt > HARM.calm) health = Math.min(HARM.mendTo, health + HARM.mend * h);
       if (alarms.size) for (const v of [...alarms.keys()]) if (v !== car) alarmTick(v, h, null);
       if (car && !cabin.busy) { driving(h); if (car) cabin.t = 0; } else walking(h);
@@ -981,7 +1009,7 @@ export default function create(ctx) {
     });
     debug.register('player.enter', (id, now = false) => player.enter(vehicles.list.find((v) => v.id === id), { now }));
     debug.register('player.leave', () => player.leave());
-    debug.register('player.place', (x, z, h = heading, y = undefined) => { if (car) player.leave(); stand(x, z, h, y); rig.cut(h); });
+    debug.register('player.place', (x, z, h = heading, y = undefined) => { if (cabin.phase) vacate(); stand(x, z, h, y); rig.cut(h); });
     debug.register('player.look', (yaw, pitch = rig.pitch) => { rig.yaw = yaw; rig.pitch = pitch; rig.orbit.yaw = car ? angleTo(rig.follow, yaw) : 0; });
     debug.register('player.view', (o) => player.view(o));
     debug.register('player.hurt', (amount) => hurt(amount, { cause: 'debug' }));

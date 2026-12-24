@@ -44,25 +44,29 @@ an awaited import inside the module that has it: the physics system waits for it
 `three` and `three/addons/…` stay static imports.
 
 **One file.** Everything in the manifest is needed before first play, so chunks cannot postpone anything.
-Measured with `measure.mjs` on 23 December 2026 (real map, `low`, 150 ms round trips, 8 Mbit/s, HTTP/2 and gzip,
-software rendering, least of 4 runs), up to the title menu:
+Measured with `measure.mjs --runs 1` on 24 December 2026 (real map, `low`, twelve systems, 150 ms round trips, 8 Mbit/s, HTTP/2 and gzip,
+software rendering on a busy machine), without the 21 library requests (6.7 MB, 2.1 MB gzipped):
 
 | | plain modules | package | split at every import |
 |---|---|---|---|
-| own code: requests | 177 | 4 | 20 |
-| own code: bytes raw / gzipped | 1 782 227 / 616 705 | 1 637 713 / 469 276 | 1 550 279 / 462 811 |
-| all requests (15–16 data, 21 libraries) | 213–214 | 40–41 | 56–57 |
-| all bytes, gzipped | 8.8 MB | 8.7 MB | 8.7 MB |
-| title card painted | 0.38 s | 0.39 s | 0.41 s |
-| progress bar starts to move | 1.6 s | 2.4 s | 1.5 s |
-| title menu | 17.8 s | 18.4 s | 18.0 s |
+| own code: requests | 255 | 4 | 30 |
+| own code: bytes raw / gzipped | 2 865 138 / 981 931 | 2 641 175 / 750 801 | 2 489 965 / 737 302 |
+| map data up to the title menu: requests, bytes gzipped | 15, 6.0 MB | 16, 6.1 MB | 16, 6.1 MB |
+| from Play until the car can be driven | 1 request, 0.07 MB | none | none |
+| **all before the car can be driven**: requests, bytes gzipped | 271, 7.06 MB | 20, 6.83 MB | 46, 6.81 MB |
+| title card painted | 0.44 s | 0.38 s | 0.41 s |
+| progress bar starts to move | 1.9 s | 3.0 s | 1.6 s |
+| title menu | 27.1 s | 27.2 s | 27.4 s |
+| Play until the car can be driven | under 0.1 s | under 0.1 s | under 0.1 s |
+
+The one request after Play is a file (0.2 MB) that the package had already got before the menu: the world caches the remaining data in the background, and
+driving does not wait for it.
 
 The bundle saves requests and a quarter of the code's transfer. It does **not** make the menu appear sooner here:
-building the world in software rendering takes most of that time, and it varied by more than the differences (an
-earlier set of 2 runs gave 20.2, 16.7 and 19.5 s). The bar starts 0.8 s later, because the code runs only when
+building the world in software rendering takes most of that time. The bar starts 1.1 s later, because the code runs only when
 all of it has arrived. Splitting brings that back but not an earlier menu, and gives far more than the six chunks
-allowed, so the package keeps one file. A phone on a mobile network was not measured. Data are two thirds of the
-transfer: that is where a faster start has to come from.
+allowed, so the package keeps one file. A phone on a mobile network was not measured. Data are nearly nine tenths of the
+transfer without the libraries: that is where a faster start has to come from.
 
 ## Audit
 

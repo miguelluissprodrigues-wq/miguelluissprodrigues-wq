@@ -105,6 +105,8 @@ if (wanted('followed')) {
       console.log(JSON.stringify(s));
       assert.deepEqual([s.drawn[0] === 4, s.drawn[1] !== 4, s.drawn[2] !== 4, s.cube], [true, true, true, 0], `${s.type}, ${s.what}`);
     }
+    for (let i = 0; i < 3; i++) await game.render();          // two faces of the cube a frame, then it fades in
+    await game.step(26);
     for (let i = 0; i < 2; i++) await game.render();
     await shot('close-followed');
   });

@@ -1,0 +1,156 @@
+/**
+ * One officer on foot: a capsule on the character controller, a person of `characters` where there is one, and what he is
+ * told to do. He goes straight where the way is free, along the way the fugitive took where it is not, and round corners by feeling
+ * for them.
+ */
+import { KINDS, POLICE } from '../../content/police.js';
+
+const FEEL = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.1, -2.1];   // rad beside the wanted way
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const at = { x: 0, y: 0, z: 0 };
+
+export class Officer {
+  /**
+   * @param {object} sys `{ ctx, physics }` @param {string} kind of `KINDS`
+   * @param {{ x, y, z, heading, seed?: number, unit?: object }} o
+   */
+  constructor(sys, kind, { x, y, z, heading, seed = 1, unit = null }) {
+    const { ctx, physics } = sys;
+    Object.assign(this, { sys, kind, unit, heading, speed: 0, x, y, z });
+    this.def = KINDS[kind];
+    this.health = this.def.health;
+    this.alive = true;
+    /** 'stand' | 'go' | 'down' | 'gone' */
+    this.state = 'stand';
+    this.goal = null; this.pace = 0; this.near = 0.4; this.face = null;
+    this.fall = 0; this.out = { x: 0, y: 0, z: 0, grounded: true };
+    this.bias = 0; this.feel = 0; this.stuck = 0; this.age = 0; this.idle = 0;
+    this.sees = false; this.clear = false; this.swing = 0; this.hold = 0; this.shot = 1.5; this.hits = 0;
+    this.who = person(ctx, this.def, seed);
+    const height = this.who?.height ?? POLICE.officer.height;
+    this.body = physics.createCharacterBody(height, { x, y: y + 0.03, z, heading, entity: this });
+    if (this.who) physics.addInterpolated(this.body, this.who.object3D);
+    /** The same as `position` of other systems: live, feet. */
+    this.position = { x, y, z };
+    this.ray = { filter: null, exclude: this.body, out: {} };
+    this.lookedAt = { x: 0, y: 0, z: 0 };
+  }
+
+  get character() { return this.who; }
+
+  get down() { return this.state === 'down'; }
+
+  /** Go somewhere. `face`: heading to turn to on arrival. */
+  go(x, z, pace, near = 0.4) {
+    if (this.state === 'down') return;
+    (this.goal ??= {}).x = x; this.goal.z = z; this.pace = pace; this.near = near; this.state = 'go'; this.face = null;
+  }
+
+  stand(face = null) { if (this.state === 'down') return; this.state = 'stand'; this.face = face; }
+
+  /** Look at somebody. */
+  watch(p) { if (!this.who) return; if (!p) { this.who.lookAt(null); return; } Object.assign(this.lookedAt, { x: p.x, y: p.y + 1.55, z: p.z }); this.who.lookAt(this.lookedAt); }
+
+  play(clip, o) { this.who?.play(clip, o); }
+
+  /** Struck or shot. @returns {boolean} whether he fell */
+  hurt(amount, dir = null, speed = 2.5) {
+    if (this.state === 'down') return false;
+    this.health -= amount;
+    if (this.health > 0 && speed < 3) { this.who?.play('hit', { fade: 0.08, layer: this.speed > 1 ? 'upper' : 'full' }); return false; }
+    this.state = 'down'; this.age = 0; this.rising = 0;
+    this.slide = { x: (dir?.x ?? 0) * speed, z: (dir?.z ?? 0) * speed };
+    this.lies = this.health <= 0 ? Infinity : 3.2;
+    const n = this.sys.ctx.world.normalAt(this.x, this.z);
+    this.who?.stop({ layer: 'upper', fade: 0.1 });
+    this.who?.play('knockdown', { dir: { x: this.slide.x || Math.sin(this.heading), z: this.slide.z || -Math.cos(this.heading) }, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.08 });
+    return true;
+  }
+
+  /** @param {number} h s */
+  tick(h) {
+    const { physics } = this.sys;
+    if (!physics.isAlive(this.body)) return;
+    const p = this.body.translation(at);
+    this.x = this.position.x = p.x; this.y = this.position.y = p.y; this.z = this.position.z = p.z;
+    this.age += h; this.swing = Math.max(0, this.swing - h); this.shot = Math.max(0, this.shot - h);
+    let dx = 0; let dz = 0; let turn = 0;
+    if (this.state === 'down') {
+      const k = Math.exp(-3.5 * h); this.slide.x *= k; this.slide.z *= k; dx = this.slide.x * h; dz = this.slide.z * h;
+      this.speed = 0;
+      if (this.rising > 0) { if ((this.rising -= h) <= 0) { this.state = 'stand'; this.who?.stop({ fade: 0.25 }); } } else if (this.age > this.lies) { this.rising = 1.9; this.who?.play('getUp', { fade: 0.1 }); }
+    } else {
+      let want = 0; let to = this.face ?? this.heading;
+      if (this.state === 'go') {
+        const gx = this.goal.x - this.x; const gz = this.goal.z - this.z; const l = Math.hypot(gx, gz);
+        if (l < this.near) { this.state = 'stand'; this.face = null; } else {
+          to = Math.atan2(gx, -gz);
+          this._feel(h, to, l);
+          to += this.bias;
+          want = l < 1.6 ? Math.min(this.pace, Math.max(1, l * 2.2)) : this.pace;
+        }
+      }
+      const off = wrap(to - this.heading);
+      turn = clamp(off * 9, -8, 8);
+      this.heading = wrap(this.heading + clamp(off, -8 * h, 8 * h) * Math.min(1, Math.abs(turn) / 2 + 0.3));
+      if (Math.abs(off) > 1.2) want *= 0.35;
+      this.speed += clamp(want - this.speed, -14 * h, 9 * h);
+      dx = Math.sin(this.heading) * this.speed * h; dz = -Math.cos(this.heading) * this.speed * h;
+      this.who?.setLocomotion(this.speed, Math.abs(turn) < 0.1 ? 0 : turn * 0.4);
+    }
+    this.fall -= 9.81 * h;
+    DELTA.x = dx; DELTA.y = this.fall * h; DELTA.z = dz;
+    physics.moveCharacter(this.body, DELTA, this.out);
+    if (this.out.grounded) this.fall = 0;
+    this.body.setNextKinematicRotation(physics.headingQuat(this.heading));
+    // Against something that no ray has met.
+    const went = Math.hypot(this.out.x, this.out.z);
+    this.stuck = this.state === 'go' && this.speed > 1 && went < this.speed * h * 0.3 ? this.stuck + h : Math.max(0, this.stuck - 2 * h);
+    if (this.stuck > 0.35) { this.stuck = 0; this.bias = (this.bias > 0 ? 1 : -1) * 1.5; this.feel = 0.7; }
+  }
+
+  /** Five times a second: is the way free, and if not, on which side? */
+  _feel(h, to, l) {
+    this.feel -= h;
+    if (this.feel > 0) return;
+    this.feel = 0.2;
+    const { physics } = this.sys; const { STATIC, VEHICLE } = physics.GROUPS;
+    const o = { x: this.x, y: this.y + 0.55, z: this.z };
+    const reach = Math.min(l, 1.2 + this.speed * 0.45);
+    let best = 0; let most = -1;
+    for (const a of FEEL) {
+      const b = Math.sign(this.bias) === -Math.sign(a) && this.bias ? 0.75 : 1;           // stay on the side chosen before
+      D.x = Math.sin(to + a); D.y = 0; D.z = -Math.cos(to + a);
+      const hit = physics.raycast(o, D, reach, STATIC | VEHICLE, this.ray);
+      const free = (hit ? hit.distance / reach : 1) * b - Math.abs(a) * 0.12;
+      if (free > most) { most = free; best = a; }
+      if (!hit && b === 1) break;
+    }
+    this.bias = best;
+  }
+
+  /** Dissolve and go. */
+  leave(seconds = 1.2) {
+    if (!this.alive) return;
+    this.alive = false;
+    const { who } = this;
+    this.sys.physics.removeBody(this.body);
+    if (!who) return;
+    if (seconds > 0) who.fadeOut(seconds).then(() => { if (who.alive) who.dispose(); }); else who.dispose();
+  }
+}
+const D = { x: 0, y: 0, z: 0 }; const DELTA = { x: 0, y: 0, z: 0 };
+
+/** Somebody in the clothes of the kind: a preset of the people system when it has one, else our own list. */
+function person(ctx, def, seed) {
+  const { characters } = ctx.systems;
+  if (!characters) return null;
+  try {
+    if (characters.presets?.includes(def.preset)) return characters.create({ preset: def.preset, seed });
+    return characters.create({ preset: 'police', seed, outfit: def.outfit });
+  } catch (error) {
+    ctx.debug.error('police', error, 'outfit ' + def.preset);
+    return characters.create({ preset: 'police', seed });
+  }
+}

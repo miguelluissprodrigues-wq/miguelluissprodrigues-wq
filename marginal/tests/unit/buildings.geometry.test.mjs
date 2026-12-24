@@ -500,3 +500,28 @@ test('far field: area thresholds select a prefix of each tile, boxes have ten tr
     assert.ok(n[0] * o2.normal[4 * v[0]] + n[1] * o2.normal[4 * v[0] + 1] + n[2] * o2.normal[4 * v[0] + 2] > 0, 'outward');
   }
 });
+
+test('batch: the size of a new tier comes once, and before any other growth', () => {
+  const piece = (vertices) => ({
+    attributes: { position: { array: new Float32Array(vertices * 3).fill(vertices), itemSize: 3, normalized: false } },
+    index: Uint32Array.from({ length: vertices }, (_, k) => k), vertices, box: [0, 0, 0, 1, 1, 1],
+  });
+  const put = (batch, vertices) => { const s = batch.addSteps(piece(vertices)); let r = s.next(); while (!r.done) r = s.next(); return r.value; };
+  const make = () => new Batch('test', new MeshBasicMaterial(), { pieces: 4, vertices: 4 * 256, indices: 4 * 512 });
+  const asked = make();
+  const id = put(asked, 700);
+  asked.want({ vertices: 64 * 256, indices: 64 * 512 });
+  assert.equal(asked.grow(), true);
+  assert.equal(asked.grow(), false);
+  assert.equal(asked.vertices, 64 * 256);
+  const { vertexStart } = asked.mesh.getGeometryRangeAt(asked.live.get(id).geometry);
+  assert.equal(asked.mesh.geometry.attributes.position.array[3 * vertexStart], 700, 'what is in the buffers stays');
+  const full = make();
+  put(full, 700);
+  full.want({ vertices: 64 * 256, indices: 64 * 512 });
+  for (let k = 0; k < 20; k++) put(full, 700);     // before anyone called grow()
+  assert.deepEqual([full.vertices, full.growths], [64 * 256, 0]);
+  full.want({ vertices: 256, indices: 512 });      // back to a smaller tier: nothing shrinks
+  assert.equal(full.grow(), false);
+  assert.equal(full.vertices, 64 * 256);
+});

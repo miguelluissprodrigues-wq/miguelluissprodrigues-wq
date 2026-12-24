@@ -11,16 +11,17 @@
  *             on the road), and see-through glass
  * The fragment shader is in `surfaces.js`.
  */
-import { DoubleSide, Vector3 } from 'three';
+import { DoubleSide, ShaderChunk, Vector3 } from 'three';
+import { IBL_DIFFUSE } from '../../core/gfx/lightchunks.js';
 import { RAKE } from './machines.js';
-import { FRAGMENT_COLOR, FRAGMENT_HEAD, FRAGMENT_LOW, OPAQUE, PHYSICAL, REFLECTION } from './surfaces.js';
+import { FRAGMENT_COLOR, FRAGMENT_HEAD, FRAGMENT_LOW, OPAQUE, PHYSICAL, reflection } from './surfaces.js';
 
 /** Floats per vehicle in the instance buffer, and the offset of each attribute. */
 export const STRIDE = 24;
 export const SLOT = {
   iPaint: 0,    // linear colour, finish and dirt (packPaint)
   iLampA: 4,    // head and daytime lamps (packPair), tail, brake, reverse
-  iLampB: 8,    // indicators (packPair), seats taken (bit mask), siren, damage
+  iLampB: 8,    // indicators (packPair), seats taken (bit mask), siren and steady beacons (packPair), damage
   iPose: 12,    // steer of the front wheels (packSteer), spin of wheels 1…3
   iTravel: 16,  // suspension of wheels 1…4
   iMisc: 20,    // plate, seed, contact shadow + wheel blur + light on the road (packThree), spin of wheel 4
@@ -48,6 +49,8 @@ attribute vec4 iMisc;
 varying vec3 vVehLocal;
 varying vec3 vVehUv;
 varying vec3 vVehCol;
+varying vec4 vVehSky;
+uniform samplerCube uEnvMap;
 flat varying vec4 vVehMat;
 flat varying vec4 vVehPaint;
 flat varying vec4 vVehInfo;
@@ -94,10 +97,24 @@ vec3 vehPlace(vec3 p) {
 }
 `;
 
+/** Light of the sky on a vertex: the last, smoothest level of the captured sky. Not in the shadow pass, which has no normals. */
+const VERTEX_SKY = /* glsl */`
+  vVehSky.rgb = textureLod(uEnvMap, normalize((vec4(transformedNormal, 0.0) * viewMatrix).xyz), 12.0).rgb;
+  vVehSky.w = dot(textureLod(uEnvMap, vec3(0.0, 1.0, 0.0), 12.0).rgb, vec3(0.3, 0.5, 0.2));
+`;
+
+/** What core does with the light of the sky once it is gathered (`gfx_surround` in `core/gfx/lightchunks.js`). */
+function surroundings() {
+  const text = ShaderChunk.lights_fragment_maps;
+  const at = text.lastIndexOf('#if defined( RE_IndirectDiffuse )');
+  if (at <= 0 || !text.includes('gfx_surround_fragment', at)) throw new Error('vehicles: core has changed the end of lights_fragment_maps');
+  return text.slice(at);
+}
+
 const vertexTransform = /* glsl */`
   vVehLocal = position;
-  // Of a wheel: the place from its centre, along the axle first. Of the rest: uv and aspect ratio.
-  vVehUv = aMat.z < 0.5 ? aExtra : aMat.x > 7.5 && aMat.x < 8.5 ? vec3(0.5, 0.5, 1.0) : position - aExtra;
+  // Of a wheel: the place from its centre, along the axle first. Of the rest: uv and aspect ratio; of paint how hard it was hit.
+  vVehUv = aMat.z < 0.5 ? aExtra : aMat.x < 1.5 ? vec3(0.0) : aMat.x > 7.5 && aMat.x < 8.5 ? vec3(0.5, 0.5, 1.0) : position - aExtra;
   vVehCol = pow(aCol.rgb, vec3(2.2));
   if (aMat.x > 11.5 && aMat.x < 12.5 && aCol.a < 0.6) {       // everyone wears something else
     float dye = fract(iMisc.y * 7.13 + aMat.w * 0.37);
@@ -118,7 +135,7 @@ const vertexTransform = /* glsl */`
     else if (lamp == 4) lampLevel = iLampA.w;
     else if (lamp == 5) lampLevel = mod(iLampB.x, 256.0) / 255.0;
     else if (lamp == 6) lampLevel = floor(iLampB.x / 256.0) / 255.0;
-    else if (lamp == 7 || lamp == 8) lampLevel = iLampB.z;
+    else if (lamp == 7 || lamp == 8) lampLevel = mod(iLampB.z, 256.0) > 0.5 ? 1.0 + mod(iLampB.z, 256.0) / 255.0 : floor(iLampB.z / 256.0) / 255.0;
     else if (lamp == 11) lampLevel = max(day * 0.6, head);
     vVehMat = vec4(aMat.x, aMat.y, aCol.a, lampLevel);
   }
@@ -143,21 +160,24 @@ export function createMaterial(ctx, atlas, variant = 'body', cube = null) {
   material.name = 'vehicles.' + variant;
   const define = (variant === 'solid' ? '#define VEH_SOLID\n' : '') + (low ? '' : '#define VEH_CUBE\n');
   const vehNear = { value: 1e6 };                             // `Library.handover`
+  const vehRich = { value: 1 };                               // `Library.handover`, too
   material.userData.vehNear = vehNear;
-  const street = low ? null : cube ?? { uVehCube: u.uEnvMap, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: new Vector3() } };
+  material.userData.vehRich = vehRich;
+  const street = low ? null : cube ?? { uVehCube: u.uEnvMap, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: Array.from({ length: 6 }, () => new Vector3()) } };
   material.forceSinglePass = true;                            // both sides in one draw call
   gfx.extendMaterial(material, {
     key: 'vehicles' + (variant === 'solid' ? '.solid' : ''),
     uniforms: {
-      uVehAtlas: { value: atlas }, uVehNear: vehNear, uEnvMap: u.uEnvMap, uTime: u.uTime, uNight: u.uNight, uWetness: u.uWetness, uRain: u.uRain,
+      uVehAtlas: { value: atlas }, uVehNear: vehNear, uVehRich: vehRich, uEnvMap: u.uEnvMap, uTime: u.uTime, uNight: u.uNight, uWetness: u.uWetness, uRain: u.uRain,
       uSunDir: u.uSunDir, uSunColor: u.uSunColor, uSunIntensity: u.uSunIntensity, ...street,
     },
     vertexHead, vertexTransform, fragmentHead: define + FRAGMENT_HEAD, fragmentColor: FRAGMENT_COLOR + (low ? FRAGMENT_LOW : ''),
     fragmentEmissive: 'totalEmissiveRadiance += vehGlow;',
     replace: [
       ['#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = vehTurn(objectNormal);'],
+      ['#include <defaultnormal_vertex>', '#include <defaultnormal_vertex>\n' + VERTEX_SKY],
       ['opaque_fragment', OPAQUE],
-      ...(low ? [] : [['#include <lights_physical_fragment>', PHYSICAL], ['#include <lights_fragment_maps>', REFLECTION]]),
+      ...(low ? [] : [['#include <lights_physical_fragment>', PHYSICAL], ['#include <lights_fragment_maps>', reflection(IBL_DIFFUSE, surroundings())]]),
     ],
   });
   return material;                                            // answers to rain itself: not for registerMaterial

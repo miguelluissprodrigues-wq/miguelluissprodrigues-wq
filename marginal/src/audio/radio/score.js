@@ -1,5 +1,5 @@
 /**
- * A piece on paper. `Score` draws the plan of a piece from (station, number): tempo, key, form, harmony; the station's
+ * A piece on paper. `Score` draws tempo, key and form of a piece from (station, number), `plan()` its sections with their harmony; the station's
  * style writes the parts into it section by section; `done()` gives the finished piece with times in seconds.
  * Beats are quarters, steps are sixteenths, bars count from 0 within a section.
  */
@@ -24,17 +24,22 @@ export class Score {
     const bars = (f) => f.split(' ').reduce((s, w) => s + Number(w.slice(1)), 0); const seconds = (f) => bars(f) * this.beats * 60 / this.bpm;
     const fits = o.forms.filter((f) => seconds(f) >= SHORTEST - 2 && seconds(f) <= LONGEST - 6); if (!fits.length) throw new RangeError(`${style.id} ${number}: no form fits ${this.bpm} a minute`);
     this.form = pick(fits); this.bars = bars(this.form);
-    const lift = o.lift && r() < o.lift ? 2 : 0; const words = this.form.split(' '); const passes = {}; const rows = {}; let bar0 = 0; const lastB = words.map((w) => w[0]).lastIndexOf('B');
-    this.sections = words.map((w, index) => {
-      const k = w[0]; const count = Number(w.slice(1)); const key = this.keyOf(k); const grammar = o.grammars?.[key.mode] || o.grammar;
+    this.lift = o.lift && r() < o.lift ? 2 : 0; this.sections = [];
+  }
+
+  /** The sections: key, chords, parts. In slices. */
+  * plan() {
+    const { o, lift } = this; const words = this.form.split(' '); const passes = {}; const rows = {}; let bar0 = 0; const lastB = words.map((w) => w[0]).lastIndexOf('B');
+    for (const [index, w] of words.entries()) {
+      if (index) yield; const k = w[0]; const count = Number(w.slice(1)); const key = this.keyOf(k); const grammar = o.grammars?.[key.mode] || o.grammar;
       const rule = grammar['$' + k] ? '$' + k : '$A'; let row = rows[k]; if (!row) row = rows[k] = expand(grammar, rule, this.stream('harmony.' + rule), this.beats);
       const s = { index, kind: k, bars: count, bar0, beat0: bar0 * this.beats, pass: passes[k] = (passes[k] ?? -1) + 1, ...key, shift: lift && index >= lastB ? lift : 0, energy: 0.7, chords: [], last: index === words.length - 1 };
       const total = count * this.beats; let at = 0;
       // The end takes the tail of its row: the row closes on the tonic.
       let i = 0; if (k === 'E') { let sum = row.reduce((a, c) => a + c.beats, 0); while (sum > total && i < row.length) sum -= row[i++].beats; }
       while (at < total) { const c = row[i++ % row.length]; const beats = Math.min(c.beats, total - at); s.chords.push({ ...chordOf(c.symbol, s.tonic), at, beats }); at += beats; }
-      bar0 += count; return s;
-    });
+      bar0 += count; this.sections.push(s);
+    }
     const layers = o.layers; for (const s of this.sections) {
       let p = s.pass; while (p > 0 && !layers[s.kind + p]) p--; const row = layers[s.kind + p] ?? layers[s.kind] ?? ''; s.parts = new Map(row.split(' ').filter(Boolean).map((w) => { const [part, from] = w.split('@'); return [part, Number(from || 0)]; }));
       s.energy = { I: 0.55, A: 0.7, B: 0.92, C: 0.62, E: 0.6 }[s.kind] + 0.04 * Math.min(s.pass, 2);
@@ -84,14 +89,14 @@ export class Score {
 
   /**
    * The tune of a kind of section over eight bars (or four), the same whenever the section returns; later times are told a little differently.
-   * @param {object} o `name`, `lo`, `hi`, `cells`, `plan`, `leap`, `bars`: as `makeTune` @returns {{ b, d, n, strong, last }[]} within the section
+   * @param {object} o `name`, `lo`, `hi`, `cells`, `plan`, `leap`, `bars`: as `makeTune` @returns {Generator<void, { b, d, n, strong, last }[]>} in slices; beats within the section
    */
-  tune(s, o) {
+  * tune(s, o) {
     const name = `${o.name || 'tune'}.${s.kind}`; const bars = Math.min(o.bars || 8, s.bars); const key = name + bars; let t = this._tunes.get(key);
     const args = { ...o, mode: s.mode, tonic: s.tonic, beats: this.beats, bars, chordAt: (b) => this.chordAt(s, b) };
-    if (!t) this._tunes.set(key, t = makeTune({ ...args, rng: this.stream(name) }));
+    if (!t) this._tunes.set(key, t = yield* makeTune({ ...args, rng: this.stream(name) }));
     const out = []; const span = bars * this.beats;
-    for (let k = 0; k * bars < s.bars; k++) { const told = s.pass + k ? vary(t, this.stream(`${name}.${s.index}.${k}`), args, 0.18 + 0.1 * s.pass) : t; for (const n of told) out.push({ ...n, b: n.b + k * span }); }
+    for (let k = 0; k * bars < s.bars; k++) { const told = s.pass + k ? vary(t, this.stream(`${name}.${s.index}.${k}`), args, 0.18 + 0.1 * s.pass) : t; for (const n of told) out.push({ ...n, b: n.b + k * span }); yield; }
     // A note that the next chord does not know ends with its own chord.
     for (const n of out) { const c = s.chords.find((q) => q.at > n.b + 1e-6 && q.at < n.b + n.d - 1e-6); if (c && !chordScale(s.mode, s.tonic, c)[n.n % 12]) n.d = c.at - n.b; }
     return out.filter((n) => n.b < s.bars * this.beats);
@@ -116,11 +121,11 @@ export class Score {
     const drums = new Set(o.drums || []); const events = []; let k = 0;
     for (const e of this.events) {
       const step = Math.round(e.b * 4 * 1e3) / 1e3; const late = swing && Math.abs(step % 2 - 1) < 1e-3 ? swing * beat / 4 : 0; const hand = (r() + r() - 1) * (drums.has(e.part) ? 0.4 : 1) * loose;
-      e.at = Math.max(0, time(e.b) + late + hand); e.dur = Math.max(0.03, time(e.b + e.d) - time(e.b)); events.push(e); if (++k % 800 === 0) yield;
+      e.at = Math.max(0, time(e.b) + late + hand); e.dur = Math.max(0.03, time(e.b + e.d) - time(e.b)); events.push(e); if (++k % 250 === 0) yield;
     }
     // Sorted a section at a time: a few thousand notes in one go would be felt in a frame.
     yield; const heaps = this.sections.map(() => []); for (const e of events) heaps[e.s].push(e); events.length = 0;
-    for (const h of heaps) { h.sort((a, b) => a.at - b.at); for (const e of h) { let i = events.length; while (i && events[i - 1].at > e.at) i--; if (i === events.length) events.push(e); else events.splice(i, 0, e); } yield; }
+    for (const h of heaps) { h.sort((a, b) => a.at - b.at); yield; for (const e of h) { if (++k % 500 === 0) yield; let i = events.length; while (i && events[i - 1].at > e.at) i--; if (i === events.length) events.push(e); else events.splice(i, 0, e); } yield; }
     const { artist, title } = nameOf(style.id, this.number);
     return {
       station: style.id, number: this.number, kind: this.kind, artist, title, bpm, beats: this.beats, tonic: this.tonic, mode: this.mode, form: this.form, bars: this.bars, sections: this.sections, events,

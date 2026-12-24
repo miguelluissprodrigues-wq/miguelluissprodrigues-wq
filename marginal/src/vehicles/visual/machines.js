@@ -138,18 +138,43 @@ export function* buildMoto(b, entry, design, level) {
     }
   });
   patch(b, { hand: 1, at: (p, q, off) => [p, q, 0.838 + off - Math.abs(p) * 0.3] }, rect(-0.06, 0.865, 0.06, 0.905), TAIL, { nu: 4, nv: 1, off: 0.012, skirt: far ? 0 : 0.02 });
+  if (design?.livery === 'police') policeMoto(b, level, fork, zF);
   if (!far) {
     tube(b, [[0, 0.8, 0.7], [0, 0.66, 0.9]], [[0.05, 0.015], [0.06, 0.01]], 5, black);
     plate(b, [0, 0.62, 0.92]);
-    riders(b, seats, level, { hands: [0.33, 1.02, -0.32], feet: [0.17, 0.4, 0.12], back: -0.22 });
+    riders(b, seats, level, { hands: [0.33, 1.02, -0.32], feet: [0.17, 0.4, 0.12], back: -0.22, white: design?.livery === 'police' });
   }
 }
 
-function riders(b, seats, level, { hands, feet, back }) {
+/** Cases with the lettering, a taller screen, blue lamps in front and one on a pole at the rear. */
+function policeMoto(b, level, fork, zF) {
+  const near = level === 'near' || level === 'hero'; const far = level === 'far';
+  const navy = style({ mat: MAT.fixed, color: 0x16243f }); const coral = style({ mat: MAT.fixed, color: 0xe8603c });
+  const blue = (d) => lens(d > 0 ? LAMP.sirenR : LAMP.sirenL, 0x2350c8);
+  b.both(() => {
+    const d = b.flip ? -1 : 1;
+    box(b, [0.255, 0.66, 0.56], [0.17, 0.3, 0.42], far ? 0 : 0.035, paint, { taper: [0.94, 0.94] });
+    ball(b, [0.135, 0.8, zF + 0.17], [0.035, 0.03, 0.04], near ? 10 : 4, near ? 6 : 3, steered(blue(d)), fork);
+    if (far) return;
+    const out = { hand: -1, at: (p, q, off) => [0.341 - Math.max(q - 0.52, 0) * 0.02 + off, q, p] };
+    patch(b, out, rect(0.4, 0.55, 0.72, 0.68), navy, { nu: 1, nv: 1, off: 0.003 });
+    patch(b, out, rect(0.4, 0.69, 0.72, 0.705), coral, { nu: 1, nv: 1, off: 0.003 });
+    patch(b, out, rect(0.42, 0.585, 0.7, 0.645), { ...style({ mat: MAT.text, color: 0xffffff }), shade: 1 }, { nu: 1, nv: 1, off: 0.006 });
+  });
+  box(b, [0, 0.98, 0.74], [0.34, 0.2, 0.26], far ? 0 : 0.03, paint, { taper: [0.9, 0.88] });
+  if (!far) {
+    const back = { hand: 1, at: (p, q, off) => [p, q, 0.872 - Math.max(q - 0.9, 0) * 0.08 + off] };
+    patch(b, back, rect(-0.13, 0.94, 0.13, 1.0), { ...style({ mat: MAT.text, color: 0x16243f }), shade: 1 }, { nu: 1, nv: 1, off: 0.003 });
+    tube(b, [[0.13, 1.07, 0.8], [0.13, 1.42, 0.82]], 0.011, near ? 6 : 3, metal);
+  }
+  ball(b, [0.13, 1.46, 0.82], [0.035, 0.05, 0.035], near ? 10 : 4, near ? 7 : 3, blue(1));
+}
+
+function riders(b, seats, level, { hands, feet, back, white = false }) {
   seats.forEach((p, i) => {
     const h = i ? [0.2, p.y + 0.1, seats[0].z + 0.02] : hands;
     const f = i ? [0.19, 0.42, p.z + 0.02] : feet;
-    occupant(b, p, i, level, { helmet: true, back: i ? 0.05 : back, hands: [h, [-h[0], h[1], h[2]]], feet: [f, [-f[0], f[1], f[2]]] });
+    occupant(b, p, i, level, { helmet: white ? 0xeceae4 : true, back: i ? 0.05 : back, hands: [h, [-h[0], h[1], h[2]]], feet: [f, [-f[0], f[1], f[2]]] });
   });
 }
 

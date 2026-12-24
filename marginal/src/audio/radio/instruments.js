@@ -27,7 +27,7 @@ function* held(sr, hz, voices, { head = 0.25, loop = 1, vibrato = 0, rate = 5.4,
       const dt = depth ? k * (1 + depth * Math.min(1, i / h) * Math.sin(slow * (i - h) + swing)) : k; let y;
       if (v.wave === 'sine') y = Math.sin(TAU * ph); else if (v.wave === 'triangle') y = 1 - 4 * Math.abs(ph - 0.5);
       else if (v.wave === 'pulse') { let q = ph + 1 - w; if (q >= 1) q -= 1; y = (2 * ph - 1 - blep(ph, dt)) - (2 * q - 1 - blep(q, dt)); } else y = 2 * ph - 1 - blep(ph, dt);
-      data[i] += g * y; ph += dt; if (ph >= 1) ph -= 1; if ((i & 8191) === 8191) yield worked(32768);
+      data[i] += g * y; ph += dt; if (ph >= 1) ph -= 1; if ((i & 4095) === 4095) yield worked(16384);
     }
   }
   return { data, start: h / sr, end: (h + n) / sr };
@@ -48,7 +48,7 @@ function* string(sr, hz, { seconds, ring = 2, soft = 0.4, treble = 0.3, at = 0.1
   const comb = line.slice(); const d = Math.max(1, Math.round(at * whole)); let mean = 0; for (let i = 0; i < whole; i++) { line[i] = comb[i] - 0.85 * comb[(i + whole - d) % whole]; mean += line[i]; } mean /= whole; for (let i = 0; i < whole; i++) line[i] -= mean;
   const g = 10 ** (-3 * period / (sr * ring)); const loss = g / Math.sqrt((1 - dull) ** 2 + dull ** 2 + 2 * dull * (1 - dull) * Math.cos(w)); const hold = Math.min(loss, 0.99995);
   let last = 0; let px = 0; let py = 0; let p = 0;
-  for (let i = 0; i < n; i++) { const x = line[p]; out[i] = x; const f = hold * ((1 - dull) * x + dull * last); last = x; const a = c * f + px - c * py; px = f; py = a; line[p] = a; if (++p >= whole) p = 0; if ((i & 16383) === 16383) yield worked(65536); }
+  for (let i = 0; i < n; i++) { const x = line[p]; out[i] = x; const f = hold * ((1 - dull) * x + dull * last); last = x; const a = c * f + px - c * py; px = f; py = a; line[p] = a; if (++p >= whole) p = 0; if ((i & 8191) === 8191) yield worked(32768); }
   return out;
 }
 
@@ -56,22 +56,22 @@ const shape = (a, d) => (t) => (t < a ? t / a : Math.exp(-(t - a) / d));
 const flat = (sr, seconds) => new Float32Array(Math.round(seconds * sr));
 /** Bring to an RMS of the loudest quarter of a second; what stands out above 0.6 is bent, never above 0.95. */
 function* even(data, sr, rms) {
-  let most = 0; const w = Math.min(data.length, Math.round(sr / 4)); for (let i = 0; i + w <= data.length; i += w) { let e = 0; for (let k = i; k < i + w; k++) e += data[k] * data[k]; most = Math.max(most, e / w); } yield worked(data.length);
-  const g = rms / Math.sqrt(most || 1); for (let i = 0; i < data.length; i++) { const v = data[i] * g; const m = Math.abs(v); data[i] = m < 0.6 ? v : Math.sign(v) * (0.6 + 0.35 * Math.tanh((m - 0.6) / 0.35)); } yield worked(2 * data.length); return data;
+  let most = 0; const w = Math.min(data.length, Math.round(sr / 4)); for (let i = 0; i + w <= data.length; i += w) { let e = 0; for (let k = i; k < i + w; k++) e += data[k] * data[k]; most = Math.max(most, e / w); yield worked(w); }
+  const g = rms / Math.sqrt(most || 1); for (let i = 0; i < data.length; i++) { const v = data[i] * g; const m = Math.abs(v); data[i] = m < 0.6 ? v : Math.sign(v) * (0.6 + 0.35 * Math.tanh((m - 0.6) / 0.35)); if ((i & 16383) === 16383) yield worked(32768); } yield worked(2 * (data.length & 16383)); return data;
 }
 const loop = (make, rms = 0.2) => function* (sr, hz, seed) { const t = yield* make(sr, hz, seed); seam(t, sr); yield* even(t.data, sr, rms); return { channels: [t.data], start: t.start, end: t.end }; };
 const shot = (make, rms = 0.2, tail = 0.05) => function* (sr, hz, seed) { const b = yield* make(sr, hz, seed); yield* even(b, sr, rms); fade(b, sr, 0.0004, tail); return { channels: [b] }; };
 
 function* cymbal(sr, seconds, decay, low, seed, ring) {
-  const b = flat(sr, seconds); yield* noise(b, seed); const r = mulberry32(seed); if (ring) for (let k = 0; k < 6; k++) { const f = 3100 + 1370 * k * (1 + 0.21 * r()); for (let i = 0; i < b.length; i++) b[i] += ring * Math.sign(Math.sin(TAU * f * i / sr)); yield worked(4 * b.length); }
+  const b = flat(sr, seconds); yield* noise(b, seed); const r = mulberry32(seed); if (ring) for (let k = 0; k < 6; k++) { const f = 3100 + 1370 * k * (1 + 0.21 * r()); for (let i = 0; i < b.length; i++) { b[i] += ring * Math.sign(Math.sin(TAU * f * i / sr)); if ((i & 8191) === 8191) yield worked(32768); } yield worked(4 * (b.length & 8191)); }
   yield* filter(b, sr, 'highpass', low); yield* filter(b, sr, 'highpass', low * 0.8); yield* envelope(b, sr, shape(0.001, decay)); return b;
 }
 function* thud(sr, { from, to, drop, decay, seconds, click = 0.2, drive = 1.6 }) {
-  const b = flat(sr, seconds); let ph = 0; for (let i = 0; i < b.length; i++) { const t = i / sr; ph += (to + (from - to) * Math.exp(-t / drop)) / sr; b[i] = Math.sin(TAU * ph) * Math.exp(-t / decay); if ((i & 8191) === 8191) yield worked(32768); }
+  const b = flat(sr, seconds); let ph = 0; for (let i = 0; i < b.length; i++) { const t = i / sr; ph += (to + (from - to) * Math.exp(-t / drop)) / sr; b[i] = Math.sin(TAU * ph) * Math.exp(-t / decay); if ((i & 4095) === 4095) yield worked(16384); }
   yield* saturate(b, drive); if (click) { const c = flat(sr, 0.02); yield* noise(c, 7); yield* filter(c, sr, 'lowpass', 5200); yield* envelope(c, sr, shape(0.0003, 0.003)); add(b, c, click); } return b;
 }
 function* skin(sr, hz, { bend = 1.25, decay = 0.16, slap = 0.2, seconds = 0.5, seed = 5 }) {
-  const b = flat(sr, seconds); let ph = 0; let q = 0; for (let i = 0; i < b.length; i++) { const t = i / sr; const f = hz * (1 + (bend - 1) * Math.exp(-t / 0.02)); ph += f / sr; q += 1.59 * f / sr; b[i] = Math.sin(TAU * ph) * Math.exp(-t / decay) + 0.4 * Math.sin(TAU * q) * Math.exp(-t / (decay * 0.45)); } yield worked(8 * b.length);
+  const b = flat(sr, seconds); let ph = 0; let q = 0; for (let i = 0; i < b.length; i++) { const t = i / sr; const f = hz * (1 + (bend - 1) * Math.exp(-t / 0.02)); ph += f / sr; q += 1.59 * f / sr; b[i] = Math.sin(TAU * ph) * Math.exp(-t / decay) + 0.4 * Math.sin(TAU * q) * Math.exp(-t / (decay * 0.45)); if ((i & 4095) === 4095) yield worked(32768); } yield worked(8 * (b.length & 4095));
   const s = flat(sr, 0.09); yield* noise(s, seed); yield* filter(s, sr, 'bandpass', 1900, 0.9); yield* envelope(s, sr, shape(0.0005, 0.014)); add(b, s, slap * 3); return b;
 }
 function* burst(sr, seconds, bands, env, seed) { const b = flat(sr, seconds); yield* noise(b, seed); const out = yield* resonate(b, sr, bands); yield* envelope(out, sr, env); return out; }
@@ -110,6 +110,9 @@ export const INSTRUMENTS = {
   sub: { kind: 'loop', sr: LO, notes: span(31, 51, 5), make: loop(function* (sr, hz, seed) { const t = yield* held(sr, hz, [{ wave: 'sine' }, { wave: 'triangle', times: 2, gain: 0.35 }, { wave: 'triangle', times: 3, gain: 0.16 }], { head: 0.05, loop: 0.8, seed }); yield* saturate(t.data, 1.3); return t; }, 0.26) },
   acid: { kind: 'loop', sr: LO, notes: span(45, 70, 5), make: loop((sr, hz, seed) => held(sr, hz, [{}], { head: 0.05, loop: 0.6, seed })) },
 
+  /** A bass that a small speaker can say, too: its third to sixth overtone stand by themselves above the filter's reach. */
+  club: { kind: 'loop', sr: LO, notes: span(31, 56, 5), make: loop((sr, hz, seed) => held(sr, hz, [{}, { cents: 6, gain: 0.6 }, { wave: 'pulse', gain: 0.6 }, { wave: 'sine', times: 4, gain: 0.5 }, { wave: 'sine', times: 6, gain: 0.42 }, { wave: 'sine', times: 8, gain: 0.3 }], { head: 0.05, loop: 0.9, seed }), 0.24) },
+
   // ---- plucked and struck ----
   twelve: { kind: 'shot', sr: HI, notes: span(55, 90, 5), make: shot(function* (sr, hz, seed) {
     // A pair of wires for each note, a few cents apart, the lower ones with an octave: that is the shimmer.
@@ -132,7 +135,7 @@ export const INSTRUMENTS = {
     yield* strike(out, sr, parts); const h = flat(sr, 0.06); yield* noise(h, seed); yield* filter(h, sr, 'lowpass', 900 + hz); yield* envelope(h, sr, shape(0.0006, 0.008)); add(out, h, 0.6); fade(out, sr, 0.0015, 0.3); return out;
   }, 0.17, 0.3) },
   epiano: { kind: 'shot', sr: HI, notes: span(55, 85, 5), make: shot(function* (sr, hz) {
-    const b = flat(sr, 1.9); for (let i = 0; i < b.length; i++) { const t = i / sr; const p = TAU * hz * t; b[i] = (Math.sin(p + 1.1 * Math.exp(-t / 0.35) * Math.sin(p)) + 0.18 * Math.exp(-t / 0.05) * Math.sin(p * 9.01)) * Math.exp(-t / 0.75); if ((i & 8191) === 8191) yield worked(80000); } return b;
+    const b = flat(sr, 1.9); for (let i = 0; i < b.length; i++) { const t = i / sr; const p = TAU * hz * t; b[i] = (Math.sin(p + 1.1 * Math.exp(-t / 0.35) * Math.sin(p)) + 0.18 * Math.exp(-t / 0.05) * Math.sin(p * 9.01)) * Math.exp(-t / 0.75); if ((i & 2047) === 2047) yield worked(20000); } return b;
   }, 0.17, 0.2) },
   vibes: { kind: 'shot', sr: HI, notes: span(62, 87, 5), make: shot(function* (sr, hz, seed) {
     const b = flat(sr, 2.3); yield* strike(b, sr, [[hz, 1, 3.4], [hz * 3.98, 0.22, 0.9], [hz * 9.7, 0.08, 0.25]]); const h = flat(sr, 0.02); yield* noise(h, seed); yield* filter(h, sr, 'lowpass', 2400); yield* envelope(h, sr, shape(0.0005, 0.004)); add(b, h, 0.25);
@@ -142,6 +145,8 @@ export const INSTRUMENTS = {
 
   // ---- drums ----
   kick: drum((sr) => thud(sr, { from: 190, to: 52, drop: 0.028, decay: 0.16, seconds: 0.5, click: 0.35 }), 0.3), boom: drum((sr) => thud(sr, { from: 240, to: 47, drop: 0.035, decay: 0.2, seconds: 0.55, click: 0.5, drive: 2.4 }), 0.32), softkick: drum((sr) => thud(sr, { from: 110, to: 58, drop: 0.03, decay: 0.13, seconds: 0.4, click: 0.1, drive: 1 }), 0.26),
+  // The kick of the clubs: `boom` with a knock above it that a telephone still gives.
+  knock: drum(function* (sr) { const b = yield* thud(sr, { from: 240, to: 47, drop: 0.035, decay: 0.2, seconds: 0.55, click: 0.7, drive: 2.4 }); const k = yield* thud(sr, { from: 900, to: 330, drop: 0.012, decay: 0.045, seconds: 0.25, click: 0, drive: 1.6 }); add(b, k, 0.42); return b; }, 0.32),
   // The gate: a long bright room that is cut off at once.
   gated: drum(function* (sr, seed) { const b = yield* thud(sr, { from: 330, to: 185, drop: 0.02, decay: 0.09, seconds: 0.5, click: 0 }); const n = flat(sr, 0.5); yield* noise(n, seed); yield* filter(n, sr, 'highpass', 700); yield* filter(n, sr, 'lowpass', 7500); yield* envelope(n, sr, (t) => (t < 0.21 ? 0.35 + 0.65 * Math.exp(-t / 0.05) : 0.35 * Math.exp(-(t - 0.21) / 0.012))); add(b, n, 0.8); return b; }, 0.24),
   snare: drum(function* (sr, seed) { const b = yield* thud(sr, { from: 290, to: 190, drop: 0.015, decay: 0.07, seconds: 0.32, click: 0 }); const n = flat(sr, 0.32); yield* noise(n, seed); yield* filter(n, sr, 'highpass', 1100); yield* envelope(n, sr, shape(0.0005, 0.06)); add(b, n, 0.6); return b; }, 0.19),
@@ -164,8 +169,8 @@ export function* hall(sampleRate, seconds = 1.7) {
   const out = []; const n = Math.round(seconds * sampleRate); const quiet = Math.round(0.018 * sampleRate);
   for (const c of [0, 1]) {
     const bright = new Float32Array(n); yield* noise(bright, 41 + c); const dark = bright.slice(); yield* filter(bright, sampleRate, 'lowpass', 6200); yield* filter(dark, sampleRate, 'lowpass', 1700); const b = bright; let e = 0;
-    for (let i = 0; i < n; i++) { const t = (i - quiet) / (n - quiet); b[i] = t < 0 ? 0 : (bright[i] * (1 - t) ** 3 + 1.9 * dark[i] * t) * Math.exp(-6.2 * t) * (1 - t) * Math.min(1, t * 60); if ((i & 8191) === 8191) yield worked(32768); }
-    yield* filter(b, sampleRate, 'highpass', 190); for (let i = 0; i < n; i++) e += b[i] * b[i]; yield; const g = 1 / Math.sqrt(e || 1); for (let i = 0; i < n; i++) b[i] *= g; out.push(b);
+    for (let i = 0; i < n; i++) { const t = (i - quiet) / (n - quiet); b[i] = t < 0 ? 0 : (bright[i] * (1 - t) ** 3 + 1.9 * dark[i] * t) * Math.exp(-6.2 * t) * (1 - t) * Math.min(1, t * 60); if ((i & 4095) === 4095) yield worked(16384); }
+    yield* filter(b, sampleRate, 'highpass', 190); for (let i = 0; i < n; i++) e += b[i] * b[i]; yield; const g = 1 / Math.sqrt(e || 1); for (let i = 0; i < n; i++) b[i] *= g; out.push(b); yield;
   }
   return out;
 }

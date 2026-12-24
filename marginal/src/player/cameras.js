@@ -278,13 +278,17 @@ export class CameraRig {
     const distance = lerp(f.distance * (this.tall() ? 0.95 : 1) + F.sprint.distance * this.sprint, F.aim.distance, a);
     // Looking up from below: closer, or the camera would lie on the ground.
     const up = clamp(this.pitch / F.high, 0, 1);
-    const d = this._place(dt, pivot, this.yaw, this.pitch, distance * (1 - 0.45 * up));
+    const wanted = distance * (1 - 0.45 * up);
+    // Round a lamp post or a palm behind him; `yaw`, by which he walks, stays. Never while he aims.
+    const yaw = this.yaw + this._round(dt, this.yaw, this.pitch, wanted, s.aiming ? null : 0.45, s.aiming ? 12 : 3.5);
+    const d = this._place(dt, pivot, yaw, this.pitch, wanted);
     this.fov = lerp(f.fov + F.sprint.fov * this.sprint, F.aim.fov, a);
-    this._aimAt(this.yaw, this.pitch);
+    this._aimAt(yaw, this.pitch);
     this.showFigure = d > 0.5;
   }
 
   _first(dt, s) {
+    this.dodge = 0;
     this._look(dt, s, -1.4, 1.4);
     this.low += ((s.crouching ? 0.5 : 0) - this.low) * share(9, dt);
     const y = this._steady(dt, s.y, 16);
@@ -321,7 +325,7 @@ export class CameraRig {
     // The middle of the vehicle, not the middle between its axles.
     const b = boxOf(s.spec.dims);
     pivot.addScaledVector(nose, clamp(-(b.nose + b.tail) / 2, -1, 1));
-    yaw += this._round(dt, yaw, pitch, wanted, s);
+    yaw += this._round(dt, yaw, pitch, wanted, Math.abs(s.speed) < 7 ? 1 : null);
     const d = this._place(dt, pivot, yaw, pitch, wanted);
     // With a wall close behind, from higher up and more from above, or the picture would be full of roof.
     const pressed = 1 - Math.min(d / wanted, 1);
@@ -336,11 +340,14 @@ export class CameraRig {
     this.fov = C.fov + C.open * this.pace * (close ? 1.3 : 1);
   }
 
-  /** A post or trunk between camera and a slow vehicle: a few degrees to the side. In motion it is past before the eye has seen it. */
-  _round(dt, yaw, pitch, wanted, s) {
+  /**
+   * A post or trunk between the camera and him, or his slow vehicle: a few degrees to the side. From a fast one it is past before the eye has
+   * seen it. `from`: m from the pivot at which something counts; null: nothing does.
+   */
+  _round(dt, yaw, pitch, wanted, from, rate = 3.5) {
     let goal = 0;
-    if (Math.abs(s.speed) < 7) {
-      const blocked = (a) => { const hit = this.thin(pivot, viewDir(yaw + a, pitch, want).negate(), wanted + 0.6); return hit && hit.distance > 1; };
+    if (from !== null) {
+      const blocked = (a) => { const hit = this.thin(pivot, viewDir(yaw + a, pitch, want).negate(), wanted + 0.6); return hit && hit.distance > from; };
       const { dodge } = this;
       if (blocked(dodge) || (dodge && blocked(0))) {
         goal = dodge;
@@ -348,7 +355,7 @@ export class CameraRig {
       }
     }
     this.dodgeGoal = goal;
-    this.dodge += (goal - this.dodge) * share(3.5, dt);
+    this.dodge += (goal - this.dodge) * share(rate, dt);
     if (Math.abs(this.dodge) < 0.002 && !goal) this.dodge = 0;
     return this.dodge;
   }

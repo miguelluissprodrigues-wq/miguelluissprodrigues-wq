@@ -13,13 +13,31 @@ const hear = (game, s) => game.eval(async (seconds) => {
   const from = audio.now(); const b = new Float32Array(2048); let peak = 0; let sum = 0; let n = 0; let most = 0; while (audio.now() < from + seconds) { __game.step(1); __game.ctx.scheduler.flush(); await new Promise((r) => setTimeout(r, 8)); window.ear.getFloatTimeDomainData(b); for (const v of b) { peak = Math.max(peak, Math.abs(v)); sum += v * v; n++; } most = Math.max(most, __game.cmd['radio.stats']().voices); }
   return { peak, rms: Math.sqrt(sum / Math.max(n, 1)), voices: most };
 }, s);
+/**
+ * Frames at the pace of the game, with 4 ms for the jobs of each and nothing done at once: how long until a station plays, and its first note sounds.
+ * @returns {{ frames: number, seconds: number, longest: number }} `begun`: the frame in which the piece began; `longest`: ms of the longest slice of a job of the radio; `mine`, `others`: ms of its jobs and of all others
+ */
+const wait = (game, station) => game.eval(async (id) => {
+  const { audio, radio } = __game.ctx.systems; const { scheduler } = __game.ctx; const music = audio.bus('music'); const ear = audio.context.createAnalyser(); ear.fftSize = 2048; music.connect(ear); const b = new Float32Array(2048); let longest = 0; let mine = 0; let others = 0; let begun = 0; const slice = scheduler._slice; scheduler._slice = function (job) { const t = performance.now(); slice.call(this, job); const ms = performance.now() - t; if (job.label.startsWith('radio.')) { longest = Math.max(longest, ms); mine += ms; } else others += ms; };
+  if (id) radio.tune(id); const from = performance.now(); let frames = 0; let heard = false; scheduler.manual = false;
+  // The static of the dial is over before any deck may be heard: the piece must have begun, too.
+  while (!heard && frames < 1200) { const t = performance.now(); __game.step(1); scheduler.run(4); frames++; await new Promise((r) => setTimeout(r, Math.max(0, 1000 / 60 - (performance.now() - t)))); if (radio.current()) { begun ||= frames; ear.getFloatTimeDomainData(b); heard = b.some((v) => Math.abs(v) > 0.01); } }
+  scheduler.manual = true; scheduler._slice = slice; music.disconnect(ear); return { station: radio.station, frames, seconds: (performance.now() - from) / 1000, begun, longest, mine, others, rate: audio.context.sampleRate };
+}, station);
 const current = (game) => game.cmd('radio.current');
 const listen = (game) => game.eval(() => { window.told = []; for (const type of ['radio:station', 'radio:track']) __game.ctx.events.on(type, (p) => window.told.push([type, p])); });
 
 await runPhone(PHONES.pro.tall, { task: 'radio.game', page: 'index', manifest: SYSTEMS, quality: 'high' }, async ({ game, touch, page, shot, rotate }) => {
-  await listen(game); assert.equal(await current(game), null); await touch.tap('#card-menu li:first-child button'); await page.waitForFunction(() => window.__game.ctx.systems.audio.running); await game.settle(); await hear(game, 1.2);
+  await listen(game); assert.equal(await current(game), null);
+  // As while the title stands there: what was asked for while loading gets made.
+  await game.settle(); assert.ok((await game.cmd('radio.stats')).samples > 20, 'nothing made ahead'); await touch.tap('#card-menu li:first-child button'); await page.waitForFunction(() => window.__game.ctx.systems.audio.running);
+  // How long one waits for music, with the budget of a frame. The first station was made while the game loaded.
+  const first0 = await wait(game); console.log('the first music after', first0); assert.ok(first0.frames < 90, JSON.stringify(first0));
+  // The plate comes by itself with the piece.
+  await page.waitForSelector('#radio .plate', { state: 'visible', timeout: 5000 }); const track = await game.eval(() => window.told.at(-1)); assert.equal(track[0], 'radio:track'); assert.equal(await page.textContent('#radio .plate b'), track[1].name); assert.equal(await page.textContent('#radio .plate span'), `${track[1].artist} — ${track[1].title}`); await game.render(); assert.ok(await page.isVisible('#radio .plate')); await shot('plate-tall');
+  await game.settle(); await hear(game, 0.5);
   let c = await current(game); assert.ok(c && c.station === 'marginal98' && c.at > 2 && c.at < 16, JSON.stringify(c)); const first = await hear(game, 3); console.log('in the car', c, first); assert.ok(first.rms > 0.03 && first.peak < 0.75, JSON.stringify(first)); assert.ok(first.voices > 3 && first.voices <= 28);
-  const told = await game.eval(() => window.told); assert.equal(told.at(-1)[0], 'radio:track'); assert.equal(told.at(-1)[1].title, c.title); await game.render(); await shot('plate-tall');
+  const told = await game.eval(() => window.told); assert.equal(told.at(-1)[0], 'radio:track'); assert.equal(told.at(-1)[1].title, c.title);
   // By thumb: the note opens the plate, the arrow goes on.
   await game.step(330); assert.ok(await page.isVisible('#radio .note')); assert.ok(!(await page.isVisible('#radio .plate'))); await touch.tap('#radio .note'); await hear(game, 0.2); assert.ok(await page.isVisible('#radio .next'));
   const boxes = await page.$$eval('#radio button, #touch button', (l) => l.filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return { who: e.className || e.dataset.touch, x: r.x, y: r.y, w: r.width, h: r.height, mine: Boolean(e.closest('#radio')) }; })); const apart = () => { for (const a of boxes.filter((b) => b.mine)) { assert.ok(a.w >= 48 && a.h >= 48, a.who); for (const b of boxes) if (a !== b) assert.ok(a.x >= b.x + b.w + 7.9 || b.x >= a.x + a.w + 7.9 || a.y >= b.y + b.h + 7.9 || b.y >= a.y + a.h + 7.9, `${a.who} and ${b.who}`); } }; apart();
@@ -36,6 +54,8 @@ await runPhone(PHONES.pro.tall, { task: 'radio.game', page: 'index', manifest: S
 
 await run({ task: 'radio.game', page: 'index', manifest: SYSTEMS, quality: 'high', lang: 'pt', viewport: { width: 1280, height: 720 } }, async ({ game, page, shot }) => {
   await listen(game); await page.click('#card-menu li:first-child button'); await page.waitForFunction(() => window.__game.ctx.systems.audio.running); await game.settle(); await hear(game, 1.5); await page.keyboard.press('KeyR'); await hear(game, 1.5); let c = await current(game); assert.equal(c.station, 'fadoeletrico'); await game.render(); await shot('plate-computer'); await page.keyboard.press('KeyQ'); await hear(game, 1); assert.equal((await current(game)).station, 'marginal98');
+  // Stations nobody has listened to yet, nothing made ahead.
+  for (const id of ['baialounge', 'linhanoite', 'ondaatlantica', 'classicadacosta']) { const w = await wait(game, id); console.log('wait', w); assert.ok(w.frames < 180, JSON.stringify(w)); }
   // Round the dial fast: one deck at a time, nothing left over.
   await game.eval(() => { for (let i = 0; i < 30; i++) __game.ctx.systems.radio.next(); }); await hear(game, 1.5); for (let i = 0; i < 9; i++) { await game.eval(() => __game.ctx.systems.radio.next()); await hear(game, 0.4); } await game.cmd('radio.tune', 'ondaatlantica'); await hear(game, 2); const low = await game.cmd('radio.stats'); assert.ok(low.nodes < 200, JSON.stringify(low)); assert.ok(low.most < 12, low.most + ' MB');
   // To the end of a piece: ident, next piece, no gap that is long.

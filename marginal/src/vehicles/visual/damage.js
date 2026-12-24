@@ -17,8 +17,9 @@ export const dentRadius = (amount) => Math.min(0.28 + amount * 1.3, 0.75);
  * @param {Uint8Array} mat ×4 (material, lamp, move, seat): wheels and people are left alone
  * @param {{ x: number, y: number, z: number, dx: number, dy: number, dz: number, amount: number }} dent
  *   d a unit vector, amount in metres
+ * @param {Float32Array} [extra] ×3: the third number of painted vertices becomes how hard the spot was hit, 0…1
  */
-export function applyDent(position, normal, base, mat, dent) {
+export function applyDent(position, normal, base, mat, dent, extra = null) {
   const { x, y, z, dx, dy, dz, amount } = dent;
   const R = dentRadius(amount);
   const field = (px, py, pz) => {
@@ -33,6 +34,7 @@ export function applyDent(position, normal, base, mat, dent) {
     if ((px - x) * (px - x) + (py - y) * (py - y) + (pz - z) * (pz - z) >= R * R) continue;
     const a = field(px, py, pz);
     if (a === 0) continue;
+    if (extra && mat[4 * i] < 2) extra[j + 2] = Math.min(1, Math.max(extra[j + 2], (a / amount) * Math.min(0.35 + amount * 5, 1)));
     // Normal by the inverse transpose of I + d ⊗ ∇a.
     const gx = (field(px + e, py, pz) - a) / e; const gy = (field(px, py + e, pz) - a) / e; const gz = (field(px, py, pz + e) - a) / e;
     const k = 4 * i;
@@ -67,4 +69,9 @@ export function hangBumper(position, tags, dims, tag, side, drop) {
     position[j + 1] = Math.max(py + x * s + y * c, 0.03 + 0.2 * Math.max(position[j + 1] - 0.03, 0));
     position[j + 2] += out * free;
   }
+}
+
+/** Take a part away: all its points in one place inside the body. */
+export function dropPart(position, tags, tag) {
+  for (let i = 0; i < tags.length; i++) if (tags[i] === tag) { position[3 * i] = 0; position[3 * i + 1] = 0.5; position[3 * i + 2] = 0; }
 }

@@ -6,20 +6,22 @@ vehicle frame of DESIGN 6.1: origin on the ground midway between the axles, forw
 
 ## API (`src/vehicles/visual/index.js`)
 
-**`createVehicleVisual(ctx, typeId, { color, plate, seed = 0, dirt, distance }?) → visual`.** `color` 0xRRGGBB in sRGB;
+**`createVehicleVisual(ctx, typeId, { color, plate, seed = 0, dirt, distance, livery }?) → visual`.** `color` 0xRRGGBB in sRGB;
 `plate` `'CS·0000'` (any two letters A–Z, four digits; anything else is replaced); `dirt` 0…1. What is left out
 follows from `seed`: a colour of the catalogue's list, a plate, a little dirt. `distance`: metres to the
 camera, for the level it starts with; **without it the `far` model stands in until the first `lod(d)`**, so a vehicle that
-appears far away never has its near model built. Unknown types throw a `RangeError`.
+appears far away never has its near model built. `livery`: see "Liveries". Unknown types and liveries throw a `RangeError`.
 
 | member | what |
 |---|---|
 | `object3D` | add it to the scene and pose it; its parent may be transformed. Removing it is up to you |
 | `wheels` | one `Object3D` per wheel in the catalogue's wheel order, posed by `setWheel`. Empty handles for effects: the visible wheels are part of the body mesh and posed in the shader |
 | `setWheel(i, { steer, spin, travel })` | `steer` + right, `spin` accumulated + forward, `travel` + towards the body, from static ride height. Fields may be left out. `steer` counts on the front axle only (within ±1.2 rad, in steps of 0.03°). Every wheel shows its own spin, travel and steering angle |
-| `setLights({ head, brake, reverse, indL, indR, siren })` | 0…1 or booleans; a field that is left out keeps its value. `head` lights the tail lamps and the plate too. Indicators are shown as given: **the caller blinks them**. A siren above 0 flashes by itself |
-| `setDamage(level)` | 0…1: scratches and dull paint from the start, cracked glass from about 0.5, a bumper hanging from one side from 0.65 (the end with the deeper dents). **0 is a full repair and also removes the dents** |
-| `deform(localPoint, localDir, amount)` | dent: `localDir` is the direction of the push, into the body; `amount` its depth in metres (below 2 mm ignored, one dent at most 0.32, sum at one place at most 0.32). Radius 0.28 + 1.3 × amount, at most 0.75 m. The last 24 dents are kept and shown on every level but `box`. Only the level in view is rebuilt at once, the others when `lod` picks them |
+| `setLights({ head, brake, reverse, indL, indR, siren, beacon })` | 0…1 or booleans; a field that is left out keeps its value. `head` lights the tail lamps and the plate too. Indicators are shown as given: **the caller blinks them**. A siren above 0 flashes by itself: every blue lamp of the vehicle, the two sides in turn. `beacon`: the same lamps burn steadily, for a patrol that shows itself; the siren wins |
+| `setLivery('police' \| 'unmarked' \| null)` | puts the clothes of a service on or takes them off, at any time ("Liveries") |
+| `model` | name of its model: the type, or `type:livery` |
+| `setDamage(level)` | 0…1: scratches and dull paint from the start; from 0.35 the lamps of the four corners fail one after the other (dark, cracked cover); cracked glass from about 0.5; a bumper hanging from one side from 0.65 (the end with the deeper dents), which falls off at 0.88 and lies about for 30 s. **0 is a full repair, removes the dents and brings the bumper back** |
+| `deform(localPoint, localDir, amount)` | dent: `localDir` is the direction of the push, into the body; `amount` its depth in metres (below 2 mm ignored, one dent at most 0.32, sum at one place at most 0.32). Radius 0.28 + 1.3 × amount, at most 0.75 m. The paint is scratched and dull where the dents are. The last 24 dents are kept and shown on every level but `box`. Only the level in view is rebuilt at once, the others when `lod` picks them |
 | `setOccupants(mask)` | bit i shows the built-in dummy on seat i (every seat of the catalogue, at most 16). Default none. Inside closed bodies they are drawn on the `near` level only |
 | `lod(distance)` | metres to the camera, at most once a frame, from `preRender`: picks the level (kept 10 % longer than chosen), shadow casting, visibility, blur of the wheels, the daytime lamps (lit until 20 s after the wheels last turned), asks the core pool for lamps and draws one face of the reflection cube. Call it every frame |
 | `level` | 0 near, 1 mid, 2 far, 3 box. The one single visual that the camera follows is drawn with a finer `near` and mirrors its street (see "The followed car"); its `level` is 0 |
@@ -32,7 +34,7 @@ a second one for all that is blended (`near`), for see-through glass (open vehic
 The same `near` models and materials as single visuals; never the finer model of the followed car.
 Add `batch.object3D` to the scene at the origin. Levels, culling and shadow casters are chosen per vehicle.
 
-- `add({ type, x, y, z, heading | quaternion, color, plate, seed, dirt }) → id`; `RangeError` for an unknown type,
+- `add({ type, x, y, z, heading | quaternion, color, plate, seed, dirt, livery }) → id`; `RangeError` for an unknown type,
   `TypeError` for a coordinate that is not a finite number (`setPose` too)
 - `setPose(id, { x, y, z, heading | quaternion })`, `setWheels(id, steer, spin)`,
   `setLights(id, lights)` (all fields: missing ones are off), `setOccupants(id, mask)`, `remove(id) → boolean`, `size`
@@ -44,10 +46,11 @@ No damage and no real lamps in the batch: lamps lighten the road with a drawn po
 hit or taken, `remove` it and spawn a vehicle with the same `type`, `seed`, `color` and `plate` at its pose.
 Moving far traffic may live in the batch too (`setPose`, `setWheels`).
 
-**`warmVehicleVisuals(ctx, ids?, levels?) → Promise`** builds geometry in a scheduler job (priority 3) that
-yields between parts. Without it a type is built in the frame that first needs it: measured in the browser on the busy
-build machine about 110 ms for `near`, 37 ms for `mid`, 8–37 ms for the first `far`. The `vehicles` system calls it once in its `init`, without awaiting it. Of its 8 000 slices 7 last longer than 2 ms once the code is optimised (5 ms at most); in the first
-seconds, before that, 2 % do (measured in Node).
+**`warmVehicleVisuals(ctx, ids?, levels?) → Promise`** starts to compile the programs (two for the picture, one for the shadows; nothing is compiled at
+first sight any more) and builds geometry in a scheduler job (priority 3) that
+yields between parts. `ids` may be model names: `['van_a:police']` before a van is dressed. Without it a type is built in the frame that first needs it: measured in the browser on the busy
+build machine about 110 ms for `near`, 37 ms for `mid`, 8–37 ms for the first `far`. The `vehicles` system calls it once in its `init`, without awaiting it. Of the slices of five types at all levels
+(22 800; Node, optimised code, the busy build machine) 12 last longer than 2 ms and 2 longer than 4 ms, both in the finest models (5.4 ms at most); before this pass 67 and 20.
 
 **`cockpitOf(typeId) → { hip: { x, y, z }, floor, wheel: { x, y, z, radius, tilt } }`** — where a driver sits, vehicle frame, metres and
 radians: hip point of seat 0, height of the floor or the foot rests, hub of the steering wheel. For two- and three-wheelers `wheel` is the circle
@@ -71,10 +74,25 @@ attributes and index, `makeMeshes` the pair of meshes with the right materials (
 Three-free, for Node: `models.js` `buildModel(id, level) → { position, normal, mat, col, extra, tags, index,
 main, split, layered, beam, glass, proxy, bounds }`, `buildShell(id, level)`; levels `hero near mid far box`.
 
+## Liveries
+
+The game's police is invented: white, a navy field that climbs towards the rear, a coral line on its edge, slanted bars at the tail, `POLÍCIA`, and a
+crest (a light tower with two beams over waves). `police_a` and `police_b` wear it by themselves. `LIVERIES` lists what else can be worn:
+
+| livery | types | what |
+|---|---|---|
+| `police` | `moto_a`, `van_a`, `hatch_a`, `suv_a`, `sedan_a`, `estate_a` | the same clothes, white unless a `color` was given; roof bar and two lamps in the grille; the motorcycle has cases, blue lamps at the fork and one on a pole, its rider a white helmet |
+| `unmarked` | `sedan_a`, `estate_a`, `suv_a`, `hatch_a` | any colour; blue lamps behind grille, windscreen and rear window that are black until `siren` or `beacon` lights them; two thin aerials |
+
+No catalogue entry is needed: `const v = vehicles.spawn('van_a', pose); v.visual.setLivery('police')`. Dents survive the change. A livery is one more model per
+type and level: warm it first, or the frame that needs it builds it.
+
 ## Events and debug commands
 
 Events: none. `turntable.js` is a stage for the harness that no manifest lists: serve it under a registered id
 (`tests/e2e/vehiclevisual.turntable.mjs`); command `vehiclevisual.show({ vehicles, parked, camera })`.
+
+Smoke is not drawn here. An effects system finds the bonnet at `(0, height · 0.6, −wheelbase / 2 − overhangF · 0.3)` of the vehicle's frame.
 
 The real head lamp of a single visual is one spot light of 240 cd × night (0.35 of it at dusk) at 1.9 m, a metre inside the nose, tilted 5° down: higher
 than the lamps, because a matt road lit at their height stays black.
@@ -85,9 +103,10 @@ than the lamps, because a matt road lit at their height stays black.
 |---|---|---|---|---|
 | `hero`: finer model for the followed visual, within so many chase distances (2.6 m + 1.2 × length) | — | — | 2.2 | 2.6 |
 | `near` / `mid` / `far` / `box` up to (m) | — / 15 / 70 / 320 | 14 / 50 / 220 / 550 | 27 / 75 / 320 / 800 | 35 / 110 / 450 / 1100 |
-| `cube`: reflection cube of that vehicle, pixels per face | — | — | 256 | 256 |
+| `cube`: reflection cube of that vehicle, pixels per face | — | — | 320 | 320 |
+| `rich`: the metal under the lacquer mirrors a blurred sky of its own | 0 | 0 | 1 | 1 |
 | `spot`: real head lamps within (m) | none | 35 | 45 | 45 |
-| `beam`: drawn light on the road within (m) | 60 | 90 | 120 | 150 |
+| `beam`: drawn light on the road within (m) | 70 | 90 | 120 | 150 |
 | `shadow`: casts within (m) | none | 60 | 60 | 60 |
 | `blob`: contact shadow in sunshine | 0.75 | 0.45 | 0.45 | 0.45 |
 
@@ -105,34 +124,58 @@ at full speed in its far view (1.92 chase distances); the owner keeps it to 1.15
 
 ## Cost
 
-Two draw calls for a vehicle at `near` (solid; blended), one at the other levels (two for the convertible at `mid`, the
+**Texture reads of a pixel**, worst case, shadows counted with core's filter (4 taps in a cascade on high, 8 in the band where two meet; on medium 4 in the first
+and 1 in the others, 5 in the band; none on Low). Before is the state of 24 December.
+
+| surface | high before | high now | medium before | medium now | Low before | Low now |
+|---|---|---|---|---|---|---|
+| metallic or pearl paint | 11, band 15 | 6, band 10 | 11, band 12 | 5, band 6 | 3 | 1 |
+| solid paint, glass, chrome, rims | 9, band 13 | 5, band 9 | 9, band 10 | 5, band 6 | 3 | 1 |
+| the same on the followed car | 9, band 13 | the same as above; 1 more for 0.35 s while the cube fades in | — | — | — | — |
+| number plate, lettering | 10, band 14 | 6, band 10 | 10, band 11 | 6, band 7 | 4 | 2 |
+| tyres, trim, cloth, cabin | 6, band 10 | 4, band 8 | 6, band 7 | 4, band 5 | 0 | 0 |
+| vertex | 1 | 3 | 1 | 3 | 0 | 2 |
+
+Budgets: 22, 13 and 8. Medium stays above the wished 60 % of high outside the band (5 reads to 6): four of the five are core's shadow filter. It saves the flakes' metal read. What went: the reads of the prefiltered sky that `vehStreet` threw away, the light of the sky per pixel (from the vertices now: `vVehSky`), the
+second made-up street under the lacquer (a blurred sky instead, `vehHaze`), and the hashed noise of dirt, 8 hashes on every pixel (`vehSoft`: four sines).
+No read depends on another one inside a loop. Samplers: 6 (lettering, sky, cube, shadow and two of core's); limit 8.
+
+**Overdraw** (`overdraw.png`, three near cars with every lamp lit and every wheel at speed): what is blended covers a pixel 1.26 times on average where it
+covers any, 5 at most. Near models are solid without `discard`; `mid` and coarser ones are one blended call with `discard`, on a small part of the picture
+(a car at 27 m is 60 pixels high on the phone).
+
+**Calls.** Two for a vehicle at `near` (solid; blended), one at the other levels (two for the convertible at `mid`, the
 three-wheeler at `mid` and `far`, and for any vehicle whose lamps light the road), plus one per shadow cascade at `near` and `mid`
-within 60 m.
+within 60 m, plus one for a bumper that has fallen off.
 
 | level | triangles, cars and vans | minibus, bus | three-wheeler | two-wheelers | service variants |
 |---|---|---|---|---|---|
-| hero | 31 800–40 700 | 40 000, 47 000 | 21 900 | 7 600–8 100 | up to 40 300 |
-| near | 12 600–15 700 | 16 100, 15 500 | 11 100 | 5 000–5 500 | up to 16 400 |
-| mid | 3 600–4 000 | 4 300–4 500 | 3 400 | 1 400–1 600 | up to 4 200 |
-| far | 530–750 | 610–770 | 660 | 450–480 | up to 710 |
+| hero | 30 300–43 400 | 40 000, 45 400 | 22 500 | 7 800–8 300 | up to 43 700 |
+| near | 11 500–15 800 | 15 300, 14 500 | 10 500 | 4 800–5 300 | up to 15 800 |
+| mid | 3 600–4 000 | 4 350–4 490 | 3 400 | 1 400–1 600 | up to 4 300 |
+| far | 570–720 | 610–770 | 670 | 450–480 | up to 720 |
 | box | 74–86 | 86 | 86 | 38 | 86 |
 
-Limits per class, close to these figures, are in `tests/unit/vehiclevisual.models.test.mjs`. People are part of `near`, seat taken or not.
+Limits: 60 000, 16 000, 4 500, 800 (`tests/unit/vehiclevisual.models.test.mjs` holds each class close to its figure). People are part of `near`, seat taken or not.
 
-The reflection cube costs one more render a frame while the followed car moves (every twelfth frame when it stands): on the real map
-11 draw calls and 48 000 to 124 000 triangles (stage `aux` of `stats()`), all six faces in the frame in which another vehicle becomes the followed one or it
-jumps more than 8 m. It takes 6 MB (`vehicles.street`), the lettering 2.7 MB (0.7 on Low).
+**The reflection cube** costs one more render a frame while the followed car moves (every twelfth frame when it stands): on the real map
+5 to 8 draw calls and 59 000 to 78 000 triangles (stage `aux` of `stats()`). It draws what lies within 140 m, and never more than two faces a frame: when another vehicle becomes the
+followed one, or it jumps more than 8 m, the made-up street stands in for three frames and the cube fades in over 0.35 s. It takes 9 MB (`vehicles.street`; 5.8 before), the
+lettering 2.7 MB (0.7 on Low).
 
 120 vehicles in view (40 single ones driving, 80 parked in a batch, along a 300 m street, eye at 3 m;
 `tests/e2e/vehiclevisual.street.mjs`, 1280 × 720), against the shares of DESIGN A.7:
 
 | tier | main calls | main triangles | shadow calls, triangles | GPU memory | `lod` + `update` |
 |---|---|---|---|---|---|
-| high | 78 (budget 130) | 250 300 | 40, 109 700 | 10 MB | 0.3 ms |
-| low | 68, 3 of them glass | 34 000 (budget 50 000) | none | 1.9 MB | 0.3 ms |
+| high | 78 (budget 130) | 247 000 | 40, 110 200 | 10 MB | 0.2 ms |
+| low | 68, 3 of them glass | 34 200 (budget 50 000) | none | 1.9 MB | 0.3 ms |
 
-No budget exists for vehicle draw calls on Low (150 for the whole frame): 68 is a large part of it. Traffic
+No budget exists for vehicle draw calls on Low (150 for the whole frame): that is a large part of it. Traffic
 that needs no dents should live in the batch there.
+
+**Knobs to shed, dearest first:** `cube` 0 saves one scene render a frame and 9 MB; `hero` 0 some 27 000 triangles and the cube; `near` 27 → 14 about 11 000 triangles and one
+call for every vehicle between the two; `rich` 0 one read on metallic paint; `shadow` 60 → 30 the shadow calls of the cars between.
 
 ## How it works
 
@@ -142,7 +185,7 @@ that needs no dents should live in the batch there.
 - **Materials** (`material.js`; the GLSL is in `surfaces.js`). Two programs: `solid` for near models, neither blended nor with `discard`,
   so that a phone's GPU skips hidden fragments; and a blended one for coarse models in one call and for the second call of near ones. What a
   surface is made of is a vertex attribute; paint, dirt, lamps, wheel pose, seats, plate and damage are instance attributes (24 floats, all used).
-  12 attribute slots and 7 samplers are active, shadow and environment maps included; no float texture is required on Low or medium.
+  12 attribute slots and 6 samplers are active, shadow and environment maps included; no float texture is required on Low or medium.
 - **Draped parts** (`drape.js`). On `near` and `hero`, panel gaps, stripes, lettering, chrome lines, grilles and intakes are laid on the finished triangles of the
   shell, the bumpers and the arch lips below them: `b.chunk().skin` marks those, `drape` (metres above; option of `patch` and `ribbon`) what is laid. A face stays
   whole where the skin is flat to 1 mm, else it is cut along the skin's edges, and takes the skin's normals. Bands lie 2 mm up, gaps 4, lettering 6. It adds about half to the
@@ -155,18 +198,20 @@ that needs no dents should live in the batch there.
   it. The second mesh is drawn at `layers.TRANSPARENT` (30) and writes **no** depth: the sea shows in the windows, and so does what
   is drawn later (`layers.FX`), untinted when it is behind the car. Something transparent between 20 and 30 shows as well.
   Effects between the camera and a window must be drawn after 30.
-- **Paint** (`paint.js`): solid, metallic (flakes while a pixel can show them), pearl or matt, by type, colour and seed; some types have a white or black roof. Over it
+- **Paint** (`paint.js`): solid, metallic (flakes, never smaller than a pixel, one in forty flat enough to flash; gone where a pixel is 7 mm), pearl or matt, by type, colour and seed; some types have a white or black roof. Over it
   lies a clear coat of its own roughness. Its reflectance is 0.095 head-on, about twice that of real lacquer, by choice. Rain puts drops on it, dirt dulls it.
-- **Reflections.** Paint, glass and chrome mirror `vehStreet()`: the sky's cube, and in front of it a made-up skyline and the road. The followed
+- **Reflections.** Each face of the cube knows where it was drawn (`uVehCubeAt[6]`), so that faces of different age show the street in the same place. Paint, glass and chrome mirror `vehStreet()`: the sky's cube, and in front of it a made-up skyline and the road. The followed
   car mirrors the cube of `street.js` instead: sky, near ground, paving, buildings and landmarks, found **by the names of the scene's children** (`SEEN`); a mesh
   that is renamed drops out of the reflections. Other vehicles, people, plants, far terrain and the sea are not in it.
 - Highlights widen where normals vary within a pixel, and normals that look away from the eye are turned back: both against sparkling edges.
-- Everything on lamps, dials, grilles, tyres and panel gaps is computed in the shader, so it has no texels. Lettering has: see "Sharpness".
+- Everything on lamps, dials, grilles, tyres and panel gaps is computed in the shader, so it has no texels. A gap is a dark line between two folded edges, one in the shade and one in the light. Lettering has: see "Sharpness".
 - A vehicle with 6 wheels would need `iTravel`, `iPose` and `iMisc` slots for two more wheels; there is none in the
   catalogue. Until then its third axle would have to copy the second one (`MOVE` ids 3 and 4 in the model).
 - The shadow pass draws a simplified body from the end of the same index (`onBeforeShadow`). Two-wheelers and
   the three-wheeler cast their `mid` model.
-- Damage copies the positions and normals of a level the first time it is needed (about 330 KB for `near`, 670 KB for the followed car, where one dent costs 0.5 ms in Node against 0.3). Measured in the
+- **A bumper that falls** (`shed.js`) is cut out of the model as it hangs, becomes a mesh of its own beside the vehicle, drops, bounces and slides at the vehicle's speed; it is a picture without a collider.
+- `aExtra.z` of painted parts is how hard a spot was hit (`damage.js`), in the copy that a dented vehicle has of its own.
+- Damage copies the positions, normals and `aExtra` of a level the first time it is needed (about 330 KB for `near`, 670 KB for the followed car, where one dent costs 0.5 ms in Node against 0.3). Measured in the
   browser on the SUV with 24 dents: crossing a bumper step 9–21 ms, one more dent 6 ms, `lod` to a stale level 7 ms.
 - Low: Lambert; the shader adds a reflection of sky and street that grows as a panel turns away, and lets the same image lighten and darken the paint; glass is opaque except the
   windscreens of open vehicles.
@@ -195,8 +240,10 @@ camera, 60° vertical field: 178 px/m at 2233 × 1030, 402 px/m if 2 000 pixels 
 
 ## Known limits
 
-- Reflections of the followed car lag by up to ten frames, and distances in them are guessed (14 m), so that they slide a little against the street.
-- The light on the road is a flat strip: where the road bends upward within 17 m it sinks in, and it lies over the lowest 13 cm of what stands in it.
+- Distances in the reflections of the followed car are guessed (14 m), so that they slide a little against the street; what moves by itself (a lamp that goes on) shows up to ten frames late.
+- The wheels keep the radius of the catalogue; larger ones would change the physics.
+- Doors and bonnets do not come loose; only the bumpers do.
+- The light on the road is a flat strip of 24 m: where the road bends upward within it it sinks in, and it lies over the lowest 13 cm of what stands in it.
 
 - In the batch all wheels of a vehicle share one spin and one steering angle (`setWheels`).
 - Dummies are simple figures, all but the driver with few triangles; hands do not follow the steering, riders do not lean by themselves.
@@ -209,11 +256,13 @@ camera, 60° vertical field: 178 px/m at 2233 × 1030, 402 px/m if 2 000 pixels 
 ## Tests
 
 `tests/unit/vehiclevisual.catalogue.test.mjs`, `tests/unit/vehiclevisual.models.test.mjs`,
-`tests/unit/vehiclevisual.followed.test.mjs`, `tests/unit/vehiclevisual.drape.test.mjs`;
+`tests/unit/vehiclevisual.followed.test.mjs`, `tests/unit/vehiclevisual.drape.test.mjs`, `tests/unit/vehiclevisual.polish.test.mjs` (liveries, pace of the cube, dents, the falling bumper);
 `tests/e2e/vehiclevisual.sheets.mjs` (all 19 under the real sky at noon, late afternoon, night, rain: `sheet-*.png`; samplers and programs),
 `tests/e2e/vehiclevisual.close.mjs` (empty borders in the lettering, the followed car in a queue and at speed, near beside mid at 27 m, twelve cars from a few metres: `lettering.png`, `handover-*.png`, `close-*.png`),
 `tests/e2e/vehiclevisual.scenes.mjs` (three streets of the real map on High, a phone on High, Low: `scene-*.png`; needs `data/`),
 `tests/e2e/vehiclevisual.turntable.mjs` (pictures `day-*.png`, `mid-*.png`, `far.png`, `night.png`; each wheel by itself),
 `tests/e2e/vehiclevisual.sea.mjs` (sea behind windows, single and batched; wheels in shallow water; `sea-*.png`),
 `tests/e2e/vehiclevisual.street.mjs` (cost of 120 vehicles, `street-*.png`; refusals of the batch). `before-*.png` are the pictures before the showroom pass.
-A test that wants the reflections calls `render()` twice: the first fills the cube.
+`tests/e2e/vehiclevisual.polish.mjs` (police by day, night and on patrol, details of the followed car, damage and the falling bumper, programs compiled ahead, overdraw: `police-*.png`, `detail-*.png`, `damage.png`,
+`overdraw.png`). `scenes` also saves ten frames of a drive past lit windows, `clip-0…9.png`. `qv1-*.png` are the pictures before this pass.
+A test that wants the reflections calls `render()` three times, steps 26 frames and renders again: the cube fills with two faces a frame and fades in.

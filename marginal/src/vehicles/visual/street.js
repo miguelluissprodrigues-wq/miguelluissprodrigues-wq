@@ -16,6 +16,10 @@ const HEIGHT = 0.95;
 const FAR = 140;
 /** Faces in the order in which they are drawn: the sides twice as often as sky and road. */
 const ORDER = [0, 4, 1, 5, 2, 0, 4, 1, 5, 3];
+/** Seconds in which the cube takes over from the made-up street, once it is complete. */
+const FADE = 0.35;
+/** Beyond so many metres in one frame the vehicle is somewhere else: what the cube shows is of no use any more. */
+const JUMP = 8;
 const at = new Vector3();
 
 export class StreetCube {
@@ -23,16 +27,19 @@ export class StreetCube {
   constructor(ctx, size) {
     this.ctx = ctx;
     this.size = size;
-    this.uniforms = { uVehCube: { value: null }, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: new Vector3() } };
+    /** `uVehCubeOn` 0 made-up street … 1 the cube; `uVehCubeAt`: where each face was drawn. */
+    this.uniforms = { uVehCube: { value: null }, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: Array.from({ length: 6 }, () => new Vector3()) } };
     this.target = null;
     this.rig = new CubeCamera(0.4, FAR, null);
     this.owner = null;
+    this._last = new Vector3();                               // place of the vehicle in the frame before
+    this._now = 0;                                            // seconds, of that frame
     this._step = 0;
     this._drawn = 0;                                          // bit i: face i shows this place
     this._still = 0;
     this._hidden = [];
+    const hide = (o) => { if (o.visible) { o.visible = false; this._hidden.push(o); } };
     this._hide = () => {
-      const hide = (o) => { if (o.visible) { o.visible = false; this._hidden.push(o); } };
       for (const o of this.ctx.scene.children) {
         if (o.name === 'core.lights' || o.isLight) continue;
         const seen = Object.hasOwn(SEEN, o.name) && SEEN[o.name];
@@ -44,40 +51,48 @@ export class StreetCube {
       for (const o of this._hidden) o.visible = true;
       this._hidden.length = 0;
     };
-    /** After a face, which is drawn behind the main picture. The cube counts once it is complete. */
-    this._after = Array.from({ length: 6 }, (_, face) => () => {
-      this._show();
-      this._drawn |= 1 << face;
-      this.uniforms.uVehCubeOn.value = this._drawn === 63 ? 1 : 0;
+    // One request per face, used again every time.
+    this._requests = Array.from({ length: 6 }, (_, face) => {
+      const r = {
+        camera: null, target: null, face, label: 'vehicles.street', mips: false,
+        before: () => { this.target.texture.mipmapsAutoUpdate = r.mips; this._hide(); },
+        after: () => { this._show(); this._drawn |= 1 << face; },
+      };
+      return r;
     });
-    this._before = [false, true].map((mips) => () => { this.target.texture.mipmapsAutoUpdate = mips; this._hide(); });
   }
 
   /**
-   * Keep the cube round a vehicle. Once a frame at most, before the scene is drawn.
+   * Keep the cube round a vehicle: one face a frame, two while it is not complete yet. Once a frame at most, before the scene is
+   * drawn.
    * @param {object} owner the vehicle @param {import('three').Object3D} object3D its place in the scene
    */
   follow(owner, object3D) {
     if (!this.target) this._make();
-    const { uVehCubeAt, uVehCubeOn } = this.uniforms;
+    const { uVehCubeOn: on } = this.uniforms;
     object3D.updateWorldMatrix(true, false);
     at.setFromMatrixPosition(object3D.matrixWorld);
     at.y += HEIGHT;
-    const moved = at.distanceTo(uVehCubeAt.value);
-    if (this.owner !== owner || moved > 8 || this._drawn !== 63) {   // another place: all of it at once
+    const moved = at.distanceTo(this._last);
+    this._last.copy(at);
+    const { now } = this.ctx.time;
+    const dt = Math.min(Math.max(now - this._now, 0), 0.1);
+    this._now = now;
+    if (this.owner !== owner || moved > JUMP) {               // another place: start again, the made-up street stands in
       this.owner = owner;
       this._drawn = 0;
-      uVehCubeOn.value = 0;
-      this._place(at);
-      for (let i = 0; i < 6; i++) this._face(i, i === 5);
-      this._step = 0;
-      this._still = 0;
+      this._step = this._still = 0;
+      on.value = 0;
+    }
+    if (this._drawn !== 63) {                                 // three frames for the first round
+      let will = this._drawn;
+      for (let n = 0, f = 0; f < 6 && n < 2; f++) if (!(will & (1 << f))) { will |= 1 << f; this._face(f, will === 63); n++; }
       return;
     }
-    if (moved < 0.02 && ++this._still > ORDER.length && this._still % 12) return;   // standing: now and then
-    if (moved >= 0.02) this._still = 0;
-    this._place(at);
-    this._face(ORDER[this._step], true);
+    if (on.value < 1) on.value = Math.min(on.value + dt / FADE, 1);
+    if (moved < 0.002 && ++this._still > ORDER.length && this._still % 12) return;   // standing: now and then
+    if (moved >= 0.002) this._still = 0;
+    this._face(ORDER[this._step], this._step % 2 === 1);      // the blurred levels every other time
     this._step = (this._step + 1) % ORDER.length;
   }
 
@@ -99,17 +114,15 @@ export class StreetCube {
     this.rig.updateCoordinateSystem();
   }
 
-  _place(p) {
-    this.uniforms.uVehCubeAt.value.copy(p);
-    this.rig.position.copy(p);
-    this.rig.updateMatrixWorld(true);
-  }
-
   _face(face, mips) {
-    this.ctx.gfx.requestSceneRender({
-      camera: this.rig.children[face], target: this.target, face, label: 'vehicles.street',
-      before: this._before[mips ? 1 : 0], after: this._after[face],
-    });
+    this.uniforms.uVehCubeAt.value[face].copy(at);
+    this.rig.position.copy(at);
+    this.rig.updateMatrixWorld(true);
+    const r = this._requests[face];
+    r.mips = mips;
+    r.camera = this.rig.children[face];
+    r.target = this.target;
+    this.ctx.gfx.requestSceneRender(r);
   }
 
   dispose() {

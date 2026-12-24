@@ -19,7 +19,9 @@ export const CORE_STRINGS = {
       steer: 'Steering sensitivity', size: 'Size of the controls', small: 'Small', normal: 'Normal', large: 'Large',
       left: 'Pedals on the left', look: 'Camera sensitivity', invert: 'Invert vertical look',
       picture: 'Picture', quality: 'Quality', qualityNow: 'Automatic ({tier})', low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra',
-      saver: 'Battery saver', saverNote: '30 frames a second', readout: 'Performance readout', language: 'Language',
+      saver: 'Battery saver', saverNote: '30 frames a second',
+      goal: 'Aim', goalNote: 'Smooth puts 60 frames a second first, Sharp the size of the picture', smooth: 'Smooth', sharp: 'Sharp',
+      counter: 'Frame-rate counter', advanced: 'Advanced', allAuto: 'All automatic', readout: 'Performance readout', language: 'Language',
       working: 'Repainting the town…', report: 'Device report',
     },
     load: {
@@ -56,7 +58,9 @@ export const CORE_STRINGS = {
       steer: 'Sensibilidade da direção', size: 'Tamanho dos controlos', small: 'Pequeno', normal: 'Normal', large: 'Grande',
       left: 'Pedais à esquerda', look: 'Sensibilidade da câmara', invert: 'Inverter o olhar vertical',
       picture: 'Imagem', quality: 'Qualidade', qualityNow: 'Automática ({tier})', low: 'Baixa', medium: 'Média', high: 'Alta', ultra: 'Ultra',
-      saver: 'Poupar bateria', saverNote: '30 imagens por segundo', readout: 'Dados de desempenho', language: 'Língua',
+      saver: 'Poupar bateria', saverNote: '30 imagens por segundo',
+      goal: 'Preferência', goalNote: 'Fluida dá prioridade a 60 imagens por segundo, Nítida ao tamanho da imagem', smooth: 'Fluida', sharp: 'Nítida',
+      counter: 'Contador de imagens', advanced: 'Avançado', allAuto: 'Tudo automático', readout: 'Dados de desempenho', language: 'Língua',
       working: 'A repintar a vila…', report: 'Relatório do dispositivo',
     },
     load: {

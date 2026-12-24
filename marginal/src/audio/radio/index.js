@@ -29,7 +29,7 @@ let shared = null;
 export default function create(ctx) {
   const { events, config } = ctx; const random = Math.random; let tier = TIERS[config.quality] || TIERS.medium;
   let station = FIRST; let audition = false; let plate = null; let page = null; let timer = 0; let context = null; let nodes = null; let ran = 0; let spent = 0; let frames = 0; let burst = false;
-  const run = (fn, label) => ctx.scheduler.add(fn, { priority: 2, label });
+  const run = (fn, label, idle = false) => ctx.scheduler.add(fn, { priority: idle ? 3 : 2, label });
   const transmitter = new Transmitter({ run, samples: null, tier: () => tier, random, onTrack(piece) { const { station: id, artist, title, length } = piece; const { name } = STYLES[id]; plate?.set(name, `${artist} — ${title}`); plate?.say(5); page?.refresh(); events.emit('radio:track', { station: id, name, artist, title, length }); } });
 
   const vehicle = () => { const v = ctx.systems.player ? ctx.systems.player.vehicle : ctx.systems.freedrive?.car; return v && v.alive !== false && !v.state?.wrecked ? v : null; };
@@ -76,6 +76,8 @@ export default function create(ctx) {
 
     init() {
       ctx.i18n.register('radio', STRINGS); if (shared) shared.use(run); else shared = new Samples(run); transmitter.samples = shared; shared.want(['static:60']);
+      // The first piece is written and its notes are made while the game loads.
+      if (station !== 'off') transmitter.warm(station);
       plate = new Plate({ root: ctx.uiRoot, t: ctx.t, onNext: () => radio.next(), onPrev: () => radio.prev() });
       page = ctx.game.shell?.page('radio', { title: 'radio.title', rows: () => [
         { type: 'list', key: 'radio.station', id: 'station', options: () => DIAL.map((id) => (id === 'off' ? { value: id, key: 'radio.off' } : { value: id, text: STYLES[id].name })), get: () => station, set: (id) => { radio.tune(id); radio.audition(id !== 'off'); } },
@@ -100,6 +102,7 @@ export default function create(ctx) {
     deserialize(data) {
       if (data?.v !== 1) return; if (DIAL.includes(data.station)) station = data.station; transmitter.off();
       for (const [id, n] of Object.entries(data.at || {})) if (STATION_IDS.includes(id) && Number.isInteger(n) && n >= 0) transmitter.dial[id] = { n: n % CATALOGUE, began: null, length: 0 };
+      if (station !== 'off' && transmitter.samples) transmitter.warm(station);
     },
     dispose() { clearInterval(timer); page?.remove(); page = null; plate?.remove(); plate = null; transmitter.off(0, true); nodes = null; context = null; },
   };

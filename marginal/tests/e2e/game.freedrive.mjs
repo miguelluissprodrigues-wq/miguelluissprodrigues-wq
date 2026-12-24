@@ -1,5 +1,5 @@
 /**
- * The free-drive build through `index.html` on the real world (DESIGN 10, wave 2 exit): a lap from the station forecourt
+ * Driving in the build through `index.html` on the real world (DESIGN 10, wave 2 exit), at the wheel from the start: a lap from the station forecourt
  * along the Marginal to Estoril and back, a day in time-lapse, every tier, every vehicle, the state kept over a reload.
  * GAME_PART=lap|day|tiers|vehicles|reload|spots runs one part. Prints SKIPPED without `data/`.
  */
@@ -24,6 +24,8 @@ const play = async ({ page, game }) => {
   await page.click('#card-menu li:first-child button');
   await page.waitForSelector('#card', { state: 'hidden' });
   await game.step(30);
+  if (!await game.cmd('freedrive.state')) await game.cmd('freedrive.reset');           // at the wheel, in the nearest lane
+  await game.step(5);
   await game.settle();
 };
 /** The scripted driver of `vehicles` looks at nobody: these parts have the streets to themselves. Among traffic: traffic.game.mjs. */
@@ -164,14 +166,10 @@ await part('tiers', async () => {
 });
 
 await part('vehicles', () => run({ ...page_, viewport: SMALL }, async (session) => {
-  const { game, page } = session;
+  const { game } = session;
   await play(session);
   await alone(game);
-  // The key takes the next of the catalogue; the command any.
-  await page.keyboard.press('KeyF');
-  await game.step(4);
   const ids = Object.keys(VEHICLES);
-  assert.equal((await game.cmd('freedrive.state')).type, ids[(ids.indexOf('hatch_a') + 1) % ids.length]);
   for (const id of ids) {
     await game.teleport(1059, -365, -2.67, undefined);            // a straight of the Marginal
     await game.cmd('freedrive.reset');

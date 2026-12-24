@@ -12,6 +12,12 @@ const STRINGS = {
     quality: 'Quality', screen: 'Screen', canvas: 'Drawn', rate: 'Callbacks', first: 'Minute 1', tenth: 'Minute 10', now: 'Played',
     work: 'Work', memory: 'Memory', limits: 'Limits', has: 'Has', lacks: 'Lacks', depth: 'Reversed depth', tests: 'Drawing tests',
     webgpu: 'WebGPU adapter', gpu: 'Graphics', cores: 'Processor', errors: 'Errors', browser: 'Browser', data: 'Map',
+    pace: 'Frame rate', hitches: 'Hitches', knobs: 'Details', steps: 'Steps', script: 'Script',
+    gone: 'No room here for: {names}.',
+    recent: '{rate}/s, worst 1 %: {low}/s (last {n} frames)', hitch: '{rate} a minute: {labels}', scriptMs: '{ms} ms a frame',
+    hand: 'by hand', smooth: 'Smooth', sharp: 'Sharp', scale: 'size', noSteps: 'none taken', stay: 'stay down: {names}',
+    label: { other: 'other', shaders: 'shaders', uploads: 'uploads', script: 'script' },
+    step: { slow: 'too slow', quick: 'at the start, too slow', calm: 'room', failed: 'did not hold', cap: 'capped by the system', script: 'script too slow' },
     passed: 'all passed', notRun: 'not run on this quality', failed: 'failed: {names}', asking: 'asking…', measuring: 'measuring…', notYet: 'not reached yet',
     automatic: 'automatic', capped: 'system caps at 30 a second', none: 'none',
     pixels: '{w} × {h} = {mpx} Mpx, × {ratio}, scale {scale}',
@@ -24,7 +30,7 @@ const STRINGS = {
       floatLinear: 'float filtering', floatBlend: 'float blending', provokingVertex: 'provoking vertex', anisotropy: 'anisotropy', parallelCompile: 'parallel compile',
     },
     why: {
-      fixed: 'fixed by the address', player: 'the player’s choice', start: 'chosen at the start', raised: 'raised, frames were fast',
+      fixed: 'fixed by the address', player: 'the player’s choice', start: 'chosen at the start', held: 'held the last time', raised: 'raised, frames were fast',
       lowered: 'lowered, frames were slow', device: 'highest this device can draw', crash: 'lowered after a stop',
     },
   },
@@ -33,6 +39,12 @@ const STRINGS = {
     quality: 'Qualidade', screen: 'Ecrã', canvas: 'Desenhado', rate: 'Chamadas', first: 'Minuto 1', tenth: 'Minuto 10', now: 'Jogado',
     work: 'Trabalho', memory: 'Memória', limits: 'Limites', has: 'Tem', lacks: 'Falta', depth: 'Profundidade invertida', tests: 'Testes de desenho',
     webgpu: 'Adaptador WebGPU', gpu: 'Gráficos', cores: 'Processador', errors: 'Erros', browser: 'Navegador', data: 'Mapa',
+    pace: 'Fluidez', hitches: 'Soluços', knobs: 'Pormenores', steps: 'Passos', script: 'Código',
+    gone: 'Sem espaço aqui para: {names}.',
+    recent: '{rate}/s, pior 1 %: {low}/s (últimas {n} imagens)', hitch: '{rate} por minuto: {labels}', scriptMs: '{ms} ms por imagem',
+    hand: 'à mão', smooth: 'Fluida', sharp: 'Nítida', scale: 'tamanho', noSteps: 'nenhum', stay: 'ficam em baixo: {names}',
+    label: { other: 'outros', shaders: 'programas de cor', uploads: 'envios', script: 'código' },
+    step: { slow: 'lento', quick: 'lento no arranque', calm: 'folga', failed: 'não aguentou', cap: 'limite do sistema', script: 'código lento' },
     passed: 'todos passaram', notRun: 'não feitos nesta qualidade', failed: 'falharam: {names}', asking: 'a perguntar…', measuring: 'a medir…', notYet: 'ainda não chegou',
     automatic: 'automática', capped: 'o sistema limita a 30 por segundo', none: 'nenhum',
     pixels: '{w} × {h} = {mpx} Mpx, × {ratio}, escala {scale}',
@@ -45,7 +57,7 @@ const STRINGS = {
       floatLinear: 'filtragem de 32 bits', floatBlend: 'mistura de 32 bits', provokingVertex: 'vértice de referência', anisotropy: 'anisotropia', parallelCompile: 'compilação paralela',
     },
     why: {
-      fixed: 'fixada pelo endereço', player: 'escolha do jogador', start: 'escolhida no arranque', raised: 'subiu, as imagens eram rápidas',
+      fixed: 'fixada pelo endereço', player: 'escolha do jogador', start: 'escolhida no arranque', held: 'aguentou da última vez', raised: 'subiu, as imagens eram rápidas',
       lowered: 'desceu, as imagens eram lentas', device: 'a mais alta que o dispositivo desenha', crash: 'desceu depois de uma paragem',
     },
   },
@@ -65,6 +77,8 @@ const CSS = `
 #shell .device-report button{border:0;min-height:48px;min-width:48px;padding:0 18px;background:#1F4E8C;color:#fff;font:600 18px/1 var(--sign);cursor:pointer}
 #app[data-layout=wide] .device-report{font-size:11px;line-height:1.25}
 #app[data-layout=wide] .device-report dl{grid-template-columns:auto 1fr auto 1fr}
+#app[data-layout=wide] .device-report dt.long{grid-column:1}
+#app[data-layout=wide] .device-report dd.long{grid-column:2/-1}
 `;
 
 const num = (v, digits = 0) => v.toFixed(digits);
@@ -105,9 +119,14 @@ export class DeviceReport {
     const heap = globalThis.performance && performance.memory ? `, JS ${num(performance.memory.usedJSHeapSize / 1048576)} MB` : '';
     const { errors } = debug;
     return [
-      [t('quality'), [ctx.t('gfx.' + config.quality), t('why.' + config.reason), ...(config.autoTier ? [t('automatic')] : []), ...(pacer.capped ? [t('capped')] : [])].join(', ')],
+      [t('quality'), [ctx.t('gfx.' + config.quality), t('why.' + config.reason), ...(config.autoTier ? [t('automatic')] : []), ...(config.phone ? [t(pacer.goal)] : []), ...(pacer.capped ? [t('capped')] : [])].join(', ')],
       [t('screen'), `${gfx.width} × ${gfx.height} px, × ${num(window.devicePixelRatio || 1, 2)}`],
       [t('canvas'), t('pixels', { w, h, mpx: num((w * h) / 1e6, 2), ratio: num(gfx.pixelRatio, 2), scale: num(config.renderScale, 2) })],
+      [t('pace'), this._recent()],
+      [t('hitches'), this._hitches()],
+      [t('knobs'), this._knobs()],
+      [t('steps'), this._steps()],
+      [t('script'), t('scriptMs', { ms: num(gfx.pace.script, 1) })],
       [t('rate'), this._rate ? `${num(this._rate)}/s` : t('measuring')],
       [t('first'), minute(0)],
       [t('tenth'), minute(9)],
@@ -123,15 +142,54 @@ export class DeviceReport {
       })],
       [t('has'), names(true)],
       [t('lacks'), names(false)],
-      [t('depth'), yes(gfx.reversedDepth)],
-      [t('tests'), !failed ? t('notRun') : failed.length ? t('failed', { names: failed.join(', ') }) : t('passed')],
-      [t('webgpu'), typeof this._webgpu === 'boolean' ? yes(this._webgpu) : t('asking')],
+      [t('tests'), `${!failed ? t('notRun') : failed.length ? t('failed', { names: failed.join(', ') }) : t('passed')}; ${t('depth')}: ${yes(gfx.reversedDepth)}; ${t('webgpu')}: ${typeof this._webgpu === 'boolean' ? yes(this._webgpu) : t('asking')}`],
       [t('gpu'), this._gpu()],
       [t('cores'), `${navigator.hardwareConcurrency || '?'}, WebAssembly ${yes(debug.host.wasm)}`],
       [t('data'), `${world ? world.manifest.build : '–'}, png ${world ? world.heightDecoder : '–'}`],
       [t('errors'), errors.length ? `${errors.length}: ${errors[0].id} ${errors[0].where}: ${errors[0].message}`.slice(0, 200) : t('none')],
       [t('browser'), navigator.userAgent],
     ];
+  }
+
+  _recent() {
+    const r = this.ctx.gfx.pace.log.recent();
+    return r ? this.ctx.t('report.recent', { rate: num(1000 / r.median), low: num(1000 / r.low), n: r.frames }) : this.ctx.t('report.notYet');
+  }
+
+  /** How many a minute, and the three commonest things that ran in them. */
+  _hitches() {
+    const { t } = this.ctx;
+    const { hitches, log } = this.ctx.gfx.pace;
+    if (!hitches.count) return '0';
+    const own = ['other', 'shaders', 'uploads', 'script'];
+    const labels = hitches.commonest(3).map(([label, n]) => `${own.includes(label) ? t('report.label.' + label) : label} × ${n}`).join(', ');
+    return t('report.hitch', { rate: num(hitches.count / Math.max(log.seconds / 60, 1 / 60), 1), labels });
+  }
+
+  /** Every knob and its level; by hand is marked. */
+  _knobs() {
+    const { t, gfx } = this.ctx;
+    const { knobs } = gfx;
+    return knobs.list().map((d) => `${t(d.label)} ${t(d.levels[knobs.level(d.id)])}${knobs.hand(d.id) === null ? '' : ` (${t('report.hand')})`}`).join('; ');
+  }
+
+  /** The last things the pace keeper did, newest first, and why. */
+  _steps() {
+    const { t, gfx } = this.ctx;
+    const { pacer } = gfx.pace;
+    const name = (id) => {
+      const i = id.lastIndexOf(':');
+      const def = gfx.knobs.get(id.slice(0, i));
+      return def ? t(def.label) : `${t('report.scale')} ${id.slice(i + 1)}`;
+    };
+    const names = (ids) => (ids.length > 3 ? `${name(ids[0])} … ${name(ids[ids.length - 1])} (${ids.length})` : ids.map(name).join(', '));
+    const said = pacer.log.slice(-5).reverse().map(({ t: s, why, ms, down, up, tier }) => {
+      const at = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+      const what = [tier && t('gfx.' + tier), down.length && '− ' + names(down), up.length && '+ ' + names(up)].filter(Boolean).join(' ');
+      return `${at} ${what}${what ? ': ' : ''}${t('report.step.' + why)}, ${num(ms, 1)} ms`;
+    });
+    const { left } = pacer;
+    return [...(said.length ? said : [t('report.noSteps')]), ...(left.length ? [t('report.stay', { names: names(left) })] : [])].join('; ');
   }
 
   _gpu() {
@@ -156,8 +214,8 @@ export class DeviceReport {
     this._note = make('p', panel);
     this._list = make('dl', panel);
     this._panel = panel;
-    this._fill();
     (shell.root.isConnected ? shell.root : this.ctx.uiRoot).append(panel);
+    this._fill();
     this._measure();
     this._askWebGpu();
   }
@@ -174,9 +232,25 @@ export class DeviceReport {
     this._button.textContent = t('report.close');
     this._note.textContent = t('report.send');
     this._list.textContent = '';
+    const parts = new Map();
+    const add = (tag, text, long) => {
+      const e = this._list.appendChild(document.createElement(tag));
+      e.textContent = text;
+      e.classList.toggle('long', long);            // over the whole width when the phone lies on its side
+      return e;
+    };
     for (const [name, value] of this.rows()) {
-      this._list.appendChild(document.createElement('dt')).textContent = name;
-      this._list.appendChild(document.createElement('dd')).textContent = value;
+      const long = value.length > 130;
+      parts.set(name, [add('dt', name, long), add('dd', value, long)]);
+    }
+    // One screenshot: on a small screen what never changes on a phone gives way, and the page says so.
+    const gone = [];
+    for (const key of ['limits', 'has', 'lacks', 'data', 'cores', 'tests', 'gpu', 'screen', 'rate', 'tenth']) {
+      if (this._panel.scrollHeight <= this._panel.clientHeight) break;
+      const name = t('report.' + key);
+      for (const e of parts.get(name)) e.remove();
+      gone.push(name);
+      this._note.textContent = `${t('report.send')} ${t('report.gone', { names: gone.join(', ') })}`;
     }
   }
 

@@ -1,8 +1,8 @@
 /**
  * What a pixel of the towns pays, counted: every texture read of the fragment shaders is instrumented as the page hands them to WebGL, and
  * the eight evidence views are drawn at the size of the reference phone's picture with the buildings alone. Prints the mean, the 99th
- * percentile and the most reads for each mesh and view, holds them against the budget of docs/systems/buildings.md, and draws how
- * often rails, aerials and washing (the only sheets with holes) cover a pixel.
+ * percentile and the most reads for each mesh and view, holds them against the budget of docs/systems/buildings.md (all reads of a pixel,
+ * and Medium at most 60 % of High where both are drawn), counts what a vertex reads, and draws how often rails, aerials and washing (the only sheets with holes) cover a pixel.
  *   node tests/e2e/run.mjs buildings.cost     (TIERS=high VIEWS=camoes for some; UPRIGHT=1 the phone held upright; COST_LIMITS=0 only prints;
  *   COST_TIME=1 also times software rendering, a rough measure of arithmetic; COST_TAG=x names the pictures)
  */
@@ -16,12 +16,17 @@ const VIEWS = {                                     // as in buildings.views.mjs
   glass3m: [-321.5, 92.2, 1.7, -2.132, 0.05],
 };
 /** Most reads of a pixel that belong to the buildings: what is left of 22, 13 and 8 beside the light of core (shadow filter and captured sky). */
-const OWN = { low: 3, medium: 2, high: 3, ultra: 6 };
+const OWN = { low: 3, medium: 2, high: 3, ultra: 3 };
+/** Most reads of a pixel, the light of core and all lookups of the shadow map included. */
+const ALL = { low: 8, medium: 13, high: 22, ultra: 30 };
+/** Medium pays at most this share of what High pays for a pixel of the same view. */
+const SHARE = 0.6;
 const LONG = { low: [1375, 634], medium: [1803, 832], high: [2233, 1030], ultra: [2464, 1137] };         // pictures of a phone held level: the pixels of the tier
 const names = (process.env.VIEWS || Object.keys(VIEWS).join()).split(',');
 const tag = process.env.COST_TAG ? process.env.COST_TAG + '-' : '';
 const upright = !!process.env.UPRIGHT;
 const strict = process.env.COST_LIMITS !== '0';
+const means = {};                                   // tier → view → mean of all reads
 
 /** Runs in the page before any script: counts the reads of every fragment shader and writes them out in place of the colour. */
 function count() {
@@ -45,6 +50,54 @@ function count() {
       READ.lastIndex = k;
     }
     return out + text.slice(i);
+  };
+  /** Texture reads of a vertex shader: those in `main` and in the functions it calls; functions of one name count as one. */
+  const vertexReads = (text) => {
+    const code = text.replace(/\/\/[^\n]*/g, '').replace(/^[ \t]*#[^\n]*$/gm, '');
+    const bodies = {};
+    for (const m of code.matchAll(/^[ \t]*\w+ (\w+)\s*\([^(){};]*\)\s*\{/gm)) {
+      let depth = 1;
+      let k = m.index + m[0].length;
+      while (depth && k < code.length) { if (code[k] === '{') depth++; else if (code[k] === '}') depth--; k++; }
+      bodies[m[1]] = code.slice(m.index + m[0].length, k);
+    }
+    const known = {};
+    const cost = (name) => {
+      if (name in known) return known[name];
+      known[name] = 0;                             // while it is being worked out
+      let n = (bodies[name].match(READ) || []).length;
+      for (const [call] of bodies[name].matchAll(/\b\w+(?=\s*\()/g)) if (call in bodies) n += cost(call);
+      return known[name] = n;
+    };
+    return cost('main');
+  };
+  window.__vertexReads = (gl, program) => {
+    const vs = gl.getAttachedShaders(program).find((s) => gl.getShaderParameter(s, gl.SHADER_TYPE) === gl.VERTEX_SHADER);
+    return vertexReads(active(gl.getShaderSource(vs)));                            // as the driver sees it: what the preprocessor leaves out is not counted
+  };
+  /** Which lines a GLSL preprocessor keeps, for the conditions three writes. */
+  const active = (text) => {
+    const defined = {};
+    const stack = [];
+    const on = () => stack.every((s) => s.on);
+    const value = (expr) => {
+      const e = expr.replace(/\/\/.*/, '').replace(/defined\s*\(?\s*(\w+)\s*\)?/g, (_, n) => (n in defined ? '1' : '0'))
+        .replace(/[A-Za-z_]\w*/g, (n) => (Number.isFinite(Number(defined[n])) && defined[n] !== '' ? defined[n] : '0'));
+      return !!Function(`return (${e})`)();
+    };
+    return text.split('\n').filter((line) => {
+      const m = /^\s*#\s*(\w+)\s*(.*)$/.exec(line);
+      if (!m) return on();
+      const [, word, rest] = m;
+      if (word === 'ifdef' || word === 'ifndef') { const yes = (rest.trim().split(/\s/)[0] in defined) === (word === 'ifdef'); stack.push({ on: yes, done: yes }); }
+      else if (word === 'if') { const yes = on() && value(rest); stack.push({ on: yes, done: yes }); }
+      else if (word === 'elif') { const s = stack.at(-1); s.on = !s.done; if (s.on) s.on = value(rest); s.done ||= s.on; }
+      else if (word === 'else') { const s = stack.at(-1); s.on = !s.done; s.done = true; }
+      else if (word === 'endif') stack.pop();
+      else if (on() && word === 'define') { const d = /^(\w+)\s*(.*)$/.exec(rest); if (d) defined[d[1]] = d[2].trim(); }
+      else if (on() && word === 'undef') delete defined[rest.trim()];
+      return false;
+    }).join('\n');
   };
   WebGL2RenderingContext.prototype.shaderSource = function patched(shader, source) {
     let text = source;
@@ -217,6 +270,8 @@ else {
           await writeFile(`${dir}/${tag}cost-reads-${name}-${quality}${upright ? '-upright' : ''}.png`, Buffer.from(png, 'base64'));
           const short1 = (s) => `${s.cover} % own ${s.own.mean}/${s.own.p99}/${s.own.max} all ${s.all.mean}/${s.all.p99}/${s.all.max}`;
           console.log(quality, name, short1(view), '|', Object.entries(meshes).map(([k, s]) => `${k}: ${short1(s)}`).join(' | '));
+          (means[quality] ||= {})[name] = view.all.mean;
+          if (strict) assert.ok(view.all.max <= ALL[quality], `${quality} ${name}: ${view.all.max} reads in all`);
           for (const [k, s] of Object.entries(meshes)) {
             total[k] = Math.max(total[k] || 0, s.own.max);
             if (strict) assert.ok(s.own.max <= OWN[quality], `${quality} ${name} ${k}: ${s.own.max} reads of its own`);
@@ -227,9 +282,26 @@ else {
           console.log(quality, name, 'sheets with holes', JSON.stringify(holes));
           if (strict) assert.ok(holes.mean <= 2, `${quality} ${name}: sheets cover a pixel ${holes.mean} times`);
         }
-        if (init) console.log(quality, 'most reads of its own', JSON.stringify(total));
+        if (!init) return;
+        console.log(quality, 'most reads of its own', JSON.stringify(total));
+        console.log(quality, 'reads of a vertex', JSON.stringify(await game.eval(() => {
+          const { renderer, scene } = window.__game.ctx;
+          const out = {};
+          scene.getObjectByName('buildings').traverse((o) => {
+            const p = o.material && renderer.properties.get(o.material).currentProgram;
+            if (p) out[o.name.replace(/\d+_\d+$/, '').replace(/^buildings\./, '')] = window.__vertexReads(renderer.getContext(), p.program);
+          });
+          return out;
+        })));
       });
     }
+  }
+}
+if (means.high && means.medium) {
+  for (const name of names) {
+    const share = means.medium[name] / means.high[name];
+    console.log(`${name}: a pixel of medium reads ${means.medium[name]}, of high ${means.high[name]}: ${Math.round(100 * share)} %`);
+    if (strict) assert.ok(share <= SHARE, `${name}: medium reads ${Math.round(100 * share)} % of high`);
   }
 }
 console.log('buildings.cost ok');

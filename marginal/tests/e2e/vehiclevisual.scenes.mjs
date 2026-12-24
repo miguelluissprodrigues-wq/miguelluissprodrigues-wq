@@ -42,10 +42,38 @@ const PLACES = {
   },
 };
 
+/**
+ * Ten frames of the first car driving past the lamps at 14 m/s, the camera beside it: pictures clip-0…9. A reflection that lags or
+ * an edge that sparkles shows as a jump of brightness from one frame to the next.
+ */
+async function clip(game, page) {
+  await game.eval(() => {
+    const g = window.__game; const v = g.ctx.systems.vehicles.list[0]; const p = v.object3D.position; const f = v.forward;
+    v.followed = true;
+    for (const other of [...g.ctx.systems.vehicles.list]) if (other !== v) other.despawn();   // nothing but the street in the paint
+    g.step(2);
+    window.__clip = { v, x: p.x, y: p.y, z: p.z, f: { x: f.x, z: f.z }, n: 0 };
+  });
+  const next = () => game.eval(() => {
+    const g = window.__game; const c = window.__clip; const d = (14 / 60) * c.n++; const { f } = c; const r = { x: -f.z, z: f.x };
+    const [x, z] = [c.x + f.x * d, c.z + f.z * d];
+    c.v.setPose(x, undefined, z, Math.atan2(f.x, -f.z));
+    const [ex, ez] = [x - r.x * 4.4 - f.x * 1.2, z - r.z * 4.4 - f.z * 1.2];
+    g.view({ x: ex, y: c.y + 1.15, z: ez, yaw: Math.atan2(x - ex, -(z - ez)), pitch: -0.09 });
+    g.step(1);
+  });
+  for (let i = 0; i < 30; i++) { await next(); if (i < 14) await game.render(); }
+  for (let i = 0; i < 10; i++) {
+    await next();
+    await game.render();
+    await page.screenshot({ path: new URL(`../out/vehiclevisual/${SCENE_PREFIX}clip-${i}.png`, import.meta.url).pathname, clip: { x: 240, y: 200, width: 800, height: 360 } });
+  }
+}
+
 for (const [profile, o] of Object.entries(PROFILES)) {
   if (SCENE_PROFILE && SCENE_PROFILE !== profile) continue;
   const places = Object.entries(PLACES).filter(([name]) => !SCENE_PLACE || SCENE_PLACE === name);
-  await run({ task: 'vehiclevisual.scenes', sys: SYSTEMS, world: 'data', at: places[0][1].at.join(','), time: places[0][1].time, files, ...o }, async ({ game, shot }) => {
+  await run({ task: 'vehiclevisual.scenes', sys: SYSTEMS, world: 'data', at: places[0][1].at.join(','), time: places[0][1].time, files, ...o }, async ({ game, shot, page }) => {
     for (const [name, place] of places) {
       await game.setTime(place.time);
       await game.teleport(place.at[0], place.at[1]);
@@ -81,7 +109,9 @@ for (const [profile, o] of Object.entries(PROFILES)) {
       if (o.quality === 'high') {                             // the finer model of the nearest car is built in slices
         await game.eval(() => { const g = window.__game; for (let i = 0; i < 4; i++) { g.step(2); g.ctx.scheduler.flush(); } g.step(1); });
       }
-      for (let i = 0; i < 2; i++) await game.render();        // the first one fills the cube that the followed car mirrors
+      for (let i = 0; i < 3; i++) await game.render();        // two faces a frame fill the cube that the followed car mirrors
+      await game.step(26);                                    // it fades in
+      for (let i = 0; i < 2; i++) await game.render();
       await shot(`${SCENE_PREFIX}scene-${name}-${profile}`);
       const s = await game.stats();
       console.log(`${name} ${profile}: ${s.calls.main} + ${s.calls.shadow} + ${s.calls.aux} calls, ${s.triangles.main} + ${s.triangles.shadow} + ${s.triangles.aux} triangles (picture, shadows, reflections), ${s.gpuMB} MB`);
@@ -95,6 +125,7 @@ for (const [profile, o] of Object.entries(PROFILES)) {
       }
       if (o.quality === 'high') assert.ok(await game.eval(() => window.__game.ctx.systems.vehicles.list[0].visual._drawn === 4), 'the nearest car is drawn at its finest');
       assert.equal(await game.eval(() => window.__game.ctx.systems.vehicles.list.length), place.cars.length);
+      if (profile === 'high' && name === 'oldtown' && !SCENE_CODE) await clip(game, page);
     }
   });
 }

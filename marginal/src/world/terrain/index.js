@@ -18,7 +18,7 @@ import { acquireMatlib } from '../../gfx/matlib/index.js';
 import { Decals } from './decals.js';
 import { Facts, patternPlaces } from './facts.js';
 import { backdropRings, farChunk, highest, patchIndex, patchSize, patchVertices } from './grid.js';
-import { LOOKS, classUniforms, detailMeans, hasLook, meanColour } from './looks.js';
+import { LOOKS, classUniforms, detailMeans, flatColours, hasLook, meanColour } from './looks.js';
 import { ID_SIZE, MARGIN0, MARGIN1, Pool, familyTable, fillIds, mapSize, ringCapacity } from './maps.js';
 import { landOverview } from './overview.js';
 import { MapStore, Painter } from './painter.js';
@@ -873,12 +873,10 @@ void main() {
       knobs = seen(config.quality);
       table = familyTable(world);
       const { xMin, xMax, zMin, zMax } = world.bounds;
-      const flat = new Float32Array(3 * world.classes.surface.length);
-      world.classes.surface.forEach((c, id) => new Color(c.color).toArray(flat, 3 * id));
       lib = acquireMatlib(ctx);
       places = patternPlaces(world);
       shared = {
-        uTerClass: u(classUniforms(world.classes.surface, lib.layer)), uTerMean: u(detailMeans(world.classes.surface)), ...lib.uniforms, uEnvMap: gfx.uniforms.uEnvMap, uTerFlat: u(flat),
+        uTerClass: u(classUniforms(world.classes.surface, lib.layer)), uTerMean: u(detailMeans(world.classes.surface)), ...lib.uniforms, uEnvMap: gfx.uniforms.uEnvMap, uTerFlat: u(flatColours(world.classes.surface)),
         uTime: gfx.uniforms.uTime, uWetness: gfx.uniforms.uWetness, uRain: gfx.uniforms.uRain,
         uTerOverview: u(null), uTerWorld: u(new Vector4(xMin, zMin, 1 / (xMax - xMin), 1 / (zMax - zMin))), uTerDebug: u(0),
         uTerShore: u(null), uTerShoreGrid: u(new Vector4(1, 1, 0, 0)), uTerRunUp: u(-1),

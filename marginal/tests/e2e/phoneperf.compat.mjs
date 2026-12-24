@@ -1,11 +1,12 @@
 /**
  * The browser list of docs/PHONE.md §6, as far as Chromium can stand in for other browsers: extensions are hidden, the
- * decompressor is broken, targets are refused. PHONEPERF_PART=draws|targets|decode|refused|corner|report|card|live|ceiling runs one part.
+ * decompressor is broken, targets are refused. PHONEPERF_PART=uniforms|draws|targets|decode|refused|corner|report|card|live|ceiling runs one part.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { run } from './lib/browser.mjs';
 import { PHONES, PLACES, pageInit, phonePixels, play, sum, visit } from '../lib/phoneperf.mjs';
+import { UNIFORM_LIMIT, programUniforms } from '../lib/uniforms.mjs';
 
 const only = process.env.PHONEPERF_PART;
 const part = async (name, fn) => { if (!only || only === name) await fn(); };
@@ -15,43 +16,74 @@ const world = hasData ? 'data' : 'fixture';
 const FLOATS = [0x881A, 0x822F, 0x822D, 0x8814, 0x8230, 0x822E, 0x8C3A, 0x881B, 0x8815, 0x8C3D];
 
 /** Limits every WebGL 2 device keeps (OpenGL ES 3.0, table 6.x), per program. */
-const programs = (game) => game.eval(() => {
-  const { renderer } = window.__game.ctx;
-  const gl = renderer.getContext();
-  const SAMPLERS = new Set([gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY, gl.SAMPLER_2D_ARRAY_SHADOW,
-    gl.SAMPLER_CUBE_SHADOW, gl.INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D_ARRAY]);
-  const ROWS = { [gl.FLOAT_MAT4]: 4, [gl.FLOAT_MAT3]: 3, [gl.FLOAT_VEC4]: 1, [gl.INT_VEC4]: 1, [gl.FLOAT_VEC3]: 1, [gl.INT_VEC3]: 1 };
-  return renderer.info.programs.map(({ program, name, fragmentShader, vertexShader }) => {
-    const out = { name, samplers: 0, vectors: 0, attributes: gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES) };
-    // Rows as the packing rule of GLSL ES 3.00, 12, fills them: arrays and vec3 take rows of their own, the rest share.
-    // Only what the fragment shader uses: a name that stands in its source more than once.
-    const source = gl.getShaderSource(fragmentShader);
-    const used = (name) => source.split(new RegExp('\\b' + name.replace(/[.[].*$/, '') + '\\b')).length > 2;
-    let pairs = 0;
-    let singles = 0;
-    for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
-      const u = gl.getActiveUniform(program, i);
-      if (SAMPLERS.has(u.type)) out.samplers += u.size;
-      else if (!used(u.name)) continue;
-      else if (u.size > 1 || ROWS[u.type]) out.vectors += u.size * (ROWS[u.type] || 1);
-      else if (u.type === gl.FLOAT_VEC2 || u.type === gl.INT_VEC2) pairs++;
-      else singles++;
-    }
-    out.vectors += Math.ceil((2 * pairs + singles) / 4);
-    out.flat = /\bflat\s+(in|varying)\b/.test(source);
-    out.length = source.length + gl.getShaderSource(vertexShader).length;
-    return out;
+const programs = async (game) => {
+  const counted = await programUniforms(game);
+  const more = await game.eval(() => {
+    const { renderer } = window.__game.ctx;
+    const gl = renderer.getContext();
+    const SAMPLERS = new Set([gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY, gl.SAMPLER_2D_ARRAY_SHADOW,
+      gl.SAMPLER_CUBE_SHADOW, gl.INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D_ARRAY]);
+    return renderer.info.programs.map(({ program, fragmentShader, vertexShader }) => {
+      const out = { samplers: 0, attributes: gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES) };
+      for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
+        const u = gl.getActiveUniform(program, i);
+        if (SAMPLERS.has(u.type)) out.samplers += u.size;
+      }
+      out.length = gl.getShaderSource(fragmentShader).length + gl.getShaderSource(vertexShader).length;
+      return out;
+    });
   });
-});
+  return counted.map((p, i) => ({ ...p, ...more[i], vectors: p.fragment.declared, 'vertex vectors': p.vertex.declared }));
+};
+
+/** What stands above the limit, with the uniforms that take the most. */
+const tooMany = (list) => list.flatMap(({ name, ...stages }) => ['fragment', 'vertex'].filter((k) => stages[k].declared > UNIFORM_LIMIT)
+  .map((k) => `${name}, ${k}: ${stages[k].declared} (${stages[k].list.slice(0, 6).map((u) => `${u.name} ${u.rows}`).join(', ')})`));
 
 const checkPrograms = async (game, label) => {
   const list = await programs(game);
   const most = (k) => list.reduce((a, b) => (b[k] > a[k] ? b : a));
-  for (const k of ['samplers', 'vectors', 'attributes', 'length']) console.log(`${label}: most ${k}: ${most(k)[k]} (${most(k).name})`); // `vectors`: of the fragment shader
+  for (const k of ['samplers', 'vectors', 'vertex vectors', 'attributes', 'length']) console.log(`${label}: most ${k}: ${most(k)[k]} (${most(k).name})`); // `vectors`: of the fragment shader
   assert.ok(most('samplers').samplers <= 16, 'at most 16 texture units');
   assert.ok(most('attributes').attributes <= 16, 'at most 16 attributes');
-  assert.ok(most('vectors').vectors <= 224, 'uniforms fit a fragment shader of any WebGL 2 device');
+  assert.deepEqual(tooMany(list), [], `${label}: more than ${UNIFORM_LIMIT} uniform vectors`);
+  return list;
 };
+
+/**
+ * Uniform vectors of every program on every tier: by day, by night and in rain, and what the scene holds but did not show.
+ * PHONEPERF_TIER=low,high runs some tiers. The table of docs/systems/core.md is this part's output.
+ */
+await part('uniforms', async () => {
+  const table = new Map();                          // program → tier → [fragment, vertex]
+  const tiers = (process.env.PHONEPERF_TIER || 'low,medium,high,ultra').split(',');
+  const failures = [];
+  for (const quality of tiers) {
+    await run({ task, page: 'index', world, quality, viewport: { width: 390, height: 300 }, touch: true, init: pageInit() }, async (s) => {
+      await play(s);
+      const seen = new Map();
+      const look = async () => { for (const p of await checkPrograms(s.game, quality).catch((e) => { failures.push(e.message); return programs(s.game); })) seen.set(p.name + p.key, p); };
+      if (hasData) {
+        await visit(s.game, PLACES[1], [13]);
+        await look();
+        await s.game.setWeather('rain');
+        await visit(s.game, PLACES[2], [23.5]);
+      } else await s.game.render();
+      await s.game.eval(() => { const { renderer, scene, camera } = window.__game.ctx; renderer.compile(scene, camera); });
+      await look();
+      assert.ok([...seen.values()].some((p) => p.name === 'terrain.lod0') && seen.size > 15, `${quality}: ${seen.size} programs seen`);
+      for (const p of seen.values()) {
+        if (!table.has(p.name)) table.set(p.name, {});
+        const [f, v] = table.get(p.name)[quality] || [0, 0];
+        table.get(p.name)[quality] = [Math.max(f, p.vectors), Math.max(v, p['vertex vectors'])];
+      }
+    });
+  }
+  const most = (row) => Math.max(...Object.values(row).map(([f]) => f));
+  console.log(`| program | ${tiers.join(' | ')} |\n|---|${tiers.map(() => '---|').join('')}`);
+  for (const [name, row] of [...table].sort((a, b) => most(b[1]) - most(a[1]))) console.log(`| \`${name}\` | ${tiers.map((t) => (row[t] ? row[t].join(' + ') : '')).join(' | ')} |`);
+  assert.deepEqual([...new Set(failures)], []);
+});
 
 /** Without WEBGL_multi_draw a batched mesh costs one call per piece. */
 await part('draws', async () => {

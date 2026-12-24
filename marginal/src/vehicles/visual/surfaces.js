@@ -9,7 +9,7 @@
  */
 import { ATLAS } from './atlas.js';
 
-const { width: AW, height: AH, cell, perRow, wordTop, word } = ATLAS;
+const { width: AW, height: AH, cell, perRow, wordTop, word, crest } = ATLAS;
 const f = (v) => v.toFixed(6);
 
 export const FRAGMENT_HEAD = /* glsl */`
@@ -18,8 +18,9 @@ uniform samplerCube uEnvMap;
 #ifdef VEH_CUBE
   uniform samplerCube uVehCube;                               // the street round the followed car
   uniform float uVehCubeOn;
-  uniform vec3 uVehCubeAt;
+  uniform vec3 uVehCubeAt[6];                                  // where each face was drawn: they are a few frames apart
 #endif
+uniform float uVehRich;                                       // 1 on high and ultra: rough metal mirrors a blurred sky of its own
 uniform float uVehNear;                                       // metres at which near models end
 uniform float uTime;
 uniform float uNight;
@@ -31,6 +32,7 @@ uniform float uSunIntensity;
 varying vec3 vVehLocal;
 varying vec3 vVehUv;
 varying vec3 vVehCol;
+varying vec4 vVehSky;                                         // light of the sky on this side, from the vertices; its strength straight up
 flat varying vec4 vVehMat;
 flat varying vec4 vVehPaint;
 flat varying vec4 vVehInfo;
@@ -43,25 +45,46 @@ vec3 vehDrop = vec3(0.0);
 
 float vehHash(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 vec2 vehHash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+// A soft pattern between 0 and 1 without hashing: dirt, which every pixel of a vehicle pays for.
+float vehSoft(vec3 x) { return 0.5 + 0.28 * sin(x.x + 1.7 * sin(x.y * 0.83 + x.z)) + 0.22 * sin(x.y * 1.9 + 1.3 * sin(x.z * 1.31 - x.x)); }
 float vehNoise(vec3 x) {
   vec3 i = floor(x); vec3 w = fract(x); w = w * w * (3.0 - 2.0 * w);
   return mix(mix(mix(vehHash(i), vehHash(i + vec3(1, 0, 0)), w.x), mix(vehHash(i + vec3(0, 1, 0)), vehHash(i + vec3(1, 1, 0)), w.x), w.y),
              mix(mix(vehHash(i + vec3(0, 0, 1)), vehHash(i + vec3(1, 0, 1)), w.x), mix(vehHash(i + vec3(0, 1, 1)), vehHash(i + vec3(1, 1, 1)), w.x), w.y), w.z);
 }
+#ifdef VEH_CUBE
+  int vehFace(vec3 d) {
+    vec3 a = abs(d);
+    return a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0 : 1) : a.y >= a.z ? (d.y > 0.0 ? 2 : 3) : (d.z > 0.0 ? 4 : 5);
+  }
+#endif
+/** A surface too rough to mirror shapes: the blurred sky, and the ground below the horizon. One read. */
+vec3 vehHaze(vec3 R, float rough) {
+  float soft = 0.1 + rough * 0.7;
+  float reach = max(vVehLocal.y, 0.0) / max(-R.y, 1e-3);
+  vec3 road = (vVehSky.rgb * 0.25 + uSunColor * uSunIntensity * max(uSunDir.y, 0.0) * 0.055) * mix(0.25, 1.0, smoothstep(0.15, 2.4, reach));
+  vec3 sky = textureLod(uEnvMap, vec3(R.x, max(R.y, 0.12), R.z), rough * 8.0).rgb;
+  return mix(road, sky, smoothstep(-soft, soft, R.y));
+}
 /**
  * What a smooth surface mirrors in the direction R (world): the sky, and in front of it a street that nobody drew: a skyline of
  * houses and trees on a cylinder of 17 m round the fragment, which slides past as the car drives, and the ground, darker close
  * to the car. The captured sky alone has a bare horizon, and paint that mirrors nothing but a gradient looks like plastic.
+ * One read; for the followed car one of its cube instead, and both while the cube fades in.
  */
 vec3 vehStreet(vec3 R, float rough) {
   float reach = max(vVehLocal.y, 0.0) / max(-R.y / max(length(R.xz), 1e-3), 1e-3);   // how far away the mirrored ray meets the road
   #ifdef VEH_CUBE
-    if (uVehCubeOn > 0.5) {
-      // The ray starts beside the middle of the cube: follow it to the road, or to houses some 14 m away.
-      vec3 o = vGfxWorldPos - uVehCubeAt;
+    vec3 seen = vec3(0.0);
+    if (uVehCubeOn > 0.0) {
+      // The ray starts beside the middle of the cube: follow it to the road, or to houses some 14 m away. Each face knows where it
+      // was drawn, so that none lags behind the others.
+      vec3 o = vGfxWorldPos - uVehCubeAt[vehFace(R)];
       float along = R.y < -0.02 ? min((o.y + 0.95) / -R.y, 14.0) : 14.0;
-      vec3 seen = min(textureLod(uVehCube, o + R * along, sqrt(rough) * 6.5).rgb, vec3(6.0));
-      return seen * mix(1.0, mix(0.2, 1.0, smoothstep(0.1, 1.8, reach)), smoothstep(0.02, -0.05, R.y));   // the car's own shadow lies there
+      vec3 to = vGfxWorldPos + R * along;
+      seen = min(textureLod(uVehCube, to - uVehCubeAt[vehFace(to - vGfxWorldPos + o)], max(rough - 0.045, 0.0) * 8.0).rgb, vec3(6.0));
+      seen *= mix(1.0, mix(0.2, 1.0, smoothstep(0.1, 1.8, reach)), smoothstep(0.02, -0.05, R.y));   // the car's own shadow lies there
+      if (uVehCubeOn > 0.99) return seen;
     }
   #endif
   vec3 sky = textureLod(uEnvMap, R, rough * 6.0).rgb;
@@ -69,7 +92,7 @@ vec3 vehStreet(vec3 R, float rough) {
   vec2 d = R.xz / flat_;
   float e = R.y / flat_;                                      // tangent of the elevation
   float soft = 0.03 + rough * 0.7;
-  vec3 wide = textureLod(uEnvMap, vec3(d.x, 0.55, d.y), 5.0).rgb;
+  vec3 wide = vVehSky.rgb;
   if (e < 1.0) {
     vec2 q = (vGfxWorldPos.xz + d * 17.0) * 0.13;
     vec2 i = floor(q); vec2 w = smoothstep(0.12, 0.88, fract(q));
@@ -77,12 +100,19 @@ vec3 vehStreet(vec3 R, float rough) {
     float top = 0.1 + 0.36 * a.x * a.x;                       // no block stands far above the next: on a flat panel that is a patch
     float sunny = max(-dot(d, uSunDir.xz), 0.0) * uSunIntensity * 0.055 * step(0.0, uSunDir.y);
     vec3 wall = (wide + uSunColor * sunny) * mix(vec3(0.16, 0.2, 0.13), vec3(0.5, 0.45, 0.39), a.y);
-    float lamps = smoothstep(0.86, 0.97, vehHash2(floor(vec2(dot(q, vec2(1.7, 1.3)), 3.0 + e * 9.0)) + i).x) * uNight * (1.0 - rough);
-    wall += vec3(1.0, 0.62, 0.28) * lamps * 0.35;
+    if (uNight > 0.0) {
+      float lamps = smoothstep(0.86, 0.97, vehHash2(floor(vec2(dot(q, vec2(1.7, 1.3)), 3.0 + e * 9.0)) + i).x) * uNight * (1.0 - rough);
+      wall += vec3(1.0, 0.62, 0.28) * lamps * 0.35;
+    }
     sky = mix(wall, sky, smoothstep(top - soft, top + soft, e));
   }
   vec3 road = (wide * 0.25 + uSunColor * uSunIntensity * max(uSunDir.y, 0.0) * 0.055) * mix(0.18, 1.0, smoothstep(0.15, 2.4, reach));
-  return mix(road, sky, smoothstep(-soft, soft, e));
+  vec3 made = mix(road, sky, smoothstep(-soft, soft, e));
+  #ifdef VEH_CUBE
+    return mix(made, seen, uVehCubeOn);
+  #else
+    return made;
+  #endif
 }
 // Gradient over the surface, in view space, of a number that varies across it.
 vec3 vehP1; vec3 vehP2; vec3 vehPn; float vehPi;
@@ -119,6 +149,7 @@ float vehPlate(vec2 uv, float aspect, float code) {
   return vehGlyph(g, fract(p), dx, dy);
 }
 float vehWord(vec2 uv, float index) {
+  if (index > 3.5) return texture2D(uVehAtlas, vec2(${f(crest[0] / AW)}, ${f(1 - (crest[1] + crest[2]) / AH)}) + clamp(uv, 0.0, 1.0) * vec2(${f(crest[2] / AW)}, ${f(crest[2] / AH)})).r;
   vec2 k = vec2(${f(word[0] / AW)}, ${f(word[1] / AH)});
   vec2 at = vec2(mod(index, 2.0) + clamp(uv.x, 0.0, 1.0), floor(index / 2.0) + 1.0 - clamp(uv.y, 0.0, 1.0));
   return texture2D(uVehAtlas, vec2(at.x * k.x, 1.0 - ${f(wordTop / AH)} - at.y * k.y)).r;
@@ -189,6 +220,7 @@ export const FRAGMENT_COLOR = /* glsl */`
   float vehSoil = fract(vVehPaint.a);
   vehP1 = dFdx(-vViewPosition); vehP2 = dFdy(-vViewPosition); vehPn = cross(vehP1, vehP2); vehPi = 1.0 / max(dot(vehPn, vehPn), 1e-20);
   bool vehClear = false;
+  float vehBroken = 0.0;
   if (!gl_FrontFacing && vehM != 5 && vehM != 6 && vehM != 12) {
     #ifndef VEH_SOLID
       if (vehM == 3 || vehM == 9 || vehM == 13 || vehM > 15) discard;
@@ -206,10 +238,13 @@ export const FRAGMENT_COLOR = /* glsl */`
         if (finish == 1) { vehMetal = 0.62; vehRough = 0.36; vehC = vehC * 1.12 + 0.004; }
         else if (finish == 2) { vehMetal = 0.3; vehRough = 0.32; vehC = mix(vehC, vehC.zxy * 0.7 + vehC * 0.5, vehF * 2.0 / (1.0 + vehF)); }
         else if (finish == 3) { vehCoat = 0.0; vehRough = 0.5; vehMetal = 0.25; }
-        if (vVehMat.z > 0.7 && vVehMat.z < 0.95) { vehC *= 0.4; vehCoat = 0.0; vehMetal = 0.0; vehRough = 0.9; finish = 0; }   // the edge of a panel, in its gap
-        if ((finish == 1 || finish == 2) && vehPx < 0.006) {  // flakes, as long as a pixel can show them
-          vec3 cell = floor(vVehLocal * 640.0);
-          vehBump = (vec3(vehHash(cell), vehHash(cell + 19.7), vehHash(cell + 47.3)) - 0.5) * 0.13 * (1.0 - smoothstep(0.0008, 0.005, vehPx));
+        if (vVehMat.z > 0.7 && vVehMat.z < 0.95) { vehC *= 0.1; vehCoat = 0.0; vehMetal = 0.0; vehRough = 1.0; finish = 0; }   // the edge of a panel, in its gap
+        if ((finish == 1 || finish == 2) && vehPx < 0.009) {  // flakes, never smaller than a pixel; a few of them lie flat and flash
+          vec3 cell = floor(vVehLocal * 900.0 / exp2(ceil(max(log2(vehPx * 1000.0), 0.0)))) + 7.0;
+          vec3 h = vec3(vehHash(cell), vehHash(cell + 19.7), vehHash(cell + 47.3));
+          float calm = 1.0 - smoothstep(0.0008, 0.007, vehPx); float flash = step(0.975, h.x);
+          vehBump = (h.yzx - 0.5) * (0.075 + 0.3 * flash) * calm;
+          vehRough = mix(vehRough, 0.22, flash * calm);
         }
       }
     } else if (vehM == 3) {                                   // glass
@@ -227,15 +262,15 @@ export const FRAGMENT_COLOR = /* glsl */`
         vehC = mix(vehC, vec3(0.008), edge); vehA = max(vehA, edge);
         g.y = min(g.y, 1.0 - smoothstep(0.7, 1.0, abs(g.x)) * 0.9);
       }
-      float film = vehSoil * (0.1 + 0.5 * (1.0 - smoothstep(0.02, 0.32, g.y))) * (0.6 + 0.7 * vehNoise(vVehLocal * 7.0)) * (1.0 - 0.8 * uWetness);
+      float film = vehSoil * (0.1 + 0.5 * (1.0 - smoothstep(0.02, 0.32, g.y))) * (0.6 + 0.7 * vehSoft(vVehLocal * 9.0)) * (1.0 - 0.8 * uWetness);
       vehC = mix(vehC, vec3(0.3, 0.27, 0.22), film); vehA = max(vehA, film);
       vehRough = mix(vehRough, 0.35, film);
       float broken = smoothstep(0.45, 0.7, vehDamage);
       if (broken > 0.0 && vehPx < 0.03) {
         vec3 q = vVehLocal * 6.5 + 1.3 * vehNoise(vVehLocal * 5.0) + vVehInfo.y * 31.0;
-        float line = 1.0 - smoothstep(0.0, 0.014 + vehPx * 6.5, vehCrack(abs(normalize(cross(dFdx(vVehLocal), dFdy(vVehLocal))).x) > 0.6 ? q.zy : q.xy));
+        float line = 1.0 - smoothstep(0.0, 0.006 + vehPx * 5.0, vehCrack(abs(normalize(cross(dFdx(vVehLocal), dFdy(vVehLocal))).x) > 0.6 ? q.zy : q.xy));
         line *= broken * step(0.42, vehNoise(vVehLocal * 1.6 + vVehInfo.y * 17.0) + broken * 0.25);
-        vehC = mix(vehC, vec3(0.55, 0.6, 0.6), line * 0.8); vehRough = mix(vehRough, 0.6, line); vehA = max(vehA, line * 0.7);
+        vehC = mix(vehC, vec3(0.42, 0.46, 0.46), line * 0.7); vehRough = mix(vehRough, 0.6, line); vehA = max(vehA, line * 0.5);
       }
     } else if (vehM == 4) vehMirror = 1.0;                    // chrome
     else if (vehM == 5) {                                     // tyres: tread blocks, rings on the side wall
@@ -277,11 +312,16 @@ export const FRAGMENT_COLOR = /* glsl */`
       vehCoat = 1.0;
       vec2 uv = vVehUv.xy;
       int style = int(vVehMat.z * 255.0 + 0.5);
+      bool rear = vehLamp == 2 || vehLamp == 3;
+      if (vehDamage > 0.3 && vehLamp > 0 && vehLamp < 11) {   // the four corners fail one after the other: dark, with a cracked cover
+        float dead = step(0.35 + 0.6 * vehHash(vec3(vVehInfo.y * 61.0, vVehLocal.x > 0.0 ? 3.0 : 7.0, vVehLocal.z > 0.0 ? 5.0 : 11.0)), vehDamage);
+        vehOn *= 1.0 - dead;
+        vehBroken = dead * (1.0 - smoothstep(0.02, 0.07 + vehPx * 9.0, vehCrack(uv * vec2(clamp(vVehUv.z, 1.0, 6.0), 1.0) * 3.0 + vVehInfo.y * 17.0)));
+      }
       if (style == 255) style = 0;
       vec3 gu = vehGrad(uv.x); vec3 gv = vehGrad(uv.y);
       vec3 under = vehUnder(vehLamp == 1 ? 0.035 : 0.016);
       vec2 deep = uv + clamp(vec2(dot(gu, under), dot(gv, under)), -0.4, 0.4) * step(vehPx, 0.02);
-      bool rear = vehLamp == 2 || vehLamp == 3;
       vec2 q = vec2((vVehLocal.x > 0.0) == rear ? uv.x : 1.0 - uv.x, uv.y);
       float s = clamp(length(fwidth(uv)) * 0.7, 0.012, 0.3);
       vec2 mid2 = uv * 2.0 - 1.0;
@@ -323,7 +363,7 @@ export const FRAGMENT_COLOR = /* glsl */`
           vec2 k = vec2(fract(uv.x * 6.0) - 0.5, (uv.y - 0.07) * 6.0);
           shown = mix(shown, vec3(0.012) + 0.3 * step(length(k), 0.22), step(uv.y, 0.14));
         }
-        vehGlow = shown * vehOn * mix(0.9, 0.5, uNight);
+        vehGlow = shown * vehOn * mix(0.9, 1.1, uNight);
       } else if (vehLamp == 9) vehGlow = vehC * (0.12 + 1.1 * uNight);
       else {
         // Prisms behind the cover: they catch the light one by one as the eye moves.
@@ -342,9 +382,9 @@ export const FRAGMENT_COLOR = /* glsl */`
           vec3 lit = vehLamp == 4 ? vec3(1.0, 0.96, 0.9) * mix(4.5, 3.0, uNight)
             : vehLamp == 5 || vehLamp == 6 ? vec3(1.0, 0.33, 0.012) * mix(6.5, 3.8, uNight)
             : vehLamp == 7 || vehLamp == 8 ? vec3(0.02, 0.13, 1.0) * 7.0 : vec3(0.0);
-          if (vehLamp == 7 || vehLamp == 8) {                 // double flash, the two sides in turn
+          if ((vehLamp == 7 || vehLamp == 8) && vehOn > 1.0) {   // the alarm: double flash, the two sides in turn; up to 1 they burn steadily
             float t = fract(uTime * 1.35 + (vehLamp == 8 ? 0.5 : 0.0) + vVehInfo.y);
-            vehOn *= step(t, 0.36) * step(0.35, fract(t * 7.0));
+            vehOn = (vehOn - 1.0) * step(t, 0.36) * step(0.35, fract(t * 7.0)) + 0.06;
           }
           vehC *= 0.7;
           vehGlow = lit * vehOn * (1.0 - fine * 0.4 * smoothstep(0.2, 0.7, length(c)));
@@ -361,7 +401,7 @@ export const FRAGMENT_COLOR = /* glsl */`
     #endif
     else if (vehM == 10) {                                  // openings: slats, bars or a mesh, and the dark behind them
       vec3 under = vehUnder(0.03);
-      vec2 q = vVehLocal.xy;
+      vec2 q = vec2(abs(vVehLocal.x) + vVehLocal.z, vVehLocal.y);   // round a corner, too
       vec2 back = q + vec2(dot(vehGrad(q.x), under), dot(vehGrad(q.y), under));
       float style = vVehMat.z; float bars; float bars2; float width;
       if (style < 0.25) { bars = abs(fract(q.y / 0.026) - 0.5) * 0.026; bars2 = abs(fract(back.y / 0.026) - 0.5) * 0.026; width = 0.0045; }
@@ -381,6 +421,11 @@ export const FRAGMENT_COLOR = /* glsl */`
       float width = vVehMat.z * 0.0255;
       float side = abs(vVehUv.y - 0.5) * vVehUv.z;
       vehA = clamp((width * 0.5 - side) / max(vehPx, 1e-5) + 0.5, 0.0, 1.0) * min(1.0, width / vehPx * 1.6);
+      if (vehPx < 0.006) {                                    // the edges of the panels: folded inwards, dark on one side and bright on the other
+        float fold = (1.0 - smoothstep(width * 0.5, width * 1.45, side)) * (1.0 - smoothstep(0.002, 0.006, vehPx)) * (1.0 - vehA);
+        float up = step(0.5, vVehUv.y);
+        vehC = mix(vehC, vec3(0.55), up * fold); vehA = max(vehA, fold * mix(0.3, 0.16, up));
+      }
       if (vehA < 0.02) discard;
     } else if (vehM == 13) {                                  // contact shadow: a soft field, darker under the sills and wheels
       vec2 q = abs(vVehUv.xy * 2.0 - 1.0);
@@ -410,27 +455,31 @@ export const FRAGMENT_COLOR = /* glsl */`
       #ifdef STANDARD
         vehA = 0.02; vehGlow = vec3(1.0, 0.9, 0.72) * beam * 0.09 / 0.02;   // light adds, it does not cover
       #else
-        vehA = min(beam * 0.3, 0.6); vehGlow = vec3(1.0, 0.88, 0.68) * 0.9;
+        vehA = min(beam * 0.55, 0.62); vehGlow = vec3(1.0, 0.9, 0.72) * 1.15;
       #endif
     }
     #endif
 
+    if (vehBroken > 0.0) { vehC = mix(vehC, vec3(0.62), vehBroken * 0.7); vehRough = mix(vehRough, 0.7, vehBroken); vehMetal *= 1.0 - vehBroken; }
     bool skin = vehM == 0 || vehM == 1;
-    if (vehDamage > 0.02 && skin) {                           // scratches down to the primer, dulled paint
+    float vehHurt = skin && vVehMat.y < 0.5 ? clamp(vVehUv.z, 0.0, 1.0) : 0.0;   // how hard this spot was hit (damage.js)
+    if (skin && max(vehDamage, vehHurt) > 0.02) {                           // scratches down to the primer, dulled paint
       vec3 q = vVehLocal + vVehInfo.y * 13.0;
       float patchy = vehNoise(q * 2.3);
-      float where = smoothstep(0.95 - 0.55 * vehDamage, 1.15 - 0.55 * vehDamage, patchy + 0.25 * vehNoise(q * 9.0));
+      float worn = max(vehDamage * 0.75, vehHurt);
+      float where = smoothstep(0.95 - 0.5 * vehDamage, 1.15 - 0.5 * vehDamage, patchy + 0.25 * vehNoise(q * 9.0) + vehHurt * 0.9);
       float along = q.z + q.x;
-      float s = max(vehScratch(vec2(along, q.y + q.z * 0.35), 24.0, vehDamage, vehPx), vehScratch(vec2(along * 1.4 + 7.0, q.y * 1.1 - along * 0.22), 15.0, vehDamage, vehPx));
+      float s = max(vehScratch(vec2(along, q.y + q.z * 0.35), 24.0, worn, vehPx), vehScratch(vec2(along * 1.4 + 7.0, q.y * 1.1 - along * 0.22), 15.0, worn, vehPx));
       s = max(s, 0.4 * smoothstep(0.6, 0.85, vehNoise(q * vec3(9.0, 16.0, 6.0)))) * where;
       vehC = mix(vehC, vec3(0.24, 0.235, 0.23), s * 0.85);
       vehC *= 1.0 - 0.45 * smoothstep(0.7, 1.0, vehDamage) * patchy;
       vehRough = mix(vehRough, 0.62, s); vehMetal *= 1.0 - s;
-      vehCoat *= 1.0 - max(s, 0.55 * vehDamage * patchy); vehCoatRough += vehDamage * 0.2 * patchy;
+      vehC *= 1.0 - 0.35 * vehHurt * patchy;
+      vehCoat *= 1.0 - max(s, 0.55 * worn * patchy); vehCoatRough += worn * 0.2 * patchy;
     }
     if (vehSoil > 0.0 && vehM < 12 && vehM != 3 && vehM != 5 && vehM != 7 && vehM != 8 && vehM != 9 && vehM != 10) {
       float low = 1.0 - smoothstep(0.15, 0.95, vVehLocal.y);
-      float dust = vehSoil * (low * 0.6 + 0.08) * (0.55 + 0.75 * vehNoise(vVehLocal * vec3(4.0, 5.0, 3.0) + vVehInfo.y * 9.0));
+      float dust = vehSoil * (low * 0.6 + 0.08) * (0.55 + 0.75 * vehSoft(vVehLocal * vec3(6.0, 8.0, 5.0) + vVehInfo.y * 9.0));
       dust = clamp(dust, 0.0, 0.85) * (1.0 - 0.55 * uWetness);
       vehC = mix(vehC, vec3(0.27, 0.24, 0.2), dust);
       vehRough = mix(vehRough, 0.9, dust); vehMetal *= 1.0 - dust;
@@ -488,12 +537,18 @@ export const PHYSICAL = /* glsl */`
   if (vehM == 3) material.specularColorBlended = vec3(0.11);
 `;
 
-/** Medium and up: what shines mirrors the street, not only the sky of the environment map. */
-export const REFLECTION = /* glsl */`
-  #include <lights_fragment_maps>
+/**
+ * Medium and up, instead of three's `lights_fragment_maps`: the light of the sky on matt parts comes from the vertices, the lacquer
+ * mirrors the street, what lies below it only a blur, and nothing is read that would be thrown away. `after`: what core does
+ * with the light of the sky.
+ */
+export const reflection = (diffuse, after) => /* glsl */`
+  iblIrradiance += PI * ${f(diffuse)} * vVehSky.rgb;
   if (vehCoat > 0.01) clearcoatRadiance = vehStreet(inverseTransformDirection(reflect(-geometryViewDir, geometryClearcoatNormal), viewMatrix), material.clearcoatRoughness);
-  if (max(vehMirror, vehMetal) > 0.05) radiance = mix(radiance, vehStreet(inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix), material.roughness), max(vehMirror, min(vehMetal * 1.5, 1.0)));
-`;
+  if (vehMirror > 0.15) radiance = vehStreet(inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix), material.roughness);
+  else if (uVehRich > 0.5 && vehMetal > 0.05) radiance = vehHaze(inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix), material.roughness);
+  else radiance = vVehSky.rgb * mix(0.35, 1.0, smoothstep(-0.4, 0.5, inverseTransformDirection(geometryNormal, viewMatrix).y));
+${after}`;
 
 /** Medium and up: what a pane mirrors does not get weaker because one can see through it. */
 export const OPAQUE = /* glsl */`
@@ -527,13 +582,15 @@ export const FRAGMENT_LOW = /* glsl */`
         share = vec3(0.07 + 0.62 * pow(away, 2.4)) * vehCoat;
         // The mirror image also lightens and darkens the paint itself: contrast without the haze that adding light would bring.
         const vec3 grey = vec3(0.3, 0.5, 0.2);
-        float tone = dot(seen, grey) / max(dot(textureLod(uEnvMap, vec3(0.0, 1.0, 0.0), 5.0).rgb, grey), 1e-3);
+        float tone = dot(seen, grey) / max(vVehSky.w, 1e-3);
         diffuseColor.rgb *= mix(0.55, 1.45, smoothstep(0.1, 1.5, tone)) * mix(0.7, 1.05, smoothstep(-0.5, 0.7, world.y)) * mix(0.75, 1.0, smoothstep(0.15, 0.7, vVehLocal.y));
         vehGlow += uSunColor * uSunIntensity * pow(max(dot(R, uSunDir), 0.0), 18.0) * step(0.0, uSunDir.y) * 0.035 * vehCoat;
       }
       if (vehMetal > 0.05) share += diffuseColor.rgb * vehMetal * (vehCoat > 0.0 ? 0.75 : 1.0);
       float glint = pow(max(dot(R, uSunDir), 0.0), vehCoat > 0.0 || vehM == 3 ? 700.0 : 60.0) * step(0.0, uSunDir.y);
       vehGlow += (seen * share + uSunColor * uSunIntensity * glint * (0.6 * max(vehCoat, vehMirror) + diffuseColor.rgb * vehMetal)) / (vehM == 3 ? diffuseColor.a : 1.0);
+      // Lit by nothing but a dark sky a car would be a black shape: the light of the town that hangs in the air.
+      vehGlow += (vehC * 0.075 + 0.006 * share) * uNight * mix(vec3(0.75, 0.72, 0.8), vec3(1.0, 0.78, 0.52), smoothstep(0.4, -0.6, R.y)) * (0.6 + 0.4 * vehN.y);
       diffuseColor.rgb *= 1.0 - vehMetal * 0.75;
     }
   }

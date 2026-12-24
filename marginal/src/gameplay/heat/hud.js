@@ -1,0 +1,116 @@
+/**
+ * The alert row and the paper slips (GAME_DESIGN 7.4, 7.11) for as long as no system `ui` draws them, and blue light at the lower edge of the
+ * picture from sirens behind the camera: plain DOM in `#ui`, container units, both layouts.
+ */
+const CSS = `
+#heat-hud{position:absolute;inset:0;pointer-events:none;font-size:clamp(4px,min(calc(100cqw/128),calc(100cqh/72)),20px);font-family:"Barlow Condensed","Arial Narrow","Roboto Condensed",system-ui,sans-serif;z-index:3}
+[data-layout=tall] #heat-hud{font-size:clamp(4.5px,calc(100cqw/72),20px)}
+#heat-row{position:absolute;left:50%;top:calc(max(5.6em,30px) + var(--safe-top,0px));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;opacity:0;transition:opacity .6s}
+[data-layout=tall] #heat-row{top:calc(max(11em,64px) + var(--safe-top,0px))}
+[data-layout=tall] #heat-line{top:calc(max(11em,64px) + max(4.6em,42px) + var(--safe-top,0px))}
+#heat-row.on{opacity:1;transition-duration:.15s}
+#heat-row .pips{display:flex;gap:max(.7em,6px);padding:max(.35em,4px) max(.8em,9px);background:rgba(27,27,29,.62);border-radius:3px}
+#heat-row svg{width:max(1.9em,19px);height:max(1.9em,19px);display:none;overflow:visible}
+#heat-row svg.on{display:block;animation:heat-pop .2s ease-out}
+#heat-row .dome{fill:#3B82F6}#heat-row .shine{fill:#fff;opacity:.45}#heat-row .foot{fill:#C9D3E6}
+#heat-row.seen svg .dome{animation:heat-blink .5s steps(1) infinite}
+#heat-row.seen svg:nth-child(even) .dome{animation-delay:-.25s}
+#heat-row.search svg{opacity:.8}
+@keyframes heat-pop{from{transform:scale(1.4)}to{transform:scale(1)}}
+@keyframes heat-blink{0%{fill:#6FB0FF;filter:drop-shadow(0 0 6px #3B82F6)}50%{fill:#17335F;filter:none}}
+#heat-row .bar{height:max(.3em,3px);width:100%;margin-top:max(.4em,3px);background:rgba(0,0,0,.55);visibility:hidden}
+#heat-row.search .bar{visibility:visible}
+#heat-row .bar i{display:block;height:100%;width:100%;background:#8FB3E8;transform-origin:0 50%}
+#heat-line{position:absolute;left:50%;top:calc(max(5.6em,30px) + max(4.6em,42px) + var(--safe-top,0px));transform:translateX(-50%);max-width:min(70em,86cqw);width:max-content;text-align:center;font-size:inherit}
+#heat-line span{display:inline-block;font:500 max(1.8em,13px)/1.3 "Barlow",system-ui,sans-serif;color:#fff;background:rgba(27,27,29,.68);padding:.2em .7em;border-radius:2px}
+#heat-line b{color:#E08A62;font-weight:600;margin-right:.5em;text-transform:uppercase;font-size:.72em;letter-spacing:.04em}
+#heat-line:empty{display:none}
+#heat-slip{position:absolute;inset:0;display:none;pointer-events:auto;touch-action:none;cursor:pointer;background:transparent}
+#heat-slip.on{display:block}
+#heat-slip .paper{position:absolute;left:50%;top:64%;box-sizing:border-box;width:min(max(32em,264px),88cqw);transform:translate(-50%,-50%) rotate(2deg);background:#F6F1E2;color:#1B1B1D;box-shadow:0 .4em 2em rgba(0,0,0,.45);padding:max(1.3em,12px) max(1.6em,15px);font:max(1.4em,13px)/1.6 ui-monospace,"Courier New",monospace;animation:heat-slip .35s ease-out}
+#heat-slip .paper>*{font-size:1em}
+@keyframes heat-slip{from{transform:translate(-50%,40%) rotate(5deg);opacity:0}}
+#heat-slip h4{display:flex;justify-content:space-between;margin:0 0 .4em;padding-bottom:.35em;border-bottom:1px solid #1B1B1D;font:700 1.12em/1.3 "Barlow Condensed","Arial Narrow",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.05em}
+#heat-slip h4 small{font:400 .82em ui-monospace,monospace;letter-spacing:0}
+#heat-slip div.r{display:flex;justify-content:space-between;gap:1em}#heat-slip div.r span{opacity:.68}#heat-slip div.r b{text-align:right}
+#heat-slip button{display:block;margin:.5em -.4em -.4em auto;min-height:48px;padding:0 1em;border:0;background:#1F4E8C;color:#fff;font:600 1.12em "Barlow Condensed","Arial Narrow",system-ui,sans-serif;letter-spacing:.03em;cursor:pointer}
+#heat-glow{position:absolute;bottom:0;left:50%;width:62%;height:max(15em,24%);transform:translateX(-50%);opacity:0;mix-blend-mode:screen;background:radial-gradient(50% 100% at 50% 100%,rgba(70,135,255,.95),rgba(40,95,255,.4) 45%,rgba(30,80,255,0) 100%)}
+#heat-glow i{position:absolute;inset:0;background:inherit;animation:heat-flash .42s steps(1) infinite}
+@keyframes heat-flash{0%{opacity:1}22%{opacity:.1}38%{opacity:.8}58%{opacity:0}}
+#heat-fade{position:absolute;inset:-1px;background:#F3EBD2;opacity:0;transition:opacity .4s;pointer-events:none}
+#heat-fade.on{opacity:1}
+@media (prefers-reduced-motion:reduce){#heat-row.seen svg .dome{animation:heat-pulse 1s ease-in-out infinite}#heat-slip .paper,#heat-glow i{animation:none}}
+@keyframes heat-pulse{50%{opacity:.55}}`;
+const PIP = '<svg viewBox="0 0 14 14"><path class="dome" d="M2.6 10V6.6a4.4 4.4 0 0 1 8.8 0V10z"/><path class="shine" d="M4.2 6.6A2.9 2.9 0 0 1 6 3.9l.5 1A2 2 0 0 0 5.300 6.700z"/><path class="foot" d="M1.400 10h11.200v2H1.400z"/></svg>';
+
+export class HeatHud {
+  constructor(ctx) {
+    this.ctx = ctx;
+    const e = this.root = document.createElement('div');
+    e.id = 'heat-hud';
+    e.innerHTML = `<style>${CSS}</style><div id="heat-glow"><i></i></div><div id="heat-row"><div class="pips">${PIP.repeat(5)}</div><div class="bar"><i></i></div></div><div id="heat-line"></div><div id="heat-fade"></div><div id="heat-slip"></div>`;
+    ctx.uiRoot.appendChild(e);
+    this.row = e.querySelector('#heat-row'); this.pips = [...e.querySelectorAll('#heat-row svg')]; this.fill = e.querySelector('.bar i');
+    this.text = e.querySelector('#heat-line'); this.paper = e.querySelector('#heat-slip'); this.veil = e.querySelector('#heat-fade');
+    this.blue = e.querySelector('#heat-glow'); this.lit = '';
+    this.shown = ''; this.left = 0; this.confirm = null;
+  }
+
+  /** @param {{ level: number, state: string, bar: number }} heat @param {boolean} hidden title, menus */
+  set(heat, hidden) {
+    const { level, state } = heat;
+    const key = `${level}${state}${hidden}`;
+    if (key !== this.shown) {
+      this.shown = key;
+      this.row.className = level && !hidden ? `on ${state}` : '';
+      if (level) this.pips.forEach((p, i) => p.classList.toggle('on', i < level));
+      this.text.style.visibility = hidden ? 'hidden' : '';
+      this.row.setAttribute('aria-label', level ? this.ctx.t('heat.level', { level }) : '');
+    }
+    if (state === 'search') { const w = Math.round(heat.bar * 200) / 200; if (w !== this.width) { this.width = w; this.fill.style.transform = `scaleX(${w})`; } }
+  }
+
+  /** One line under the row. @param {string|null} who speaker @param {string} text @param {number} seconds */
+  line(who, text, seconds = 3) {
+    this.text.textContent = '';
+    const s = document.createElement('span');
+    if (who) { const b = document.createElement('b'); b.textContent = who; s.append(b); }
+    s.append(text);
+    this.text.append(s);
+    this.left = seconds;
+  }
+
+  /** Blue light from behind, where the picture does not show it. @param {number} strength 0…1 @param {number} side −1 left … 1 right */
+  glow(strength, side) {
+    const key = `${Math.round(strength * 20)}|${Math.round(side * 12)}`;
+    if (key === this.lit) return;
+    this.lit = key;
+    this.blue.style.opacity = (Math.round(strength * 20) / 20).toFixed(2); this.blue.style.left = `${50 + 38 * side}%`;
+    this.blue.firstChild.style.display = strength > 0.02 ? '' : 'none';
+  }
+
+  tick(rdt) { if (this.left > 0 && (this.left -= rdt) <= 0) this.text.textContent = ''; }
+
+  /**
+   * A slip on which the player has to say yes. @param {{ title: string, number: string, rows: [string, string][], go: string }} o
+   * @returns {Promise<void>} when he has
+   */
+  slip({ title, number, rows, go }) {
+    const el = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; parent.append(e); return e; };
+    this.paper.textContent = '';
+    const p = el('div', '', this.paper, 'paper');
+    const h = el('h4', title, p); el('small', number, h);
+    for (const [a, b] of rows) { const r = el('div', '', p, 'r'); el('span', a, r); el('b', b, r); }
+    el('button', go, p);
+    this.paper.classList.add('on');
+    return new Promise((resolve) => {
+      this.confirm = () => { this.confirm = null; this.paper.classList.remove('on'); resolve(); };
+      this.paper.onclick = () => this.confirm?.();
+    });
+  }
+
+  /** To cream and back. */
+  fade(on) { this.veil.classList.toggle('on', on); }
+
+  dispose() { this.confirm?.(); this.root.remove(); }
+}

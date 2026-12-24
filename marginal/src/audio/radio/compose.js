@@ -16,7 +16,7 @@ export const CATALOGUE = 12;
 /** Compose in slices: for `ctx.scheduler`. @param {string} station @param {number} number 0…CATALOGUE − 1 @returns {Generator<void, object>} the piece */
 export function* composing(station, number) {
   const style = STYLES[station]; if (!style) throw new RangeError('unknown station: ' + station);
-  const score = new Score(style, number); yield; yield* style.write(score); yield; return yield* score.done();
+  const score = new Score(style, number); yield; yield* score.plan(); yield; yield* style.write(score); yield; return yield* score.done();
 }
 
 export function compose(station, number) { const g = composing(station, number); let r = g.next(); while (!r.done) r = g.next(); return r.value; }

@@ -9,7 +9,7 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 | core | boot, frame loop, input, scheduler, tile stream, shell, saves, shared graphics state, debug camera, test library; not a registry system | `src/main.js` | [systems/core.md](systems/core.md) |
 | world | loader and queries for the world data, road and path graphs, geometry builders; not a registry system (`ctx.world`) | `src/world/data/index.js` | [systems/world.md](systems/world.md) |
 | `physics` | Rapier world, static colliders, queries, contacts, characters, interpolation | `src/physics/index.js` | [systems/physics.md](systems/physics.md) |
-| `freedrive` | a catalogue vehicle with a driver, driving input, chase camera, readout, people at the start; until `player` lands | `src/dev/freedrive.js` | [systems/freedrive.md](systems/freedrive.md) |
+| `freedrive` | free roam: the car that waits at the start, vehicles brought to the kerb, jumps to places, hour, weather, people at the start; until missions and `peds` | `src/dev/freedrive.js` | [systems/freedrive.md](systems/freedrive.md) |
 | `environment` | clock, sun, moon, sky, clouds, weather, all light values | `src/env/index.js` | [systems/environment.md](systems/environment.md) |
 | `post` | occlusion, glow, grading, antialiasing, tone mapping; nothing on Low | `src/gfx/post.js` | [systems/post.md](systems/post.md) |
 | `terrain` | the ground: near, far, backdrop, all surface classes | `src/world/terrain/index.js` | [systems/terrain.md](systems/terrain.md) |
@@ -22,14 +22,18 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 | vehicle models | procedural models and the catalogue; used by `vehicles`, not a registry system | `src/vehicles/visual/index.js` | [systems/vehiclevisual.md](systems/vehiclevisual.md) |
 | `characters` | procedural people and animation | `src/characters/index.js` | [systems/characters.md](systems/characters.md) |
 | `traffic` | moving vehicles, parked cars, signals, the train | `src/ai/traffic/index.js` | [systems/traffic.md](systems/traffic.md) |
-| `audio` | sound; being built, not in the manifest yet | `src/audio/index.js` | [systems/audio.md](systems/audio.md) |
-| `player` | walking, getting in and out, cameras; being built, not in the manifest yet | `src/player/index.js` | [systems/player.md](systems/player.md) |
+| `audio` | all synthesised sound: vehicles, steps, ambience, town, menus | `src/audio/index.js` | [systems/audio.md](systems/audio.md) |
+| `radio` | six stations of generated music | `src/audio/radio/index.js` | [systems/radio.md](systems/radio.md) |
+| `player` | on foot, in and out of vehicles, driving input, cameras, health, prompts, readout | `src/player/index.js` | [systems/player.md](systems/player.md) |
+| `heat` | the alert of the police, 0 to 5, seen and search; being built | `src/gameplay/heat.js` | [systems/heat.md](systems/heat.md) |
+| `police` | officers, patrol cars and the pursuit; being built | `src/ai/police/index.js` | [systems/police.md](systems/police.md) |
+| `ui` | the display over the game and its menus; being built | `src/ui/index.js` | [systems/ui.md](systems/ui.md) |
 | brand | the name, the title and the loading screen; used by the shell, not a registry system | `src/ui/brand/index.js` | [systems/brand.md](systems/brand.md) |
 | `debugworld` | flat view of all world data; harness only, never in the manifest | `src/dev/debugworld.js` | [systems/debugworld.md](systems/debugworld.md) |
 | publish | builds and checks the package that is published; not part of the game | `tools/publish` | [systems/publish.md](systems/publish.md) |
 | pipeline | makes `data/` from the map sources; not part of the game | `tools/pipeline/run.py` | [systems/pipeline.md](systems/pipeline.md) |
 
-Manifest (`src/systems.manifest.js`): `physics freedrive environment post terrain ocean buildings flora vehicles characters streets traffic`.
+Manifest (`src/systems.manifest.js`): `physics freedrive environment post terrain ocean buildings flora vehicles characters streets player traffic audio radio`.
 
 Content: `src/content/vehicles.js` (19 vehicles), `src/content/characters.js` (cast, presets, outfits), `src/content/names.js`.
 
@@ -119,7 +123,7 @@ From the free-drive build of 23 December, not measured again:
 1. Night away from the lamps is very dark: the marina, Birre and the A5 have no or one lamp within 60 m in the map, so only the car's own lights are there, and on Low their pool is faint. Under
    the lamps (station, old town, Marginal) the light is good on High; on Low the pools lie on the ground only, walls and cars stay dark. Map data, car look pass.
 2. Boca do Inferno and the capes are smooth mounds without cliffs, cave or arch. Height data; `landmarks`.
-3. Nobody walks beyond the few people at the start. `peds`.
+3. Nobody walks but the player: a few people stand at the start. `peds`.
 4. Venues and landmarks are missing up close (citadel, lighthouses, casino). `landmarks`.
 5. The far carriageway of the A5 is bare in places on Low: 22 vehicles do not fill a motorway.
 6. Double lines and edge lines have visible corners in bends (Estoril signals). `streets`.
@@ -130,11 +134,14 @@ From the free-drive build of 23 December, not measured again:
 - No frame rate has been measured on a real GPU or phone; Safari and Firefox are untested.
 - Drivers under orders (`spawnScripted`) turn in car parks wider than the aisle and can touch a wall: at (2595, −195) once a lap, 5 m/s.
 - For the map: a building reaches into the carriageway at (190, 9) and near (2042, −475), a sign stands in the turn at (2215, −371).
-- The chase camera respects buildings, decks and ground only; trees, poles and garden walls can hide the car.
+- The camera keeps out of buildings, walls, decks and ground; faster than 7 m/s posts and trunks pass through the view.
 - 512² LOD1 ground maps were not done: about 17 MB that High does not have at 1080p.
 - The map has slivers of a third class a few centimetres wide between road and lawn (plaza at 1235.4, −484.9, 4 to 5 cm); the ground maps draw
   them about twice as wide.
-- Vehicles drive through the people of free drive; `player` and `peds` report such hits themselves.
+- Vehicles drive through the people who stand at the start; the player himself is hit, thrown and hurt. He walks through people.
+- `phoneperf.compat.mjs` fails on High: the fragment shader of `terrain.lod0` uses 236 uniform vectors, and WebGL 2 promises only 224. Light or ground pass.
+- `vehiclevisual.sea.mjs` fails narrowly on medium: the part of a wading car below the surface shows in 0.0014 of the picture, wanted 0.002; the picture looks right. Car look pass.
+- Three unit tests of `peds`, which is not in the manifest yet, fail.
 - Limits of each system: the last sections of its document.
 
 **For the next wave**
@@ -148,7 +155,7 @@ Conventions that hold in this build:
 - `post.set(…, { layer: <own system id> })`, and again on `game:ready` after a tier change across Low.
 - Boats and floating things: `ocean.drawnHeightAt`. Game rules: `ocean.heightAt`.
 - Street surfaces: `terrain.surfaceMaterial(…)`, not passed to `registerMaterial` a second time. `surfaceMaterial(null)` with `aSurface` works for
-  pavements and decks in one mesh (`streetsketch.js`).
+  pavements and decks in one mesh.
 - Traffic leaves rails only where `vehicles.solidAt` is true under the vehicle and both axles. `physics.isBuilt(tile, q)` is the test for one quadrant.
 
 Where the real APIs differ from DESIGN, or help:
@@ -156,8 +163,9 @@ Where the real APIs differ from DESIGN, or help:
 - `world.roads.route` avoids turning on the spot; `nearestEdge({ connected: true })` leaves out roads without a way back. Use it for spawns.
 - `cockpitOf(type)` gives hip, floor and steering wheel for the `drive` clip (example in `systems/vehiclevisual.md`).
 - `world.paths` is loaded during boot by `flora` (hold `flora.paths`), but `null` in `init`.
-- `vehicle.state.onGround` is a number of wheels. `freedrive.car` is null for two frames while the vehicle changes: `despawn` is deferred.
-- `streets` replaces `src/dev/streetsketch.js`, which stops by itself; `player` takes `driveInput`, `roadSpot`, `standHeight` and `framing`.
+- `vehicle.state.onGround` is a number of wheels. `player.vehicle` is null on foot and until he sits. `despawn` is deferred to the end of the tick.
+- A test that begins at the wheel: after Play `freedrive.reset()` puts the player into a hatchback in the nearest free lane; `freedrive.state()` is null on foot, `player.state()` always answers.
+- `driveInput`, `roadSpot`, `freeSpot` and `standHeight` are exported by `src/player/index.js`. Something to use on foot: `player.interactables.add`. A vehicle he may take: `vehicle.free = true`; one that `traffic` must leave alone: `vehicle.owner`.
 - Read "How it follows the tile protocol" in `systems/debugworld.md` before writing a streamed renderer.
 - Far-field loads take `ctx.stream.hold('<id>.<what>')`, so that `settle()` waits for them.
 - Set the pose of an object that physics interpolates through the body only.
@@ -234,7 +242,7 @@ triangles of all stages but the shadow pass. JavaScript memory after a garbage c
 - Before first play (as plain modules, without the libraries, 2.0 MB): low 270 requests, 11.7 MB, 6.7 MB gzipped; medium 279, 12.3, 6.9; high 285, 12.9, 7.1; ultra 298, 14.2, 7.6. Limit 14.
 - Before `traffic` (23 December). **Two laps of 8.1 km**: Low 25.0 → 25.5 MB heap, 108.1 → 108.1 buffers, 32.8 → 32.8 WASM, 115.4 → 115.4 `gpuMB`; high 25.2 → 25.9, 245.9 → 246.5, 41.2 → 41.5,
   404.7 → 404.7. Textures, geometries and programs do not grow.
-- Before `traffic`. **Without `WEBGL_multi_draw`** (Firefox): at most 94 calls on Low, 503 on high (189 main, 119 shadow, 22 post, 173 for the reflections of the followed car). It runs; Low needs no merged path.
+- **Without `WEBGL_multi_draw`** (Firefox), with `traffic`: at most 113 calls on Low, 658 on high (276 main, 123 shadow, 22 post, 237 for the reflections of the followed car: old town). It runs; Low needs no merged path.
 - **Every system built again** (quality across Low, a lost context): WebGL holds the same number of bytes after the third low → high → low as after the first (`phoneperf.leak.mjs`,
   part `tiers`). `gpuMB` counts only what the scene shows and cannot see a leak of this kind.
 - CPU per frame of all systems' hooks at rest: under 2 ms on every tier on the test machine. This says nothing about a phone.

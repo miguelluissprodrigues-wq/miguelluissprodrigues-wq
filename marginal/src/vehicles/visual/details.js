@@ -33,7 +33,10 @@ export const roof = (shell) => ({ hand: -1, at: (p, q, off) => shell.topPoint(p,
  *   where to expect that skin, a bumper stands 14 mm out (`drape.js`; no skirt);
  *   round 0..1: rectangle to ellipse; skirt: depth of the edge folded back; edge: its style; uv: [u0, v0, u1, v1]
  */
-export function patch(b, surface, corners, s, { nu = 4, nv = 2, off = 0.004, bulge = 0, round = 0, skirt = 0, edge = s, uv = [0, 0, 1, 1], crease = 40, cols = null, skin = false, drape = 0 } = {}) {
+export function patch(...o) { for (const step of patchSteps(...o)) void step; }
+
+/** The same as a generator that yields after each row, for the large ones. */
+export function* patchSteps(b, surface, corners, s, { nu = 4, nv = 2, off = 0.004, bulge = 0, round = 0, skirt = 0, edge = s, uv = [0, 0, 1, 1], crease = 40, cols = null, skin = false, drape = 0 } = {}) {
   const k = b.chunk(crease);
   k.skin = skin;
   k.drape = drape;
@@ -66,6 +69,7 @@ export function patch(b, surface, corners, s, { nu = 4, nv = 2, off = 0.004, bul
     const row = [];
     for (let i = -e; i <= nu + e; i++) row.push(k.v(...point(i, j)));
     rows.push(row);
+    yield;
   }
   for (let j = 0; j + 1 < rows.length; j++) {
     for (let i = 0; i + 1 < rows[0].length; i++) {
@@ -176,7 +180,7 @@ export function wheel(b, move, at, { wheelRadius: R, wheelWidth: W }, rim, level
   }
   const hero = level === 'hero';
   const near = hero || level === 'near';
-  const seg = hero ? 44 : near ? 24 : 14;
+  const seg = hero ? 48 : near ? 22 : 14;
   const wall = (t) => lerp(rr, R, t);
   const half = hero ? [[0.78, 0], [0.97, 0.16], [0.99, 0.5], [0.95, 0.8], [0.84, 0.955], [0.62, 1]] : near ? [[0.8, 0], [0.99, 0.42], [0.93, 0.86], [0.68, 1]] : null;
   const hidden = half?.filter((_, i) => i % 2 === 0 || i === half.length - 1);   // the side towards the car needs fewer
@@ -201,15 +205,16 @@ export function wheel(b, move, at, { wheelRadius: R, wheelWidth: W }, rim, level
   // Rim: lip and barrel, seen between the spokes; behind them the brake, whose caliper does not roll.
   const lip = hero ? [[w * 0.8, rr], [w * 0.86, rr * 0.985], [w * 0.87, rr * 0.955], [w * 0.8, rr * 0.93]] : [[w * 0.8, rr], [w * 0.86, rr * 0.965], [w * 0.8, rr * 0.93]];
   lathe(b, at, lip, seg, metal, { ...o, crease: 45 });
-  lathe(b, at, [[w * 0.8, rr * 0.93], [w * 0.3, rr * 0.88], [-w * 0.8, rr * 0.9]], hero ? 36 : 16, inner, { ...o, crease: 35 });
+  const closed = rim.kind !== 'spoke' && !rim.both;            // nothing is seen through a wheel cover or a pressed disc
+  if (!closed) lathe(b, at, [[w * 0.8, rr * 0.93], [w * 0.3, rr * 0.88], [-w * 0.8, rr * 0.9]], hero ? 36 : 16, inner, { ...o, crease: 35 });
   const back = -w * 0.25;
   if (!rim.both) {
     lathe(b, at, [[-w * 0.85, 0], [-w * 0.85, rr * 0.95]], hero ? 10 : 7, dark, o);
-    lathe(b, at, [[back, rr * 0.9], [back, rr * 0.3]], hero ? 14 : 11, dark, o);
+    if (!closed) lathe(b, at, [[back, rr * 0.9], [back, rr * 0.3]], hero ? 14 : 11, dark, o);
     const steel = style({ mat: MAT.rim, move, color: 0x8b8d8f });
-    lathe(b, at, [[back + 0.012, rr * 0.8], [back + 0.026, rr * 0.795], [back + 0.026, rr * 0.45]], hero ? 36 : 14, steel, o);
-    lathe(b, at, [[back + 0.026, rr * 0.45], [back + 0.05, rr * 0.4], [back + 0.05, rr * 0.2]], hero ? 24 : 10, dark, o);
-    if (move <= 4) {
+    if (!closed) lathe(b, at, [[back + 0.012, rr * 0.8], [back + 0.026, rr * 0.795], [back + 0.026, rr * 0.45]], hero ? 36 : 14, steel, o);
+    if (!closed) lathe(b, at, [[back + 0.026, rr * 0.45], [back + 0.05, rr * 0.4], [back + 0.05, rr * 0.2]], hero ? 24 : 10, dark, o);
+    if (move <= 4 && !closed) {
       const c = rim.caliper === undefined ? style({ mat: MAT.rim, move: MOVE.hub + move, color: 0x75787a }) : style({ mat: MAT.fixed, move: MOVE.hub + move, color: rim.caliper });
       const t = at[2] < 0 ? Math.PI / 2 : -Math.PI / 2;       // behind the front axle, before the rear one
       const x1 = Math.max(back + 0.04, Math.min(back + 0.062, w * 0.45));
@@ -260,12 +265,12 @@ export function wheel(b, move, at, { wheelRadius: R, wheelWidth: W }, rim, level
         const m = lerp(hub, end, rim.fork);
         spoke(t, t, 1.0, 0.62, hub * 0.9, m + 0.004);
         for (const d of [-1, 1]) spoke(t + d * 0.24 * p, t + d * 1.5 * p, 0.36, wide * 0.5, m, end);
-      } else if (rim.cross) for (const d of [-1, 1]) spoke(t - d * rim.cross * p, t + d * rim.cross * 2.2 * p, 0.42, 0.24);
+      } else if (rim.cross) for (const d of [-1, 1]) spoke(t - d * rim.cross * p, t + d * rim.cross * 2.2 * p, 0.5, 0.34);
       else spoke(t, t + (rim.sweep ?? 0) * p * (b.flip ? -1 : 1), 1.3, wide);
     }
     face1 = 1;
     lathe(b, at, [[rim.both ? -face * 0.9 : face * 0.5, hub * 1.12], [face * 0.8, hub * 1.08], [face * 0.86, hub * 0.95], [face * 0.78, hub * 0.5]], hero ? 24 : 12, metal, { ...o, crease: 45 });
-    lathe(b, at, [[face * 0.78, hub * 0.5], [face * 0.92, hub * 0.44], [face * 0.95, 0]], hero ? 20 : 10, inner, { ...o, crease: 45 });
+    lathe(b, at, [[face * 0.78, hub * 0.5], [face * 0.92, hub * 0.44], [face * 0.95, 0]], hero ? 20 : 10, metal, { ...o, crease: 45 });
     for (let i = 0; i < 5; i++) {
       const t = ((i + 0.5) / 5) * Math.PI * 2;
       const [x, y, z] = [at[0] + face * 0.81, at[1] + hub * 0.74 * Math.cos(t), at[2] + hub * 0.74 * Math.sin(t)];
@@ -295,7 +300,7 @@ const HAIR = [0x2a211c, 0x4a3425, 0x1b1a1b, 0x7a5a38];
  * A simple seated figure; the hip point is `at`. It shows when the bit of `seat` is set.
  * @param {{ x: number, y: number, z: number }} at
  * @param {'near'|'mid'} level
- * @param {{ hands?: number[][], feet?: number[][], helmet?: boolean, back?: number }} o
+ * @param {{ hands?: number[][], feet?: number[][], helmet?: boolean|number, back?: number }} o
  *   hands and feet: targets (right side, then left)
  */
 export function occupant(b, at, seat, level, { hands, feet, helmet = false, back = 0.22, legs = true, floor = -9 } = {}) {
@@ -313,9 +318,23 @@ export function occupant(b, at, seat, level, { hands, feet, helmet = false, back
   const head = lean([0, 0.66]);
   if (helmet) {
     ball(b, [head[0], head[1] + 0.02, head[2]], [0.118, 0.135, 0.138], near ? 14 : 7, near ? 9 : 4, (e, a) => (e > -0.25 && e < 0.45 && Math.abs(a - 0.5) < 0.17
-      ? style({ mat: MAT.fixed, seat: seat + 1, color: 0x121417 }) : style({ mat: MAT.fixed, seat: seat + 1, color: pick([0x24272b, 0xd9d6cc, 0x9d2f28], 1) })));
+      ? style({ mat: MAT.fixed, seat: seat + 1, color: 0x121417 }) : style({ mat: MAT.fixed, seat: seat + 1, color: helmet === true ? pick([0x24272b, 0xd9d6cc, 0x9d2f28], 1) : helmet })));
   } else {
-    ball(b, head, [0.078, 0.115, 0.095], near ? 10 : 6, near ? 7 : 4, (e, a) => (e > 0.75 || (e > -0.35 && Math.abs(a - 0.5) > 0.2) ? hair : skin));
+    // A face: a jaw that narrows, a nose, sun glasses, hair that ends at the ears. `a` 0.5 is straight ahead.
+    const shades = style({ mat: MAT.fixed, seat: seat + 1, color: 0x0b0c0e });
+    const front = (p) => Math.max(-p[2] / 0.095, 0);
+    const face = ([px, py, pz]) => {
+      const low = Math.max(-py / 0.115, 0);
+      const nose = near && Math.abs(px) < 0.022 && py > -0.05 && py < 0.02 ? 0.02 * front([0, 0, pz]) : 0;
+      const chin = near && low > 0.6 ? 0.012 * front([0, 0, pz]) : 0;
+      return [px * (1 - 0.3 * low * low), py, pz * (1 - 0.14 * low * (pz > 0 ? 1.6 : 0.3)) - nose - chin];
+    };
+    ball(b, head, [0.079, 0.118, 0.098], level === 'hero' ? 18 : near ? 12 : 6, level === 'hero' ? 13 : near ? 9 : 4, (e, a) => {
+      const side = Math.abs(a - 0.5);
+      if (near && e > 0.02 && e < 0.3 && side < 0.19) return shades;
+      return e > 0.72 || (e > 0.3 && side > 0.17) || (e > -0.3 && side > 0.27) ? hair : skin;
+    }, { map: face });
+    if (near) tube(b, [lean([0, 0.5]), lean([0, 0.6])], [0.052, 0.05], 6, skin, { up: [0, 0, 1], crease: 80, caps: false });
   }
   const limb = (pts, r, s, joint = true) => {
     if (!near) { tube(b, [pts[0], pts[2]], r[0] * 0.9, 3, s, { crease: 80, caps: false }); return; }
@@ -327,7 +346,7 @@ export function occupant(b, at, seat, level, { hands, feet, helmet = false, back
     const shoulder = lean([d * 0.19, 0.45]);
     const hand = hands ? hands[i] : [x + d * 0.13, y + 0.06, z - 0.33];
     const elbow = [lerp(shoulder[0], hand[0], 0.45) + d * 0.05, lerp(shoulder[1], hand[1], 0.5) - 0.09, lerp(shoulder[2], hand[2], 0.45) + 0.02];
-    limb([shoulder, elbow, hand], [0.05, 0.042, 0.033], cloth);
+    limb([shoulder, elbow, hand], [0.05, 0.042, 0.033], cloth, level === 'hero');
     if (near) ball(b, hand, [0.04, 0.04, 0.045], 6, 4, skin);
     if (!legs) continue;
     const foot = feet ? feet[i] : [x + d * 0.11, Math.max(y - 0.36, floor + 0.07), z - 0.66];
@@ -355,7 +374,7 @@ export function steeringWheel(b, at, tilt, level, r = 0.185) {
   const turning = (o) => style({ mat: MAT.interior, move: MOVE.helm, shade: tilt / 1.6, ...o });
   const s = turning({ color: 0x1f1f21 });
   const extra = at;
-  const n = hero ? 28 : near ? 16 : 7;
+  const n = hero ? 28 : near ? 14 : 7;
   const m = tiltX(-tilt);
   const pts = [];
   for (let i = 0; i <= n; i++) {
@@ -363,7 +382,7 @@ export function steeringWheel(b, at, tilt, level, r = 0.185) {
     const p = m([r * Math.sin(t), r * Math.cos(t), 0]);
     pts.push([at[0] + p[0], at[1] + p[1], at[2] + p[2]]);
   }
-  tube(b, pts, 0.015, hero ? 8 : near ? 5 : 3, s, { up: m([0, 0, 1]), caps: false, extra });
+  tube(b, pts, 0.015, hero ? 8 : near ? 4 : 3, s, { up: m([0, 0, 1]), caps: false, extra });
   if (!near) return;
   box(b, at, [0.13, 0.1, 0.05], 0.018, s, { map: m, extra });
   const bright = turning({ color: 0x6e7174 });

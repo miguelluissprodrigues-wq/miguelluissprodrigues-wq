@@ -93,7 +93,7 @@ export function* drapeChunk(c, skin, put, target) {
     if (++done % 8 === 0) yield;
     const at = ids.map((i) => [c.pos[3 * i], c.pos[3 * i + 1], c.pos[3 * i + 2], c.uv[3 * i], c.uv[3 * i + 1], c.uv[3 * i + 2]]);
     const list = target(s);
-    for (const piece of lay(at, 3, skin, c.drape, skin.near(at))) {
+    for (const piece of yield* lay(at, 3, skin, c.drape, skin.near(at))) {
       const made = piece.corners().map((q) => put(s, q));
       for (let i = 1; i + 1 < made.length; i++) if (made[0] !== made[i] && made[i] !== made[i + 1] && made[0] !== made[i + 1]) list.push(made[0], made[i], made[i + 1]);
     }
@@ -103,8 +103,8 @@ export function* drapeChunk(c, skin, put, target) {
 const triangles = (list) => list.reduce((n, p) => n + p.n, 0);
 
 /** One face, four corners [x, y, z, u, v, w], as pieces { n: triangles, corners() → [position, normal, uv]… }; halved at
- * most `depth` times. */
-function lay(at, depth, skin, drape, near) {
+ * most `depth` times. Yields now and then. */
+function* lay(at, depth, skin, drape, near) {
   const { position: P, normal: N } = skin.out;
   const [A, B, C, D] = at;
   const d1 = [0, 1, 2].map((k) => C[k] - A[k]); const d2 = [0, 1, 2].map((k) => D[k] - B[k]);
@@ -150,7 +150,9 @@ function lay(at, depth, skin, drape, near) {
   };
   const pieces = [];
   let whole = 0;
+  let n4 = 0;
   for (const u of under) {
+    if (++n4 % 5 === 0) yield;
     u.z = u.poly.map((p) => height(u, weights(p, u.a, u.b, u.g)));
     const far = u.poly.reduce((q, p, i) => { const [m, x, y, z] = place(p); return Math.max(q, Math.abs(u.z[i] - m[0] * quad[x][2] - m[1] * quad[y][2] - m[2] * quad[z][2])); }, 0);
     if (far > REACH || (under.length > 1 && covered(u, under, height, drape))) continue;   // another part of the body; or it is hidden
@@ -178,7 +180,8 @@ function lay(at, depth, skin, drape, near) {
   const cut = pieces.map((u) => ({ n: u.poly.length - 2, corners: () => u.poly.map((p) => corner(p, u)) }));
   if (depth === 0 || triangles(cut) < 5) return cut;
   const [p, q] = [mid(A, B), mid(D, C)];                      // the ends may be flat: whichever takes fewer triangles
-  const halves = [...lay([A, p, q, D], depth - 1, skin, drape, mine), ...lay([p, B, C, q], depth - 1, skin, drape, mine)];
+  yield;
+  const halves = [...yield* lay([A, p, q, D], depth - 1, skin, drape, mine), ...yield* lay([p, B, C, q], depth - 1, skin, drape, mine)];
   return triangles(halves) < triangles(cut) ? halves : cut;
 }
 

@@ -6,7 +6,7 @@
  * `detail`: 0 distant (LOD1), 1 near on Low, 2 near on Medium, 3 near on High, 4 near on Ultra (façades only; the rest is as 3).
  * Everything but façades reads one layer, on High a second one near the camera; what has shrunk below a pixel gives way to its mean.
  */
-import { Color, Vector4 } from 'three';
+import { Color, MeshLambertMaterial, Vector4 } from 'three';
 import { ACCENTS } from './palette.js';
 import { WINDOWS } from './openings.js';
 import { HASH, MEANS, SIGN_GLSL, wallShader } from './wallshader.js';
@@ -23,6 +23,49 @@ const linear = (hex) => {
   return new Vector4(c.r, c.g, c.b, 1);
 };
 
+/**
+ * Light without a gleam (Lambert): the same sun, shadow and captured sky on a surface, but no lobe of its own, which saves the look-up of
+ * three's table, the second read of the sky and most of the arithmetic of every lamp. `bMatte` gives back what the lobe of a
+ * dielectric adds to a rough surface on average. Panes, metal and solar panels mirror the sky in the shaders below, not here.
+ */
+const MATTE = `
+#define MATTE
+vec3 bMatte(vec3 c, float share) { return c * (1.0 - 0.04 * share) + 0.03 * share; }
+`;
+/** One comparison of the sun's shadow map instead of four, whatever the cascade (`shadowRadius`: how many of them are read softly). */
+const ONE_TAP = {
+  fragmentHead: `
+#if defined(USE_SHADOWMAP) && NUM_SUN_LIGHT_SHADOWS > 0
+  float bSunShadow(sampler2DShadow shadowMap, SunLightShadow light, int i) { light.shadowRadius = 0.0; return getSunShadow(shadowMap, light, i); }
+#endif
+`,
+  replace: [['lights_fragment_begin', `
+#define getSunShadow(map, light, i) bSunShadow(map, light, i)
+#include <lights_fragment_begin>
+#undef getSunShadow
+`]],
+};
+
+/**
+ * A material of the buildings. @param {object} params of the material @param {object} ext as for `extendMaterial`
+ * @param {{ matte?: boolean, hard?: boolean }} o `matte`: Lambert whatever the tier; `hard`: `ONE_TAP`
+ */
+function material({ gfx, config }, params, ext, { matte = false, hard = false } = {}) {
+  const low = config.quality === 'low';
+  matte &&= !low;                                    // Low is Lambert already, with a light of its own
+  const { roughness, ...plain } = params;
+  const base = matte ? new MeshLambertMaterial(plain) : gfx.litMaterial(params);
+  const shade = hard && !low ? ONE_TAP : null;       // Low has no shadow map
+  return gfx.extendMaterial(gfx.registerMaterial(base), {
+    ...ext,
+    key: ext.key + (matte ? '.matte' : '') + (shade ? '.hard' : ''),
+    fragmentHead: (matte ? MATTE : '') + (shade ? shade.fragmentHead : '') + ext.fragmentHead,
+    replace: [...(ext.replace || []), ...(shade ? shade.replace : [])],
+  });
+}
+/** How a façade or roof of a detail level is lit: High and Ultra near the camera in full, everything else more cheaply. */
+const lightOf = (detail) => ({ matte: detail === 0 || detail === 2, hard: detail === 2 });
+
 /** Uniform tables indexed by the bytes in the vertices. */
 export function tables(world) {
   return {
@@ -37,8 +80,7 @@ export function tables(world) {
  * surrounds are built around, w = how far
  */
 export function wallMaterial(ctx, tab, tex, detail) {
-  const { gfx } = ctx;
-  return gfx.extendMaterial(gfx.registerMaterial(gfx.litMaterial({ roughness: 0.92 })), wallShader(ctx, tab, tex, detail));
+  return material(ctx, { roughness: 0.92 }, wallShader(ctx, tab, tex, detail), lightOf(detail));
 }
 
 const SOLID_VERTEX = {
@@ -51,7 +93,7 @@ varying vec2 vB; varying vec3 vWallN; flat varying vec4 vLook; flat varying vec3
 /** Roofs, trim, balconies, awnings, clutter. Opaque through and through. */
 export function solidMaterial(ctx, tex, detail) {
   const { gfx } = ctx;
-  return gfx.extendMaterial(gfx.registerMaterial(gfx.litMaterial({ roughness: 0.9 })), {
+  return material(ctx, { roughness: 0.9 }, {
     key: 'buildings.solid' + detail,
     uniforms: { ...tex.lib.uniforms, uEnvMap: gfx.uniforms.uEnvMap, uNight: gfx.uniforms.uNight, uBldSigns: tex.signs },
     ...SOLID_VERTEX,
@@ -240,6 +282,9 @@ ${tex.lib.glsl}${HASH}${SIGN_GLSL}`,
   #ifdef STANDARD
     roughnessFactor = bRough;
     metalnessFactor = bMetal;
+  #endif
+  #ifdef MATTE
+    diffuseColor.rgb = bMatte(diffuseColor.rgb, 1.0 - bShine);
   #endif`,
     fragmentEmissive: `
   if (dot(bTilt, bTilt) > 1e-6) normal = normalize(normal + (viewMatrix * vec4(bT * bTilt.x + bUp3 * bTilt.y, 0.0)).xyz);
@@ -251,13 +296,12 @@ ${tex.lib.glsl}${HASH}${SIGN_GLSL}`,
     vec3 r = reflect(v, bN3);
     totalEmissiveRadiance += min(textureCube(uEnvMap, vec3(r.x, abs(r.y), r.z)).rgb, vec3(2.5)) * f * 0.8;
   }`,
-  });
+  }, lightOf(detail));
 }
 
 /** Rails, aerials and washing lines: sheets with holes. A batch of its own, so that nothing else pays for the \`discard\`. */
 export function barsMaterial(ctx) {
-  const { gfx } = ctx;
-  return gfx.extendMaterial(gfx.registerMaterial(gfx.litMaterial({ roughness: 0.6 })), {
+  return material(ctx, { roughness: 0.6 }, {
     key: 'buildings.bars',
     ...SOLID_VERTEX,
     fragmentHead: `varying vec2 vB; varying vec3 vWallN; flat varying vec4 vLook; flat varying vec3 vTint;\n${HASH}`,
@@ -298,8 +342,11 @@ export function barsMaterial(ctx) {
     if (!line && !cloth) discard;
     c = cloth ? mix(vec3(0.72, 0.70, 0.66), fract(h * 7.3) < 0.4 ? vec3(0.12, 0.20, 0.36) : fract(h * 7.3) < 0.6 ? vec3(0.45, 0.10, 0.09) : vec3(0.66, 0.60, 0.45), step(0.35, fract(h * 13.0))) * (0.85 + 0.15 * sin(p.x * 40.0)) : vec3(0.25);
   }
-  diffuseColor.rgb = c;`,
-  });
+  diffuseColor.rgb = c;
+  #ifdef MATTE
+    diffuseColor.rgb = bMatte(c, 1.0);
+  #endif`,
+  }, { matte: true, hard: true });
 }
 
 /**
@@ -307,8 +354,7 @@ export function barsMaterial(ctx) {
  * turn and a place in `instanceMatrix`; the unit mesh is stretched here so that a frame keeps its width whatever the window's.
  */
 export function kitMaterial(ctx, tex) {
-  const { gfx } = ctx;
-  return gfx.extendMaterial(gfx.registerMaterial(gfx.litMaterial({ roughness: 0.75 })), {
+  return material(ctx, { roughness: 0.75 }, {
     key: 'buildings.kit',
     uniforms: { ...tex.lib.uniforms },
     vertexHead: `
@@ -337,7 +383,6 @@ varying vec3 vKit; varying vec3 vKitN; flat varying vec4 vKitTint; flat varying 
 ${tex.lib.glsl}${HASH}`,
     fragmentColor: `
   vec3 c = vKitTint.rgb;
-  float bRough = 0.8;
   vec2 bUv = abs(vKitN.z) > 0.5 ? vKit.xy : abs(vKitN.x) > 0.5 ? vKit.zy : vKit.xz;
   vec2 bTilt = vec2(0.0);
   float bPx = max(fwidth(vKit.y), 0.002);
@@ -356,24 +401,23 @@ ${tex.lib.glsl}${HASH}`,
     float near = smoothstep(0.04, 0.012, bPx) * step(0.5, abs(vKitN.z));
     c *= mix(0.86, 0.62 + 0.46 * slat, near);
     bTilt.y = 0.55 * near;
-    bRough = 0.55;
   }
   diffuseColor.rgb = c;
-  #ifdef STANDARD
-    roughnessFactor = bRough;
+  #ifdef MATTE
+    diffuseColor.rgb = bMatte(c, 1.0);
   #endif`,
     fragmentEmissive: `
   if (dot(bTilt, bTilt) > 1e-6) {
     vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
     normal = normalize(normal + cross(up, normal) * bTilt.x + up * bTilt.y);
   }`,
-  });
+  }, { matte: true });
 }
 
 /** Far prisms: hidden per tile through channel G of the tile mask; rows of windows by day, a sparkle at night. */
 export function farMaterial(ctx) {
   const { gfx } = ctx;
-  return gfx.extendMaterial(gfx.registerMaterial(gfx.litMaterial({ vertexColors: true, roughness: 0.92 })), {
+  return material(ctx, { vertexColors: true, roughness: 0.92 }, {
     key: 'buildings.far',
     uniforms: { uTileMask: gfx.uniforms.uTileMask, uNight: gfx.uniforms.uNight },
     vertexHead: 'uniform sampler2D uTileMask; attribute vec2 aTile; varying vec3 vFarN; varying float vRise;',
@@ -396,12 +440,15 @@ export function farMaterial(ctx) {
   } else {                                             // a roof: patches of older and newer tiles, courses while they can be seen
     vec2 id = floor(vGfxWorldPos.xz / 3.7);
     diffuseColor.rgb *= 0.86 + 0.24 * bHash(id);
-  }`,
+  }
+  #ifdef MATTE
+    diffuseColor.rgb = bMatte(diffuseColor.rgb, 1.0 - bWin);
+  #endif`,
     fragmentEmissive: `
   if (uNight > 0.01 && bWin > 0.0) {
     float lit = step(bHash(bCellId), 0.34 * uNight);
     vec3 lamp = mix(vec3(1.0, 0.60, 0.28), vec3(1.0, 0.86, 0.64), bHash(bCellId.yx));
     totalEmissiveRadiance += lamp * mix(lit * bWin * 0.75, 0.034 * uNight, bBlur);
   }`,
-  });
+  }, { matte: true });
 }

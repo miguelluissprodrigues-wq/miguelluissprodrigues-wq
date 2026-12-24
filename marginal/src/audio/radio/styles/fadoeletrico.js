@@ -26,6 +26,7 @@ export default {
     for (const s of P.sections) {
       const chords = P.voiced(s, 'viola', 3, 52, 67); const strings = P.voiced(s, 'strings', 3, 57, 76);
       for (let bar = 0; bar < s.bars; bar++) {
+        if (bar && bar % 2 === 0) yield;
         if (P.closing(s, bar)) break; const at = bar * 4; const turn = P.turning(s, bar);
         P.drum('kick', s, bar, turn ? '9.....6.........' : kick, 0.9); P.drum('snare', s, bar, turn && s.parts.has('snare') ? '....8.....5.7.86' : snare, 0.72); P.drum('shaker', s, bar, shake, 0.5);
         if (P.has(s, 'clap', bar) && bar % 2) P.drum('clap', s, bar, '............6...', 0.5);
@@ -44,7 +45,7 @@ export default {
       yield;
       if (P.has(s, 'strings')) for (const c of strings) if (!P.closing(s, c.at / 4)) c.v.forEach((n, i) => P.add('strings', s, c.at, c.beats * 1.02, n, 0.62, i === 1 ? { double: true } : undefined));
       if ('ABC'.includes(s.kind)) {
-        const t = P.tune(s, { lo: s.kind === 'B' ? 67 : 64, hi: s.kind === 'B' ? 86 : 81, cells: this.cells, leap: 0.12 });
+        const t = yield* P.tune(s, { lo: s.kind === 'B' ? 67 : 64, hi: s.kind === 'B' ? 86 : 81, cells: this.cells, leap: 0.12 });
         for (const n of t) {
           // Ornaments of the plucked style: a neighbour struck just before a long note, or the long note repeated.
           const u = r(); const sung = { sung: true, strong: n.strong }; if (n.d >= 1.5 && u < 0.45) { P.add('guitarra', s, n.b, 0.12, P.inScale(s, n.b, n.n + 1, 60, 90, 1), 0.6); P.add('guitarra', s, n.b + 0.125, n.d - 0.125, n.n, 0.88, sung); }

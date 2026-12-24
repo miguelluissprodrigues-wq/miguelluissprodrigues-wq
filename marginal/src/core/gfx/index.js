@@ -18,11 +18,14 @@ import { plainHaze } from './haze.js';
 import { cloudPicture } from './lightchunks.js';
 import { EnvironmentCube } from './envcube.js';
 import { Lights } from './lights.js';
-import { Pace } from './pace.js';
+import { Counter } from './counter.js';
+import { Knobs } from './knobs.js';
+import { Pace, heldRung } from './pace.js';
 import { DeviceReport } from './report.js';
 import { missingCard } from '../hostcheck.js';
 import { capabilities, missingFor, probeTargets, tierFor } from './probe.js';
 import { TileMask } from './tilemask.js';
+import { KNOB_STRINGS, wireKnobs } from './wiring.js';
 
 const curve = (v) => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
 const clamp01 = (v) => Math.min(Math.max(v, 0), 1);
@@ -55,6 +58,21 @@ const STRINGS = {
 };
 /** Seconds the line about a lowered tier stays. */
 const NOTICE = 8;
+
+/**
+ * Cheaper shadows (`Gfx.trimShadow`). `soft`: 1 only the first cascade is read with the filter, 2 none; `far`: 1 two cascades to 160 m
+ * instead of three, 2 two to 90 m; `size`: 1 three quarters of the texels a side. Pure.
+ * @param {{ mapSize: number, splits: number[], every: number[], soft?: number }} asked
+ */
+export function trimmedShadow(asked, { soft = 0, far = 0, size = 0 }) {
+  const o = { ...asked, soft: asked.soft ?? asked.splits.length };
+  if (far === 2) Object.assign(o, { splits: [30, 90], every: [1, 3] });
+  else if (far === 1 && o.splits.length > 2) Object.assign(o, { splits: [35, 160], every: [1, 2] });
+  if (size) o.mapSize = Math.round(o.mapSize * 0.75);
+  o.soft = soft === 2 ? 0 : soft === 1 ? 1 : asked.soft ?? asked.splits.length;
+  o.soft = Math.min(o.soft, o.splits.length);
+  return o;
+}
 
 export class Gfx {
   /**
@@ -109,7 +127,16 @@ export class Gfx {
     this._cube = new EnvironmentCube(renderer);
     this._guardTiers();
     /** Render scale and tier by frame time on a phone, frame times for the report. */
-    this.pace = new Pace(ctx);
+    this._began = 0;
+    this._work = { script: 0, programs: 0, textures: 0, geometries: 0 };
+    this._shadowAsked = null;
+    this._trim = { soft: 0, far: 0, size: 0 };
+    /** Named steps of quality that change in play; systems add theirs with `knobs.register`. See `knobs.js`. */
+    this.knobs = new Knobs(ctx);
+    ctx.i18n.register('knobs', KNOB_STRINGS);
+    wireKnobs(ctx, this, this.knobs);
+    this.pace = new Pace(ctx, this.knobs);
+    this.counter = new Counter(ctx);
     this.report = new DeviceReport(ctx);
     /** Set by `attachWorld`. */
     this.tileMask = null;
@@ -322,6 +349,7 @@ export class Gfx {
    */
   applyTier({ rebuild = false } = {}) {
     if (rebuild) {
+      this.knobs.release();                        // the systems that come size their buffers by their own numbers
       this._firstVertex();
       const { config } = this.ctx;
       // A tier that has just lost the context: down before the systems are built again.
@@ -359,9 +387,11 @@ export class Gfx {
    * None ends beyond the tier's `shadowDistance`: casters are gathered no further. Makes the depth atlas anew when its size changes.
    * See `shadows.js`.
    */
-  setShadow({ splits, ...o }) {
+  setShadow(asked) {
+    this._shadowAsked = asked;
     const reach = this.ctx.config.knobs.shadowDistance;
-    o.splits = splits.map((end) => Math.min(end, reach));
+    const o = trimmedShadow(asked, this._trim);
+    o.splits = o.splits.map((end) => Math.min(end, reach));
     const { shadow } = this.lights.sun;
     shadow.configure(o, this.renderer.capabilities.maxTextureSize);
     const { map } = shadow;
@@ -372,6 +402,15 @@ export class Gfx {
     }
     shadow.createMap(this.reversedDepth);
     this.track('core.shadow', shadow.bytes);
+  }
+
+  /** The knobs `shadow.*`: a cheaper form of what was asked for last with `setShadow`. */
+  trimShadow(key, level) {
+    if (this._trim[key] === level) return;
+    this._trim[key] = level;
+    if (!this._shadowAsked || !this.ctx.config.knobs.shadowMapSize) return;
+    if (key === 'soft') this.lights.sun.shadow.radius = trimmedShadow(this._shadowAsked, this._trim).soft;      // a uniform
+    else this.setShadow(this._shadowAsked);
   }
 
   /** Match the canvas to a CSS size; emits `gfx:resize`. */
@@ -440,8 +479,20 @@ export class Gfx {
 
   /** Start of a frame. */
   beginFrame() {
+    this._began = performance.now();
     this.renderer.info.reset();
     this._requests.length = 0;
+  }
+
+  /** What the frame that ends now has done, for the book of hitches: ms of script since `beginFrame`, and what the renderer holds. */
+  work() {
+    const w = this._work;
+    const { memory, programs } = this.renderer.info;
+    w.script = performance.now() - this._began;
+    w.programs = programs.length;
+    w.textures = memory.textures;
+    w.geometries = memory.geometries;
+    return w;
   }
 
   /** The owner has moved the camera: apply fov and aspect, update matrices. */
@@ -574,9 +625,10 @@ export class Gfx {
 }
 
 /** Will the session begin on Low? Only there the canvas smooths edges itself; above, the picture arrives finished. */
-function startsLow({ config, flags }) {
+function startsLow({ config, flags, storage }) {
   if (flags.test) return true;
   const chosen = config.get('core.quality');
-  const tier = chosen || initialTier({ ...flags, cores: navigator.hardwareConcurrency || 0, pixelRatio: window.devicePixelRatio || 1 });
+  const held = flags.mobile && heldRung(storage);
+  const tier = chosen || (held && held.tier) || initialTier({ ...flags, cores: navigator.hardwareConcurrency || 0, pixelRatio: window.devicePixelRatio || 1 });
   return (config.guard ? config.guard.cap(tier) : tier) === 'low';
 }

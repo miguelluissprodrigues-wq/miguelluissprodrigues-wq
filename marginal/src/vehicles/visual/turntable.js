@@ -43,7 +43,7 @@ export default function create(ctx, id = 'vehiclevisual') {
 
       /**
        * vehicles: [{ type, x, z, heading, distance (fixes the level), color, plate, seed, dirt, lights, damage, dents:
-       * [[point, dir, amount]], occupants, steer, spin }]; camera: { from: [x, y, z], to: [x, y, z], fov };
+       * [[point, dir, amount]], occupants, steer, spin, livery }]; camera: { from: [x, y, z], to: [x, y, z], fov };
        * parked: [{ type, x, z, heading, color, plate, seed }], drawn by one VehicleBatch
        */
       ctx.debug.register('vehiclevisual.show', ({ vehicles, camera, parked }) => {

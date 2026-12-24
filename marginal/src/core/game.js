@@ -30,6 +30,7 @@ export class Game {
     this._subject = null;
     this._booted = false;
     this._changing = null;
+    this._cardTimer = 0;
   }
 
   // --- pause -------------------------------------------------------------------------
@@ -157,13 +158,15 @@ export class Game {
     if (!card) return;
     card.classList.add('gone');
     card.style.pointerEvents = 'none';
-    setTimeout(() => { card.style.display = 'none'; }, 450);
+    clearTimeout(this._cardTimer);
+    this._cardTimer = setTimeout(() => { card.style.display = 'none'; }, 450);
   }
 
   /** Bring the poster back (quit to title). */
   showCard() {
     const card = document.getElementById('card');
     if (!card) return;
+    clearTimeout(this._cardTimer);                 // back to the title within the wipe: it would hide the poster again
     card.style.display = '';
     card.style.pointerEvents = '';
     card.classList.remove('gone');

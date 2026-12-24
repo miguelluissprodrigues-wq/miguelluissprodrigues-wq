@@ -5,6 +5,7 @@ import { CATALOGUE, STATION_IDS, STYLES, compose, composing } from '../../src/au
 import { HOUSES, TITLES } from '../../src/audio/radio/names.js';
 import { DESKS, ident } from '../../src/audio/radio/desks.js';
 import { INSTRUMENTS } from '../../src/audio/radio/instruments.js';
+import { Score } from '../../src/audio/radio/score.js';
 import { chordOf, chordScale, language, voicing } from '../../src/audio/radio/theory.js';
 
 const ALL = STATION_IDS.flatMap((id) => Array.from({ length: CATALOGUE }, (_, n) => compose(id, n)));
@@ -78,8 +79,8 @@ test('chords: symbols, scales, voicings', () => {
 test('names: none twice in a station, both languages, nothing like a real act, brand, song or station', () => {
   const words = Object.values(HOUSES).flat().concat(Object.values(TITLES).flat()); assert.equal(new Set(words).size, words.length);
   // Words that stand in the names of known Portuguese and other acts, stations, labels and songs.
-  const real = /\b(amália|mariza|camané|carminho|madredeus|ornatos|delfins|xutos|heróis|legião|trovante|resistência|buraka|capitão fausto|linda martini|dead combo|ala dos|gnr|uhf|rfm|antena|comercial|renascença|cidade fm|smooth|orbital|mega hits|jobim|gilberto|garota|ipanema|cesária|tubarões|bonga|lisboa antiga|estranha forma|uma casa portuguesa|barco negro|kraftwerk|depeche|new order|daft|kites?|pale|m83|chromatics|kavinsky|nightcall|blue in green|satin|emi|sony|universal|valentim|vice|wave ?103|flash)\b/i;
-  for (const w of words) assert.ok(!real.test(w), w); for (const id of STATION_IDS) { const n = ALL.filter((p) => p.station === id); assert.equal(new Set(n.map((p) => p.title)).size, CATALOGUE); assert.ok(new Set(n.map((p) => p.artist)).size >= 5); assert.ok(!real.test(STYLES[id].name)); }
+  const real = /\b(marginal|amália|mariza|camané|carminho|madredeus|ornatos|delfins|xutos|heróis|legião|trovante|resistência|buraka|capitão fausto|linda martini|dead combo|ala dos|gnr|uhf|rfm|antena|comercial|renascença|cidade fm|smooth|orbital|mega hits|jobim|gilberto|garota|ipanema|cesária|tubarões|bonga|lisboa antiga|estranha forma|uma casa portuguesa|barco negro|kraftwerk|depeche|new order|daft|kites?|pale|m83|chromatics|kavinsky|nightcall|blue in green|satin|emi|sony|universal|valentim|vice|wave ?103|flash)\b/i;
+  for (const w of words) assert.ok(!real.test(w), w); for (const id of STATION_IDS) { const n = ALL.filter((p) => p.station === id); assert.equal(new Set(n.map((p) => p.title)).size, CATALOGUE); assert.ok(new Set(n.map((p) => p.artist)).size >= 5); assert.ok(!real.test(STYLES[id].name), STYLES[id].name); assert.ok(!/\d/.test(STYLES[id].name), 'no frequency in a name'); }
 });
 
 test('idents: a few seconds, one of its own for each station', () => { const seen = new Set(); for (const id of STATION_IDS) { const i = ident(id); assert.ok(i.length > 2 && i.length < 5, `${id} ${i.length}`); seen.add(i.events.map((e) => e.n).join()); for (const e of i.events) assert.ok(DESKS[id].parts[e.part], e.part); } assert.equal(seen.size, 6); });
@@ -87,3 +88,22 @@ test('idents: a few seconds, one of its own for each station', () => { const see
 test('every part has a strip on its desk', () => { for (const p of ALL) for (const e of p.events) assert.ok(DESKS[p.station].parts[e.part], `${p.station}: ${e.part}`); });
 
 test('composing goes in slices', () => { let slices = 0; for (const id of STATION_IDS) { const g = composing(id, 1); while (!g.next().done) slices++; } assert.ok(slices > 6 * 14, String(slices)); });
+
+test('what one slice writes is little, and none takes 2 ms', () => {
+  for (const id of STATION_IDS) for (const number of [0, 1]) {
+    const score = new Score(STYLES[id], number); let before = 0; let k = 0; for (const g of [score.plan(), STYLES[id].write(score)]) { let r; do { r = g.next(); k++; const n = score.events.length - before; assert.ok(n <= 160, `${id} ${number}: ${n} notes in slice ${k}`); before = score.events.length; } while (!r.done); }
+    // The clock, too: the best of five runs, as others use this machine.
+    let best = null; for (let i = 0; i < 5; i++) { const g = composing(id, number); const l = []; let r; do { const t = performance.now(); r = g.next(); l.push(performance.now() - t); } while (!r.done); best = best ? best.map((v, j) => Math.min(v, l[j])) : l; } assert.ok(Math.max(...best) < 2, `${id} ${number}: ${Math.max(...best).toFixed(2)} ms`);
+  }
+});
+
+test('held notes of the tune do not rub against the chords under them', () => {
+  for (const id of STATION_IDS) {
+    let all = 0; let rubs = 0; for (const p of ALL) {
+      if (p.station !== id) continue; const chords = p.events.filter((e) => !e.sung && e.n !== null && !e.approach && !DRUM(p, e.part));
+      for (const e of p.events) if (e.sung && e.dur >= 0.35 && !e.double) { all++; const s = p.sections[e.s]; const c = chordAt(s, e.b - s.beat0 + 0.001); if (chords.some((a) => a.s === e.s && a.part !== e.part && [1, 13].includes(Math.abs(a.n - e.n)) && Math.min(a.at + a.dur, e.at + e.dur) - Math.max(a.at, e.at) > 0.2 && chordAt(s, a.b - s.beat0 + (a.early ? 0.25 : 0) + 0.001) === c)) rubs++; }
+    }
+    // The other idioms lean on such notes now and then; the soft jazz of Baía Lounge must not.
+    assert.ok(rubs <= all * (id === 'baialounge' ? 0.01 : 0.07), `${id}: ${rubs} of ${all}`);
+  }
+});

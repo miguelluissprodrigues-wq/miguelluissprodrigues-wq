@@ -29,19 +29,28 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   `ultra` on a phone uses no multisampling: it relies on the higher resolution and
   the anti-aliasing pass. It also keeps the streaming rings and the shadow distance
   of `high`, for the memory and the triangles.
-- **Holding the frame rate.** The render scale moves in steps of 0.05, on sustained
-  frame time only. The target is a steady 60 frames a second after ten minutes of
-  play (a phone's GPU loses a third or more of its speed once warm), with the scene
-  at 2.0 megapixels or more in normal driving. With automatic tiers the scale goes no
-  lower than 0.80 on `high` and 0.85 on `ultra`, so that the picture there never falls
-  under about 1.3 megapixels; then the tier steps down. On `low` and `medium`, on a
-  tier the player chose by hand, and while testing for a 30 Hz cap of the system, it
-  may go to 0.65. Web views on iPhone draw at 60 Hz at most. A steady 33 ms is treated
-  as a possible cap by the system (low power mode), not as a slow GPU: it must not
-  push the tier down, and neither may single hitches in between.
+- **Holding the frame rate.** Smooth first, then pretty. The target is a steady 60 frames a
+  second after ten minutes of play (a phone's GPU loses a third or more of its speed once
+  warm). When frames are steadily too long the picture is made cheaper by one fixed order: the
+  render scale to 0.90 in steps of 0.05; then the knobs of the systems, one level at a time,
+  most saving for least visible loss first; then the scale to the floor of the tier; then the
+  tier. With automatic tiers the floor is 0.80 on `high` and 0.85 on `ultra`, so that the
+  picture there never falls under about 1.3 megapixels; on `low`, `medium` and a tier the
+  player chose by hand it is 0.65. With steady headroom the same steps come back one by one,
+  slowly; one that did not hold twice stays down for the session. In the first three seconds
+  of play the right rung is measured and jumped to; the rung that held is kept on the phone and
+  used at the next start. The ladder with what each rung saves: `systems/core.md`, "Pace".
+  Web views on iPhone draw at 60 Hz at most. A steady 33 ms is treated as a possible cap by the
+  system (low power mode), not as a slow GPU: the scale drops to 0.65 for one second to find
+  out, and a cap sheds nothing; neither do single hitches.
+- **The player's say.** On the Picture page: *Smooth* (60 frames first, the default on a phone)
+  or *Sharp* (the pixels stay, knobs go only above 25 ms), the tier, a small frame-rate
+  counter, and Advanced with every knob, automatic or fixed. What is set by hand stays.
 - **Device report.** A page the player can open from the pause menu and send as one
-  screenshot: callback rate, canvas size and render scale, frame times over the
-  first and the tenth minute (average, 1 % low), tier and why it was chosen, draw
+  screenshot: callback rate, canvas size and render scale, the median frame rate and the
+  worst 1 %, frame times over the first and the tenth minute (average, 1 % low), hitches a
+  minute and what ran in them, tier and why it was chosen, the level of every knob and why
+  each step was taken, draw
   calls, triangles, tracked GPU memory, maximum texture size and samples, the
   extensions the build cares about, reversed depth on or off, whether a WebGPU
   adapter is offered, the browser's version string. Nobody can run an iPhone where

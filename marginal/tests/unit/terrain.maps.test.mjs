@@ -6,10 +6,11 @@ import {
   packSides,
   ringCapacity, spread, toTexel,
 } from '../../src/world/terrain/maps.js';
-import { layout } from '../../src/gfx/matlib/layers.js';
+import { Color, DataUtils } from 'three';
+import { LAYERS, layout } from '../../src/gfx/matlib/layers.js';
 import { CALM, Facts, PLAZA, PLAZA_YARD, hollows, packStyle, patternPlaces, toAngle } from '../../src/world/terrain/facts.js';
 import { drapeDecal, placeDecals } from '../../src/world/terrain/decals.js';
-import { LOOKS, STRIDE, classUniforms, detailMeans, hasLook, meanColour } from '../../src/world/terrain/looks.js';
+import { LOOKS, STRIDE, classUniforms, detailMeans, flatColours, hasLook, meanColour } from '../../src/world/terrain/looks.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
 const world = await loadFromDisk();
@@ -27,16 +28,26 @@ test('every surface class has a look and the family the data gives it', () => {
   const layer = (name) => number[name];
   const u = classUniforms(surface, layer);
   assert.equal(u.length, 26 * STRIDE * 4);
-  for (const c of surface) {
-    const o = c.id * STRIDE * 4;
-    assert.ok(LOOKS[c.name].detail in number, LOOKS[c.name].detail);
-    assert.equal(u[o + 7], number[LOOKS[c.name].detail]);
-    assert.ok(Math.abs(u[o + 12] * LOOKS[c.name].tile - 1) < 1e-6);
-    assert.ok(u.subarray(o, o + 16).every(Number.isFinite));
-  }
+  /** What the shader's `unpackHalf2x16` makes of it. */
+  const unpack = (packed) => Array.from(packed).flatMap((v) => [DataUtils.fromHalfFloat(v & 0xffff), DataUtils.fromHalfFloat(v >>> 16)]);
+  const near = (got, want, what) => assert.ok(Math.abs(got - want) <= want * 2 ** -11 + 1e-7, `${what}: ${got} instead of ${want}`);
+  const values = unpack(u);
   const means = detailMeans(surface);
-  assert.equal(means.length, 2 * surface.length);
-  assert.ok(means.every((v) => v >= 0 && v < 0.6), 'every layer of a class has its average');
+  assert.equal(means.length, 4 * Math.ceil(surface.length / 4), 'whole rows');
+  const mean = unpack(means);
+  for (const c of surface) {
+    const k = LOOKS[c.name];
+    const v = values.slice(c.id * 16, c.id * 16 + 16);
+    assert.ok(k.detail in number, k.detail);
+    // Layer and tile come through exactly: a tile that is off by a thousandth is metres off at the end of the world.
+    assert.equal(v[7], number[k.detail]);
+    assert.equal(v[12], Math.round(100 * k.tile));
+    const want = [...new Color(k.a).toArray(), k.rough, ...new Color(k.b).toArray(), v[7], ...new Color(k.c).toArray(), k.accent, v[12], k.contrast, k.bump, k.soak];
+    want.forEach((w, i) => near(v[i], w, `${c.name} ${i}`));
+    LAYERS.find((l) => l.name === k.detail).mean.forEach((w, i) => near(mean[2 * c.id + i], w, `${c.name} mean ${i}`));
+  }
+  const flat = flatColours(surface);
+  for (const c of surface) assert.equal(flat[c.id], new Color(c.color).getHex());
   assert.throws(() => classUniforms([{ name: 'lava' }], layer), /no look/);
   for (const name of ['lava', 'toString', 'constructor', '__proto__', '', undefined]) {
     assert.equal(hasLook(name), false);

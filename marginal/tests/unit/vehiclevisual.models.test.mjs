@@ -10,11 +10,11 @@ import { FRAGMENT_COLOR, FRAGMENT_HEAD } from '../../src/vehicles/visual/surface
 import { buildModel, buildModelSteps, buildShell, entryOf } from '../../src/vehicles/visual/models.js';
 
 const IDS = Object.keys(VEHICLES);
-/** Triangles per class, a little above what the models need. The brief: 40 000 for the followed car, about 15 000, 3 000 and 600 for others. */
-const CAR = { hero: 40800, near: 15700, mid: 4060, far: 700, box: 90 };
+/** Triangles per class, a little above what the models need. The brief: 60 000 for the followed car, 16 000, 4 500 and 800 for others. */
+const CAR = { hero: 43500, near: 16000, mid: 4060, far: 700, box: 90 };
 const BUDGETS = {
-  bus: { hero: 47700, near: 15700, mid: 4500, far: 780, box: 90 }, minibus: { hero: 41400, near: 16500, mid: 4500, far: 700, box: 90 },
-  pickup: { hero: 40800, near: 15700, mid: 4000, far: 760, box: 90 },
+  bus: { hero: 47700, near: 16000, mid: 4500, far: 780, box: 90 }, minibus: { hero: 43500, near: 16000, mid: 4500, far: 700, box: 90 },
+  pickup: { hero: 43500, near: 16000, mid: 4000, far: 760, box: 90 },
   scooter: { hero: 9000, near: 5800, mid: 1500, far: 500, box: 40 }, moto: { hero: 9000, near: 5800, mid: 1580, far: 500, box: 40 },
 };
 /** Light bar, stripes and lettering. */

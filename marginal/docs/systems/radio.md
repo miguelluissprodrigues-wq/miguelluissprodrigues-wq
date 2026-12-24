@@ -34,10 +34,10 @@ melody, no voice, no real name. Runs on `audio` (bus `music`); without it, or wh
 
 ## Behaviour
 
-- Heard while somebody sits in `player.vehicle` (without `player`: `freedrive.car`) that is not wrecked, in play and not paused. On foot, in a pause, in the title: silent. The first station of a new game is Marginal 98.
+- Heard while somebody sits in `player.vehicle` (without `player`: `freedrive.car`) that is not wrecked, in play and not paused. On foot, in a pause, in the title: silent. The first station of a new game is Hora Laranja.
 - A station is joined 3 to 10 s into a piece, at a bar. It goes on while others play: whoever comes back finds the same piece further on, or another one when that is over. A pause stops this clock.
 - Twelve pieces a station, always in the same order, begun at a random one: a piece returns after eleven others. Between two pieces an ident of about 3 s, a little melody of the station's own.
-- A burst of static covers the change of station, about 0.3 s. The first time a station needs a moment while its notes are rendered.
+- A burst of static covers the change of station, about 0.3 s. The first time a station needs a moment while its notes are rendered (see Known limits); for the station that is set this happens while the game loads (`Transmitter.warm`, priority 3, raised to 2 when somebody listens first).
 - **On screen** (until `ui` calls `showPlate(false)`): a plate with station, artist and title, 5 s for a new piece, 3 s for "Radio off". On touch a 48 px button with a note stands under the small buttons (wide) or at the lower right of the view (tall); it opens the plate with an arrow at each side.
 - Page "Radio" of the pause menu: a list of stations; a tap tunes and plays at once. Volume is `audio.music` on the page "Sound".
 
@@ -54,14 +54,14 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 
 | station | tempo | modes | played by |
 |---|---|---|---|
-| Marginal 98 | 97–117 | minor, dorian, major | saw arpeggio with echo, gated snare, synth bass, two-sided pad that gives way to the kick, saw lead, bell, electric piano |
+| Hora Laranja | 97–117 | minor, dorian, major | saw arpeggio with echo, gated snare, synth bass, two-sided pad that gives way to the kick, saw lead, bell, electric piano |
 | Fado Elétrico | 76–94 | harmonic and natural minor, middle in major | twelve-string (pairs of wires) with grace notes and repeated notes, nylon guitar, sub bass, rim, shaker, strings |
 | Baía Lounge | 62–74, two bossa bars in one | major, dorian; sevenths, ninths | nylon guitar, vibraphone, piano solo, plucked bass, brushes, cross-stick |
-| Linha Noite | 120–125 house, 127–133 techno | dorian, minor, phrygian | kick on four, rolling bass, chord stabs with echo, a riff, a resonant sixteenth line, noise that climbs |
+| Linha Noite | 120–125 house, 127–133 techno | dorian, minor, phrygian | kick on four with a knock above it, rolling bass with overtones of its own (both for small speakers), chord stabs with echo, a riff, a resonant sixteenth line, noise that climbs |
 | Onda Atlântica | 90–100 or 112–124 | major, mixolydian, minor | syncopated bass, hand drums, scraper, nylon guitar, reeds in thirds |
 | Clássica da Costa | 64–78 in four, 88–108 in three | major, minor, lydian | piano, violin, viola, cello |
 
-**To add a piece**: raise `CATALOGUE` (13 titles a station exist). **To change the sound**: `desks.js`; then run `radio.render.mjs`, `--stems` for each part alone, and set `trim` so that the six agree.
+**To add a piece**: raise `CATALOGUE` (13 titles a station exist). **To change the sound**: `desks.js`; then run `radio.render.mjs`, `--stems` for each part alone, `--all` for the loudness of all 72 pieces on both kinds of speaker, and set `trim` so that the six agree.
 
 ## Time, voices, memory
 
@@ -75,16 +75,66 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 | `doubles` (thirds, octaves, second voices of chords) | no | yes | yes |
 | `hall` | two echoes | convolver, 1.7 s | convolver |
 
-@@MEASURED@@
+## Measured
+
+40 s round the first refrain, Chromium, 44.1 kHz, `radio.render.mjs`; shares of the power by band; voices: most at once.
+
+| station, piece, tier | LUFS | on a phone | peak | < 120 Hz | 120–500 | 500–3000 | > 3 kHz | tempo: written, found | voices |
+|---|---|---|---|---|---|---|---|---|---|
+| marginal98 0 high | -16.4 | -19.0 | 0.59 | 45 % | 33 % | 19 % | 3 % | 102, 102.0 | 18 |
+| marginal98 1 high | -16.2 | -18.7 | 0.65 | 47 % | 26 % | 23 % | 4 % | 103, 103.0 | 20 |
+| marginal98 0 low | -16.5 | -19.3 | 0.60 | 45 % | 33 % | 18 % | 3 % | 102, 102.0 | 16 |
+| fadoeletrico 0 high | -16.6 | -18.0 | 0.66 | 49 % | 15 % | 30 % | 7 % | 89, 89.0 | 23 |
+| fadoeletrico 1 high | -16.6 | -17.9 | 0.66 | 46 % | 15 % | 32 % | 7 % | 83, 83.0 | 22 |
+| fadoeletrico 0 low | -17.1 | -18.8 | 0.66 | 53 % | 12 % | 29 % | 6 % | 89, 89.0 | 16 |
+| baialounge 0 high | -16.5 | -17.4 | 0.66 | 21 % | 33 % | 43 % | 3 % | 69, 138.0 | 26 |
+| baialounge 1 high | -16.6 | -17.5 | 0.65 | 22 % | 37 % | 39 % | 2 % | 65, 130.0 | 20 |
+| baialounge 0 low | -17.1 | -18.1 | 0.64 | 24 % | 30 % | 44 % | 3 % | 69, 138.0 | 16 |
+| linhanoite 0 high | -16.6 | -19.3 | 0.67 | 57 % | 29 % | 12 % | 2 % | 120, 120.0 | 12 |
+| linhanoite 1 high | -15.3 | -18.9 | 0.65 | 66 % | 21 % | 11 % | 2 % | 131, 131.0 | 19 |
+| linhanoite 0 low | -17.0 | -20.0 | 0.67 | 60 % | 27 % | 11 % | 2 % | 120, 120.0 | 11 |
+| ondaatlantica 0 high | -16.9 | -19.1 | 0.61 | 39 % | 30 % | 28 % | 2 % | 97, 97.0 | 18 |
+| ondaatlantica 1 high | -15.9 | -18.2 | 0.60 | 37 % | 34 % | 26 % | 2 % | 122, 122.0 | 21 |
+| ondaatlantica 0 low | -17.0 | -19.4 | 0.61 | 41 % | 29 % | 28 % | 2 % | 97, 97.0 | 13 |
+| classicadacosta 0 high | -17.7 | -18.1 | 0.66 | 7 % | 33 % | 58 % | 2 % | 75, 149.8 | 17 |
+| classicadacosta 1 high | -16.1 | -16.5 | 0.63 | 5 % | 30 % | 63 % | 2 % | 107, 107.0 | 19 |
+| classicadacosta 0 low | -18.9 | -19.5 | 0.61 | 7 % | 37 % | 54 % | 2 % | 75, 149.8 | 14 |
+
+- "On a phone": the same figure over a steep high-pass at 250 Hz, a rough model of a phone's own speaker. `trim` is a compromise between the two: means of the two pieces on high are 0.9 dB apart in full (−16.0 to −16.9) and 1.8 dB on a phone (−17.3 to −19.1). 24 s from the refrain of all 72 pieces (`--all`), means: full −16.0 to −16.8; phone: Clássica da Costa −16.7, Baía Lounge −17.1, Fado Elétrico −17.7, Hora Laranja and Onda Atlântica −18.2, Linha Noite −18.9, so 2.3 dB apart there (3.5 before).
+- Idents, LUFS: marginal98 -18.7, fadoeletrico -18.2, baialounge -18.3, linhanoite -17.3, ondaatlantica -18.9, classicadacosta -18.7.
+- Held tune notes a semitone or a minor ninth from a chord note under them: Baía Lounge 0.2 % (16 % before its chords made room for the tune), the others up to 5 %.
+- A multiple of 2 in the tempo is the eighth or, in Baía Lounge, the beat of the bossa; the search prefers a beat near 110 as listeners do.
+- Script: 0.15 to 0.18 ms a frame on average in `radio.game.mjs` (shared 4-core machine; no phone measured), without the jobs that compose and render, which run in slices of the scheduler (the largest slice of an instrument touches 365,000 samples, the limit of `audio` is 450,000; composing: at most 1.9 ms a slice in a fresh process, best of seven runs, below 1 ms once warm. An instrument's very first slice, before the code is compiled, takes up to 5.7 ms on the loaded test machine, most of it in `strike` and `saturate` of `synth/dsp.js`, which do not yield within a partial or 8,192 samples). The browser's own mixing is not in it.
+- Nodes: 61 to 65 in that test, below 200 over a simulated hour of two stations without a trend, 0 after `dispose`. Buffers: at most 7.9 MB for a piece, the next one and the ident; at most 11.5 MB going round the dial.
+- Tuning of the struck, plucked and simple held instruments: within 4 cents. The detuned ones (pad, saw, lead, bow) are not checked by the test.
+
+## Known limits
+
+**Nobody has listened to it.** What follows is judged from notes, levels and spectra. First thing to do: play the six wave files of `tests/out/radio/`.
+
+| station | what the analysis shows is right | most likely to sound mechanical or wrong | tune first |
+|---|---|---|---|
+| Hora Laranja | tempo exact, bass, chords and lead at similar levels, the pad gives way to the kick | the lead: every note has the same attack and vibrato, no slides; the gated snare may be harsh | `lead` attack and vibrato, `snare` level |
+| Fado Elétrico | twelve-string in tune and in front, figures and grace notes, turn to major | repeated notes and grace notes are on a strict grid, a player would push and pull; a burst of noise as pluck is thin; one take for each pitch | rubato of the tune, softer pluck |
+| Baía Lounge | syncopation of guitar and rim, sevenths and ninths led by small steps | brushes are single hisses, not a stir; the piano solo is runs of scale without phrasing; guitar chords all alike | `brush`, fewer notes in the solo |
+| Linha Noite | kick in front, long build, riff that stays | the riff may bore or grate, being chosen by a rule; the resonant line on small speakers | riff cells, `acid` `q` and level |
+| Onda Atlântica | densest rhythm, reeds in thirds inside the chord, bass off the beat | the reeds hold a note without the pressure of a bellows; patterns are of a general kind, not a named dance | `reed` envelope, swing |
+| Clássica da Costa | broken chords, voices led by step, slows down at the end | **the weakest**: the piano is a sum of sines with one loudness of touch, the strings are filtered saws; both will be heard as synthetic | piano hammer and touch, bow attack |
+
+- Struck instruments have one timbre at every loudness. Neighbouring pitches come from one buffer, up to 3 semitones away.
+- On a phone's own speaker the lowest octave is gone (up to 66 % of Linha Noite's power lies below 120 Hz): basses are heard by their overtones only.
+- A main thread that stands still for longer than 0.25 to 0.8 s leaves a hole in the music. Seen in the tests during screenshots (53 notes left out).
+- **Wait for music**, with 4 ms of jobs a frame and nothing else in the queue (`radio.game.mjs`, loaded 4-core machine): 1.0 to 1.3 s (55 to 71 frames) for the first station after the tap that starts the sound, of which the radio's own jobs are 85 ms (the hall, made again when the context does not run at 48,000 Hz) and 400 ms are the sounds of `audio`, first in the queue; 0.4 to 1.3 s (23 to 64 frames, 185 to 335 ms of jobs) for a station nobody has listened to. The test allows 90 and 180 frames. The jobs have priority 2, behind the tiles (0 and 1): longer while driving fast, and not measured on a phone.
 
 ## Needs from others
 
 - `audio`: `context`, `bus('music')`, event `audio:start`. Nodes are counted by an own `Nodes`, so they are not in `audio.stats()`.
 - `ui`: show `radio:track` and `radio:station` (or `current()`), offer `next`, `prev` and the stations, then `showPlate(false)`.
 - The actions are called `radioNext` and `radioPrev` in core, not `nextStation`, `prevStation`.
+- **The name of the first station.** GAME_DESIGN C7 calls it after the coast road and a number; a real local station of the same town has nearly that name and frequency, and C7 itself forbids real names. The game says **Hora Laranja**, for its hour before sunset; the id `marginal98` stays, for saves. A web search found no station, act or programme of that name. The owner has not confirmed it, and C7 still has the old one.
 - `STATION_NAMES` in `src/content/names.js` and the table in GAME_DESIGN 5 still list the four stations of the first design; the names of C7 are in `styles/*.js`.
 
 ## Tests
 
-`tests/unit/radio.compose.test.mjs` (all 72 pieces), `radio.play.test.mjs` (stand-in for WebAudio: whole pieces, one hour of two stations, stops, the dial, instruments, memory); `tests/e2e/radio.render.mjs` (sound: `tests/out/radio/renders.json` and one wave file a station), `radio.game.mjs` (`index.html` on the
+`tests/unit/radio.compose.test.mjs` (all 72 pieces), `radio.play.test.mjs` (stand-in for WebAudio: whole pieces, one hour of two stations, stops, the dial, instruments, memory); `tests/e2e/radio.render.mjs` (sound: `tests/out/radio/renders.json` and one wave file a station), `radio.game.mjs` (how long one waits for music at 4 ms of jobs a frame; `index.html` on the
 reference phone and a computer).

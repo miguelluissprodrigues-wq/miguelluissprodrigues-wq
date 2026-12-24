@@ -48,8 +48,8 @@ Units: metres, seconds, m/s, Hz; `gain` is a factor (1 = as made), `pitch` a fac
 | `nodes`, `room` | counted node factory of this context; input of the street reverb (null on Low) |
 | `names`, `stats()` | all names; `{ state: 'none' \| 'refused' \| 'waiting' \| the context's, sources, limit, highest, nodes, made, loops, started, stolen, missed, sounds, pending, megabytes, ms, unknown }` |
 
-**Settings** (`ctx.config`, saved): `audio.master` 0.9, `audio.effects` 0.9, `audio.music` 0.75 (0…1; gain = v^1.7), `audio.muteUnfocused` true (computers only: silent while the window has
-no focus). They are on the page "Sound" of core's pause menu (`shell.page('audio')`); `ui` has to offer the same four keys.
+**Settings** (`ctx.config`, saved): `audio.master` 0.9, `audio.effects` 0.9, `audio.music` 0.75 (0…1; gain = v^1.7), `audio.on` true (the mute: false silences everything and leaves the volumes as they are), `audio.muteUnfocused` true (computers only: silent while the window has
+no focus). They are on the page "Sound" of core's pause menu (`shell.page('audio')`); `ui` has to offer the same five keys.
 
 **Events.** Emitted: `audio:start { context }`. Consumed, so **do not play these yourself**: `vehicle:impact` (blow by change of speed and kind, once per pair; `other.kind` `'character'` a thud;
 downward normal a landing), `vehicle:wrecked`, `player:enterVehicle` (door shut, starter unless somebody else drove it within the last 20 s), `player:exitVehicle` (door open, shut 0.95 s later), `player:land { speed, water }` (landing with a step on that ground, or a splash), `player:alarm { vehicle }` (13 s, or until the vehicle despawns or its hazard lamps, once on, stay dark for 0.5 s; `play('alarm', { vehicle })` beside it is the same alarm), `traffic:horn`, `time:hour` (bells, only when the clock came to the hour by itself: not after `setTime` or `skip`),

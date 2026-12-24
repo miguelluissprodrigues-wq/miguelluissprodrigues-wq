@@ -6,8 +6,8 @@ import { toBuffer } from '../bank/index.js';
 export const ROOM = 11.5e6;
 
 export class Samples {
-  /** @param {(fn: () => Generator, label: string) => Promise<any>} run how jobs are run @param {{ wrap?: Function, room?: number }} [o] `wrap(channels, rate) → AudioBuffer` */
-  constructor(run, { wrap = toBuffer, room = ROOM } = {}) { this._run = run; this._wrap = wrap; this._room = room; this._have = new Map(); this._wanted = new Set(); this._keep = new Set(); this._use = 0; this.bytes = 0; this.highest = 0; this.impulse = null; this._rate = 0; this.failed = 0; }
+  /** @param {(fn: () => Generator, label: string, idle?: boolean) => Promise<any>} run how jobs are run @param {{ wrap?: Function, room?: number }} [o] `wrap(channels, rate) → AudioBuffer` */
+  constructor(run, { wrap = toBuffer, room = ROOM } = {}) { this._run = run; this._wrap = wrap; this._room = room; this._have = new Map(); this._wanted = new Map(); this._keep = new Set(); this._use = 0; this.bytes = 0; this.highest = 0; this.impulse = null; this._rate = 0; this._idle = false; this.failed = 0; }
 
   /** Run jobs elsewhere from now on; those under way are forgotten. */
   use(run) { this._run = run; this._wanted.clear(); this._rate = this.impulse ? this._rate : 0; }
@@ -22,10 +22,11 @@ export class Samples {
   /** What must stay: the notes of the pieces that play and come next. The rest goes, longest unused first, when room is needed. */
   keep(...sets) { this._keep = new Set(['static:60', ...sets.flatMap((s) => [...s])]); }
 
-  want(keys) {
+  /** Have them made. @param {Iterable<string>} keys @param {boolean} [idle] when nothing else is to be done: whoever asks again without it is served first */
+  want(keys, idle = false) {
     for (const key of keys) {
-      if (this._have.has(key) || this._wanted.has(key)) continue; this._wanted.add(key); const [id, pitch] = key.split(':'); const inst = INSTRUMENTS[id]; const self = this; const done = () => self._wanted.delete(key);
-      this._run(function* () { const r = yield* inst.make(inst.sr, hertz(Number(pitch)), Number(pitch) * 7 + id.length); yield; self._put(key, { buffer: self._wrap(r.channels, inst.sr), start: r.start, end: r.end, bytes: r.channels.length * r.channels[0].length * 4, used: ++self._use }); }, 'radio.' + id).then(done, () => { this.failed++; done(); });
+      if (this._have.has(key) || (this._wanted.has(key) && (idle || !this._wanted.get(key)))) continue; this._wanted.set(key, idle); const [id, pitch] = key.split(':'); const inst = INSTRUMENTS[id]; const self = this; const done = () => self._wanted.delete(key);
+      this._run(function* () { if (self._have.has(key)) return; const r = yield* inst.make(inst.sr, hertz(Number(pitch)), Number(pitch) * 7 + id.length); yield; self._put(key, { buffer: self._wrap(r.channels, inst.sr), start: r.start, end: r.end, bytes: r.channels.length * r.channels[0].length * 4, used: ++self._use }); }, 'radio.' + id, idle).then(done, () => { this.failed++; done(); });
     }
   }
 
@@ -36,8 +37,8 @@ export class Samples {
   }
 
   /** Have the hall made for this sample rate; `impulse` is the buffer when it is done. */
-  wantHall(rate) {
-    if (this._rate === rate) return; this._rate = rate; if (this.impulse) this.bytes -= this.impulse.bytes; this.impulse = null; const self = this;
-    this._run(function* () { const c = yield* hall(rate); yield; if (self._rate !== rate) return; const bytes = 8 * c[0].length; self.impulse = { buffer: self._wrap(c, rate), bytes }; self.bytes += bytes; self.highest = Math.max(self.highest, self.bytes); }, 'radio.hall').catch(() => { this._rate = 0; });
+  wantHall(rate, idle = false) {
+    if (this._rate === rate && (idle || this.impulse || !this._idle)) return; this._rate = rate; this._idle = idle; if (this.impulse) this.bytes -= this.impulse.bytes; this.impulse = null; const self = this;
+    this._run(function* () { if (self._rate !== rate || self.impulse) return; const c = yield* hall(rate); yield; if (self._rate !== rate || self.impulse) return; const bytes = 8 * c[0].length; self.impulse = { buffer: self._wrap(c, rate), bytes }; self.bytes += bytes; self.highest = Math.max(self.highest, self.bytes); }, 'radio.hall', idle).catch(() => { this._rate = 0; });
   }
 }

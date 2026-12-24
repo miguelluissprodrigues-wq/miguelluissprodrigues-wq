@@ -180,6 +180,25 @@ Knobs that can be shed one by one (`KNOBS` in `index.js`; reads per pixel where 
 | anisotropy 4 → 2 (`matlib/index.js`, `painter.js`) | up to half of the texel fetches of grazing ground |
 | `lod0Radius`, `lod1Radius` (core) | triangles, map memory |
 
+**Uniform vectors.** WebGL 2 promises a fragment shader 224; the ground took 228 on High and Ultra, of which 156 were three tables of the 26
+classes. They now travel packed: `uTerClass` as 16-bit floats, two to a number (`looks.js`: `packHalves`; the shader takes them apart with
+`unpackHalf2x16`), 52 rows instead of 104; `uTerMean` 7 instead of 26; `uTerFlat`, the colours of `terrain.showClasses`, as 0xRRGGBB, 7 instead of 26.
+A value keeps 11 bits: the picture stays within one step of 255 on Low and, without the smoothing of edges, within two on High but for single
+pixels. The size of a tile is held in whole centimetres (at most 20.48 m), because it must be exact: it is multiplied with
+places kilometres away. Far ground and backdrop paint no classes and no longer carry the tables (`common` in `shader.js`, beside `library`), and `uTime` and `uRain` are
+declared only where rings of drops are drawn. Fragment vectors, before → now, counted at the six budget
+places with traffic about (a variant that is compiled for weather or shadow switches can take one more):
+
+| program | low | medium | high, ultra |
+|---|---|---|---|
+| `terrain.lod0`, `terrain.lod0.holes`, `terrain.lod1` | 181 → 91 | 215 → 124 | 228 → 138 |
+| `terrain.look.vertex` (pavements of `streets`) | 150 → 79 | 184 → 112 | 197 → 126 |
+| `terrain.far` | 152 → 22 | 186 → 55 | 199 → 68 |
+| `terrain.backdrop` | 151 → 20 | 185 → 54 | 198 → 67 |
+
+The vertex shader of the near ground takes 91 to 93, 64 of them the patches. A new table of the classes belongs into these rows, not beside them; the limit
+of 200 and the table of all programs are in `core.md`, "Uniform vectors".
+
 Programs: all are made in `init` or, after a change of tier, in `rebuild`, and compiled (`gfx.compile`) before the ground that uses them is shown; the far field covers it meanwhile. Far terrain and backdrop keep their
 programs over every change but one across Low; high and ultra share the near ones.
 
@@ -202,7 +221,7 @@ programs over every change but one across Low; high and ultra share the near one
 
 ## Tests
 
-`tests/unit/terrain.{grid,maps,decals}.test.mjs` (calm cells, hollows; no decal under a pavement, grates at the kerb, room of the batches), `tests/unit/matlib.layers.test.mjs`; `node tests/e2e/run.mjs terrain`: `stream` (S5 after every scheduler slice, holes by ray
+`tests/unit/terrain.{grid,maps,decals}.test.mjs` (class tables through the packing, calm cells, hollows; no decal under a pavement, grates at the kerb, room of the batches), `tests/unit/matlib.layers.test.mjs`; `node tests/e2e/run.mjs terrain`: `stream` (S5 after every scheduler slice, holes by ray
 march at four heights, mesh = collider, painted class = `surfaceAt`, leaks, tiers, disposal), `edges` (a line across a
 road's border changes class once, no sea-blue ground above the water, map sizes after hops), `look` (pictures, budgets,
 `surfaceLook`, real world when `data/` exists), `slices` (streaming steps against 2 ms, real world), `reads` (counts every texture read of every pixel at eight places against the budget, and how deep the decals lie; `TERRAIN_BASE` counts another copy), `town` (with `buildings` and `streets`: one library,

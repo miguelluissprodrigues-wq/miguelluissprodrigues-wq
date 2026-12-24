@@ -26,23 +26,22 @@ export const followRange = (reach, length) => reach * (2.6 + 1.2 * length);
  * @param {number} distance metres
  */
 export function followScore(camera, m, bounds, distance) {
-  const { x, y, z } = camera.position;
-  const [lo, hi] = bounds;
-  const d = [x - m[12], y - m[13], z - m[14]];
+  const { x, y, z } = camera.position;                        // no arrays and no closures: every vehicle asks once a frame
+  const lo = bounds[0]; const hi = bounds[1];
   if (distance < hi[2] - lo[2]) {                              // from inside or from the bonnet: that is the one that is driven
     let inside = true;
     for (let a = 0; a < 3 && inside; a++) {
-      const p = d[0] * m[4 * a] + d[1] * m[4 * a + 1] + d[2] * m[4 * a + 2];
+      const p = (x - m[12]) * m[4 * a] + (y - m[13]) * m[4 * a + 1] + (z - m[14]) * m[4 * a + 2];
       inside = p > lo[a] - 0.3 && p < hi[a] + 0.3;
     }
     if (inside) return 0;
   }
   const h = (lo[1] + hi[1]) / 2;                              // the middle of the body, from the eye
-  const c = [m[12] + m[4] * h - x, m[13] + m[5] * h - y, m[14] + m[6] * h - z];
+  const cx = m[12] + m[4] * h - x; const cy = m[13] + m[5] * h - y; const cz = m[14] + m[6] * h - z;
   const e = camera.matrixWorld.elements;
-  const right = c[0] * e[0] + c[1] * e[1] + c[2] * e[2];
-  const up = c[0] * e[4] + c[1] * e[5] + c[2] * e[6];
-  const ahead = -(c[0] * e[8] + c[1] * e[9] + c[2] * e[10]);
+  const right = cx * e[0] + cy * e[1] + cz * e[2];
+  const up = cx * e[4] + cy * e[5] + cz * e[6];
+  const ahead = -(cx * e[8] + cy * e[9] + cz * e[10]);
   const p = camera.projectionMatrix.elements;
   if (ahead <= 0 || Math.abs(right) * p[0] > ahead || Math.abs(up) * p[5] > ahead) return Infinity;   // its middle is not in the picture
   return distance + BESIDE * Math.hypot(right, up);
@@ -77,7 +76,7 @@ export class Followed {
 
   _settle(frame, now) {
     this._frame = frame;
-    const [best, own] = [this._rivalScore, this._ownScore];
+    const best = this._rivalScore; const own = this._ownScore;
     const rival = this._rival;
     this._rival = null; this._rivalScore = this._ownScore = Infinity;
     if (!rival || best === Infinity) { this._since = null; return; }

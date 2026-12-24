@@ -1,14 +1,17 @@
 /**
  * All 19 vehicles under the real sky at noon, in the late afternoon, at night with their lamps on and in rain, as large as a
- * strong phone draws them (2233 × 1030) and at 1280 × 720; counts what the shaders need of the browser list (docs/PHONE.md §6).
+ * strong phone draws them (2233 × 1030) and at 1280 × 720 (SHEETS_SMALL=1 the small ones alone, SHEETS_HOURS=noon,night some hours,
+ * SHEETS_CODE serves src/vehicles/visual from another folder, SHEETS_PREFIX goes before the names); counts what the shaders need of the browser list (docs/PHONE.md §6).
  * Pictures: tests/out/vehiclevisual/sheet-<hour>.png (2233 × 1030), sheet-<hour>-720.png. SHEETS_QUALITY picks another tier.
  */
 import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
 import { VEHICLES } from '../../src/content/vehicles.js';
 import { run } from './lib/browser.mjs';
 
 const STAGE = { 'src/fx/index.js': "import stage from '../vehicles/visual/turntable.js'; export default (ctx) => stage(ctx, 'fx');" };
-const { SHEETS_QUALITY: quality = 'high' } = process.env;
+const { SHEETS_QUALITY: quality = 'high', SHEETS_SMALL, SHEETS_HOURS, SHEETS_CODE, SHEETS_PREFIX = '' } = process.env;
+if (SHEETS_CODE) for (const name of await readdir(SHEETS_CODE)) STAGE['src/vehicles/visual/' + name] = await readFile(`${SHEETS_CODE}/${name}`, 'utf8');
 const ROWS = [['scooter_a', 'moto_a', 'city_a', 'hatch_a', 'coupe_a', 'super_a', 'tuk_a'], ['classic_a', 'sedan_a', 'taxi_a', 'police_a', 'estate_a', 'suv_a'], ['pickup_a', 'police_b', 'van_a', 'ambulance_a', 'minibus_a', 'bus_a']];
 assert.deepEqual(ROWS.flat().sort(), Object.keys(VEHICLES).sort(), 'every vehicle is on the sheet');
 const vehicles = ROWS.flatMap((types, j) => types.map((type, i) => ({
@@ -16,19 +19,19 @@ const vehicles = ROWS.flatMap((types, j) => types.map((type, i) => ({
 })));
 const camera = { from: [0, 3.6, 13.2], to: [0, 0.4, -3.2], fov: 38 };
 const HOURS = {
-  noon: { time: 13 }, afternoon: { time: 19 }, night: { time: 23, lights: { head: 1, brake: 1, indL: 1 } }, rain: { time: 15, weather: 'rain', lights: { head: 1 } },
+  noon: { time: 13 }, afternoon: { time: 19 }, dusk: { time: 21.1, lights: { head: 1, brake: 1 } }, night: { time: 23, lights: { head: 1, brake: 1, indL: 1 } }, rain: { time: 15, weather: 'rain', lights: { head: 1 } },
 };
 
-for (const [suffix, viewport] of [['', { width: 2233, height: 1030 }], ['-720', { width: 1280, height: 720 }]]) {
+for (const [suffix, viewport] of [['', { width: 2233, height: 1030 }], ['-720', { width: 1280, height: 720 }]].slice(SHEETS_SMALL ? 1 : 0)) {
   await run({ task: 'vehiclevisual.sheets', sys: 'environment,post,fx', at: '445,-296', quality, viewport, files: STAGE }, async ({ game, shot }) => {
-    for (const [name, { time, weather = 'clear', lights }] of Object.entries(HOURS)) {
+    for (const [name, { time, weather = 'clear', lights }] of Object.entries(HOURS).filter(([h]) => !SHEETS_HOURS || SHEETS_HOURS.split(',').includes(h))) {
       await game.setTime(time);
       await game.setWeather(weather, { instant: true });
       await game.cmd('vehiclevisual.show', { vehicles: vehicles.map((v) => ({ ...v, lights: lights && { ...lights, siren: VEHICLES[v.type].service === 'taxi' ? 0 : VEHICLES[v.type].service ? 1 : 0 } })), camera });
       await game.step(4);
       await game.render();
       await game.render();
-      await shot(`sheet-${name}${quality === 'high' ? '' : '-' + quality}${suffix}`);
+      await shot(`${SHEETS_PREFIX}sheet-${name}${quality === 'high' ? '' : '-' + quality}${suffix}`);
     }
     if (suffix) return;
     const list = await game.eval(() => {

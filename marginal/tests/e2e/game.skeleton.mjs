@@ -1,7 +1,7 @@
 /**
- * The build through `index.html` with the full manifest: title, Play, drive, steer,
- * pause, language, teleports, rescue, touch, gamepad, tiers. Runs on the fixture and, once
- * `data/` is assembled, on the real world.
+ * The build through `index.html` with the full manifest: title, Play on foot, then at the wheel: drive, steer,
+ * pause, language, teleports, rescue, touch, gamepad, tiers. Runs on the fixture and on the real world.
+ * How a player gets there, on foot and among the traffic: game.play.mjs.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -15,14 +15,14 @@ const ANCHORS = {
   data: ['meet.sprint_start', 'meet.guincho_dunes', 'activity.circuit_grid'],
 };
 
-/** The car, the solid height under it, the readout and the game state. */
+/** The car, or he himself on foot, the solid height under it, the readout and the game state. */
 const read = (game) => game.eval(() => {
   const { ctx, cmd } = window.__game;
-  const s = cmd['freedrive.state']();
+  const s = cmd['freedrive.state']() ?? cmd['player.state']();
   return {
     ...s, ground: ctx.systems.physics.groundAt(s.x, s.z, s.y + 1), paused: ctx.time.paused, context: ctx.input.context,
     linesShown: document.querySelector('#shell .lines').offsetParent !== null,
-    lines: [...document.querySelectorAll('#shell [data-line^=freedrive]')].map((e) => e.textContent),
+    lines: [...document.querySelectorAll('#shell [data-line^=player]')].map((e) => e.textContent),
     camera: Math.hypot(ctx.camera.position.x - s.x, ctx.camera.position.y - s.y, ctx.camera.position.z - s.z),
   };
 });
@@ -41,6 +41,12 @@ const alone = (game) => game.eval(() => {
 });
 // Eight pictures per run (DESIGN 9): of the real world when there is one.
 const PICTURES = hasData ? 'data' : 'fixture';
+/** At the wheel, in the nearest lane. */
+const wheel = async (game) => {
+  await game.cmd('freedrive.reset');
+  await game.step(30);
+  await game.settle();
+};
 /** On the real world where there is room: a straight of the Marginal, not the lamps and the roundabout of the station. */
 const straight = async (game) => {
   await game.teleport(1059, -365, -2.67);
@@ -78,14 +84,18 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     await page.click('#card-menu li:first-child button');
     await page.waitForSelector('#card', { state: 'hidden' });
     await game.step(30);
+    // On foot, where the title showed him, and a car waits.
+    const foot = await read(game);
+    assert.deepEqual([foot.paused, foot.context, foot.state], [false, 'foot', 'foot']);
+    assert.ok(Math.abs(foot.y - foot.ground) < 0.1 && Math.hypot(foot.x - parked.x, foot.z - parked.z) < 0.05, 'stands still without input');
+    assert.ok(foot.camera > 1.5 && foot.camera < 5, `camera at ${foot.camera} m`);
+    assert.ok(await game.eval(() => { const { waiting } = window.__game.ctx.systems.freedrive; const p = window.__game.ctx.systems.player.position; const c = waiting.body.translation(); return Math.hypot(c.x - p.x, c.z - p.z) <= 15; }));
+    await wheel(game);
+    if (!fixture) await straight(game);
     let start = await read(game);
     onGround(start);
     assert.deepEqual([start.paused, start.context], [false, 'vehicle']);
-    assert.ok(Math.abs(start.speed) < 0.05 && ahead(parked, start) < 0.05, 'stands still without input');
-    if (!fixture) {
-      await straight(game);
-      start = await read(game);
-    }
+    assert.ok(Math.abs(start.speed) < 0.05);
 
     // Forward.
     await page.keyboard.down('KeyW');
@@ -127,14 +137,13 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     await page.click('#shell [data-id=language]');
     await game.step(1);
     assert.equal(await page.textContent('#shell [data-id=resume]'), 'Retomar');
-    assert.match((await read(game)).lines[2], /voltar à estrada/);
+    assert.match(await page.textContent('#shell .core-menu [data-id=freedrive]'), /Passeio livre/);
     await look(session, '4-pause-pt');
     await page.click('#shell [data-id=language]');
     await page.click('#shell [data-id=resume]');
     await game.step(10);
     const resumed = await read(game);
     assert.deepEqual([resumed.paused, resumed.context], [false, 'vehicle']);
-    assert.match(resumed.lines[2], /back to the road/);
     assert.ok(Math.hypot(resumed.x - paused.x, resumed.z - paused.z) > 0.2, 'rolls on after the pause');
 
     // Brake to a stop, then the same key reverses.
@@ -144,7 +153,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     await page.keyboard.up('KeyS');
 
     // Back to the road on request.
-    await page.keyboard.press('KeyE');
+    await game.cmd('freedrive.reset');
     await game.step(30);
     const back = await read(game);
     onGround(back);
@@ -169,43 +178,37 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     }
     await look(session, '5-teleport');
 
-    // On its roof: put back on its wheels.
+    // On its roof: the button puts it back on its wheels.
     await game.teleport(start.x, start.z, start.heading);
     await game.eval(() => {
-      const { freedrive: { car }, physics } = window.__game.ctx.systems;
+      const { player: { vehicle: car }, physics } = window.__game.ctx.systems;
       const p = car.body.translation();
       physics.setPose(car.body, { x: p.x, y: p.y + 2, z: p.z, rotation: { x: 0, y: 0, z: 1, w: 0 } });
     });
     await game.step(60);
     assert.ok((await read(game)).upright < 0);
-    await game.step(240);
+    await game.step(120);
+    assert.equal(await game.eval(() => window.__game.ctx.systems.player.prompt?.key), 'player.reset');
+    await page.keyboard.press('KeyE');
+    await game.step(40);
     onGround(await read(game));
 
-    // In the sea, far from any road: the surroundings of the road are loaded first.
+    // In the sea: the car sinks, he comes up and swims.
     const sea = fixture ? [400, 250] : await game.eval(() => {
       const { world: w } = window.__game.ctx;
       return [w.bounds.xMin + 2000, w.bounds.zMax - 400];
     });
     assert.ok(await game.eval(([x, z]) => window.__game.ctx.world.heightAt(x, z), sea) < 0);
     await game.teleport(...sea, 0);
-    await game.step(5);
-    await page.evaluate(() => new Promise((done) => {
-      const { ctx } = window.__game;
-      if (!ctx.time.paused) done();
-      else ctx.events.once('game:resume', done);
-    }));
-    await game.step(60);
-    const saved = await read(game);
-    onGround(saved);
-    assert.ok(saved.y > 0.3 && Math.hypot(saved.x - sea[0], saved.z - sea[1]) > 50, JSON.stringify(saved));
-    assert.equal(await game.eval(([x, z]) => {
-      const { roads } = window.__game.ctx.world;
-      return roads.edges.flags[roads.nearestEdge(x, z).edge] & roads.flagMask('private', 'garage');
-    }, [saved.x, saved.z]), 0, 'on a public road');
+    await game.step(300);
+    const wet = await game.cmd('player.state');
+    assert.deepEqual([wet.state, wet.vehicle], ['swim', null], JSON.stringify(wet));
+    assert.ok(Math.abs(wet.y) < 2.5, 'at the surface');
 
     // Over the border of the world: turned round.
     if (fixture) {
-      await game.teleport(575, -248, Math.PI / 2);
+      await game.teleport(560, -248, Math.PI / 2);
+      await wheel(game);
       await page.keyboard.down('KeyW');
       let far = 0;
       for (let i = 0; i < 20 && (await read(game)).heading > 0; i++) {
@@ -237,6 +240,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     await page.tap('#card-menu li:first-child button');
     await page.waitForSelector('#card', { state: 'hidden' });
     await game.step(20);
+    await wheel(game);
     if (!fixture) await straight(game);
     const start = await read(game);
     await pointer('pointerdown', 1, ...await centre('throttle'));
@@ -258,9 +262,6 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     await game.step(240);
     assert.ok((await read(game)).speed < -2, 'the brake button reverses');
     await pointer('pointerup', 3, 0, 0);
-    await page.tap('[data-touch=interact]');
-    await game.step(30);
-    onGround(await read(game));
     await page.tap('[data-touch=pause]');
     await game.step(2);
     assert.equal((await read(game)).paused, true);
@@ -288,17 +289,23 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     await tap(0);
     assert.equal(await game.eval(() => window.__game.ctx.game.phase), 'play');
     await game.step(20);
+    const stood = await read(game);
+    await pad({}, [0, -1, 0, 0]);
+    await game.step(60);
+    await pad({});
+    const walked = await read(game);
+    assert.ok(Math.hypot(walked.x - stood.x, walked.z - stood.z) > 1.5, 'the stick walks');
+    await wheel(game);
     const start = await read(game);
     await pad({ 7: 1 });
     await game.step(120);
     const driven = await read(game);
     assert.ok(ahead(start, driven) > 6, 'the trigger drives');
-    assert.match(driven.lines[2], /^X:/);
     await pad({ 7: 0.5 }, [1, 0, 0, 0]);
     await game.step(40);
     assert.ok(turn(driven, await read(game)) > 0.1, 'the stick steers');
     // The right stick orbits the camera.
-    const yaw = () => game.eval(() => window.__game.ctx.debug.cam._orbit.yaw);
+    const yaw = () => game.eval(() => { const s = window.__game.cmd['player.state'](); return Math.abs(Math.atan2(Math.sin(s.yaw - s.heading), Math.cos(s.yaw - s.heading))); });
     await pad({}, [0, 0, 1, 0]);
     await game.step(10);
     assert.ok(await yaw() > 0.3);
@@ -321,6 +328,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
       console.log(`${world} ${quality} ${JSON.stringify(s)}`);
       const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
       if (quality === 'low') {
+        await wheel(game);
         assert.ok(sum(s.calls) <= 150 && sum(s.triangles) <= 400000 && s.gpuMB <= 160);
         const before = await read(game);
         await game.setQuality('medium');
@@ -342,10 +350,14 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
   }
 }
 
-// An anchor on a deck, in the harness: the car starts on the bridge, and is still there after a
+// An anchor on a deck, in the harness: he starts on the bridge, and is still there, at the wheel, after a
 // change of tier that builds every system again.
-await run({ task: 'game.skeleton', sys: 'physics,debugworld,freedrive,vehicles', at: 'activity.bridge' }, async ({ game }) => {
+await run({ task: 'game.skeleton', sys: 'physics,debugworld,freedrive,vehicles,player', at: 'activity.bridge' }, async ({ game }) => {
   const { y } = await game.eval(() => window.__game.ctx.world.anchor('activity.bridge'));
+  const him = await game.cmd('player.state');
+  assert.ok(Math.abs(him.y - y) < 0.3 && him.state === 'foot', JSON.stringify(him));
+  await game.cmd('freedrive.reset');
+  await game.step(5);
   for (const quality of ['low', 'medium']) {
     await game.setQuality(quality);
     await game.step(20);
@@ -358,6 +370,9 @@ await run({ task: 'game.skeleton', sys: 'physics,debugworld,freedrive,vehicles',
 // The real frame loop, as a player gets it: no test mode.
 await run({ task: 'game.skeleton', page: 'index', world: hasData ? 'data' : 'fixture', test: false }, async ({ page, game }) => {
   await page.click('#card-menu li:first-child button');
+  await page.waitForFunction(() => window.__game.cmd['player.state']().target);
+  await page.keyboard.press('KeyF');
+  await page.waitForFunction(() => window.__game.cmd['player.state']().state === 'vehicle');
   await page.keyboard.down('KeyW');
   await page.waitForFunction(() => window.__game.cmd['freedrive.state']()?.speed > 4);
   await page.keyboard.up('KeyW');
@@ -366,7 +381,7 @@ await run({ task: 'game.skeleton', page: 'index', world: hasData ? 'data' : 'fix
   const s = await read(game);
   onGround(s);
   // The next session starts where the car is.
-  const { core: { x, z, heading }, freedrive } = await game.eval(() => window.__game.ctx.game.buildSave().systems);
+  const { core: { x, z, heading }, player } = await game.eval(() => window.__game.ctx.game.buildSave().systems);
   assert.deepEqual([x, z, heading], [s.x, s.z, s.heading]);
-  assert.equal(freedrive.type, 'hatch_a');
+  assert.equal(player.vehicle.type, 'hatch_a');
 });

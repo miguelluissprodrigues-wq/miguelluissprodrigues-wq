@@ -15,17 +15,19 @@ import { Box3, BufferAttribute, Color, Matrix4, Object3D, Sphere, Vector3 } from
 import { VEHICLES } from '../../content/vehicles.js';
 import { hash32 } from '../../core/hash.js';
 import { encodePlate } from './atlas.js';
-import { BOUNDS } from './bounds.js';
-import { applyDent, hangBumper } from './damage.js';
+import { boundsOf } from './bounds.js';
+import { applyDent, dropPart, hangBumper } from './damage.js';
 import { HERO, Motion, VEHICLE_KNOBS, chooseLevel, disposeLibrary, dress, gloomOf, groundOf, hasOverlay, instanceBuffer, libraryOf, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
 import { packPair, packSteer } from './material.js';
 import { TAG } from './mesh.js';
-import { entryOf } from './models.js';
+import { entryOf, modelName } from './models.js';
+import { Shed } from './shed.js';
 import { packPaint, paintOf } from './paint.js';
 import { VehicleBatch } from './batch.js';
 
 export { VEHICLE_KNOBS } from './library.js';
 export { LEVELS, cockpitOf } from './models.js';
+export { LIVERIES } from './designs.js';
 
 const IDENTITY = new Matrix4();
 const scratch = { p: new Vector3(), d: new Vector3(), c: new Color() };
@@ -36,6 +38,7 @@ const FLASH = { position: scratch.p, color: SIREN, intensity: 0, distance: 25 };
 const SPOT_REQUEST = { kind: 'spot', priority: 1 };
 const FLASH_REQUEST = { kind: 'point', priority: 2 };
 const FAR = 2;
+const POLICE_WHITE = 0xf0f1f0;
 const level01 = (v) => (v === true ? 1 : v ? Math.min(Math.max(Number(v), 0), 1) : 0);
 
 /** The plate a vehicle gets when none is given. @param {number} seed @returns {string} `CS·0000` */
@@ -44,9 +47,9 @@ export function plateFor(seed) {
 }
 
 /** Write paint, plate and seed of one vehicle into an instance buffer. Shared with the batch. */
-export function writeLook(array, o, typeId, { color, plate, seed = 0, dirt }) {
+export function writeLook(array, o, typeId, { color, plate, seed = 0, dirt, livery }) {
   const entry = entryOf(typeId);
-  const hex = color ?? entry.colors[hash32(seed | 0, 7002) % entry.colors.length];
+  const hex = color ?? (livery === 'police' ? POLICE_WHITE : null) ?? entry.colors[hash32(seed | 0, 7002) % entry.colors.length];
   scratch.c.set(hex);
   array[o] = scratch.c.r; array[o + 1] = scratch.c.g; array[o + 2] = scratch.c.b;
   array[o + 3] = packPaint(paintOf(typeId, entry, hex, seed | 0), dirt ?? 0.06 + 0.5 * ((hash32(seed | 0, 7003) % 1000) / 1000) ** 3);
@@ -55,10 +58,13 @@ export function writeLook(array, o, typeId, { color, plate, seed = 0, dirt }) {
 }
 
 class VehicleVisual {
-  constructor(ctx, typeId, { color, plate, seed = 0, dirt, distance } = {}) {
+  constructor(ctx, typeId, { color, plate, seed = 0, dirt, distance, livery } = {}) {
     const entry = entryOf(typeId);
     this.ctx = ctx;
     this.type = typeId;
+    /** Name of its model: the type, or `type:livery`. */
+    this.model = modelName(typeId, livery);
+    this._look = { color, plate, seed, dirt };
     this._lib = libraryOf(ctx);
     this._knobs = VEHICLE_KNOBS[ctx.config.quality];
     this._dims = entry.dims;
@@ -67,7 +73,7 @@ class VehicleVisual {
     this.followed = false;
     this._data = instanceBuffer(1);
     this._a = this._data.buffer.array;
-    writeLook(this._a, 0, typeId, { color, plate, seed, dirt });
+    writeLook(this._a, 0, typeId, { color, plate, seed, dirt, livery });
     this._geometries = [];
     this._motion = new Motion();
     this._air = 1;                                            // 1 on the ground, 0 well above it
@@ -77,7 +83,12 @@ class VehicleVisual {
     this._shape = 0;                                          // changes when the copies must start afresh
     this._steer = [0, 0];
     this._hang = 0;
-    this._lights = { head: 0, brake: 0, reverse: 0, indL: 0, indR: 0, siren: 0 };
+    this._lights = { head: 0, brake: 0, reverse: 0, indL: 0, indR: 0, siren: 0, beacon: 0 };
+    this._shed = null;                                        // the bumper that fell off, while it lies about
+    this._lost = 0;                                           // TAG of the bumper that is gone
+    this._place = new Vector3(NaN, 0, 0);                     // in the frame before, and how fast it went
+    this._speed = new Vector3();
+    this._placeAt = 0;
     this._spot = null;
     this._point = null;
 
@@ -95,7 +106,7 @@ class VehicleVisual {
     this._glass = glass;
     this.object3D.add(mesh, glass);
     /** Local bounds of the whole model (Box3), the same on every level and tier. */
-    const [lo, hi] = BOUNDS[typeId];
+    const [lo, hi] = boundsOf(this.model);
     this.bounds = new Box3(new Vector3(...lo), new Vector3(...hi));
     mesh.boundingSphere = glass.boundingSphere = this.bounds.getBoundingSphere(new Sphere());
     mesh.boundingSphere.radius += 0.3;                        // room for dents and wheel travel
@@ -126,7 +137,7 @@ class VehicleVisual {
   }
 
   _geometry(level) {
-    this._geometries[level] ??= wrapGeometry(this._lib.model(this.type, level), this._data);
+    this._geometries[level] ??= wrapGeometry(this._lib.model(this.model, level), this._data);
     this._sync(level);
     return this._geometries[level];
   }
@@ -192,8 +203,9 @@ class VehicleVisual {
 
   /**
    * Set lamps; fields that are left out keep their state. Values 0..1 or booleans.
-   * @param {{ head?, brake?, reverse?, indL?, indR?, siren? }} lights `head` lights the tail lamps too;
-   *   indicators are as given (the caller blinks them), a siren at more than 0 flashes by itself
+   * @param {{ head?, brake?, reverse?, indL?, indR?, siren?, beacon? }} lights `head` lights the tail lamps too;
+   *   indicators are as given (the caller blinks them), a siren at more than 0 flashes by itself; `beacon`: the same blue
+   *   lamps burn steadily, for a patrol that shows itself
    */
   setLights(lights) {
     const l = this._lights;
@@ -206,13 +218,14 @@ class VehicleVisual {
     if (!changed) return;
     const a = this._a;
     a[4] = packPair(l.head, this._motion.day); a[5] = l.head; a[6] = l.brake; a[7] = l.reverse;
-    a[8] = packPair(l.indL, l.indR); a[10] = l.siren;
+    a[8] = packPair(l.indL, l.indR); a[10] = packPair(l.siren, l.beacon);
     this._data.buffer.needsUpdate = true;
   }
 
   /**
    * Wear of the whole body: scratches and dull paint from the start, cracked glass from about
-   * 0.5, a hanging bumper from 0.65. 0 is a full repair: it also takes out the dents.
+   * 0.35 lamps that fail one after the other, a hanging bumper from 0.65, which falls off at 0.88. 0 is a full
+   * repair: it also takes out the dents and puts the bumper back.
    * @param {number} level 0..1
    */
   setDamage(level) {
@@ -224,7 +237,10 @@ class VehicleVisual {
     const hang = v < 0.65 ? 0 : Math.ceil(((v - 0.65) / 0.35) * 3) / 3 || 1 / 3;
     const repaired = v === 0 && this._dents.length > 0;
     if (repaired) this._dents.length = 0;
-    if (!repaired && hang === this._hang) return;
+    if (v < 0.65 && this._lost) this._lost = 0;
+    const falls = v >= 0.88 && !this._lost;
+    if (!repaired && !falls && hang === this._hang) return;
+    if (falls) this._loseBumper();
     this._hang = hang;
     this._shape++;
     if (repaired) this._own.forEach((_, level) => this._sync(level));   // give the copies back at once
@@ -247,6 +263,21 @@ class VehicleVisual {
     this._show();                                             // the other levels follow when they are shown
   }
 
+  /** The end that was hit more. */
+  _loose() {
+    let front = 0;
+    for (const d of this._dents) front += d.z < 0 ? d.amount : -d.amount;
+    return front >= 0 ? TAG.bumperF : TAG.bumperR;
+  }
+
+  _loseBumper() {
+    this._lost = this._loose();
+    const model = this._lib.model(this.model, this._drawn);
+    if (this._drawn === 3 || !this.object3D.parent || !this._mesh.visible) return;   // nobody sees it fall
+    this._shed?.dispose();
+    this._shed = new Shed(this._lib, model, (this._own[this._drawn]?.position.array) ?? model.position, this._lost, this._a, this.object3D, this._speed, this.ctx.time.now);
+  }
+
   /**
    * Bring the deformed copy of a level up to date with the dents and the bumper, or drop it. Only the
    * level that is shown is kept up to date, so that a crash never pays for more than one.
@@ -257,7 +288,7 @@ class VehicleVisual {
     const dented = this._dents.length > 0 || this._hang > 0;
     if (!dented && !own) return;
     const g = this._geometries[level];
-    const model = this._lib.model(this.type, level);
+    const model = this._lib.model(this.model, level);
     if (!dented) {
       this._own[level] = undefined;
       releaseGeometry(g, model, this._data);                  // frees the deformed copies
@@ -267,26 +298,28 @@ class VehicleVisual {
     }
     if (own && own.shape === this._shape && own.dent === this._dentCount) return;
     if (!own) {
-      own = this._own[level] = { position: new BufferAttribute(new Float32Array(model.position), 3), normal: new BufferAttribute(new Int16Array(model.normal), 4, true), base: model.position, shape: -1, dent: 0 };
+      own = this._own[level] = { position: new BufferAttribute(new Float32Array(model.position), 3), normal: new BufferAttribute(new Int16Array(model.normal), 4, true), extra: new BufferAttribute(new Float32Array(model.extra), 3), base: model.position, shape: -1, dent: 0 };
       g.setAttribute('position', own.position);
       g.setAttribute('normal', own.normal);
+      g.setAttribute('aExtra', own.extra);
     } else if (own.shape !== this._shape) {
       own.position.array.set(model.position);
       own.normal.array.set(model.normal);
+      own.extra.array.set(model.extra);
     }
     if (own.shape !== this._shape) {
       own.shape = this._shape;
       own.dent = 0;
       own.base = model.position;
       if (this._hang) {
-        let front = 0;                                        // the end that was hit more hangs
-        for (const d of this._dents) front += d.z < 0 ? d.amount : -d.amount;
-        hangBumper(own.position.array, model.tags, this._dims, front >= 0 ? TAG.bumperF : TAG.bumperR, this._seed & 1 ? 1 : -1, this._hang);
+        hangBumper(own.position.array, model.tags, this._dims, this._lost || this._loose(), this._seed & 1 ? 1 : -1, this._hang);
         own.base = new Float32Array(own.position.array);
       }
     }
-    for (const d of this._dents) if (d.id > own.dent) applyDent(own.position.array, own.normal.array, own.base, model.mat, d);
+    for (const d of this._dents) if (d.id > own.dent) applyDent(own.position.array, own.normal.array, own.base, model.mat, d, own.extra.array);
     own.dent = this._dentCount;
+    if (this._lost) dropPart(own.position.array, model.tags, this._lost);
+    own.extra.needsUpdate = true;
     own.position.needsUpdate = true;
     own.normal.needsUpdate = true;
   }
@@ -305,7 +338,7 @@ class VehicleVisual {
    */
   lod(distance) {
     const k = this._knobs = VEHICLE_KNOBS[this.ctx.config.quality] ?? this._knobs;
-    this._lib.handover(k.near);
+    this._lib.handover(k);
     this._mesh.visible = distance < k.box;
     this._motion.update(this.ctx.time.now);
     const drawn = k.hero && this._lib.claimHero(this, distance, k.hero) ? HERO : chooseLevel(k, distance, this.level, this._lib.low);
@@ -318,6 +351,43 @@ class VehicleVisual {
     else this._showGlass();
     this._mesh.castShadow = !this._lib.low && level < 2 && distance < k.shadow;
     this._lamps(distance, k);
+    this._shed?.update(this.ctx.time.now, this.ctx.camera.position);
+    if (this._shed && !this._shed.alive) this._shed = null;
+    this._track();
+  }
+
+  /** How fast it goes, for what falls off. */
+  _track() {
+    const { now } = this.ctx.time; const p = this.object3D.position;
+    const dt = now - this._placeAt;
+    if (dt <= 0) return;
+    if (dt < 0.2 && this._place.x === this._place.x) this._speed.subVectors(p, this._place).divideScalar(dt).clampLength(0, 60);
+    else this._speed.set(0, 0, 0);
+    this._place.copy(p); this._placeAt = now;
+  }
+
+  /**
+   * Put on or take off the clothes of a service, at any time (`LIVERIES`): lettering, light bar, the lamps of the unmarked car.
+   * The model is built at once unless `warmVehicleVisuals(ctx, ['van_a:police'])` has made it. The body turns white with `police`
+   * unless the vehicle was made with a colour.
+   * @param {'police'|'unmarked'|null} livery @throws {RangeError} a livery that the type does not have
+   */
+  setLivery(livery) {
+    const name = modelName(this.type, livery);
+    if (name === this.model) return;
+    this._geometries.forEach((g, level) => { if (g) releaseGeometry(g, this._lib.model(this.model, level), this._data); });
+    this._geometries.length = this._own.length = 0;
+    this.model = name;
+    const keep = this._a.slice(4, 20);
+    const [misc, spin] = [this._a[22], this._a[23]];
+    writeLook(this._a, 0, this.type, { ...this._look, livery });
+    this._a.set(keep, 4); this._a[22] = misc; this._a[23] = spin;
+    this._data.buffer.needsUpdate = true;
+    const [lo, hi] = boundsOf(name);
+    this.bounds.min.set(...lo); this.bounds.max.set(...hi);
+    this.bounds.getBoundingSphere(this._mesh.boundingSphere);
+    this._mesh.boundingSphere.radius += 0.3;
+    this._show();
   }
 
   _lamps(distance, k) {
@@ -352,10 +422,11 @@ class VehicleVisual {
   /** Free the vehicle's own buffers and lamps. Remove `object3D` from the scene yourself. */
   dispose() {
     this._lib.releaseHero(this);
+    this._shed?.dispose();
     this._spot?.release();
     this._point?.release();
     this._spot = this._point = null;
-    this._geometries.forEach((g, level) => { if (g) releaseGeometry(g, this._lib.model(this.type, level)); });
+    this._geometries.forEach((g, level) => { if (g) releaseGeometry(g, this._lib.model(this.model, level)); });
     this._geometries.length = 0;
     this._own.length = 0;
     this._mesh.dispose();
@@ -367,7 +438,8 @@ class VehicleVisual {
 /**
  * Make the model of a catalogue vehicle.
  * @param {object} ctx @param {string} typeId
- * @param {{ color?: number, plate?: string, seed?: number, dirt?: number, distance?: number }} [o] colour
+ * @param {{ color?: number, plate?: string, seed?: number, dirt?: number, distance?: number,
+ *   livery?: 'police'|'unmarked' }} [o] colour
  *   0xRRGGBB and plate default to ones drawn from `seed`; `distance`: metres to the camera, for the level it
  *   starts with (without it: far, until the first `lod`)
  * @returns {VehicleVisual}
@@ -390,6 +462,7 @@ export function createVehicleBatch(ctx) {
 export function warmVehicleVisuals(ctx, ids = Object.keys(VEHICLES), levels) {
   const lib = libraryOf(ctx);
   const list = levels ?? (lib.low ? [3, 2, 1] : [3, 2, 1, 0]);
+  lib.compile().catch((error) => ctx.debug.error('vehicles', error, 'compile'));   // while the loading screen shows
   return ctx.scheduler.add(function* () {
     for (const level of list) for (const id of ids) yield* lib.modelSteps(id, level);
   }, { priority: 3, label: 'vehicles.models' });

@@ -14,11 +14,12 @@ export const CABIN = {
   fastEmpty: 3, fastDriven: 4.5,            // a vehicle faster than this is not offered
   run: 4.4, slow: 1.3,                      // on the way to the door, and at least that at the door
   patience: 5,                              // s until he gives up the way
-  align: 0.08, board: 0.92, mount: 0.5,      // to the door exactly; the clip into a car; onto two wheels
-  slide: 0.24,                              // from the passenger's seat to the driver's
+  align: 0.08, board: 0.86, mount: 0.5,      // to the door exactly; the clip into a car; onto two wheels
+  across: 0.62, slide: 0.22,                // the clip on the passenger's side, and from that seat to the driver's
   pull: 0.62,                               // somebody is taken out first
   force: 0.7,                               // a locked door
   leave: 0.72, dismount: 0.4,
+  wide: 0.66, gap: 0.2, squeeze: 3,         // m beside the vehicle in which he walks; that are enough for him sideways; his speed there
   standing: 1.3, roll: 4.2,                 // m/s: below the first he gets out, below the second he runs on, above he rolls
 };
 const CLIP_IN = 1.7; const CLIP_OUT = 1.5;  // length of `enterCar`, `exitCar`
@@ -27,6 +28,9 @@ const L = { x: 0, y: 0, z: 0 }; const W = { x: 0, y: 0, z: 0 };
 const qv = new Quaternion(); const qa = new Quaternion(); const qi = new Quaternion();
 const Y = { x: 0, y: 1, z: 0 }; const X = { x: 1, y: 0, z: 0 };
 const HIP = 0.93;                           // m, of somebody who stands
+const AIR = 0.36;                           // m between the vehicle and the middle of him on his way round it
+const TALL = 1.45;                          // m: up to here he is as wide as he is
+const LOOKS = 10;                           // so many looks for a vehicle until its doors are tried again
 
 /**
  * The doors by which somebody can get to the wheel, the driver's first: `{ side: −1 left | 1 right, x, z, seat, cost }`.
@@ -50,16 +54,16 @@ export function doorsOf(spec) {
 /**
  * Corners to go round between two points beside a box, in its frame.
  * @param {{ w: number, nose: number, tail: number }} box @param {number} ax @param {number} az from @param {number} bx @param {number} bz to
- * @param {number} [air] m between him and the vehicle
+ * @param {number} [air] m between him and the vehicle @param {number} [only] 1 or −1: this way round, not the shorter one
  * @returns {{ x: number, z: number }[]} without the goal; empty when the way is free
  */
-export function wayRound(box, ax, az, bx, bz, air = 0.36) {
+export function wayRound(box, ax, az, bx, bz, air = AIR, only = 0) {
   const w = box.w + air; const n = box.nose - air; const t = box.tail + air;
   if (!cuts(w - 0.06, n + 0.06, t - 0.06, ax, az, bx, bz)) return [];
   const corners = [{ x: -w, z: n }, { x: w, z: n }, { x: w, z: t }, { x: -w, z: t }];
   let best = null; let least = Infinity;
   for (let i = 0; i < 4; i++) {
-    for (const dir of [1, -1]) {
+    for (const dir of only ? [only] : [1, -1]) {
       const list = []; let length = 0; let x = ax; let z = az;
       for (let k = 0; k < 3; k++) {
         const c = corners[(i + dir * k + 8) % 4];
@@ -106,15 +110,21 @@ export class Cabin {
    */
   constructor(o) {
     Object.assign(this, o);
-    /** null | 'walk' | 'align' | 'force' | 'pull' | 'board' | 'slide' | 'seated' | 'move' | 'leave' */
+    /** null | 'walk' | 'squeeze' | 'back' | 'align' | 'force' | 'pull' | 'board' | 'slide' | 'seated' | 'move' | 'leave' */
     this.phase = null;
     this.vehicle = null;
     this.door = null;
     this.t = 0; this.time = 0;
     this.local = { x: 0, y: 0, z: 0 };        // of the character, vehicle frame
     this.tilt = new Quaternion();             // upright, in the vehicle's frame
-    this.command = { dx: 0, dz: 0, push: 0, strafe: 0, face: null };
+    this.command = { dx: 0, dz: 0, push: 0, strafe: 0, face: null, glide: null };
     this.corners = null;
+    this.narrow = null;                       // the way beside the vehicle where there is only room sideways: `{ x, z }` of its mouth
+    this.spot = { x: 0, y: 0, z: 0 };         // of his feet there, in the world
+    this.mouth = { x: 0, y: 0, z: 0 };        // of its mouth
+    this.tight = false;                       // is he in there?
+    this.close = false;                       // a step from the door: the vehicle no longer pushes him away
+    this.tried = new WeakMap(); this.looks = 0;
     this.from = { x: 0, y: 0, z: 0, heading: 0 };
   }
 
@@ -143,11 +153,12 @@ export class Cabin {
   }
 
   /**
-   * The vehicle to offer to somebody who stands here.
+   * The vehicle to offer to somebody who stands here: only one that `enter` takes.
    * @returns {{ vehicle: object, distance: number } | null}
    */
   find(x, y, z, heading) {
-    let best = null; let least = Infinity;
+    const found = [];
+    this.looks += 1;
     for (const v of this.vehicles().list) {
       const p = v.body && this.physics.isAlive(v.body) ? v.body.translation(P) : null;
       if (!p || Math.abs(p.x - x) > 14 || Math.abs(p.z - z) > 14 || Math.abs(p.y - y) > 2.2) continue;
@@ -158,10 +169,108 @@ export class Cabin {
       const dx = p.x - x; const dz = p.z - z; const l = Math.hypot(dx, dz) || 1;
       const ahead = (dx * Math.sin(heading) - dz * Math.cos(heading)) / l;
       const score = d + (1 - ahead) * 0.9 + (v === this.last ? -0.3 : 0);
-      if (score < least) { least = score; best = v; this.nearest = d; }
+      found.push({ vehicle: v, distance: d, score });
     }
-    this.last = best;
-    return best ? { vehicle: best, distance: this.nearest } : null;
+    found.sort((a, b) => a.score - b.score);
+    const best = found.find((f) => this._reachable(f.vehicle)) ?? null;
+    this.last = best && best.vehicle;
+    return best && { vehicle: best.vehicle, distance: best.distance };
+  }
+
+  /** Is there a way to one of its doors? Asked every frame, looked up a few times a second. */
+  _reachable(vehicle) {
+    let t = this.tried.get(vehicle);
+    if (!t) this.tried.set(vehicle, t = { at: -Infinity, ok: false });
+    if (this.looks - t.at >= LOOKS) { t.at = this.looks; t.ok = this._plan(vehicle) !== null; }
+    return t.ok;
+  }
+
+  /** `doorsOf` as the vehicle stands: on a slope across it leans over who stands below it, and he stands further off. */
+  doors(vehicle) {
+    this._frame(vehicle);
+    const lean = 2 * (qv.x * qv.y + qv.w * qv.z);                                // height that one metre to the right gains
+    const { height } = vehicle.spec.dims;
+    return doorsOf(vehicle.spec).map((d) => ({ ...d, x: d.x + d.side * Math.min(TALL, height - 0.3) * clamp(-lean * d.side, 0, 0.35) }));
+  }
+
+  /** m that are free beside the body of a vehicle between two places along it, at most 0.8. */
+  _gap(vehicle, side, from, to) {
+    const { STATIC, VEHICLE } = this.physics.GROUPS;
+    const w = vehicle.spec.dims.width / 2 - 0.05;
+    const a = Math.min(from, to) - 0.2; const b = Math.max(from, to) + 0.2; const n = Math.ceil((b - a) / 0.35);
+    this._frame(vehicle);
+    const out = toWorld(ZERO, qv, side, 0, 0, {});
+    let least = 0.85;
+    for (let i = 0; i <= n; i++) {
+      for (const y of [0.45, 1]) {
+        toWorld(P, qv, side * w, y, a + ((b - a) * i) / n, V);
+        const hit = this.physics.raycast(V, out, least, STATIC | VEHICLE, { exclude: vehicle.body });
+        if (hit) least = hit.distance;
+      }
+    }
+    return least - 0.05;
+  }
+
+  /** Can he stand at a door, and walk away from there? */
+  _stands(vehicle, door) {
+    return this._free(vehicle, door.x, door.z, vehicle.seats[door.seat]) && (vehicle.spec.wheels === 2 || this._gap(vehicle, door.side, door.z, door.z) >= CABIN.wide);
+  }
+
+  /** Where he can stand at one end of a vehicle to go in beside it: vehicle frame, or null. */
+  _mouth(vehicle, x, z) {
+    for (const k of [1, 0.45]) if (this._free(vehicle, x * k, z, { x: x * k, z })) return { x: x * k, z };
+    return null;
+  }
+
+  /** The ways between a vehicle and its neighbour to a door, through which he fits sideways: `{ door, mouth }`, from the nose and from the tail. */
+  _narrows(vehicle, door) {
+    const box = boxOf(vehicle.spec.dims); const list = [];
+    if (vehicle.spec.wheels === 2 || !this._free(vehicle, door.x, door.z, vehicle.seats[door.seat], false)) return list;
+    for (const z of [box.nose - 0.5, box.tail + 0.5]) {
+      const gap = this._gap(vehicle, door.side, clamp(z, box.nose, box.tail), door.z);
+      if (gap < CABIN.gap) continue;
+      const x = door.side * Math.min(box.w + gap / 2, Math.abs(door.x));
+      const mouth = this._mouth(vehicle, x, z);
+      if (mouth) list.push({ door: { ...door, x }, mouth });
+    }
+    return list;
+  }
+
+  /**
+   * The way in from where he stands.
+   * @returns {{ door: object, corners: { x, z }[], narrow: { x, z }|null } | null} null when no door can be reached
+   */
+  _plan(vehicle) {
+    const { walker } = this;
+    const doors = this.doors(vehicle);
+    toLocal(P, qv, walker.x, walker.y, walker.z, L);
+    const from = { x: L.x, z: L.z }; const box = boxOf(vehicle.spec.dims);
+    const start = { x: walker.x, y: walker.y, z: walker.z };
+    let best = null; let least = Infinity;
+    const look = (door, goal, narrow, extra) => {
+      const air = Math.max(AIR, Math.abs(door.x) - box.w);
+      const seen = [];
+      for (const dir of [1, -1]) {
+        const corners = wayRound(box, from.x, from.z, goal.x, goal.z, narrow ? AIR : air, dir);
+        const direct = !corners.length;
+        if (direct && dir < 0) break;                                            // the same way again
+        const way = [...corners, goal];
+        let length = extra; let { x, z } = from;
+        for (const c of way) { length += Math.hypot(c.x - x, c.z - z); x = c.x; z = c.z; }
+        seen.push({ way, corners, length });
+      }
+      for (const { way, corners, length } of seen.sort((a, b) => a.length - b.length)) {
+        if (length >= least) return;
+        let a = start;
+        const free = way.every((c) => { const b = { ...this._at(vehicle, c.x, c.z) }; const ok = walker.clear(a, b, vehicle.body); a = b; return ok; });
+        if (!free) continue;
+        least = length; best = { door, corners: narrow ? way : corners, narrow };
+        return;
+      }
+    };
+    for (const door of doors) if (this._stands(vehicle, door)) look(door, door, null, door.cost);
+    if (!best) for (const door of doors) for (const n of this._narrows(vehicle, door)) look(n.door, n.mouth, n.mouth, door.cost + 0.5 + Math.abs(n.mouth.z - door.z));
+    return best;
   }
 
   /** Where he stands at a door, in the world: writes `W`. Height: what is solid there. */
@@ -172,11 +281,11 @@ export class Cabin {
     return out;
   }
 
-  /** Is there room to stand at a place beside the vehicle, and nothing solid between it and the seat? */
-  _free(vehicle, x, z, seat = vehicle.seats[0]) {
+  /** Is there room to stand at a place beside the vehicle, and nothing solid between it and the seat? Leaves the place in `W`. `room` false: only the second. */
+  _free(vehicle, x, z, seat = vehicle.seats[0], room = true) {
     this._at(vehicle, x, z);
     if (Math.abs(W.y - P.y - (toWorld(P, qv, x, 0, z, V).y - P.y)) > 0.75) return false;       // a drop or a wall beside it
-    if (!this.walker.room(W.x, W.y, W.z, vehicle.body)) return false;
+    if (room && !this.walker.room(W.x, W.y, W.z, vehicle.body)) return false;
     const { STATIC } = this.physics.GROUPS;
     toWorld(P, qv, clamp(seat.x, -0.6, 0.6), 0.95, seat.z, V);
     const dx = W.x - V.x; const dy = W.y + 0.95 - V.y; const dz = W.z - V.z;
@@ -188,37 +297,38 @@ export class Cabin {
   /** Go to a vehicle and get in. @returns {boolean} false when no door can be reached */
   enter(vehicle) {
     if (this.phase || !this.usable(vehicle)) return false;
-    const { walker } = this;
-    this._frame(vehicle);
-    toLocal(P, qv, walker.x, walker.y, walker.z, L);
-    const box = boxOf(vehicle.spec.dims);
-    const { x, z } = L;
-    let best = null; let least = Infinity;
-    for (const door of doorsOf(vehicle.spec)) {
-      const way = wayRound(box, x, z, door.x, door.z);
-      let length = door.cost; let px = x; let pz = z;
-      for (const c of [...way, door]) { length += Math.hypot(c.x - px, c.z - pz); px = c.x; pz = c.z; }
-      if (length >= least || !this._free(vehicle, door.x, door.z, vehicle.seats[door.seat])) continue;
-      best = door; least = length; this.corners = way;
-    }
-    if (!best) return false;
-    this.vehicle = vehicle; this.door = best;
+    const plan = this._plan(vehicle);
+    if (!plan) return false;
+    this.vehicle = vehicle; this.door = plan.door; this.corners = plan.corners; this.narrow = plan.narrow;
+    this.near = Infinity; this.stuck = 0; this.close = false; this.tight = false;
     this._go('walk');
     return true;
   }
 
   _go(phase) { this.phase = phase; this.t = 0; }
 
-  /** Give the way up. */
-  cancel() {
-    if (this.phase !== 'walk' && this.phase !== 'align' && this.phase !== 'force') return;
+  /** Before the door is open: on the way, or at the lock. */
+  get coming() { return this.phase === 'walk' || this.phase === 'squeeze' || this.phase === 'align' || this.phase === 'force'; }
+
+  /** Give the way up. From between two vehicles he goes back out first; `now`: he stands there at once. */
+  cancel(now = false) {
+    if (this.phase !== 'back') {
+      if (!this.coming) return;
+      if (this.tight) { this._go('back'); this.vehicle = null; } else { this.phase = null; this.vehicle = null; this.on('cancel'); return; }
+    }
+    if (now) this._outside();
+  }
+
+  _outside() {
+    const { mouth, walker } = this;
+    if (this.tight) { this.tight = false; walker.place(mouth.x, mouth.y, mouth.z, walker.heading); }
     this.phase = null; this.vehicle = null;
     this.on('cancel');
   }
 
   /** Put him behind the wheel without a way (start, load, missions). */
   sit(vehicle) {
-    this.vehicle = vehicle; this.door = doorsOf(vehicle.spec)[0]; this.time = 0;
+    this.vehicle = vehicle; this.door = doorsOf(vehicle.spec)[0]; this.time = 0; this.tight = false;
     this.walker.remove();
     this._seated();
   }
@@ -229,6 +339,8 @@ export class Cabin {
     this.t += h;
     const v = this.vehicle;
     if (this.phase === 'walk') return this._walk(h);
+    if (this.phase === 'squeeze') return this._squeeze(h);
+    if (this.phase === 'back') return this._back(h);
     if (this.phase === 'align') return this._align();
     if (this.phase === 'force') { if (this.t >= CABIN.force) { this.on('forced'); this._hold(); } return this._stand(); }
     if (this.phase === 'pull') { v.setInput(HOLD); if (this.t >= CABIN.pull) this._board(); return null; }
@@ -239,26 +351,67 @@ export class Cabin {
     return null;
   }
 
-  _stand() { const c = this.command; c.push = 0; c.dx = c.dz = 0; c.strafe = 0; c.face = this.heading; return c; }
+  _stand() { const c = this.command; c.push = 0; c.dx = c.dz = 0; c.strafe = 0; c.face = this.heading; c.glide = this.tight ? this.spot : null; return c; }
 
-  _walk() {
+  /** Sideways along the vehicle to its door, in its own frame: nothing holds him up, and his chest is to the vehicle. */
+  _squeeze(h) {
+    const { vehicle, door, command: c } = this;
+    if (this.t > CABIN.patience || !this.usable(vehicle)) { this.cancel(); return this._stand(); }
+    const box = boxOf(vehicle.spec.dims); const at = this.local;
+    const end = clamp(this.narrow.z, box.nose - 0.12, box.tail + 0.12);
+    const inside = Math.abs(at.x - door.x) < 0.02 || (at.z - end) * Math.sign(door.z - end) > 0;
+    const goal = inside ? door : { x: door.x, z: end };
+    const dx = goal.x - at.x; const dz = goal.z - at.z; const d = Math.hypot(dx, dz); const step = CABIN.squeeze * h;
+    const k = d > step ? step / d : 1;
+    at.x += dx * k; at.z += dz * k;
+    this._keep(vehicle, at.x, at.z);
+    this.heading = headingOfQuat(qv);
+    if (inside && k === 1) { this._begin(); return this._stand(); }
+    c.push = 0; c.strafe = undefined; c.glide = this.spot;
+    c.face = this.heading + (door.z < at.z ? 0 : Math.PI) + door.side * (door.z < at.z ? -0.8 : 0.8);
+    return c;
+  }
+
+  /** Feet at a place beside the vehicle, into `spot`. */
+  _keep(vehicle, x, z) { const { spot } = this; this._at(vehicle, x, z); spot.x = W.x; spot.y = W.y; spot.z = W.z; }
+
+  /** Out again from between two vehicles, whatever has become of his. */
+  _back(h) {
+    const { spot, mouth, command: c } = this;
+    const dx = mouth.x - spot.x; const dz = mouth.z - spot.z; const d = Math.hypot(dx, dz); const step = CABIN.squeeze * h;
+    if (d <= step || this.t > CABIN.patience) { this._outside(); return null; }
+    spot.x += (dx / d) * step; spot.z += (dz / d) * step;
+    spot.y = this.physics.groundAt(spot.x, spot.z, spot.y + 1.1);
+    c.push = 0; c.strafe = undefined; c.glide = spot; c.face = Math.atan2(dx, -dz);
+    return c;
+  }
+
+  _walk(h) {
     const { walker, door, vehicle, command: c } = this;
     const speed = Math.abs(vehicle.state.speed);
     if (this.t > CABIN.patience || !this.usable(vehicle)) { this.cancel(); return null; }
     this._frame(vehicle);
     toLocal(P, qv, walker.x, walker.y, walker.z, L);
     if (boxDistance(boxOf(vehicle.spec.dims), L.x, L.z) > CABIN.reach + 3) { this.cancel(); return null; }
-    while (this.corners.length && Math.hypot(this.corners[0].x - L.x, this.corners[0].z - L.z) < 0.3) this.corners.shift();
+    while (this.corners.length && Math.hypot(this.corners[0].x - L.x, this.corners[0].z - L.z) < 0.3) { this.corners.shift(); this.near = Infinity; }
+    if (this.narrow && !this.corners.length) {
+      this.local.x = L.x; this.local.z = L.z; this.tight = true;
+      toWorld(P, qv, this.narrow.x, 0, this.narrow.z, this.mouth); this.mouth.y = walker.y;
+      this._go('squeeze');
+      return this._squeeze(h);
+    }
     const goal = this.corners[0] || door;
     const lx = goal.x - L.x; const lz = goal.z - L.z;
     const d = Math.hypot(lx, lz);
-    if (goal === door && (d < 0.16 || (d < 0.6 && this.t > 2.5))) {
+    this.close = goal === door && d < 1;
+    if (d < this.near - 0.01) { this.near = d; this.stuck = 0; } else this.stuck += h;
+    if (goal === door && (d < 0.16 || (d < 0.6 && this.stuck > 0.15))) {
       if (speed < 2.2) { this._begin(); return this._stand(); }
     }
     this.heading = headingOfQuat(qv);
     toWorld(ZERO, qv, lx, 0, lz, W);
     const l = Math.hypot(W.x, W.z) || 1;
-    c.dx = W.x / l; c.dz = W.z / l; c.push = 1;
+    c.dx = W.x / l; c.dz = W.z / l; c.push = 1; c.glide = null;
     let rest = d;
     if (goal !== door) rest = 9;
     c.strafe = clamp(rest * 9, CABIN.slow, CABIN.run) + speed;
@@ -322,7 +475,7 @@ export class Cabin {
       toLocal(P, qv, from.x, from.y, from.z, L);
       this.shift.x = L.x - local.x; this.shift.y = L.y - local.y; this.shift.z = L.z - local.z; this.shift.heading = angleTo(this.heading, this.walker.heading);
     }
-    this.walker.remove();
+    this.walker.remove(); this.tight = false;
     const who = this.who();
     if (who && vehicle.object3D) vehicle.object3D.add(who.object3D);
   }
@@ -331,7 +484,7 @@ export class Cabin {
     const { vehicle, door, local } = this;
     const bike = vehicle.spec.wheels === 2;
     const seat = vehicle.seats[door.seat];
-    this.time = bike ? CABIN.mount : CABIN.board;
+    this.time = bike ? CABIN.mount : door.seat ? CABIN.across : CABIN.board;
     local.z = door.z;
     if (this.phase === 'pull') { this.shift.x = this.shift.y = this.shift.heading = 0; this.shift.z = 0.85; }
     this._go('board');
@@ -374,18 +527,26 @@ export class Cabin {
 
   // ---- out --------------------------------------------------------------------------------
 
-  /** Places to get out to, the best first: `{ x, z, y, side, door }` in the world, `door` null where no clip fits. */
+  /**
+   * Places to get out to, the best first: `{ x, z, door, wx, wy, wz, narrow }`, `door` null where no clip fits. `narrow`: beside the door there is
+   * only room sideways; he goes on to `w…`, at the end of the vehicle.
+   */
   exits(vehicle) {
     const box = boxOf(vehicle.spec.dims);
     const list = [];
     const upright = upOf(vehicle.body.rotation(qv)) > 0.75;
-    if (upright) for (const door of doorsOf(vehicle.spec)) list.push({ x: door.x, z: door.z, door });
+    if (upright) {
+      for (const door of this.doors(vehicle)) {
+        if (this._stands(vehicle, door)) list.push({ x: door.x, z: door.z, door });
+        else for (const n of this._narrows(vehicle, door)) list.push({ x: n.mouth.x, z: n.mouth.z, door: n.door, narrow: n.mouth });
+      }
+    }
     for (const s of [-1, 1]) for (const k of [0.3, 0.75]) list.push({ x: s * (box.w + 0.45), z: box.nose + (box.tail - box.nose) * k, door: null });
     list.push({ x: 0, z: box.tail + 0.5, door: null }, { x: 0, z: box.nose - 0.5, door: null });
     const fits = [];
     for (const o of list) {
       if (!upright) { if (!this._beside(vehicle, o)) continue; } else if (!this._free(vehicle, o.x, o.z)) continue;
-      let danger = o.door ? o.door.cost * 0.1 : 1.5;
+      let danger = o.door ? o.door.cost * 0.1 + (o.narrow ? 0.6 + 0.1 * Math.abs(o.narrow.z - o.door.z) : 0) : 1.5;
       for (const v of this.vehicles().list) {
         if (v === vehicle || !v.body || v.body.isSleeping()) continue;
         v.body.translation(L); v.body.linvel(V);
@@ -440,10 +601,13 @@ export class Cabin {
     const { vehicle, exit, door } = this;
     let heading = headingOfQuat(vehicle.body.rotation(qv));
     if (!Number.isFinite(heading)) heading = this.walker.heading;
-    if (door) { this._at(vehicle, door.x, door.z); exit.wx = W.x; exit.wy = W.y; exit.wz = W.z; }
+    const { mouth, spot } = this;
+    mouth.x = exit.wx; mouth.y = exit.wy; mouth.z = exit.wz;
+    if (door) { this._keep(vehicle, door.x, door.z); exit.wx = spot.x; exit.wy = spot.y; exit.wz = spot.z; }
     this._free3D();
     this.phase = null; this.vehicle = null;
     this.on('out', { vehicle, x: exit.wx, y: exit.wy, z: exit.wz, heading, clip: Boolean(door) });
+    if (exit.narrow) { this.tight = true; this._go('back'); }
   }
 
   /** Character back into the scene. */
@@ -464,12 +628,14 @@ export class Cabin {
     let found = null;
     const bike = vehicle.spec.wheels === 2;
     const heading = headingOfQuat(vehicle.body.rotation(qv)) || 0;
-    for (const door of doorsOf(vehicle.spec)) {
-      if (!this._free(vehicle, door.x * (bike ? 0.4 : 1), door.z)) continue;
+    for (const door of this.doors(vehicle)) {
+      if (!this._free(vehicle, door.x * (bike ? 0.4 : 1), door.z) || (!bike && this._gap(vehicle, door.side, door.z, door.z) < CABIN.wide)) continue;
+      this._at(vehicle, door.x * (bike ? 0.4 : 1), door.z);
       found = { x: W.x, y: W.y, z: W.z, side: door.side };
       break;
     }
     if (!found && !force) return null;
+    if (!found && !bike) { const [e] = this.exits(vehicle); if (e) found = { x: e.wx, y: e.wy, z: e.wz, side: 0 }; }
     vehicle.body.translation(P); vehicle.body.linvel(V);
     if (!found) found = { x: P.x, y: this.physics.groundAt(P.x, P.z, P.y + 3) + (bike ? 0 : 0.1), z: P.z, side: 0 };
     if (bike) found.y = Math.max(found.y, P.y + 0.4);
@@ -483,7 +649,7 @@ export class Cabin {
   /** Once a frame, after the characters have been animated: where he is in the vehicle. */
   show() {
     const who = this.who();
-    if (!who || !this.vehicle || !who.object3D.parent || !this.inside && this.phase !== 'pull') return;
+    if (!who || !this.vehicle?.object3D || !who.object3D.parent || !this.inside && this.phase !== 'pull') return;
     const { position: p, quaternion: q } = who.object3D;
     const { local, vehicle } = this;
     if (this.phase === 'seated') { p.set(this.hip.x, this.hip.y, this.hip.z); if (vehicle.spec.wheels === 2) q.setFromAxisAngle(X, -RIDE.lean); else q.identity(); return; }

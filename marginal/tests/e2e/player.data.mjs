@@ -1,6 +1,7 @@
 /**
  * The player in the real Cascais with traffic: takes a car out of the traffic, drives from the station to the bay, and the
- * cameras in the narrow streets of the old town, on foot and at the wheel. Part names as arguments: `street`, `oldtown`, `views`.
+ * cameras in the narrow streets of the old town, on foot and at the wheel. In two car parks he gets into
+ * every car that is offered. Part names as arguments: `street`, `carpark`, `oldtown`, `views`.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -84,6 +85,62 @@ if (part('street')) await run({ task: 'player.data', sys: SYS, at: 'spawn.defaul
   await page.keyboard.press('KeyF'); await game.step(80);
   assert.equal((await state(game)).state, 'foot');
   await game.render(); await shot('data-7-bay');
+});
+
+if (part('carpark')) await run({ task: 'player.data', sys: SYS, at: 'spawn.default', world: 'data', quality: 'medium', time: 15, viewport: { width: 960, height: 540 } }, async ({ page, game, shot }) => {
+  let tried = 0; let offered = 0; let narrow = 0; let slowest = 0; let pictures = 0; const failed = []; const others = [];
+  for (const [x, z] of [[-251, -1015], [-358, 672]]) {
+    await game.teleport(x, z, 0); await game.step(30);
+    // A parked car is a real vehicle only while somebody is near. The slots with the nearest neighbours first.
+    const slots = await game.eval(() => {
+      const { player, traffic } = window.__game.ctx.systems; const p = player.position;
+      traffic.density(0);                                                        // nobody drives into him while he tries doors
+      const near = [...traffic._parking.records.values()].filter((r) => r.full && Math.hypot(r.slot.x - p.x, r.slot.z - p.z) < 70);
+      const beside = (r) => near.filter((o) => o !== r).map((o) => Math.hypot(o.slot.x - r.slot.x, o.slot.z - r.slot.z)).sort((m, n) => m - n)[1] ?? 99;
+      return near.map((r) => ({ r, d: beside(r) })).sort((m, n) => m.d - n.d).slice(0, 24).map(({ r }) => [r.slot.x, r.slot.z, r.slot.heading]);
+    });
+    assert.ok(slots.length >= 20, slots.length + ' parked cars');
+    for (const [sx, sz, sh] of slots) {
+      for (const end of [-1, 1]) {
+        // Behind it or in front of it, where there is room to stand.
+        await game.cmd('player.place', sx + Math.sin(sh) * end * 5, sz - Math.cos(sh) * end * 5, sh); await game.step(3);
+        const id = await game.eval(([x1, z1, e]) => {
+          const { ctx, cmd } = window.__game; const { vehicles, physics } = ctx.systems;
+          const v = vehicles.nearest(x1, z1, 1.2, (o) => o.parked); if (!v || v.spec.wheels === 2) return null;
+          const d = v.spec.dims; const f = v.forward; const p = v.body.translation(); const nose = d.wheelbase / 2 + d.overhangF;
+          const a = e > 0 ? nose + 0.9 : nose - d.length - 0.9;
+          const q = { x: p.x + f.x * a, z: p.z + f.z * a }; const y = physics.groundAt(q.x, q.z, p.y + 1.2);
+          const { STATIC, VEHICLE, TERRAIN, PROP } = physics.GROUPS;
+          if (Math.abs(y - p.y) > 0.6 || physics.shapeCast(new physics.RAPIER.Capsule(0.5, 0.3), { x: q.x, y: y + 1.1, z: q.z }, null, { x: 0, y: 1, z: 0 }, 0.02, STATIC | VEHICLE | TERRAIN | PROP)) return null;
+          cmd['player.place'](q.x, q.z, Math.atan2(p.x - q.x, q.z - p.z));
+          return v.id;
+        }, [sx, sz, end]);
+        if (id === null) continue;
+        tried++;
+        await game.step(12);
+        const s = await state(game);
+        if (s.target?.id !== id) { others.push([id, end, s.target?.id ?? null]); continue; }
+        offered++;
+        await page.keyboard.press('KeyF');
+        let ticks = 0; let tight = false; let now;
+        while ((now = await state(game)).state !== 'vehicle' && ticks < 420) {
+          if (now.cabin === 'squeeze' && !tight) { tight = true; narrow++; if (pictures < 2) { pictures++; await game.step(8); await game.render(); await shot('data-8-narrow-' + pictures); } }
+          await game.step(6); ticks += 6;
+        }
+        if (now.vehicle?.id !== id) failed.push([id, end, now.cabin, now.x, now.z]);
+        slowest = Math.max(slowest, ticks);
+        if (now.vehicle) {
+          await game.step(6); await page.keyboard.press('KeyF');
+          for (let i = 0; i < 40 && (await state(game)).state !== 'foot'; i++) await game.step(6);
+          assert.equal((await state(game)).state, 'foot', 'out of ' + id);
+        }
+        break;
+      }
+    }
+  }
+  console.log(`car parks: ${tried} tried, ${offered} offered, ${narrow} of them sideways, slowest ${(slowest / 60).toFixed(1)} s, failed ${JSON.stringify(failed)}, another one offered ${JSON.stringify(others)}`);
+  assert.ok(offered >= 30 && narrow >= 5, 'enough of them');
+  assert.deepEqual(failed, []);
 });
 
 if (part('oldtown')) await run({ task: 'player.data', sys: SYS.replace(',traffic', ''), at: 'meet.oldtown_square', world: 'data', quality: 'medium', time: 11, viewport: { width: 960, height: 540 } }, async ({ game, shot }) => {

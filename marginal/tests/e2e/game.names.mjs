@@ -30,9 +30,11 @@ await run({ task: 'game.names', page: 'index', world: 'data', quality: 'high' },
   assert.deepEqual(missing, [], 'names that are no longer in the scene');
   console.log(`${names.length} names, in the scene: ${names.filter((n) => MANIFEST.includes(n.split('.')[0])).join(' ')}`);
   // The car the player drives has the cube, whatever else stands near.
+  await session.game.cmd('freedrive.reset');
+  await session.game.step(5);
   const followed = await session.game.eval(() => {
-    const { freedrive, vehicles } = window.__game.ctx.systems;
-    return vehicles.list.filter((v) => v.followed).map((v) => v === freedrive.car);
+    const { player, vehicles } = window.__game.ctx.systems;
+    return vehicles.list.filter((v) => v.followed).map((v) => v === player.vehicle);
   });
   assert.deepEqual(followed, [true]);
 });

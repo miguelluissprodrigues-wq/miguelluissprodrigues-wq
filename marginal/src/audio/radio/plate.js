@@ -26,7 +26,7 @@ const ARROW = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"
 export class Plate {
   /** @param {{ root: HTMLElement, t: Function, onNext(): void, onPrev(): void }} o */
   constructor({ root, t, onNext, onPrev }) {
-    this.t = t; this.left = 0; this.shown = true; this.touch = null; this.words = ''; this.visible = null; const make = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.append(e); return e; };
+    this.t = t; this.left = 0; this.shown = true; this.touch = null; this.words = ''; this.state = -1; const make = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.append(e); return e; };
     this.el = make('div', ''); this.el.id = 'radio'; make('style', '', this.el).textContent = CSS;
     const button = (cls, svg, run) => { const b = make('button', cls, this.el); b.type = 'button'; b.tabIndex = -1; b.innerHTML = svg; b.addEventListener('click', (e) => { e.stopPropagation(); run(); }); return b; };
     this.prev = button('prev', ARROW('M15.5 4L7 12l8.5 8 2-2-6.2-6 6.2-6z'), onPrev); this.plate = make('div', 'plate', this.el); this.plate.innerHTML = NOTE; const w = make('div', 'words', this.plate); this.name = make('b', '', w); this.track = make('span', '', w); this.next = button('next', ARROW('M8.5 4L17 12l-8.5 8-2-2 6.2-6-6.2-6z'), onNext);
@@ -42,8 +42,8 @@ export class Plate {
 
   /** @param {number} dt s @param {boolean} on in a vehicle, playing @param {boolean} touch */
   update(dt, on, touch) {
-    if (on) this.left = Math.max(0, this.left - dt); const open = on && this.shown && this.left > 0; const state = `${on && this.shown && (open || touch)},${open},${touch}`; if (state === this.visible) return; this.visible = state;
-    this.el.hidden = !(on && this.shown && (open || touch)); this.plate.hidden = !open; this.prev.hidden = this.next.hidden = !(open && touch); this.note.hidden = open || !touch; this.el.classList.toggle('open', open);
+    if (on) this.left = Math.max(0, this.left - dt); const open = on && this.shown && this.left > 0; const seen = on && this.shown && (open || touch); const state = (seen ? 4 : 0) | (open ? 2 : 0) | (touch ? 1 : 0); if (state === this.state) return; this.state = state;
+    this.el.hidden = !seen; this.plate.hidden = !open; this.prev.hidden = this.next.hidden = !(open && touch); this.note.hidden = open || !touch; this.el.classList.toggle('open', open);
   }
 
   remove() { this.el.remove(); }

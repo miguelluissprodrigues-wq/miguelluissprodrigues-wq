@@ -57,9 +57,9 @@ export const PLANS = [['a', 'a1?', 'b', 'a!'], ['a', 'a-1?', 'a1', 'b!'], ['a', 
  * @param {(beat: number) => object} o.chordAt chord at a beat of the tune @param {string} o.mode @param {number} o.tonic
  * @param {number} o.lo @param {number} o.hi range, MIDI @param {string[]} o.cells @param {number} o.bars a multiple of 2 @param {number} o.beats beats a bar
  * @param {string[]} [o.plan] @param {number} [o.leap] @param {number} [o.strong] sixteenths between strong places (8; 12 in three-four) @param {string[]} [o.motifs] rows ready made
- * @returns {{ b: number, d: number, n: number, strong: boolean }[]} beats, beats, MIDI
+ * @returns {Generator<void, { b: number, d: number, n: number, strong: boolean }[]>} in slices; beats, beats, MIDI
  */
-export function makeTune(o) {
+export function* makeTune(o) {
   const { rng, chordAt, mode, tonic, lo, hi, cells, bars, beats } = o; const plan = o.plan || pick(PLANS, rng); const bar = beats * 4; const strongEvery = o.strong || (beats === 3 ? 12 : 8);
   const motifs = {}; const motif = (k) => (motifs[k] ||= makeMotif(rng, cells, { leap: o.leap }));
   const scale = MODES[mode]; const pitch = (deg) => { const k = Math.floor(deg / scale.length); return tonic + 12 * k + scale[deg - k * scale.length]; };
@@ -67,7 +67,7 @@ export function makeTune(o) {
   const home = lo + (hi - lo) * 0.42; let base = 0; while (pitch(base + 1) <= home) base++;
   const lift = [0, 1, 2, 0]; const out = []; let before = null; let same = 0;
   for (let u = 0; u < bars / 2; u++) {
-    const word = plan[u % plan.length]; const m = motif(word[0]); const move = parseInt(word.slice(1), 10) || 0; const rest = word.endsWith('!'); const open = word.endsWith('?');
+    const word = plan[u % plan.length]; const m = motif(word[0]); yield; const move = parseInt(word.slice(1), 10) || 0; const rest = word.endsWith('!'); const open = word.endsWith('?');
     const notes = m.filter((n) => !(rest || open) || n.at < bar); const here = [];
     if (rest || open) notes.push({ at: bar, dur: Math.round(bar * (rest ? 0.75 : 0.5)), step: rest ? 0 : 2, last: true });
     for (const n of notes) {
@@ -82,7 +82,7 @@ export function makeTune(o) {
       if (before !== null && Math.abs(p - before) > 12) p = nearest(before + 7 * Math.sign(p - before), passes, lo, hi, -Math.sign(p - before));
       here.push({ b: at / 4, d: n.dur / 4, n: p, strong: strong || long || !!n.last, last: !!n.last }); before = p;
     }
-    out.push(...here);
+    out.push(...here); yield;
   }
   return out;
 }

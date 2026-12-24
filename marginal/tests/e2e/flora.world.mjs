@@ -9,6 +9,9 @@ const HOME = [-160, -250, 0];
 const AWAY = [470, 200, 1];
 
 await run({ task: 'flora.world', sys: 'physics,debugworld,flora', at: HOME.join(','), quality: 'high' }, async ({ game }) => {
+  const programs = () => game.eval(() => window.__game.ctx.renderer.info.programs.map((p) => p.cacheKey).filter((k) => k.includes('flora')).sort());
+  const compiled = await programs();
+  assert.equal(compiled.length, 6, 'leaves, pictures, cover, grass and two kinds of shadow, all behind the loading screen');
   await game.cmd('debugworld.show', 'trees', false);
   await game.settle();
   await game.step(1);
@@ -93,6 +96,7 @@ await run({ task: 'flora.world', sys: 'physics,debugworld,flora', at: HOME.join(
     assert.deepEqual(await visit(AWAY), away);
   }
   assert.equal(home.bakes, 1);
+  assert.deepEqual(await programs(), compiled, 'nothing of flora is compiled at first sight');
   assert.ok(home.near > 0 && home.casters > 0 && home.cover > 0 && home.wild > 100);
   console.log('home', JSON.stringify(home), 'away', JSON.stringify(away));
 

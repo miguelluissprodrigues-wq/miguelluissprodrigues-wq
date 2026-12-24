@@ -19,7 +19,8 @@ export default {
     const rows = n4 ? [[0, 2, 3, 2, 4, 2, 3, 2], [0, 2, 3, 4, 3, 2, 3, 2], [0, 1, 2, 3, 4, 3, 2, 1]] : [[0, 2, 3, 4, 3, 2], [0, -1, 9, -1, 9, -1], [0, 2, 4, 3, 4, 2]];
     for (const s of P.sections) {
       const inner = P.voiced(s, 'viola', 2, 55, 70); const ring = (part, list, v, x) => { for (const c of list) if (!P.closing(s, c.at / P.beats)) P.add(part, s, c.at, c.beats * 1.01, x(c), v); };
-      for (const c of s.chords) {
+      for (const [k, c] of s.chords.entries()) {
+        if (k && k % 4 === 0) yield;
         if (!P.has(s, 'left', c.at / P.beats) || P.closing(s, c.at / P.beats)) continue;
         const root = P.low(c.bass, 38); const up = [root]; for (let p = root + 6; up.length < 5; p++) if (c.tones.slice(0, 4).includes(p % 12) && (up.length > 1 || p % 12 !== c.bass)) up.push(p);
         const row = rows[(wide + (s.kind === 'B' ? 1 : 0)) % 3]; const over = Math.min(c.beats, P.beats);
@@ -29,11 +30,11 @@ export default {
       yield;
       const o = { lo: 65, hi: s.kind === 'B' ? 86 : 82, cells: P.o.cells, leap: 0.14 };
       if (s.kind === 'A' || s.kind === 'B') {
-        const t = P.tune(s, o); P.sing('right', s, t, 0.82, { hold: 1.15 }); if (P.has(s, 'violin')) P.sing('violin', s, t, 0.72, { hold: 1.02 });
+        const t = yield* P.tune(s, o); P.sing('right', s, t, 0.82, { hold: 1.15 }); if (P.has(s, 'violin')) P.sing('violin', s, t, 0.72, { hold: 1.02 });
         // Sixths or thirds under the tune's long notes.
         if (s.kind === 'B' || P.has(s, 'inner')) for (const n of t) if (n.strong && n.d >= 1) { const c = P.chordAt(s, n.b); let p = n.n - 3; while (!c.tones.includes(p % 12)) p--; if (P.has(s, 'inner') || P.has(s, 'right')) P.add('right', s, n.b, n.d, p, 0.5, { double: true }); }
-      } else if (s.kind === 'C') { const t = P.tune(s, { ...o, name: 'middle', lo: 62, hi: 79 }); P.sing('violin', s, t, 0.8, { hold: 1.02 }); if (P.has(s, 'inner')) for (const n of t) if (n.last) { const c = P.chordAt(s, n.b + 1); [0, 1, 2].forEach((k) => P.add('right', s, n.b + 1 + k / 2, 0.9, P.low(c.tones[k], 74 + 3 * k), 0.46)); } }
-      else if (s.last) P.sing('right', s, P.tune({ ...s, pass: 0 }, { ...o, bars: 4 }), 0.66, { hold: 1.15 });
+      } else if (s.kind === 'C') { const t = yield* P.tune(s, { ...o, name: 'middle', lo: 62, hi: 79 }); P.sing('violin', s, t, 0.8, { hold: 1.02 }); if (P.has(s, 'inner')) for (const n of t) if (n.last) { const c = P.chordAt(s, n.b + 1); [0, 1, 2].forEach((k) => P.add('right', s, n.b + 1 + k / 2, 0.9, P.low(c.tones[k], 74 + 3 * k), 0.46)); } }
+      else if (s.last) P.sing('right', s, yield* P.tune({ ...s, pass: 0 }, { ...o, bars: 4 }), 0.66, { hold: 1.15 });
       if (s.last) P.close(s, [['left', 3, 43, 62, { roll: 0.12 }], ['right', 3, 67, 84, { roll: 0.16 }], ['cello', 1, 38, 50], ['viola', 1, 55, 67], ['violin', 1, 74, 86]], 0.55);
       yield;
     }

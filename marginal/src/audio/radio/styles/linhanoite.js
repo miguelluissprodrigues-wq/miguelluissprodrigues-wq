@@ -26,6 +26,7 @@ export default {
     for (const s of P.sections) {
       const pads = P.voiced(s, 'pad', 4, 53, 74); const stabs = P.voiced(s, 'stab', 3, 58, 76); const of = (list, b) => list[s.chords.indexOf(P.chordAt(s, b))].v; const open = (bar) => { const u = bar / Math.max(s.bars, 1); return s.kind === 'E' ? 0.6 - 0.5 * u : s.kind === 'A' ? 0.4 + 0.12 * s.pass + 0.25 * u : 0.15 + 0.75 * u; };
       for (let bar = 0; bar < s.bars; bar++) {
+        if (bar && bar % 2 === 0) yield;
         if (P.closing(s, bar)) break; const at = bar * 4; const turn = P.turning(s, bar); const eighth = bar % 8 === 7;
         P.drum('kick', s, bar, turn && s.kind !== 'I' ? '9...9...9.......' : '9...9...9...9...', 1); P.drum('clap', s, bar, eighth ? '....8.......8..5' : '....8.......8...', 0.8); P.drum('hat', s, bar, hat, 0.65); P.drum('open', s, bar, '..7...7...7...7.', 0.55, 0.4);
         P.drum('perc', s, bar, eighth ? '...6..4.6.6.4.44' : perc, 0.6); P.drum('shaker', s, bar, '4263426342634263', 0.45); if (bar === 0) P.drum('crash', s, bar, '6...............', 0.7);
@@ -39,7 +40,7 @@ export default {
       yield;
       if (P.has(s, 'pad')) for (const [i, c] of pads.entries()) { const same = i && c.chord.symbol === pads[i - 1].chord.symbol; if (same || P.closing(s, c.at / 4)) continue; let beats = c.beats; for (let k = i + 1; pads[k]?.chord.symbol === c.chord.symbol && beats < 8; k++) beats += pads[k].beats; c.v.forEach((n, j) => P.add('pad', s, c.at, beats, n, 0.72, { c: open(c.at / 4), double: j === 1 })); }
       // The riff: one bar, again and again; where the chord changes it bends to it.
-      if (P.has(s, 'hook')) { const t = P.tune({ ...s, kind: 'A', pass: 0, bars: 2 }, { name: 'hook', lo: 67, hi: 82, cells: this.cells, bars: 2, plan: ['a'], leap: 0.2 }); for (let bar = 0; bar < s.bars; bar += 2) for (const n of t) { const b = bar * 4 + n.b; if (P.has(s, 'hook', bar) && b < s.bars * 4) P.add('hook', s, b, Math.min(n.d, 0.5), P.inScale(s, b, n.n, 60, 90, 1), n.strong ? 0.8 : 0.62, { c: open(bar), soft: true }); } }
+      if (P.has(s, 'hook')) { const t = yield* P.tune({ ...s, kind: 'A', pass: 0, bars: 2 }, { name: 'hook', lo: 67, hi: 82, cells: this.cells, bars: 2, plan: ['a'], leap: 0.2 }); for (let bar = 0; bar < s.bars; bar += 2) for (const n of t) { const b = bar * 4 + n.b; if (P.has(s, 'hook', bar) && b < s.bars * 4) P.add('hook', s, b, Math.min(n.d, 0.5), P.inScale(s, b, n.n, 60, 90, 1), n.strong ? 0.8 : 0.62, { c: open(bar), soft: true }); } }
       if (s.last) P.close(s, [['kick', 0], ['bass', 1, 33, 45], ['stab', 3, 58, 76]], 0.7);
       yield;
     }

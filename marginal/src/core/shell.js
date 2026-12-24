@@ -267,6 +267,16 @@ class Page {
     };
   }
 
+  /** Opens another registered page, below this one. */
+  link(row, box) {
+    const run = () => {
+      const page = this.shell._pages.get(row.page);
+      if (page) this.shell._open({ ...page, parent: this.shell._page });
+    };
+    const b = this._button('go', box, run);
+    return { run, refresh: () => { b.textContent = this.t(row.key); } };
+  }
+
   pick({ option, row }, box) {
     const run = () => {
       row.set(option.value);
@@ -468,18 +478,20 @@ export class Shell {
   /**
    * A page of the pause menu until `ui` exists; its entry stands in the menu while the page does.
    * @param {string} id system id
-   * @param {{ title: string, rows: () => object[] }} page `title`: i18n key. `rows` is asked each time the page opens,
+   * @param {{ title: string, rows: () => object[], under?: string }} page `under`: id of the page that links to it; it has no entry
+   *   of its own then. `title`: i18n key. `rows` is asked each time the page opens,
    *   and again on `game:ready` when that comes while it is open; never inside this call. A row is
    *   `{ type, key, … }`, `key` its i18n key, `note` a second one below it, `id` for tests (default: the end of the key):
    *   - `action`: `run()`; `close: true` leaves the menu first
    *   - `choice` (a few) and `list` (many, on a page of their own): `options() → [{ value, key | text }]`, `get()`, `set(value)`;
    *     `close: true` on a list leaves the menu after a choice
    *   - `toggle`: `get()`, `set(boolean)`
+   *   - `link`: `page`, the id of another page, which then stands below this one
    *   - `range`: `min`, `max`, `step`, `big?` (step of the keys), `get()`, `set(number)`, `format(number) → string`
    * @returns {{ refresh(): void, remove(): void }} `refresh` when a value changed by itself
    */
-  page(id, { title, rows }) {
-    const page = { id, title, rows };
+  page(id, { title, rows, under = null }) {
+    const page = { id, title, rows, under };
     this._pages.set(id, page);
     // Its system is built again (a change of tier, a lost context) while the page is open: the old one stands, out of reach,
     // until all systems are up (`_rebuilt`).
@@ -498,7 +510,8 @@ export class Shell {
   }
 
   /**
-   * Rows of core's own settings, for pages that want them: `quality`, `language`, `saver`.
+   * Rows of core's own settings, for pages that want them: `quality`, `language`, `saver`, `counter`, and on a phone `goal`
+   * (Smooth or Sharp; null elsewhere).
    * @returns {Record<string, object>}
    */
   rows() {
@@ -526,6 +539,11 @@ export class Shell {
         type: 'choice', key: 'core.menu.language', options: () => [{ value: 'en', text: 'English' }, { value: 'pt', text: 'Português' }],
         get: () => i18n.lang, set: (lang) => this._setLanguage(lang),
       },
+      goal: config.phone ? {
+        type: 'choice', key: 'core.menu.goal', note: 'core.menu.goalNote', options: () => ['smooth', 'sharp'].map((value) => ({ value, key: 'core.menu.' + value })),
+        get: () => (config.get('gfx.goal') === 'sharp' ? 'sharp' : 'smooth'), set: (v) => config.set('gfx.goal', v),
+      } : null,
+      counter: { type: 'toggle', key: 'core.menu.counter', ...pressed('gfx.counter', false) },
       saver: { type: 'toggle', key: 'core.menu.saver', note: 'core.menu.saverNote', ...pressed('frame.cap30', false) },
     };
   }
@@ -739,7 +757,7 @@ export class Shell {
     }
     const own = ['core.controls', 'core.picture'];
     const title = !!this._titleContext;                // over the title: only what is not about a running game
-    const pages = [...this._pages.values()].filter((p) => !title || own.includes(p.id)).sort((a, b) => own.indexOf(a.id) - own.indexOf(b.id));
+    const pages = [...this._pages.values()].filter((p) => !p.under && (!title || own.includes(p.id))).sort((a, b) => own.indexOf(a.id) - own.indexOf(b.id));
     this._pauseMenu.set([
       title ? { id: 'back', key: 'core.title.back', run: () => this.closePause() } : { key: 'core.shell.resume', run: () => this.closePause() },
       { key: 'core.shell.language', run: () => this._toggleLanguage() },
@@ -796,13 +814,36 @@ export class Shell {
     this.page('core.picture', {
       title: 'core.menu.picture',
       rows: () => {
-        const { quality, saver } = this.rows();
+        const { quality, goal, counter, saver } = this.rows();
         const readout = {
           type: 'toggle', key: 'core.menu.readout', get: () => !!this.overlay && this.overlay.visible, set: (on) => this.overlay?.show(on),
         };
-        return [quality, saver, readout];
+        return [...(goal ? [goal] : []), quality, counter, { type: 'link', key: 'core.menu.advanced', page: 'advanced' }, saver, readout];
       },
     });
+    // Every knob of the picture (`gfx.knobs`): automatic, or a level that stays. Its id has no `core.` before it so that `ui`, which
+    // draws core's own pages itself, shows this one.
+    this.page('advanced', { title: 'core.menu.advanced', under: 'core.picture', rows: () => this._knobRows() });
+  }
+
+  _knobRows() {
+    const { gfx } = this.ctx;
+    const { goal, counter } = this.rows();
+    const { knobs } = gfx;
+    const list = knobs.list();
+    return [
+      ...(this.released ? [goal, counter].filter(Boolean) : []),                     // not on the picture page of `ui`
+      ...(list.some((d) => knobs.hand(d.id) !== null) ? [{ type: 'action', key: 'core.menu.allAuto', run: () => {
+        for (const d of list) knobs.setHand(d.id, null);
+        this._view?.refresh();
+      } }] : []),
+      ...list.map((d) => ({
+        type: 'choice', id: d.id, key: d.label,
+        options: () => [{ value: 'auto', key: 'core.menu.auto' }, ...knobs.choices(d.id).map((value) => ({ value, key: d.levels[value] }))],
+        get: () => knobs.hand(d.id) ?? 'auto',
+        set: (v) => knobs.setHand(d.id, v === 'auto' ? null : v),
+      })),
+    ];
   }
 
   _inGame() {

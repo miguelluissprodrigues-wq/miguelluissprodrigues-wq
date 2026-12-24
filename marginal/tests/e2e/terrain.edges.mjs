@@ -277,7 +277,8 @@ for (const quality of ['low', 'high']) {
         const near = ctx.config.quality === 'low' || ctx.config.quality === 'medium' ? 100 : 150;          // A.6
         const bad = [];
         for (const { key, distance, size } of cmd['terrain.sizes']()) {
-          if (size === 512 ? distance <= near : distance > near + 20) bad.push(`${key}: ${size} at ${distance.toFixed(0)} m`);
+          if (size === 512 && distance <= near) bad.push(              // a large map stays while its quadrant stands: nothing is painted twice for less
+            `${key}: ${size} at ${distance.toFixed(0)} m`);
         }
         return bad;
       }), [], `${quality}: map sizes at ${x},${z}`);

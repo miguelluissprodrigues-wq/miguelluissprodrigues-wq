@@ -5,7 +5,7 @@
  * `detail`: 0 distant (LOD1), 1 near on Low, 2 near elsewhere (relief in the light).
  */
 import {
-  AddEquation, Color, CustomBlending, DoubleSide, DstColorFactor, OneFactor, OneMinusDstColorFactor, ShaderMaterial, Vector4, ZeroFactor,
+  AddEquation, Color, CustomBlending, DoubleSide, DstColorFactor, OneFactor, OneMinusDstColorFactor, ShaderMaterial, Vector2, Vector4, ZeroFactor,
 } from 'three';
 import { SODIUM as SODIUM_HEX, WARM as WARM_HEX } from './lamps.js';
 import { CODE } from './writer.js';
@@ -31,6 +31,8 @@ export function sharedUniforms(ctx, detail, atlas) {
     uStrPixel: { value: 0.0015 },
     /** Distances: draped pools fade out from x to y, flat ones out from z to w; glow until w. */
     uStrReach: { value: new Vector4(250, 320, 700, 1000) },
+    /** Factors on the reach of the near and of the far models of furniture. */
+    uStrStand: { value: new Vector2(1, 1) },
     uStrGain: { value: new Vector4(1, 1, 1, 1) },   // pools, glow, walls, heads (debugging and tuning)
   };
 }
@@ -253,7 +255,7 @@ float strCover(float at, float half_) {
 
 /** Fences and railings: bars and wires as shares of a pixel, so that they turn into a veil and never shimmer. */
 export function panelMaterial(ctx, shared, detail) {
-  return solid(ctx, shared, Math.min(detail, 1), { side: DoubleSide, transparent: true, depthWrite: false }, {
+  return solid(ctx, shared, Math.min(detail, 1), { side: DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true }, {
     key: '.panel',
     vertexHead: 'attribute vec2 aUv; varying vec2 vStrUv;',
     vertex: 'vStrUv = aUv * 0.01;',
@@ -280,19 +282,33 @@ float strBar(float x, float every, float half_, float px) { return clamp((half_ 
 }
 
 /** Street furniture: instanced, colours per vertex, signs from the atlas, lamps and lenses that shine. */
-export function propMaterial(ctx, shared, detail, glass = false) {
+export function propMaterial(ctx, shared, detail, glass = false, standing = false) {
   const { gfx } = ctx;
-  const params = glass ? { transparent: true, opacity: 0.28, depthWrite: false, roughness: 0.08, metalness: 0 } : { roughness: 0.7 };
-  return gfx.extendMaterial(gfx.registerMaterial(gfx.litMaterial(params)), {
-    key: `streets.prop.${detail}${glass ? '.glass' : ''}`,
-    uniforms: shared,
-    vertexHead: `
-attribute vec4 aTint; attribute vec4 aCode; attribute vec4 aProp; attribute vec3 aHue;
-varying vec3 vStrTint; flat varying vec2 vStrCode; varying vec2 vStrUv; flat varying vec4 vStrProp; varying float vStrUp;`,
-    vertexTransform: `
+  // Of the batch of things that stand still (stands.js): what is too near or too far is left out here, by the measure of `PropMeshes`.
+  const own = standing ? {
+    head: 'attribute vec4 aTint; attribute vec4 aStand; attribute vec4 aFoot; uniform vec2 uStrStand;',
+    code: `
+  vStrTint = pow(aTint.rgb / 255.0, vec3(2.2));
+  vStrCode = vec2(aTint.a, 0.0); vStrUv = uv; vStrProp = aStand;
+  float strNear = floor(aFoot.w / 256.0);
+  float strAway = distance(position + aFoot.xyz * 0.001, cameraPosition);
+  vStrUp = 1.0;
+  if (strAway < strNear * uStrStand.x || strAway > (aFoot.w - 256.0 * strNear) * 4.0 * uStrStand.y) transformed = vec3(0.0);`,
+  } : {
+    head: 'attribute vec4 aTint; attribute vec4 aCode; attribute vec4 aProp; attribute vec3 aHue;',
+    code: `
   vStrTint = pow(aTint.rgb, vec3(2.2));
   if (aCode.x > ${P.HUE}.0 - 0.5 && aCode.x < ${P.HUE}.0 + 0.5) vStrTint *= aHue;
   vStrCode = aCode.xy; vStrUv = uv; vStrProp = aProp; vStrUp = position.y;`,
+  };
+  const params = glass ? { transparent: true, opacity: 0.28, depthWrite: false, roughness: 0.08, metalness: 0 } : { roughness: 0.7 };
+  return gfx.extendMaterial(gfx.registerMaterial(gfx.litMaterial(params)), {
+    key: `streets.${standing ? 'stand' : 'prop'}.${detail}${glass ? '.glass' : ''}`,
+    uniforms: shared,
+    vertexHead: `
+${own.head}
+varying vec3 vStrTint; flat varying vec2 vStrCode; varying vec2 vStrUv; flat varying vec4 vStrProp; varying float vStrUp;`,
+    vertexTransform: own.code,
     fragmentHead: `
 uniform sampler2D uStrDetail; uniform sampler2D uStrAtlas; uniform float uNight; uniform vec3 uStrWarm; uniform vec3 uStrSodium; uniform vec4 uStrGain;
 varying vec3 vStrTint; flat varying vec2 vStrCode; varying vec2 vStrUv; flat varying vec4 vStrProp; varying float vStrUp;
@@ -536,4 +552,53 @@ void main() {
   ${low ? '#include <colorspace_fragment>' : ''}
 }`,
   });
+}
+
+/**
+ * The ribbons of `farroads.js`, on a material that already looks like asphalt: they are drawn right after the ground, and lie on it however coarse it
+ * is: they win over ground up to a few metres nearer than they are. All other things come later and hide them as they should.
+ */
+export function roadMaterial(ctx, asphalt) {
+  const material = ctx.gfx.extendMaterial(asphalt, {
+    key: 'zz.streets.road',
+    uniforms: {},
+    vertexHead: 'attribute vec4 aRoad; attribute vec4 aLane; varying vec4 vRoad; varying vec4 vLane;',
+    vertexTransform: 'vRoad = aRoad * vec4(0.001, 0.001, 0.001, 0.01); vLane = aLane * vec4(1.0, 1.0, 0.04, 1.0);',
+    fragmentHead: `varying vec4 vRoad; varying vec4 vLane;
+/** Cover of a line of a width at a distance from its middle; far away it gets no thinner than a pixel, only fainter. */
+float roadLine(float off, float wide, float pixel) {
+  float h = max(wide, pixel) * 0.5;
+  return clamp((h - abs(off)) / max(pixel, 1e-4) + 0.5, 0.0, 1.0) * wide / (2.0 * h);
+}
+float roadDash(float along, float on, float period) {
+  float w = max(fwidth(along), 1e-4);
+  float a = abs(mod(along, period) - on * 0.5);
+  return mix(clamp((on * 0.5 - a) / w + 0.5, 0.0, 1.0), on / period, smoothstep(0.2, 0.6, w / period));
+}`,
+    fragmentColor: `
+{
+  float px = max(fwidth(vRoad.x), 1e-4);
+  float rank = vLane.w;
+  float edgeAt = vRoad.y - (rank < 0.5 ? 0.9 : 0.3);
+  float paint = rank < 1.5 ? roadLine(abs(vRoad.x) - edgeAt, 0.12, px) : 0.0;
+  if (vRoad.z < 20.0) paint = max(paint, roadLine(vRoad.x - vRoad.z, 0.12, px) * roadDash(vRoad.w, 4.0, 8.0));
+  if (vLane.y > 1.5) {                                // lines between lanes of one direction
+    float from = vRoad.z < 20.0 ? vRoad.x - vRoad.z : vRoad.x + vRoad.y;
+    float k = floor(abs(from) / vLane.z + 0.5);
+    if (k > 0.5 && k < vLane.y - 0.5) paint = max(paint, roadLine(abs(from) - k * vLane.z, 0.12, px) * roadDash(vRoad.w, 4.0, 12.0));
+  }
+  paint *= smoothstep(6.0, 14.0, vLane.x);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.62, 0.58), paint * 0.85);
+}`,
+    replace: [['project_vertex', `#include <project_vertex>
+  {
+    // As if it stood nearer by a fifth and at most a few metres: along the line of sight, so that it does not move on the screen.
+    float strNear = min(0.2 * -mvPosition.z, ${ctx.config.quality === 'low' ? '7.0' : '3.0'} + 0.02 * -mvPosition.z);
+    vec4 strAt = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + strNear, 1.0);
+    gl_Position.z = strAt.z / strAt.w * gl_Position.w;
+  }`]],
+  });
+  material.depthWrite = false;
+  material.name = 'streets.roads';
+  return material;
 }

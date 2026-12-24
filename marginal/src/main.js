@@ -142,6 +142,7 @@ async function start(ctx, { params, local, harness, app }) {
     time, input: ctx.input, scheduler, systems: host, gfx: drawer(ctx),
     stream: { update: () => ctx.stream && ctx.stream.update() },
     budget: () => (game.isPausedFor('loading') ? STREAM_BUDGET.loading : STREAM_BUDGET.play),
+    loading: () => !harness && game.isPausedFor('loading') && game.phase !== 'title',
     afterLateUpdate: () => game.afterLateUpdate(),
   });
   const { api, resolveReady } = createGameApi(ctx, loop, host);
@@ -216,7 +217,10 @@ async function start(ctx, { params, local, harness, app }) {
   game.loaded(!harness, releaseLoading);
   if (!harness) {
     game.shell.showTitle({ saved: !!save });
-    if (!flags.test) events.once('core:play', () => loadRest(ctx));
+    if (!flags.test) {
+      events.once('core:play', () => loadRest(ctx));
+      loop.warm(40, () => game.covered && !gfx.lost, () => gfx.render()).catch((error) => debug.error('core', error, 'warm'));
+    }
   }
   resolveReady(ctx);
 }

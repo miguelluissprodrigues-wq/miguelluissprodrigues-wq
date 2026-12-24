@@ -98,7 +98,7 @@ export class Game {
     const release = this.pause('loading');
     try {
       stream.setFocus(x, z);
-      await stream.settle();
+      await (stream.manual ? stream.settle() : stream.settlePlayable());       // the rest comes while he plays
       const physics = systems.physics;
       if (physics && physics.ensureAround) await stream.drain(physics.ensureAround(x, z, 80));
       if (turn !== this._teleports) return;            // a later teleport has taken over

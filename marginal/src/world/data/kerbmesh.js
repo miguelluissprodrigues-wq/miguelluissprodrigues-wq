@@ -17,12 +17,13 @@ const SKIRT = 0.04;                                 // faces reach this far belo
  * @param {object} tileData TileData
  * @param {number} q quadrant 0…3
  * @param {object} world
+ * @param {boolean} [topOnly] the walking surface alone; the other two groups are then empty
  * @returns {{ positions: Float32Array, normals: Float32Array, uvs: Float32Array,
  *   indices: Uint32Array, groups: { top, face, back } }}
  *   index ranges `{ start, count }`: `top` (the walking surface), `face` (carriageway
  *   side), `back` (far side and open ends). Empty arrays when the quadrant has no kerb.
  */
-export function buildKerbMesh(tileData, q, world) {
+export function buildKerbMesh(tileData, q, world, topOnly = false) {
   const { qStart, vertStart, xz, width } = tileData.kerbs;
   const raise = world.manifest.constants.kerbHeight;
   const strips = [];
@@ -75,6 +76,7 @@ export function buildKerbMesh(tileData, q, world) {
         side ? raise : s.edge(k - 1), side ? raise : s.edge(k));
     }
   };
+  if (topOnly) strips.length = 0;
   for (const s of strips) along(s, 0, 1);
   mesh.endGroup('face');
   for (const s of strips) {
@@ -99,7 +101,7 @@ export function buildKerbMesh(tileData, q, world) {
 function up(mesh, a, b, c) {
   const p = mesh.positions;
   const ny = (p[3 * b + 2] - p[3 * a + 2]) * (p[3 * c] - p[3 * a]) - (p[3 * b] - p[3 * a]) * (p[3 * c + 2] - p[3 * a + 2]);
-  if (ny > 1e-5) mesh.indices.push(a, b, c);
+  if (ny > 1e-5) mesh.index(a, b, c);
 }
 
 /** Cross-sections `[kerb x, z, back x, z, u]` of one kerb, close enough to follow the terrain. */
@@ -134,7 +136,7 @@ function sections(pts, width, world) {
   return { count: rows.length, at: (k) => rows[k], edge: (k) => edges[k], width, closed };
 }
 
-const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t];
 
 /** Append `b` to `rows`, first halving the span from `a` where the terrain bulges between them. */
 function split(rows, a, b, len, world) {

@@ -250,7 +250,7 @@ await run({ task: 'terrain.stream', sys: 'terrain', at: '-160,-250', quality: 'm
   await game.eval(() => { for (let k = 0; k < 250; k++) window.__game.step(1); });       // staging memory is freed
   await game.render();
   const end = await game.stats();
-  assert.equal(end.geometries, base.geometries);
+  assert.ok(end.geometries <= base.geometries, `${base.geometries} → ${end.geometries} geometries`);       // fewer: a batch that is never in view is never sent
   assert.ok(end.textures <= base.textures + 1, `${base.textures} → ${end.textures} textures`);
   const left = await game.eval(() => {
     const { ctx } = window.__game;

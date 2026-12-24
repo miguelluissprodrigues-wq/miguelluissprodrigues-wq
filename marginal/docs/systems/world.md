@@ -17,7 +17,7 @@ const world = await loadWorld({
   baseUrl: 'data/',                 // with trailing slash; prefixed to every path
   fetchJson: ctx.assets.json,       // (path) => Promise<object>
   fetchBytes: ctx.assets.bytes,     // (path) => Promise<ArrayBuffer | Uint8Array>
-  tileCacheSize: 48,                // optional; 48 is the default
+  tileCacheSize: 24,                // optional; 24 is the default, those of the rings counted
   onWarning: (text) => {},          // optional: told when height.png needed the second decoder
 });
 ```
@@ -312,3 +312,14 @@ Readings taken where section 15 is ambiguous or contradicts another rule:
   reads as the neighbouring class: the fixture's plane trees, 0.4 m from the kerb, get no `raise` and
   stand 12 cm deep in the pavement.
 - In the fixture the footbridge clears the street by about 3 m only.
+
+## Measuring what the world costs
+
+All need a browser but `stream.virtual` and take a copy of the project with `PERF_ROOT=<dir>`, so that two versions can be compared on the same busy machine.
+
+| script | tells |
+|---|---|
+| `tests/perf/world.cpu.mjs [--tier high]` | processor time of the main thread for the jobs of the five densest tiles, system by system |
+| `tests/perf/world.profile.mjs [--system terrain]` | the functions in which that time goes |
+| `tests/perf/world.calls.mjs [--list]` | draw calls by pass and object, buffers and textures sent, `preRender` of the world's systems, standing and turning at three places |
+| `tests/perf/stream.cost.mjs` | the same jobs by the clock, with their longest slices |

@@ -71,7 +71,7 @@ test('one hour: pieces and idents follow each other, no piece returns before ten
     const { t, context, nodes, settle, told } = rig(); t.on(station); await settle(); const live = []; let k = 0;
     while (context.currentTime < 3600) { t.pump(1 / 20); context.advance(1 / 20); if (++k % 20 === 0) await settle(); if (k % 200 === 0) live.push(nodes.live); }
     assert.ok(told.length >= 16, station + ': ' + told.length); const n = told.map((p) => p.number); for (let i = 0; i < n.length; i++) for (let j = i + 1; j < Math.min(n.length, i + 11); j++) assert.notEqual(n[i], n[j]); const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length; const a = mean(live.slice(10, 180)); const b = mean(live.slice(-170)); assert.ok(Math.abs(b - a) < 0.15 * a && Math.max(...live) < 200, `${station}: nodes ${a.toFixed(0)} → ${b.toFixed(0)}, most ${Math.max(...live)}`);
-    assert.equal(context.past, 0); const s = t.stats(); assert.equal(s.skipped, 0); assert.equal(s.missing, 0); t.off(); for (let i = 0; i < 40; i++) { t.pump(0.05); context.advance(0.05); } assert.equal(nodes.live, 0); assert.equal(context.sources.size, 0);
+    assert.equal(context.past, 0); const s = t.stats(); assert.equal(s.skipped, 0); assert.equal(s.missing, 0); t.off(); for (let i = 0; i < 40; i++) { t.pump(0.05); context.advance(0.05); } assert.equal(nodes.live, 3, 'only the hall stays, for the next station'); assert.equal(context.sources.size, 0);
   }
 });
 

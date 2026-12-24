@@ -28,6 +28,17 @@ const LAYOUTS = {
   /** Pools of lamplight: offset from the lamp in centimetres; seed, colour, share. */
   pool: [['position', Float32Array, 3, false], ['aOff', Int16Array, 2, false], ['aLamp', Uint8Array, 4, false]],
   shadow: [['position', Float32Array, 3, false]],
+  /**
+   * Ribbons of the roads (farroads.js): `aRoad` place across, half the width and place of the line between the directions in millimetres,
+   * centimetres along; `aLane` metres to the next junction, lanes a direction, width of a lane in 4 cm, rank.
+   */
+  road: [['position', Float32Array, 3, false], ['normal', Int8Array, 4, true], ['aRoad', Int16Array, 4, false], ['aLane', Uint8Array, 4, false]],
+  /**
+   * Furniture from afar (stands.js): `aTint` sRGB, its fourth byte the code of `P`; `aStand` seed, 0, lamplight, colour of the lamp;
+   * `aFoot`: way from the vertex to the middle of the thing in millimetres, and 256 · metres to which the near model is drawn + reach / 4.
+   */
+  stand: [['position', Float32Array, 3, false], ['normal', Int8Array, 4, true], ['aTint', Uint8Array, 4, false], ['aStand', Uint8Array, 4, true], ['uv', Uint16Array, 2, true],
+    ['aFoot', Int16Array, 4, false]],
 };
 
 /** Distance that stands for "no end here" in a frame, metres. */

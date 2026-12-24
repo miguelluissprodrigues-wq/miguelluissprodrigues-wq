@@ -11,6 +11,7 @@ import { MODELS, MODEL_NAMES, modelHeight, modelMesh } from '../../src/world/str
 import { lampLight, propLights, refresh } from '../../src/world/streets/lights.js';
 import { BlockBuilder, PropMeshes, capacities, castProp, footOf, modelOf } from '../../src/world/streets/props.js';
 import { AMBER, CYCLE, GREEN, RED, SignalStates, commonClocks, cycleState, lensBits } from '../../src/world/streets/signals.js';
+import { STILL, stand } from '../../src/world/streets/stands.js';
 import { Writer } from '../../src/world/streets/writer.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
@@ -78,7 +79,8 @@ test('instances: chosen by distance and frustum, meshes grow, removal empties th
   camera.updateMatrixWorld();
   const b = new BlockBuilder();
   for (let k = 0; k < 40; k++) b.add('bollard', k * 0.2 - 4, 0, -10, 0.5);       // near, in view
-  b.add('bollard', 0, 0, -60, 0);                   // far mesh
+  b.add('bollard', 0, 0, -60, 0);                   // seen in the batch of standing things
+  b.add('signal', 0, 0, -70, 0);                    // a far mesh of its own: its lenses change
   b.add('bollard', 0, 0, -400, 0);                  // out of reach
   b.add('bollard', 0, 0, 20, 0);                    // behind
   b.add('busShelter', 0, 0, -30, 0);
@@ -87,16 +89,47 @@ test('instances: chosen by distance and frustum, meshes grow, removal empties th
   props.update(camera, live);
   assert.equal(props.pools.bollard.near.n, 40);
   assert.equal(props.pools.bollard.near.mesh.count, 40);
-  assert.equal(props.pools.bollard.far.n, 1);
+  assert.equal(props.pools.bollard.far, null);
+  assert.deepEqual(props.count().models, { bollard: 41, busShelter: 1, signal: 1 });
+  assert.equal(props.pools.signal.far.n, 1);
   assert.equal(props.pools.busShelter.glass.n, 1);
   assert.ok(props.grown >= 1);
-  const m = props.pools.bollard.far.mesh.instanceMatrix.array;
-  assert.deepEqual([m[12], m[13], m[14], m[15]], [0, 0, -60, 1]);
+  const m = props.pools.signal.far.mesh.instanceMatrix.array;
+  assert.deepEqual([m[12], m[13], m[14], m[15]], [0, 0, -70, 1]);
+  // Nothing has moved: only the lenses are looked at, and sent only when they change.
+  const sent = () => [props.pools.signal.far.mesh.geometry.attributes.aProp.version, props.pools.bollard.near.mesh.instanceMatrix.version, props.pools.signal.far.mesh.instanceMatrix.version];
+  const before = sent();
+  props.update(camera, live);
+  assert.deepEqual(sent(), before);
+  props.update(camera, { bits: () => 4, water: null });
+  assert.deepEqual(sent(), [before[0] + 1, before[1], before[2]]);
+  assert.equal(props.pools.signal.far.mesh.geometry.attributes.aProp.array[1], 4);
   props.remove(block);
   props.update(camera, live);
   assert.equal(props.count().drawn, 0);
   props.dispose();
   assert.equal(root.children.length, 0);
+});
+
+test('a standing thing seen from afar is its far model at its place, and knows where its middle is', () => {
+  const w = new Writer('stand');
+  const heading = 0.7;
+  stand(w, 'lamp', 100, 20, -50, heading, { seed: 0.4, light: 0.5, tint: 1 });
+  const m = modelMesh('lamp', 'far');
+  assert.equal(w.n, m.p.length / 3);
+  assert.equal(w.indices.length, m.i.length);
+  const [position, , , prop, , foot] = w.data;
+  const [s, c] = [Math.sin(heading), Math.cos(heading)];
+  for (let v = 0; v < w.n; v++) {
+    const [x, y, z] = [m.p[3 * v], m.p[3 * v + 1], m.p[3 * v + 2]];
+    const at = [100 + c * x - s * z, 20 + y, -50 + s * x + c * z];
+    at.forEach((want, k) => assert.ok(Math.abs(position[3 * v + k] - want) < 1e-4));
+    [100, 20 + MODELS.lamp.middle, -50].forEach((want, k) => assert.ok(Math.abs(position[3 * v + k] + foot[4 * v + k] / 1000 - want) < 2e-3));
+    assert.deepEqual([foot[4 * v + 3] >> 8, 4 * (foot[4 * v + 3] & 255)], [MODELS.lamp.nearTo, MODELS.lamp.farTo]);
+    assert.deepEqual([...prop.subarray(4 * v, 4 * v + 4)], [102, 0, 128, 255]);
+  }
+  assert.ok(STILL.every((name) => Math.abs(MODELS[name].farTo - 4 * Math.round(MODELS[name].farTo / 4)) < 3 && MODELS[name].farTo <= 1020));
+  assert.ok(!STILL.includes('signal') && !STILL.includes('boatSail') && !STILL.includes('powerPole'));
 });
 
 test('a floating boat tilts with the water and keeps an upright frame', () => {
@@ -316,6 +349,6 @@ test('room for instances follows from the counts in the manifest and the reach o
   assert.ok(high.lamp.far >= Math.min(most, 8));
   const root = new Object3D();
   const props = new PropMeshes(root, { prop: new MeshBasicMaterial(), glass: new MeshBasicMaterial() }, { near: 1, far: 1 }, high);
-  assert.equal(props.pools.lamp.far.capacity, high.lamp.far);
+  assert.equal(props.pools.signal.far.capacity, high.signal.far);
   props.dispose();
 });

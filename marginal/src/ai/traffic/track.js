@@ -158,19 +158,48 @@ export class Track {
   }
 }
 
+const PIECE = 12;                      // samples of a track that share one bounding box
+
+/** Bounding boxes of a track, one for every `PIECE` samples: `[x0, x1, z0, z1, …]`. Made once. */
+function boxesOf(track) {
+  if (track.boxes) return track.boxes;
+  const { xs, zs, n } = track;
+  const out = track.boxes = new Float64Array(4 * Math.ceil((n + 1) / PIECE));
+  for (let k = 0, i = 0; i <= n; k += 4) {
+    let x0 = Infinity; let x1 = -Infinity; let z0 = Infinity; let z1 = -Infinity;
+    for (const end = Math.min(n + 1, i + PIECE); i < end; i++) {
+      if (xs[i] < x0) x0 = xs[i];
+      if (xs[i] > x1) x1 = xs[i];
+      if (zs[i] < z0) z0 = zs[i];
+      if (zs[i] > z1) z1 = zs[i];
+    }
+    out[k] = x0; out[k + 1] = x1; out[k + 2] = z0; out[k + 3] = z1;
+  }
+  return out;
+}
+
 /** Where two tracks come closer than `clear`: `[a0, a1, b0, b1]` in metres along each, or null. */
 export function overlap(A, B, clear) {
   const c2 = clear * clear;
   let a0 = Infinity; let a1 = -Infinity; let b0 = Infinity; let b1 = -Infinity;
-  for (let i = 0; i <= A.n; i++) {
-    const x = A.xs[i]; const z = A.zs[i];
-    for (let k = 0; k <= B.n; k++) {
-      const dx = B.xs[k] - x; const dz = B.zs[k] - z;
-      if (dx * dx + dz * dz > c2) continue;
-      if (i < a0) a0 = i;
-      if (i > a1) a1 = i;
-      if (k < b0) b0 = k;
-      if (k > b1) b1 = k;
+  const P = boxesOf(A); const Q = boxesOf(B);
+  for (let p = 0; p < P.length; p += 4) {
+    const x0 = P[p] - clear; const x1 = P[p + 1] + clear; const z0 = P[p + 2] - clear; const z1 = P[p + 3] + clear;
+    const i0 = (p / 4) * PIECE; const i1 = Math.min(A.n, i0 + PIECE - 1);
+    for (let q = 0; q < Q.length; q += 4) {
+      if (Q[q] > x1 || Q[q + 1] < x0 || Q[q + 2] > z1 || Q[q + 3] < z0) continue;
+      const k0 = (q / 4) * PIECE; const k1 = Math.min(B.n, k0 + PIECE - 1);
+      for (let i = i0; i <= i1; i++) {
+        const x = A.xs[i]; const z = A.zs[i];
+        for (let k = k0; k <= k1; k++) {
+          const dx = B.xs[k] - x; const dz = B.zs[k] - z;
+          if (dx * dx + dz * dz > c2) continue;
+          if (i < a0) a0 = i;
+          if (i > a1) a1 = i;
+          if (k < b0) b0 = k;
+          if (k > b1) b1 = k;
+        }
+      }
     }
   }
   if (a1 < 0) return null;

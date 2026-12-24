@@ -144,7 +144,7 @@ async function roam({ saved, ...o } = {}) {
   system.init();
   ctx.systems.freedrive = system;
   ctx.events.emit('player:spawn', {});
-  return { ...r, system, lines, frames(n) { for (let i = 0; i < n; i++) { r.go(1 / 60); system.update(1 / 60); } }, quit() { system.dispose(); r.end(); } };
+  return { ...r, system, lines, frames(n, each) { for (let i = 0; i < n; i++) { system.fixedUpdate(1 / 60); r.go(1 / 60); system.update(1 / 60); each?.(); } }, quit() { system.dispose(); r.end(); } };
 }
 const gap = (v, p) => { const t = v.body.translation(); return Math.hypot(t.x - p.x, t.z - p.z); };
 
@@ -213,4 +213,35 @@ test('saves: the waiting car comes back where it stood; the old form puts him at
   assert.deepEqual([old.player.state, old.system.car.type, old.system.car.color, old.system.waiting], ['vehicle', 'van_a', 0x123456, null]);
   old.quit();
   assert.throws(() => createFreedrive(r.ctx).deserialize({ v: 9 }), /version 9/);
+});
+
+test('every place of the page on the real map: a car waits, a motorcycle can be brought, and whoever walks away stays on the ground', { skip }, async () => {
+  for (const { id, track } of PLACES) {
+    const a = real.anchor(id);
+    const r = await roam({ given: real, at: [a.x, a.z], heading: a.heading });
+    const { system, player, lines, cmd } = r;
+    r.frames(2);
+    // `player:spawn` looks for a car within 15 m; a jump looks as far as the page does. He asked for nothing: nothing is refused.
+    assert.ok(!lines.some((l) => l.includes('noRoom')), `${id}: ${lines}`);
+    assert.ok(system.waiting ?? system.bring('hatch_a', { ground: track }), `${id}: no car, ${lines}`);
+    assert.ok(system.bring('moto_a'), id + ': no motorcycle');
+    if (id === 'meet.view_parede') assert.match(lines.at(-1), /above/, 'on the road above him');
+    let worst = 0; let where = null; let metres = 0;
+    for (let k = 0; k < 12; k++) {
+      const h = (k * Math.PI) / 6;
+      cmd['player.place'](a.x, a.z, h, a.y);
+      r.walk(Math.sin(h), -Math.cos(h));
+      const from = { ...player.position };
+      r.frames(60 * 8, () => {
+        const p = player.position;
+        const under = real.heightAt(p.x, p.z) - p.y;
+        if (player.phase !== 'swim' && under > worst) { worst = under; where = [k, p.x.toFixed(1), p.z.toFixed(1)]; }
+      });
+      r.input.axes.moveX = r.input.axes.moveY = 0;
+      metres += Math.hypot(player.position.x - from.x, player.position.z - from.z);
+    }
+    console.log(`${id}: ${metres.toFixed(0)} m on foot, at most ${worst.toFixed(2)} m under the ground, ${JSON.stringify(cmd['freedrive.scene']())}`);
+    assert.ok(worst < 0.12, `${id}: ${worst.toFixed(2)} m under the ground at ${where}`);
+    r.quit();
+  }
 });

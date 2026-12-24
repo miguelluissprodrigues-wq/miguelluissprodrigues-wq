@@ -213,6 +213,7 @@ export default function create(ctx) {
         driftSlow.addScaledVector(wind, dt * 0.35);
       }
       const { camera, env, gfx } = ctx;
+      if (ctx.game?.phase === 'play') pools.settle(camera);
       const { snap } = grid;
       uniforms.uCentre.value.set(
         Math.round(camera.matrixWorld.elements[12] / snap) * snap, Math.round(camera.matrixWorld.elements[14] / snap) * snap,

@@ -116,7 +116,7 @@ They see the world as of the last `step()` or `sync()`.
   2.1 mm on the steepest cliffs of the real terrain.
 - `groundAt` is exact on terrain. For the top of a deck pass a `fromY` above it: on a pier or bridge the
   default starts below the deck and returns the ground or sea bed underneath.
-- `ensureAround` resolves `false` when part of the circle is beyond the LOD0 ring: no colliders exist
+- `ensureAround` resolves `false` when part of the circle is beyond the reach of colliders or the LOD0 ring: no colliders exist
   there. It waits for quadrants the stream is still loading. After `stream.setFocus` await
   `stream.settle()` first, as `game.teleport` does.
 - `sync()` costs about as much as a step (0.1 ms with 25 awake boxes): call it once after moving a
@@ -195,8 +195,9 @@ other system's `update`. The object must be a child of the scene or of a group t
 
 ## Static colliders
 
-Built per LOD0 quadrant in jobs `physics.quad` (priority 0), one `createCollider` of at most 3000
-triangles per slice, and removed when the quadrant leaves LOD0.
+Built per LOD0 quadrant **within 200 m of the focus** (`REACH`, setting `physics.reach`) in jobs `physics.quad` (priority 0), one `createCollider` of about 600
+triangles per slice, and removed when the quadrant leaves LOD0 or lies 60 m beyond that reach. Houses that touch stay in one mesh, a pavement line with its island floor, too, however large:
+only a deck, or a pavement of more than 1,800 triangles, is cut where nobody asked. Ask `isBuilt` (or `vehicles.solidAt`), never `qlod`, whether something is solid.
 
 - **Buildings**: prisms, one trimesh per 125 m sub-chunk, non-solid kinds skipped. Party walls exist
   only above the eave of the neighbour behind them, and at least 2.5 m above the base. When that
@@ -212,6 +213,10 @@ triangles per slice, and removed when the quadrant leaves LOD0.
 Two deliberate differences from R5, both measured with a 1.2 t box sliding at 25 m/s: a row of cuboids
 stops it at the joints (to under 2 m/s in 8 of 8 runs) while one mesh costs only friction, and so do
 party walls that end in a façade line.
+
+**Rapier's bookkeeping.** `World.step` of Rapier 0.21 ends with a search for soft bodies through every collider, a call out of WebAssembly for each; with 3,000 colliders that was more than half of the step
+and most of a frame's garbage. `dropSoftBodies` in `index.js` turns it off, and takes the colliders of a removed body off Rapier's list by hand. So: no soft bodies, and remove bodies through `physics.removeBody` or
+`world.removeRigidBody`. After an update of Rapier the test "Rapier's own lists agree with its world" says whether this still holds.
 
 ## Terrain mode
 
@@ -248,7 +253,7 @@ awake, 0.12 ms in Node, 0.1 ms in Chromium (its clock has 0.1 ms steps; 95th per
 - Roofs are flat caps at the eave; pitched roofs and canopies are not solid.
 - A dynamic prop that is spawned inside a pavement (at terrain height) is thrown out of it: use
   `groundAt`.
-- Two seams keep their edges: meshes split at 3000 triangles, and decks cut at quadrant lines.
+- Two seams keep their edges: long decks and pavements split by triangles, and decks cut at quadrant lines.
 - `buildKerbMesh` for a whole quadrant is one slice (under 1.5 ms on the fixture, unknown on dense
   real tiles).
 ## Tests

@@ -4,15 +4,17 @@
  *
  * Vertex attribute `aSel` = colour below, colour above, index of the threshold, value: the fragment shows the
  * first colour while value < threshold. `aBit`: part that is drawn only when the bit is set in the person's
- * flags (0: always), and how much the figure's girth moves the vertex. `aBone` = two bones, weights.
+ * flags (0: always), how much the figure's girth moves the vertex, and how much light reaches it. `aBone` = two bones, weights.
  */
 import { B, REFERENCE, buildSkeleton, rotate } from '../skeleton.js';
-import { linear, mixHex } from './builder.js';
+import { Frame } from './body.js';
+import { gauss, linear, mixHex, smooth } from './builder.js';
 
-/** Texels of a row of the pose texture: 24 matrices of 3, then `LOOK` colours with a number in w each. */
+/** Texels of a row of the pose texture: 24 matrices of 3, then `LOOK` colours with a number in w each, then wounds: place on the reference body, radius. */
 export const CROWD_BONES = 24;                                // the joints, and the prop as number 23
 export const LOOK = { skin: 0, hair: 1, top: 2, sleeve: 3, bottom: 4, shoes: 5, hat: 6, extra: 7 };
-export const POSE_WIDTH = CROWD_BONES * 3 + 8;
+export const CROWD_WOUNDS = 2;
+export const POSE_WIDTH = CROWD_BONES * 3 + 8 + CROWD_WOUNDS;
 /** Numbers in w of the look texels. */
 export const PARAM = { sleeve: 0, leg: 1, hem: 2, neck: 3, skirt: 4, girth: 5, flags: 6, fade: 7 };
 export const BIT = { hair: 1, long: 2, cap: 3, brim: 4, helmet: 5, skirt: 6, prop: 7, pack: 8, apron: 9, tail: 10, front: 11 };
@@ -21,8 +23,16 @@ const PROP = 23; const ALWAYS = 7;                             // threshold 7 (f
 /** @param {boolean} far the simplest version @returns arrays for a BufferGeometry */
 export function buildCrowdGeometry(far) {
   const skel = buildSkeleton(REFERENCE);
+  const frame = new Frame({ female: false, shape: { girth: 1, belly: 0.06, bust: 0.12, muscle: 0.25, waist: 0.96 } }, skel);   // the same body as near by, in its clothes
   const pos = []; const nor = []; const sel = []; const bit = []; const bone = []; const wei = []; const idx = [];
-  const add = (p, n, s, bt, g, b0, b1, w1) => { pos.push(...p); nor.push(...n); sel.push(...s); bit.push(bt, g); bone.push(b0, b1); wei.push(1 - w1, w1); return pos.length / 3 - 1; };
+  const add = (p, n, s, bt, g, b0, b1, w1) => { pos.push(...p); nor.push(...n); sel.push(...s); bit.push(bt, g, shadeAt(p, bt)); bone.push(b0, b1); wei.push(1 - w1, w1); return pos.length / 3 - 1; };
+  /** Corners that see little of the sky, and on the head what is left of a face. */
+  const shadeAt = ([x, y, z], bt) => {
+    if (far || bt) return 1;
+    const ax = Math.abs(x); let k = 1 - 0.4 * gauss(y - 1.31, 0.05) * smooth(0.11, 0.15, ax) * smooth(0.24, 0.17, ax) - 0.35 * gauss(y - 0.82, 0.07) * smooth(0.06, 0.015, ax) - 0.35 * gauss(y - 1.52, 0.022) * smooth(0.02, -0.03, z);
+    if (y > 1.55 && z < -0.06) k -= 0.42 * gauss(y - 1.634, 0.013) * smooth(0.004, 0.02, ax) + 0.3 * gauss(y - 1.572, 0.008) * gauss(ax, 0.03);
+    return k;
+  };
   /** Rings: `[centre, axisX, axisZ, rx, rz, sel, bone0, bone1, w1]`. */
   const loft = (rings, cols, { bt = 0, girth = 1, capTop = true, capLow = true, turn = 0 } = {}) => {
     let prev = null;
@@ -41,6 +51,20 @@ export function buildCrowdGeometry(far) {
       prev = row;
     });
   };
+  /** Rings through the points of a function of the angle: `[point(angle), sel, bone0, bone1, w1]`. */
+  const skin = (rings, cols, girth, flip = false) => {
+    let prev = null;
+    rings.forEach(([at, s, b0, b1 = b0, w1 = 0], r) => {
+      const row = [];
+      for (let i = 0; i < cols; i++) {
+        const a = i / cols * 2 * Math.PI; const p = at(a); const q = at(a + 0.12); const o = at(a - 0.12); const up = rings[Math.min(rings.length - 1, r + 1)][0](a); const lo = rings[Math.max(0, r - 1)][0](a);
+        const u = [0, 1, 2].map((j) => q[j] - o[j]); const v = [0, 1, 2].map((j) => up[j] - lo[j]); const m = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; const l = (flip ? -1 : 1) * (Math.hypot(...m) || 1);
+        row.push(add(p, m.map((x) => x / l), s, 0, girth, b0, b1, w1));
+      }
+      if (prev) for (let i = 0; i < cols; i++) { const j = (i + 1) % cols; if (flip) idx.push(prev[i], row[j], prev[j], prev[i], row[i], row[j]); else idx.push(prev[i], prev[j], row[j], prev[i], row[j], row[i]); }
+      prev = row;
+    });
+  };
   const X = [1, 0, 0]; const Z = [0, 0, 1];
   const one = (c) => [c, c, ALWAYS, -9];
   const L = LOOK; const P = PARAM;
@@ -51,8 +75,9 @@ export function buildCrowdGeometry(far) {
   const T = far
     ? [[0.86, 0.15, 0.1, low, B.hips], [1.1, 0.135, 0.09, low, B.spine], [1.1, 0.135, 0.09, up, B.spine], [1.4, 0.17, 0.105, up, B.chest], [1.5, 0.06, 0.055, up, B.chest]]
     : [[0.855, 0.13, 0.09, low, B.hips], [0.92, 0.168, 0.112, low, B.hips], [1.04, 0.146, 0.095, low, B.hips, B.spine, 0.6], [1.13, 0.142, 0.092, low, B.spine], [1.13, 0.142, 0.092, up, B.spine],
-      [1.29, 0.17, 0.112, up, B.chest], [1.39, 0.172, 0.103, up, B.chest], [1.45, 0.13, 0.08, up, B.chest], [1.485, 0.064, 0.058, up, B.chest, B.neck, 0.6], [1.56, 0.052, 0.053, up, B.neck, B.head, 0.5]];
-  loft(T.map(([h, rx, rz, s, ...w]) => [[0, h, 0.005], X, Z, rx, rz, s(h), ...w]), n, { capTop: far });
+      [1.3, 0.17, 0.112, up, B.chest], [1.39, 0.172, 0.103, up, B.chest], [1.445, 0.13, 0.08, up, B.chest], [1.485, 0.064, 0.058, up, B.chest, B.neck, 0.6], [1.56, 0.052, 0.053, up, B.neck, B.head, 0.5]];
+  if (far) loft(T.map(([h, rx, rz, s, ...w]) => [[0, h, 0.005], X, Z, rx, rz, s(h), ...w]), n, { capTop: far });
+  else skin(T.map(([h, , , s, ...w]) => [(a) => frame.trunk(h, a, h > 1.46 ? 0.003 : 0.013, 0.55), s(h), ...w]), 9, 1);
 
   for (const s of [-1, 1]) {
     const S = s < 0 ? 'L' : 'R';
@@ -63,15 +88,19 @@ export function buildCrowdGeometry(far) {
     const arm = (t) => [L.sleeve, L.skin, P.sleeve, t];
     const A = far
       ? [[0.55, 0.03, 0.035, B['hand' + S]], [0.275, 0.045, 0.045, B['fore' + S], B['arm' + S], 0.5], [0, 0.062, 0.06, B['arm' + S]]]
-      : [[0.7, 0.014, 0.032, B['fing' + S]], [0.61, 0.018, 0.043, B['hand' + S]], [0.52, 0.027, 0.032, B['hand' + S], B['fore' + S], 0.5], [0.35, 0.043, 0.047, B['fore' + S]], [0.275, 0.043, 0.046, B['fore' + S], B['arm' + S], 0.5], [0.16, 0.05, 0.052, B['arm' + S]], [0.03, 0.062, 0.06, B['arm' + S], B['clav' + S], 0.35], [-0.045, 0.04, 0.05, B['clav' + S], B['arm' + S], 0.4]];
-    loft(A.map(([t, rx, rz, ...w]) => [at(t), u, Z, rx, rz, arm(t), ...w]), far ? 3 : 5, { girth: 0.45 });
+      : [[0.7, 0.014, 0.032, B['fing' + S]], [0.61, 0.018, 0.043, B['hand' + S]], [0.52, 0.025, 0.03, B['hand' + S], B['fore' + S], 0.5]];
+    if (far) loft(A.map(([t, rx, rz, ...w]) => [at(t), u, Z, rx, rz, arm(t), ...w]), 3, { girth: 0.45 });
+    else {
+      loft(A.map(([t, rx, rz, ...w]) => [at(t), u, Z, rx, rz, arm(t), ...w]), 5, { girth: 0.2, capTop: false });
+      skin([[0.52, 0, B['hand' + S], B['fore' + S], 0.5], [0.36, 0.006, B['fore' + S]], [0.275, 0.007, B['fore' + S], B['arm' + S], 0.5], [0.18, 0.008, B['arm' + S]], [0.08, 0.009, B['arm' + S]], [0.015, 0.008, B['arm' + S], B['clav' + S], 0.4], [-0.02, -0.012, B['clav' + S], B['arm' + S], 0.4]]
+        .map(([t, off, ...w]) => [(a) => frame.arm3(s, t, a, off), arm(t), ...w]), 5, 0.45, s < 0);
+    }
     // leg; the value runs downwards
     const x = s * 0.09; const leg = (h) => [L.bottom, L.skin, P.leg, 1 - h];
     const t = B['thigh' + S]; const k = B['shin' + S]; const f = B['foot' + S];
-    const G = far
-      ? [[0.06, 0.045, 0.05, 0, k], [0.49, 0.06, 0.062, 0, k, t, 0.5], [0.9, 0.09, 0.1, 0, t]]
-      : [[0.06, 0.05, 0.052, 0, k, f, 0.4], [0.3, 0.056, 0.06, 0.006, k], [0.43, 0.057, 0.058, 0.002, k, t, 0.15], [0.55, 0.062, 0.064, 0, t, k, 0.15], [0.75, 0.085, 0.088, 0, t], [0.9, 0.088, 0.1, 0, t, B.hips, 0.45]];
-    loft(G.map(([h, rx, rz, z, ...w]) => [[x, h, z], X, Z, rx, rz, leg(h), ...w]), far ? 3 : 6, { girth: 0.5, capTop: false });
+    const G = far && [[0.06, 0.045, 0.05, 0, k], [0.49, 0.06, 0.062, 0, k, t, 0.5], [0.9, 0.09, 0.1, 0, t]];
+    if (far) loft(G.map(([h, rx, rz, z, ...w]) => [[x, h, z], X, Z, rx, rz, leg(h), ...w]), 3, { girth: 0.5, capTop: false });
+    else skin([[0.05, k, f, 0.4], [0.3, k], [0.49, k, t, 0.5], [0.62, t], [0.76, t], [0.9, t, B.hips, 0.45]].map(([h, ...w]) => [(a) => frame.leg3(s, h, a, 0.009, h < 0.45 ? 0.062 : 0), leg(h), ...w]), 6, 0.5);
     // foot: lofted along z, so its axes lie in x and y
     const F = far ? [[0.055, 0.035, 0.035, f], [-0.2, 0.035, 0.022, f]] : [[0.066, 0.026, 0.03, f], [0.03, 0.037, 0.05, f], [-0.09, 0.044, 0.034, f], [-0.15, 0.045, 0.026, f, B['toe' + S], 0.8], [-0.2, 0.03, 0.02, f, B['toe' + S], 1]];
     loft(F.map(([z, rx, ry, ...w]) => [[x, ry, z], X, [0, -1, 0], rx, ry, one(L.shoes), ...w]), far ? 3 : 5, { girth: 0, capLow: !far });
@@ -125,7 +154,7 @@ export function buildCrowdGeometry(far) {
 export function crowdLook(p, out, o) {
   const { outfit } = p; const { top, bottom, over, shoes, hat, items } = outfit;
   const dress = bottom.kind === 'dress'; const bare = !dress && (!top || top.kind === 'bare');
-  const vest = over && ['hivis', 'gilet'].includes(over.kind); const coat = over && !vest && over.kind !== 'tied' ? over : null;
+  const vest = over && ['hivis', 'gilet', 'plate'].includes(over.kind); const coat = over && !vest && over.kind !== 'tied' ? over : null;
   const extra = items.find((i) => ['trolley', 'backpack'].includes(i.kind));
   const upper = coat || (vest ? over : dress ? bottom : bare ? { color: p.skin } : top);
   const avgOf = (g) => (g.pattern ? mixHex(g.color, g.pattern.color, 0.3) : g.color); const avg = (g) => (g === coat ? g.color : avgOf(g));
@@ -133,15 +162,16 @@ export function crowdLook(p, out, o) {
   const legEnd = { shorts: bottom.length, trunks: 0.79, trousers: 0, dungarees: 0, leggings: 0.1 }[bottom.kind] ?? Math.min(0.88, bottom.length + 0.04);   // under a skirt the thighs have its colour
   const open = ['bare', 'sandal', 'flipflop'].includes(shoes.kind);
   const front = coat && !outfit.apron && !extra && ['blazer', 'overshirt', 'cardigan'].includes(coat.kind) ? (dress ? avgOf(bottom) : bare ? p.skin : avgOf(top)) : null;
+  const masked = items.some((i) => i.kind === 'balaclava');
   const colors = [
-    p.skin, p.hair.color, avg(upper), coat ? coat.color : dress ? avg(bottom) : bare ? p.skin : avg(top), dress ? avg(bottom) : bottom.pattern ? avg(bottom) : bottom.color,
+    masked ? 0x1B1C1F : p.skin, p.hair.color, avg(upper), coat ? coat.color : dress ? avg(bottom) : bare ? p.skin : avg(top), dress ? avg(bottom) : bottom.pattern ? avg(bottom) : bottom.color,
     open ? p.skin : shoes.color, hat ? hat.color : p.hair.style === 'none' ? p.skin : p.hair.color, outfit.apron ? outfit.apron.color : extra ? extra.color : front ?? 0x808080,
   ];
   let flags = 0; const set = (name) => { flags += 2 ** BIT[name]; };
   const style = p.hair.style; const helmet = hat?.kind === 'helmet';
   if (helmet) set('helmet'); else if (hat?.kind === 'scarf' || ['long', 'wavy', 'fringe', 'bob'].includes(style)) set('long'); else if (style !== 'none') set('hair');
   if (!helmet && ['ponytail', 'braid'].includes(style)) set('tail');
-  if (hat && ['cap', 'police', 'flatcap', 'hardhat', 'visor', 'chef'].includes(hat.kind)) set('cap');
+  if (hat && ['cap', 'police', 'flatcap', 'hardhat', 'visor', 'chef', 'tactical', 'beret'].includes(hat.kind)) set('cap');
   if (hat && ['straw', 'bucket'].includes(hat.kind)) set('brim');
   if (dress || bottom.kind === 'skirt') set('skirt');
   if (outfit.apron) set('apron');

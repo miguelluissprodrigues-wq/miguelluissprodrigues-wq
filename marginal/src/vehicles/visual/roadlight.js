@@ -18,8 +18,12 @@ const HALF = (d) => `(2.8 + 0.45 * ${d})`;
 const ROWS = [0, 2, 4, 6, 8, 11, 14, 17, 22, 28, 35, 44];
 /** Share of the half width at which the inner columns of measured places lie. */
 export const INNER = 0.4;
+const ACROSS = [-1, -INNER, 0, INNER, 1];
+/** Frames for which the heights under a vehicle that is not the followed one serve. */
+const KEEP = 4;
 /** Numbers per vehicle: place and nose; direction, lamps' half distance, fog lamps; left and right lamp, the car ahead: metres from the nose and aside; 23 heights of the ground. */
 const PARTS = { iAt: 4, iWay: 4, iLamps: 4, iLeft: 4, iInnerL: 4, iMiddle: 4, iInnerR: 4, iRight: 4, iFoot: 3 };
+const NAMES = Object.keys(PARTS);
 
 const VERTEX = /* glsl */`
 attribute vec2 aSpot;                                         // −1 … 1 across, metres ahead
@@ -79,7 +83,7 @@ export class RoadLight {
     this._frame = -1;
     this._now = []; this._before = []; this._others = 0;       // places of the lit vehicles of this frame and of the one before: x, z
     this.mesh = null;
-    this._ranges = Object.fromEntries(Object.keys(PARTS).map((name) => [name, { start: 0, count: 0 }]));
+    this._ranges = NAMES.map(() => ({ start: 0, count: 0 }));
     this._make(16);
   }
 
@@ -118,7 +122,7 @@ export class RoadLight {
     const { frame } = this.ctx.time;
     if (frame === this._frame) return;
     this._frame = frame;
-    [this._now, this._before] = [this._before, this._now];
+    const last = this._now; this._now = this._before; this._before = last;
     this._others = this.count;
     this.count = 0;
     this.mesh.visible = false;
@@ -126,7 +130,7 @@ export class RoadLight {
 
   /**
    * One vehicle whose lamps burn, in this frame. Said twice in one frame it counts once.
-   * @param {object} who the vehicle; keeps `lightFrame` and `lightSlot`
+   * @param {object} who the vehicle; keeps `lightFrame`, `lightSlot` and `lightOn`, the heights of the ground
    * @param {number[]} m its `matrixWorld.elements` @param {{ wheelbase, overhangF, width }} dims
    * @param {number} left strength of the left head lamp, 0…1 @param {number} right @param {number} fog of the fog lamps
    * @param {(x: number, z: number, y: number) => number} ground height of what lies below a place at the height `y`
@@ -141,7 +145,7 @@ export class RoadLight {
     who.lightFrame = this._frame; who.lightSlot = i;
     const { iAt, iWay, iLamps, iLeft, iInnerL, iMiddle, iInnerR, iRight, iFoot } = this.mesh.geometry.attributes;
     const fx = -m[8] / l; const fz = -m[10] / l; const nose = dims.wheelbase / 2 + dims.overhangF - 0.1;
-    const [x, y, z] = [m[12], m[13], m[14]];
+    const x = m[12]; const y = m[13]; const z = m[14];
     iAt.setXYZW(i, x, y, z, nose);
     iWay.setXYZW(i, fx, fz, dims.trackR ? dims.width * 0.36 : 0.05, fog);
     this._now[2 * i] = x; this._now[2 * i + 1] = z;
@@ -152,21 +156,37 @@ export class RoadLight {
       if (far > -1 && far < ahead && Math.abs(side) < 3) { ahead = Math.max(far, 0.3); aside = side; }
     }
     iLamps.setXYZW(i, left, right, ahead, aside);
-    for (let r = 0; r < 5; r++) {
-      const d = REACH[r]; const w = halfWidth(d);
-      const height = (c) => ground(x + fx * (nose + d) - fz * w * c, z + fz * (nose + d) + fx * w * c, y) - y;
-      if (!r) { iFoot.setXYZ(i, height(-1), height(0), height(1)); continue; }
-      const k = 4 * i + r - 1;
-      iLeft.array[k] = height(-1); iInnerL.array[k] = height(-INNER); iMiddle.array[k] = height(0); iInnerR.array[k] = height(INNER); iRight.array[k] = height(1);
+    const h = this._heights(who, x, y, z, fx, fz, nose, ground);
+    iFoot.setXYZ(i, h[0] - y, h[1] - y, h[2] - y);
+    for (let r = 1; r < 5; r++) {
+      const k = 4 * i + r - 1; const o = 5 * r - 2;
+      iLeft.array[k] = h[o] - y; iInnerL.array[k] = h[o + 1] - y; iMiddle.array[k] = h[o + 2] - y; iInnerR.array[k] = h[o + 3] - y; iRight.array[k] = h[o + 4] - y;
     }
-    for (const name in PARTS) {
-      const a = this.mesh.geometry.attributes[name]; const range = this._ranges[name];
+    for (let p = 0; p < NAMES.length; p++) {
+      const a = this.mesh.geometry.attributes[NAMES[p]]; const range = this._ranges[p];
       range.count = this.count * a.itemSize;
       a.updateRanges.length = 0; a.updateRanges.push(range);
       a.needsUpdate = true;
     }
     this.mesh.geometry.instanceCount = this.count;
     this.mesh.visible = true;
+  }
+
+  /**
+   * Heights of the world at the 23 places of a vehicle: at the nose left, middle, right, then five across at each further distance. The followed
+   * one has them anew in every frame, the others in every fourth, or when they have gone or turned too far for the old ones.
+   */
+  _heights(who, x, y, z, fx, fz, nose, ground) {
+    const old = who.lightOn ??= { h: new Float64Array(23), frame: -9, x: 0, z: 0, fx: 0, fz: 0 };
+    const { h } = old; const frame = this._frame;
+    if (!who.followed && frame - old.frame < KEEP && Math.abs(x - old.x) + Math.abs(z - old.z) < 1.5 && fx * old.fx + fz * old.fz > 0.9995) return h;
+    old.frame = frame; old.x = x; old.z = z; old.fx = fx; old.fz = fz;
+    let k = 0;
+    for (let r = 0; r < 5; r++) {
+      const d = nose + REACH[r]; const w = halfWidth(REACH[r]);
+      for (let c = 0; c < 5; c++) if (r || c % 2 === 0) h[k++] = ground(x + fx * d - fz * w * ACROSS[c], z + fz * d + fx * w * ACROSS[c], y);
+    }
+    return h;
   }
 
   dispose() {

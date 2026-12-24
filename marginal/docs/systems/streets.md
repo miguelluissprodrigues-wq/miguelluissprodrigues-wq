@@ -16,7 +16,7 @@ Open it: `tests/harness/index.html?sys=physics,environment,post,terrain,ocean,bu
 | `lampsNear(x, z, r, out = [])` → lamp[] | lamp heads within `r` metres (horizontal) among the streamed tiles; refills `out`. Lamp: `{ x, y, z` (head), `foot` (m, height it stands at), `deck` (boolean), `model` (`'lamp' \| 'lampDouble' \| 'lampOld'`), `seed` (0…1), `tint` (0 warm white … 1 sodium) `}`. Shared objects: do not change |
 | `signalState(signal, group)` → string | what the lenses show, from `traffic` or the built-in cycle |
 | `check()` → string[] | breaches of the hand-over (S5) and pieces nobody owns; `[]` when all is well |
-| `count()` | `{ tiles, quads, lamps, props: { stored, drawn, models, calls, triangles, grown }, glow: { used, dropped }, far, paved, solid, panel, gutter, mark, wire, pool, shadow, mid }`; the last nine as `Batch.count()` of buildings, `gutter` and `shadow` missing on Low |
+| `count()` | `{ tiles, quads, lamps, props: { stored, drawn, models, calls, triangles, grown }, glow: { used, dropped }, far, paved, solid, panel, gutter, mark, wire, pool, stand, shadow, mid }`; the last ten as `Batch.count()` of buildings. `props.drawn` and `props.models` count what stands in view, near instances and far batch together (worked out when asked), `gutter` and `shadow` missing on Low |
 
 ### Lights
 
@@ -58,7 +58,7 @@ Pure, three-free exports others may use: `cycleState(kind, group, t)`, `lensBits
 | command | effect |
 |---|---|
 | `streets.count`, `streets.check` | as above |
-| `streets.show(name = true, on = true)` | the whole system (`true`, `false`), `'props'`, or one batch: `paved solid panel gutter mark wire pool shadow mid`. A batch switched off stays off until it is switched on or the tier crosses Low |
+| `streets.show(name = true, on = true)` | the whole system (`true`, `false`), `'props'`, `'roads'`, or one batch: `paved solid panel gutter mark wire pool stand shadow mid`. A batch switched off stays off until it is switched on or the tier crosses Low |
 | `streets.gain(pool, halo, walls, heads, lights)` | factors on pools of light, glow, light stored in walls, lamp heads, real lights; no arguments: all 1 |
 | `streets.signal(signal, group = 0)` | state name |
 | `streets.lamps(x, z, r = 40)` | copies of the lamps there |
@@ -72,9 +72,16 @@ Pure, three-free exports others may use: `cycleState(kind, group, t)`, `lensBits
 | barriers | walls with coping; garden walls with gates on medium and up: about every 22 m of wall a gate for people and, where there is room, a 3 m one for a car, between pillars with a number tile, barred or closed sheet. All are shut, as the collider is one piece; rubble, hedges, guard rails on posts. A fence under 1.35 m is a railing, a higher one welded mesh; bars are computed as shares of a pixel, so they fade to a veil and do not shimmer |
 | decks | `buildDeckMesh`; railings on footbridges; columns under spans over 26 m, never on a way (`world/data/deckcolumns.js`, solid); piers up to 3.2 m wide are planks on piles |
 | rail | ballast, sleepers every 0.6 m, rails; masts every 50 m (`world/data/masts.js`, solid), contact wire, carrier and droppers on tracks of 200 m or more |
-| furniture | one `InstancedMesh` per model and level, filled each frame with what the frustum sees; first capacities from `manifest.max.quadProps` × the quadrants within reach under 100° of view (`capacities` in `props.js`), a mesh that is full all the same doubles. Models look along −Z; feet within 0.2 m |
+| furniture | near the camera one `InstancedMesh` per model, chosen by distance and frustum when the camera has moved; while it stands only signals and boats are looked at, and a buffer goes to the GPU only when something in it has changed. In the distance everything that neither moves nor changes is written once into the batch `stand` (`stands.js`), one draw call: its vertex shader leaves out what is nearer than the near model's reach or beyond its own, by the same measure as `PropMeshes`. Signals, boats and power poles keep an instanced far mesh. First capacities from `manifest.max.quadProps` × the quadrants within reach under 100° of view (`capacities` in `props.js`), a mesh that is full all the same doubles. Models look along −Z; feet within 0.2 m |
 | wires | the poles of all streamed tiles are joined, across tile borders, at most two spans a pole: 10 to 75 m, and up to 160 m straight on where the wire clears ground and houses. One piece, worked out anew when a tile with poles comes or goes (job `streets.lines`); the cross-arms turn with it |
 
+- **Main roads that are never missing** (`farroads.js`). All public roads but service roads and alleys (800 km) are kept as ribbons of asphalt, the main ones (260 km: motorway, slip roads, primary to tertiary, the circuit) with the line
+  between the directions, lane lines and, on the motorway, edge lines (one job after the start, `streets.roads`, about 0.3 s of script; a piece per quadrant, 9 MB on the GPU, no copy in memory; on Low the lined ones only). A piece shows within the LOD1 radius until its quadrant has kerbs and
+  markings of its own, and again when that has gone. So a player who is faster than the streaming drives on a road with lines, and roads in the distance have lines, which they had not. The ribbon
+  is drawn at order `TERRAIN` − 1, right after the ground (`TERRAIN` − 2), writes no depth and wins over ground up to 3 m nearer (Low 7 m), because the ground of the far field is that coarse. The lines are a rule,
+  not the records: up to half a metre beside the real ones, none within 14 m of a junction.
+- **What costs nothing.** A batch none of whose pieces is in view is not drawn (`Batch.settle`; those that the paint of cars mirrors only when nothing is shown at all). The shadow batch is not in the picture's list
+  (`onlyShadow`, `world/buildings/culling.js`). Panels are drawn in one pass, not two (`forceSinglePass`): three otherwise set up the program twice a frame.
 - **LOD.** Quadrant LOD0: everything. Tile LOD1 (batch `mid`): walls and hedges from 0.9 m as one sheet, decks; lamps, power poles, masts and boats are
   instances in the whole ring. No fences, kerbs, marks or track beyond LOD0; power lines fade out by 420 m.
 - **Lamps.** `lampOld` (lantern) on plazas, cobbles, gravel, in living streets, alleys and residential streets under 4.3 m, else `lamp`. One tint per
@@ -95,7 +102,7 @@ Pure, three-free exports others may use: `cycleState(kind, group, t)`, `lensBits
 | copings, posts, gates, sleeper sides, cut marks (`rich`) | no | yes | yes | yes |
 | kerb stones on the tops, round arris, gutter (`stone`) | no | yes | yes | yes |
 | cells across a pool | 3 | 6 | 6 | 7 |
-| reach of near, far prop meshes | 0.45, 0.42 | 0.8, 0.85 | 1, 1 | 1.5, 1.4 |
+| reach of near, far prop meshes (knob `streets.reach`: × 0.7, × 0.45) | 0.45, 0.42 | 0.8, 0.85 | 1, 1 | 1.5, 1.4 |
 | sign atlas, anisotropy | 256, 1 | 512, 4 | 512, 4 | 512, 8 |
 | lamps with a slot (`glow`) | 2400 | 4500 | 5500 | 8000 |
 | far lamps: worst road rank | 4 | 6 | 6 | 6 |

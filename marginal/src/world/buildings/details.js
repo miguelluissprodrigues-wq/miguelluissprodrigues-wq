@@ -23,11 +23,14 @@ const accent = (id) => [1, 3, 5].map((k) => parseInt(ACCENTS[id].slice(k, k + 2)
 /** Polygon of `[x, y, z]` corners (counter-clockwise from its front) with metric uv per corner. */
 export function solidPoly(out, corners, normal, uvs, look, tint, shadow = true) {
   const to = HOLED.has(look[0]) && out.bars ? out.bars : out.solid;                  // things with holes have a batch of their own
-  const v = corners.map((c, k) => to.vertex(c[0], c[1], c[2], normal, uvs[k][0], uvs[k][1], look, tint));
-  for (let k = 2; k < v.length; k++) to.triangle(v[0], v[k - 1], v[k]);
+  const n = corners.length;
+  const v = to.n;                                    // the vertices of a writer follow each other
+  for (let k = 0; k < n; k++) to.vertex(corners[k][0], corners[k][1], corners[k][2], normal, uvs[k][0], uvs[k][1], look, tint);
+  for (let k = 2; k < n; k++) to.triangle(v, v + k - 1, v + k);
   if (shadow && out.shadow) {
-    const s = corners.map((c) => out.shadow.vertex(c[0], c[1], c[2]));
-    for (let k = 2; k < s.length; k++) out.shadow.triangle(s[0], s[k - 1], s[k]);
+    const s = out.shadow.n;
+    for (let k = 0; k < n; k++) out.shadow.vertex(corners[k][0], corners[k][1], corners[k][2]);
+    for (let k = 2; k < n; k++) out.shadow.triangle(s, s + k - 1, s + k);
   }
 }
 
@@ -50,21 +53,22 @@ export function sheet(out, p, [ux, uz], l, h, look, tint) {
  */
 export function box(out, f, a0, a1, y0, y1, c0, c1, look, tint, skip = '', shadow = true) {
   const at = (a, y, c) => [f.x + f.ux * a - f.uz * c, y, f.z + f.uz * a + f.ux * c];
-  const n = [-f.uz, 0, f.ux];
-  const u = [f.ux, 0, f.uz];
-  const neg = (v) => [-v[0], 0, -v[2]];
   const la = a1 - a0;
   const lc = c1 - c0;
   const h = y1 - y0;
-  const face = (key, corners, normal, w, hh) => {
-    if (!skip.includes(key)) solidPoly(out, corners, normal, [[0, 0], [w, 0], [w, hh], [0, hh]], look, tint, shadow);
-  };
-  face('f', [at(a0, y0, c1), at(a1, y0, c1), at(a1, y1, c1), at(a0, y1, c1)], n, la, h);
-  face('k', [at(a1, y0, c0), at(a0, y0, c0), at(a0, y1, c0), at(a1, y1, c0)], neg(n), la, h);
-  face('r', [at(a1, y0, c1), at(a1, y0, c0), at(a1, y1, c0), at(a1, y1, c1)], u, lc, h);
-  face('l', [at(a0, y0, c0), at(a0, y0, c1), at(a0, y1, c1), at(a0, y1, c0)], neg(u), lc, h);
-  face('t', [at(a0, y1, c1), at(a1, y1, c1), at(a1, y1, c0), at(a0, y1, c0)], [0, 1, 0], la, lc);
-  face('b', [at(a0, y0, c0), at(a1, y0, c0), at(a1, y0, c1), at(a0, y0, c1)], [0, -1, 0], la, lc);
+  // The eight corners, named by low and high along a, y and c.
+  const [lll, hll, lhl, hhl] = [at(a0, y0, c0), at(a1, y0, c0), at(a0, y1, c0), at(a1, y1, c0)];
+  const [llh, hlh, lhh, hhh] = [at(a0, y0, c1), at(a1, y0, c1), at(a0, y1, c1), at(a1, y1, c1)];
+  const uvs = (w, hh) => [[0, 0], [w, 0], [w, hh], [0, hh]];
+  const front = uvs(la, h);
+  const side = uvs(lc, h);
+  if (!skip.includes('f')) solidPoly(out, [llh, hlh, hhh, lhh], [-f.uz, 0, f.ux], front, look, tint, shadow);
+  if (!skip.includes('k')) solidPoly(out, [hll, lll, lhl, hhl], [f.uz, 0, -f.ux], front, look, tint, shadow);
+  if (!skip.includes('r')) solidPoly(out, [hlh, hll, hhl, hhh], [f.ux, 0, f.uz], side, look, tint, shadow);
+  if (!skip.includes('l')) solidPoly(out, [lll, llh, lhh, lhl], [-f.ux, 0, -f.uz], side, look, tint, shadow);
+  const flat = uvs(la, lc);
+  if (!skip.includes('t')) solidPoly(out, [lhh, hhh, hhl, lhl], [0, 1, 0], flat, look, tint, shadow);
+  if (!skip.includes('b')) solidPoly(out, [lll, hll, hlh, llh], [0, -1, 0], flat, look, tint, shadow);
 }
 
 /** What covers a roof: `{ type, tint, p }`. */

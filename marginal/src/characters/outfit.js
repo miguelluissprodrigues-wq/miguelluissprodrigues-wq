@@ -6,15 +6,17 @@
 /** `kind` by part. */
 export const KINDS = {
   top: ['tee', 'polo', 'shirt', 'blouse', 'knit', 'tank', 'bikini', 'swimsuit', 'bare'],
-  over: ['blazer', 'cardigan', 'overshirt', 'jacket', 'gilet', 'hivis', 'overall', 'tied'],
+  over: ['blazer', 'cardigan', 'overshirt', 'jacket', 'gilet', 'hivis', 'overall', 'tied', 'plate', 'parka'],
   bottom: ['trousers', 'leggings', 'shorts', 'trunks', 'dungarees', 'skirt', 'dress'],
   shoes: ['sneaker', 'shoe', 'boot', 'sandal', 'flipflop', 'bare'],
-  hat: ['cap', 'visor', 'straw', 'bucket', 'flatcap', 'police', 'hardhat', 'chef', 'scarf', 'band', 'helmet'],
+  hat: ['cap', 'visor', 'straw', 'bucket', 'flatcap', 'police', 'hardhat', 'chef', 'scarf', 'band', 'helmet', 'beret', 'tactical'],
   glasses: ['sun', 'clear'],
   items: ['bag', 'tote', 'briefcase', 'backpack', 'camera', 'towel', 'cloth', 'belt', 'dutybelt', 'radio', 'lanyard', 'tie', 'cravat', 'pocket',
-    'chain', 'watch', 'earrings', 'headphones', 'gloves', 'stick', 'trolley'],
+    'chain', 'watch', 'earrings', 'headphones', 'gloves', 'stick', 'trolley', 'holster', 'kneepads', 'balaclava', 'patch', 'epaulettes', 'sash', 'nocollar'],
 };
 const PATTERN_TYPES = ['stripe', 'pinstripe', 'check', 'dots', 'floral'];
+/** What a garment is made of; left out: what its kind is usually made of. */
+const FABRICS = ['jersey', 'poplin', 'denim', 'wool', 'nylon', 'leather', 'knit', 'canvas', 'lycra'];
 const CUTS = ['slim', 'regular', 'wide'];
 const COLORS = ['color', 'trim', 'sole', 'sock', 'lens', 'tint'];
 const NUMBERS = ['sleeve', 'length', 'flare', 'scale'];
@@ -28,6 +30,7 @@ function garment(where, g) {
   for (const n of COLORS) if (g[n] !== undefined && g[n] !== null && !(Number.isInteger(g[n]) && g[n] >= 0 && g[n] <= 0xFFFFFF)) fail(where, `${n} must be a number 0xRRGGBB, got ${JSON.stringify(g[n])}`);
   for (const n of NUMBERS) if (g[n] !== undefined && !Number.isFinite(g[n])) fail(where, `${n} must be a number, got ${JSON.stringify(g[n])}`);
   if (g.cut !== undefined && !CUTS.includes(g.cut)) fail(where, `unknown cut '${g.cut}'`, CUTS);
+  if (g.fabric !== undefined && !FABRICS.includes(g.fabric)) fail(where, `unknown fabric '${g.fabric}'`, FABRICS);
   if (g.pattern) { if (!PATTERN_TYPES.includes(g.pattern.type)) fail(where, `unknown pattern '${g.pattern.type}'`, PATTERN_TYPES); garment(where + ' pattern', g.pattern); }
 }
 

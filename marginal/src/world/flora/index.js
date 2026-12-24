@@ -13,6 +13,7 @@ import {
   RepeatWrapping, Sprite, SpriteMaterial, UnsignedByteType,
 } from 'three';
 import { mulberry32 } from '../../core/hash.js';
+import { onlyShadow, stay } from '../buildings/culling.js';
 import { quadRect, rectDistance } from '../stream.js';
 import { CELL, leafAtlasJob } from './atlas.js';
 import { BARKS, barkJob } from './bark.js';
@@ -74,7 +75,7 @@ export default function create(ctx) {
   const frustum = new Frustum();
   const viewProjection = new Matrix4();
   const bins = new Float64Array(200);
-  const casterAt = { x: NaN, z: NaN, dirty: true };
+  const casterAt = { x: NaN, z: NaN, dirty: true };        // of the last choice of casters, or of stains
   const chosen = { rings: new Rings(bins.length + 1, BIN), block: [], i: new Int32Array(1024), d: new Float32Array(1024) };      // plants in view, by distance
   const pressed = [];                               // from `press()`
   let knobs; let plants; let scatter; let materials; let leaf; let leafNormal; let bark; let impostors;
@@ -85,9 +86,17 @@ export default function create(ctx) {
   let ground = null;                                // its colours, for the grass
   let own = null;                                   // plants put there by `plant()`
   let labels = null;
+  /** What `chooseNear` saw last. While camera and plants stand still it has nothing to do; how far the meshes may reach is worked out every metre. */
+  const seen = { stale: true, settled: false, view: new Float64Array(32), x: NaN, z: NaN, allowed: 0, twigs: 0 };
+  const touch = () => {
+    casterAt.dirty = true;
+    seen.stale = true;
+  };
   let nearRadius = 0;
   let closeRadius = 0;
   const cold = [];                                  // pools made in play, to be drawn once: a few in every frame
+  let blades = true;                                // the pace keeper may leave the grass out, its planting and its drawing
+  let unregister = null;
   let fresh = true;                                 // grass and ground cover may be planted all at once
   let windTime = 0;
   let bakes = 0;
@@ -207,6 +216,15 @@ export default function create(ctx) {
     return new Color().fromArray(linear(ctx.world.classes.surface[ctx.world.ids.surface[name]].color));
   }
 
+  /** Once a picture is on the GPU its copy in memory goes (16 MB for all). A lost context has the systems made anew, pictures and all. */
+  function giveBack(t) {
+    t.onUpdate = () => {
+      t.onUpdate = null;
+      t.image.data = null;
+      for (const level of t.mipmaps) level.data = null;
+    };
+  }
+
   function leafTexture(levels, field, format, name) {
     const mipmaps = field === 'data' ? levels : levels.map((l) => ({ data: l[field], width: l.width, height: l.height }));
     const t = new DataTexture(mipmaps[0].data, mipmaps[0].width, mipmaps[0].height, format, UnsignedByteType);
@@ -219,6 +237,7 @@ export default function create(ctx) {
     t.colorSpace = NoColorSpace;
     t.unpackAlignment = 1;
     t.needsUpdate = true;
+    giveBack(t);
     ctx.gfx.track(name, mipmaps.reduce((sum, l) => sum + l.data.byteLength, 0));
     return t;
   }
@@ -236,6 +255,7 @@ export default function create(ctx) {
     t.anisotropy = 4;
     t.colorSpace = NoColorSpace;
     t.needsUpdate = true;
+    giveBack(t);
     ctx.gfx.track('flora.bark', (data.byteLength * 4) / 3);
     return t;
   }
@@ -288,6 +308,7 @@ export default function create(ctx) {
     const onlyInShadow = (c, material, leaves) => {
       c.mesh.castShadow = true;
       c.shadowOnly = true;
+      onlyShadow(c.mesh, ctx.gfx.lights.sun.shadow);
       c.mesh.customDepthMaterial = material.userData.depthMaterial;
       c.mesh.onAfterRender = () => {};
       c.geometry.instanceCount = 0;
@@ -417,7 +438,7 @@ export default function create(ctx) {
     ctx.gfx.tileMask.set('flora', tile.ix, tile.iz, true);
     hideFar(tile, 1);
     for (let q = 0; q < 4; q++) if (rec.wild[q]) showQuad(rec, q);
-    casterAt.dirty = true;
+    touch();
   }
 
   /** The far clumps of a tile give way to its own, as the mask says. */
@@ -442,14 +463,14 @@ export default function create(ctx) {
   function showQuad(rec, q) {
     rec.wildSlots[q] = pools.wild.add(rec.wild[q]);
     pools.canopy.setMode(rec.canopySlots[q], MODE.CLUMP);
-    casterAt.dirty = true;
+    touch();
   }
 
   function hideQuad(rec, q) {
     if (rec.wildSlots[q]) {
       pools.wild.remove(rec.wildSlots[q]);
       pools.canopy.setMode(rec.canopySlots[q], MODE.CLUMP_ALONE);
-      casterAt.dirty = true;
+      touch();
     }
     rec.wildSlots[q] = null;
     rec.wild[q] = null;
@@ -514,7 +535,7 @@ export default function create(ctx) {
     shown.splice(shown.indexOf(rec), 1);
     for (const s of rec.placedSlots) pools.placed.remove(s);
     for (const s of rec.canopySlots) pools.canopy.remove(s);
-    casterAt.dirty = true;
+    touch();
   }
 
   function* farJob() {
@@ -552,6 +573,7 @@ export default function create(ctx) {
   // --- per frame ---------------------------------------------------------------------------------
 
   function setDistances() {
+    touch();
     const { lod0Radius, lod1Radius } = ctx.config.knobs;
     const u = materials.uniforms;
     u.uFade.value.z = Math.max(20, lod0Radius - WILD_FADE);
@@ -638,12 +660,30 @@ export default function create(ctx) {
    */
   function chooseNear(camera) {
     const { x, y, z } = camera.position;
+    let same = !seen.stale && seen.settled;
+    const view = camera.matrixWorld.elements;
+    const lens = camera.projectionMatrix.elements;
+    for (let k = 0; k < 16; k++) {
+      if (seen.view[k] === view[k] && seen.view[16 + k] === lens[k]) continue;
+      same = false;
+      seen.view[k] = view[k];
+      seen.view[16 + k] = lens[k];
+    }
+    if (same) return;
     const most = tune.near ?? knobs.near;
-    const allowed = radiusFor(x, y, z, most, knobs.nearTriangles, trianglesOf);
+    if (seen.stale || !(Math.abs(x - seen.x) + Math.abs(z - seen.z) < 1)) {
+      seen.x = x;
+      seen.z = z;
+      seen.allowed = radiusFor(x, y, z, most, knobs.nearTriangles, trianglesOf);
+      seen.twigs = knobs.close ? radiusFor(x, y, z, Math.min(knobs.close, seen.allowed * 0.7), knobs.closeTriangles, closeOf) : 0;
+    }
+    seen.stale = false;
+    const { allowed } = seen;
     // Shrinks at once (the pools are sized by the budget), grows slowly, so that nothing pops.
     nearRadius = Math.min(allowed, nearRadius + 0.4);
-    const twigs = knobs.close ? radiusFor(x, y, z, Math.min(knobs.close, nearRadius * 0.7), knobs.closeTriangles, closeOf) : 0;
+    const twigs = Math.min(seen.twigs, nearRadius * 0.7);
     closeRadius = Math.min(twigs, closeRadius + 0.2);
+    seen.settled = nearRadius === allowed && closeRadius === twigs;
     materials.uniforms.uFade.value.x = nearRadius * NEAR_FADE;
     materials.uniforms.uFade.value.y = nearRadius;
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -715,7 +755,12 @@ export default function create(ctx) {
   function chooseBlobs({ x, y, z }) {
     const p = pools.blobs;
     const r2 = nearRadius * nearRadius;
+    if (casterAt.x === x && casterAt.z === z && !casterAt.dirty) return;      // Low has no casters, and so the mark to itself
+    casterAt.x = x;
+    casterAt.z = z;
+    casterAt.dirty = false;
     p.begin();
+    p.fresh = true;
     blocksNear(x, z, nearRadius);
     const { world } = ctx;
     for (let h = 0; h < hit.n; h++) {
@@ -858,7 +903,7 @@ export default function create(ctx) {
     checkPlants(list, plants);
     if (own) pools.placed.remove(own.slots);
     own = null;
-    casterAt.dirty = true;
+    touch();
     if (!list || !list.length) return 0;
     const block = new Block({ x0: 0, z0: 0, x1: 0, z1: 0 });
     const dress = new Block({ x0: 0, z0: 0, x1: 0, z1: 0 });
@@ -920,6 +965,7 @@ export default function create(ctx) {
       labels.add(sprite);
     }
     root.add(labels);
+    labels.updateMatrixWorld(true);
     return labels.children.length;
   }
 
@@ -958,12 +1004,14 @@ export default function create(ctx) {
       buildPools(far);
       setDistances();
       ctx.scene.add(root);
+      stay(root);
 
       loadPaths();
       events.on('tile:enter', onEnter);
       events.on('quad:lod', onLod);
       events.on('tile:exit', onExit);
       events.on('game:teleport', () => {
+        touch();
         nearRadius = knobs.near;
         closeRadius = knobs.close;
         fresh = true;
@@ -983,6 +1031,7 @@ export default function create(ctx) {
       });
       debug.register('flora.lod', (near = null) => {
         tune.near = near === null ? null : Math.min(bins.length * BIN, Math.max(0, near));
+        touch();
         nearRadius = tune.near ?? knobs.near;
         closeRadius = knobs.close;
         return { near: nearRadius, wild: materials.uniforms.uFade.value.w, ring: materials.uniforms.uRing.value.y };
@@ -993,6 +1042,12 @@ export default function create(ctx) {
         return windTime;
       });
       debug.register('flora.show', (on = true) => { root.visible = !!on; });
+      ctx.i18n?.register('knobs', { en: { name: { 'flora-grass': 'Blades of grass' } }, pt: { name: { 'flora-grass': 'Folhas de relva' } } });
+      unregister = gfx.knobs?.register({
+        id: 'flora.grass', system: 'flora', label: 'knobs.name.flora-grass', levels: ['knobs.level.on', 'knobs.level.off'],
+        start: { medium: 0, high: 0, ultra: 0 }, saves: [null, { triangles: 25000, calls: 2, share: 0.015 }], ready: () => !!pools,
+        apply(level) { blades = level === 0; },
+      });
       debug.register('flora.count', count);
       debug.register('flora.check', check);
       debug.register('flora.plant', plant);
@@ -1014,7 +1069,9 @@ export default function create(ctx) {
       const all = fresh || ctx.flags?.test;
       fresh = false;
       if (cover) cover.update(ctx.camera, frustum, all ? Infinity : 3);
-      if (grass) {
+      if (grass && !blades) grass.pool.mesh.visible = false;       // the ground under it is green too
+      if (grass && blades) {
+        if (grass.pool.n) grass.pool.mesh.visible = true;
         const { uGroundAt } = materials.uniforms;
         uGroundAt.value.w = Math.max(1, ctx.gfx.height * ctx.gfx.pixelRatio);
         ground.update(ctx.camera.position, uGroundAt.value);
@@ -1032,6 +1089,7 @@ export default function create(ctx) {
 
     dispose() {
       disposed = true;
+      unregister?.();
       showIds(false);
       for (const rec of [...records.values()]) onExit(rec);
       dropPools();

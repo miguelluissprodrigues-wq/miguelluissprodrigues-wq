@@ -44,11 +44,14 @@ export function noise(seed, x, z, size) {
   const v = z / size;
   const i = Math.floor(u);
   const j = Math.floor(v);
-  const f = (t) => t * t * (3 - 2 * t);
-  const a = f(u - i);
-  const b = f(v - j);
-  const at = (m, n) => hash32(seed, m, n) / 4294967296;
-  return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b;
+  const a = (u - i) * (u - i) * (3 - 2 * (u - i));
+  const b = (v - j) * (v - j) * (3 - 2 * (v - j));
+  // Written out: it runs some ten thousand times a second while cover is planted, and must leave nothing behind.
+  const p = hash32(seed, i, j) / 4294967296;
+  const q = hash32(seed, i + 1, j) / 4294967296;
+  const r = hash32(seed, i, j + 1) / 4294967296;
+  const s = hash32(seed, i + 1, j + 1) / 4294967296;
+  return (p * (1 - a) + q * a) * (1 - b) + (r * (1 - a) + s * a) * b;
 }
 
 /** Growing list of instances. */
@@ -684,6 +687,7 @@ export function createScatter(world, plants, seed) {
   };
 
   function coverKind(c, t, x, z, grass) {
+    if (c !== dune && c !== scrub && c !== forest && c !== meadow && c !== ground && c !== bare && c !== surface.farmland) return -1;
     const patch = noise(seed + 74, x, z, 9);
     switch (c) {
       case dune: return t < 0.75 * patch ? COVER.dune : t > 0.9 ? COVER.mat : -1;

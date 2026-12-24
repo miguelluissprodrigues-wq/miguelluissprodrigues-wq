@@ -38,7 +38,8 @@ export class Pickups {
   _remove(p) { const i = this.list.indexOf(p); if (i < 0) return; this.list.splice(i, 1); p.use?.remove(); p.object?.removeFromParent(); }
 
   update(dt, him) {
-    for (const p of [...this.list]) {
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const p = this.list[i]; if (!p) continue;
       p.left -= dt; p.t += dt; if (p.left <= 0) { this._remove(p); continue; }
       if (p.t > 0.6 && Math.hypot(p.x - him.x, p.z - him.z) < PICKUP.auto && Math.abs(p.y - him.y) < 1.4 && this.sys.owns(p.item)) this._take(p);
     }

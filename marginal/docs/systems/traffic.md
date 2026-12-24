@@ -125,6 +125,24 @@ Nothing is saved: the town fills up again.
 | `reach` of parked cars (m) | 95 | 160 | 210 | 280 |
 | `variety` of private cars | 4 types | all | all | all |
 
+On a phone (`config.phone`, `PHONE_KNOBS`; `tableOf(config)` is the table in force):
+
+| | low | medium | high | ultra |
+|---|---|---|---|---|
+| `cars` | 18 | 30 | 42 | 54 |
+| `dynamic` / `real` (m) | 7 / 38 | 10 / 48 | 12 / 55 | 16 / 65 |
+| `radius` / `appear` (m) | 210 / 150 | 270 / 220 | 300 / 230 | 340 / 260 |
+| `parked` / `bodies` / `reach` (m) | 30 / 18 / 90 | 70 / 34 / 130 | 110 / 44 / 160 | 150 / 60 / 190 |
+
+Given up there: a third of the cars, and that a car beyond 55 m can be pushed. The pace keeper sheds more (`traffic.bodies`, `traffic.parked`, `traffic.cars`; `core.md`).
+Everywhere: a real vehicle more than 28 m from the player looks at the ground under its wheels every other tick only (`vehicle.distant`).
+
+**What is kept.** The ways across a junction, with their tables, are let go beyond 2 × `radius` + 400 m from the player (`net.forget`, when he has moved 40 m) unless somebody uses them; lanes stay. The way of a
+bus is kept only where it sweeps over others.
+
+**Junctions** (`net.open`) are worked out by a job (`traffic.junctions`, nearest first, everything within `radius`) before a driver comes to them; who meets one that is not open yet opens it in his tick. The dearest, two on the A5 near (390, −2862),
+took 260 ms each and take 20 now; every pair of ways is first tested by bounding boxes (`track.js` `overlap`, `_strip`), and the way of a bus is one array of doubles instead of an object a metre.
+
 DESIGN A.8's 40 driving cars are kept as the number of dynamic bodies; the others on High are on rails, because the owner asked for busier streets.
 
 ## Measured (23 Dec 2026, `data/` build of that day, busy 4-core machine, software GL)

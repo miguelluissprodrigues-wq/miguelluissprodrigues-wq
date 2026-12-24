@@ -13,22 +13,25 @@
 import { Group } from 'three';
 import { hash32 } from '../../core/hash.js';
 import { Batch } from '../buildings/batch.js';
+import { onlyShadow, stay } from '../buildings/culling.js';
 import { quadRect, rectDistance } from '../stream.js';
 import { buildBarrier, buildBarrierFar } from './barriers.js';
 import { buildDeck } from './decks.js';
 import { FarLamps, Glow, farLamps } from './glow.js';
+import { FarRoads } from './farroads.js';
 import { buildIsland, buildKerbs, buildTactile, isPlatform } from './kerbs.js';
 import { LampGrid, buildPool, headsOf, lampModel, lampTint } from './lamps.js';
 import { lampLight, propLights, refresh } from './lights.js';
 import { buildBays, markSteps } from './marks.js';
 import {
-  farLampMaterial, farPoolMaterial, glowMaterial, markMaterial, panelMaterial, poolMaterial, propMaterial, sharedUniforms, solidMaterial, wireMaterial,
+  farLampMaterial, farPoolMaterial, glowMaterial, markMaterial, panelMaterial, poolMaterial, propMaterial, roadMaterial, sharedUniforms, solidMaterial, wireMaterial,
 } from './materials.js';
 import { MODELS } from './models.js';
 import { BlockBuilder, FIELD, PropMeshes, STRIDE, capacities, castProp, footOf, modelOf } from './props.js';
 import { buildCatenary, buildTrack, mastsOf } from './rail.js';
 import { RealLights } from './reallights.js';
 import { SignalStates } from './signals.js';
+import { stand, still } from './stands.js';
 import { DETAIL_SIZE, detailData, detailTexture, signTexture } from './textures.js';
 import { REACH, USUAL, armHeadings, clearSpan, hang, linkPoles, sagOf, wire } from './wires.js';
 import { Writer, pacer } from './writer.js';
@@ -43,24 +46,26 @@ import { Writer, pacer } from './writer.js';
 const KNOBS = {
   low: {
     detail: 1, rich: false, stone: false, pool: 3, near: 0.45, far: 0.42, atlas: 256, anisotropy: 1, farRank: 4, glow: 2400,
-    room: { paved: 26e3, solid: 88e3, panel: 4e3, gutter: 0, mark: 36e3, wire: 7e3, pool: 7e3, shadow: 0, mid: 53e3 },
+    room: { paved: 26e3, solid: 88e3, panel: 4e3, gutter: 0, mark: 36e3, wire: 7e3, pool: 7e3, stand: 105e3, shadow: 0, mid: 53e3 },
   },
   medium: {
     detail: 2, rich: true, stone: true, pool: 6, near: 0.8, far: 0.85, atlas: 512, anisotropy: 4, farRank: 6, glow: 4500,
-    room: { paved: 37e3, solid: 390e3, panel: 15e3, gutter: 36e3, mark: 92e3, wire: 13e3, pool: 40e3, shadow: 45e3, mid: 77e3 },
+    room: { paved: 37e3, solid: 390e3, panel: 15e3, gutter: 36e3, mark: 92e3, wire: 13e3, pool: 40e3, stand: 185e3, shadow: 45e3, mid: 77e3 },
   },
   high: {
     detail: 2, rich: true, stone: true, pool: 6, near: 1, far: 1, atlas: 512, anisotropy: 4, farRank: 6, glow: 5500,
-    room: { paved: 37e3, solid: 390e3, panel: 15e3, gutter: 36e3, mark: 92e3, wire: 13e3, pool: 43e3, shadow: 45e3, mid: 97e3 },
+    room: { paved: 37e3, solid: 390e3, panel: 15e3, gutter: 36e3, mark: 92e3, wire: 13e3, pool: 43e3, stand: 260e3, shadow: 45e3, mid: 97e3 },
   },
   ultra: {
     detail: 2, rich: true, stone: true, pool: 7, near: 1.5, far: 1.4, atlas: 512, anisotropy: 8, farRank: 6, glow: 8000,
-    room: { paved: 63e3, solid: 620e3, panel: 19e3, gutter: 64e3, mark: 130e3, wire: 19e3, pool: 71e3, shadow: 70e3, mid: 155e3 },
+    room: { paved: 63e3, solid: 620e3, panel: 19e3, gutter: 64e3, mark: 130e3, wire: 19e3, pool: 71e3, stand: 342e3, shadow: 70e3, mid: 155e3 },
   },
 };
-const LAYERS = ['paved', 'solid', 'panel', 'gutter', 'mark', 'wire', 'pool', 'shadow'];
-const LAYOUT = { paved: 'paved', solid: 'solid', panel: 'panel', gutter: 'mark', mark: 'mark', wire: 'wire', pool: 'pool', shadow: 'shadow', mid: 'solid' };
-const INDICES = { paved: 2.1, solid: 1.5, mark: 1.35, gutter: 2.1, pool: 3, mid: 1.05, shadow: 1.7 };       // per vertex
+const LAYERS = ['paved', 'solid', 'panel', 'gutter', 'mark', 'wire', 'pool', 'stand', 'shadow'];
+const LAYOUT = { paved: 'paved', solid: 'solid', panel: 'panel', gutter: 'mark', mark: 'mark', wire: 'wire', pool: 'pool', stand: 'stand', shadow: 'shadow', mid: 'solid' };
+const INDICES = { stand: 1.6, paved: 2.1, solid: 1.5, mark: 1.35, gutter: 2.1, pool: 3, mid: 1.05, shadow: 1.7 };       // per vertex
+/** Seen in the paint of the car too (vehicles/visual/street.js). */
+const MIRRORED = new Set(['paved', 'mark', 'mid']);
 const PIECE = 5000;                                 // vertices after which a new piece of a batch begins
 const CAST_BEYOND = 100;                            // casters stand within the shadow distance plus this (4.4)
 const SHELTER = [0, 0.6];
@@ -92,12 +97,15 @@ export default function create(ctx) {
   let glow = null;
   let far = null;
   let real = null;
+  let roads = null;                                 // ribbons of the main roads where no quadrant shows its own
   let signals = null;
   let masts = null;                                 // masts of the world, and by quadrant
   let mastsAt = null;
   let detail = null;
+  let unregister = null;
   let atlas = null;
   let disposed = false;
+  let trimmed = 1;                                  // share of the reach of the furniture that the pace keeper leaves
   let version = 0;                                  // of the set of lights
   let lines = { wire: [] };                         // the power lines of all streamed tiles
   let linesAsked = false;
@@ -149,11 +157,10 @@ export default function create(ctx) {
     real.touch();
   }
 
-  /** The furniture of a tile (`tile` models) or a quadrant into a block, and its shadows. */
-  function* furnish(rec, first, last, wholeTile, rect, shadow, due) {
+  /** The furniture of a tile (`tile` models) or a quadrant into a block, as it looks from afar into a `stand` writer, and its shadows. */
+  function* furnish(rec, first, last, wholeTile, b, afar, shadow, due) {
     const { world } = ctx;
     const { props: p } = rec.tile.data;
-    const b = new BlockBuilder();
     for (let i = first; i < last; i++) {
       const [x, z] = [p.xz[2 * i], p.xz[2 * i + 1]];
       const lamp = rec.models.get(i);
@@ -165,19 +172,20 @@ export default function create(ctx) {
       if (shadow) castProp(shadow, model, x, foot, z, heading);
       if (!!MODELS[model].tile === wholeTile) {
         const light = MODELS[model].float ? 0 : rec.lamps.at(x, foot + 1.2, z, 0, 1, 0) / 255;
-        b.add(model, x, foot, z, heading, {
+        const o = {
           seed: lamp ? lamp.seed : (hash32(Math.round(x * 10), Math.round(z * 10), 9) & 1023) / 1024,
-          tint: lamp ? lamp.tint : SHELTER[0], light, ref: p.ref[i],
-        });
+          tint: lamp ? lamp.tint : SHELTER[0], light, ref: p.ref[i], hue: null,
+        };
+        o.hue = b.add(model, x, foot, z, heading, o);
+        if (still(model)) stand(afar, model, x, foot, z, heading, o);
       }
       if (due()) yield;
     }
-    return { block: b, rect };
   }
 
   // --- jobs -------------------------------------------------------------------------------
 
-  const nothing = () => ({ paved: [], solid: [], panel: [], gutter: [], mark: [], wire: [], pool: [], shadow: [], mid: [], writers: {} });
+  const nothing = () => ({ paved: [], solid: [], panel: [], gutter: [], mark: [], wire: [], pool: [], stand: [], shadow: [], mid: [], writers: {} });
 
   // Writers are kept: growing their buffers anew in every job would allocate megabytes a second at speed.
   const spare = [];
@@ -267,7 +275,8 @@ export default function create(ctx) {
       buildPool(out.pool, world, lamp, knobs.pool);
       if (due()) yield;
     }
-    const { block } = yield* furnish(rec, p.qStart[q], p.qStart[q + 1], false, rect, out.shadow, due);
+    const block = new BlockBuilder();
+    yield* furnish(rec, p.qStart[q], p.qStart[q + 1], false, block, out.stand, out.shadow, due);
     if (out.shadow) for (const k of mastsAt.get(`${tile.key}.${q}`) || []) castProp(out.shadow, 'mast', masts[k].x, masts[k].y, masts[k].z, masts[k].heading);
     yield* flush(out, ids, 0);
     return block.finish(rect);
@@ -285,8 +294,9 @@ export default function create(ctx) {
       const due = pacer();
       yield* survey(rec, due);
       const { barriers, decks, props: p } = data;
+      const block = new BlockBuilder();
       for (let q = 0; q < 4; q++) {
-        const out = { mid: parts[q].writers.mid = borrow('solid') };
+        const out = { mid: parts[q].writers.mid = borrow('solid'), stand: parts[q].writers.stand = borrow('stand') };
         for (let i = barriers.qStart[q]; i < barriers.qStart[q + 1]; i++) {
           buildBarrierFar(out.mid, world, data, i);
           if (due()) yield;
@@ -295,11 +305,12 @@ export default function create(ctx) {
         for (let i = decks.qStart[q]; i < decks.qStart[q + 1]; i++) {
           for (const step = buildDeck(all, world, data, i, { rich: false, tops: false }); !step.next().done;) yield;
         }
+        yield* furnish(rec, p.qStart[q], p.qStart[q + 1], true, block, out.stand, null, due);
+        for (const k of mastsAt.get(`${tile.key}.${q}`) || []) {
+          block.add('mast', masts[k].x, masts[k].y, masts[k].z, masts[k].heading, { light: 0 });
+          stand(out.stand, 'mast', masts[k].x, masts[k].y, masts[k].z, masts[k].heading);
+        }
         yield* flush(out, parts[q], 0);
-      }
-      const { block } = yield* furnish(rec, 0, p.count, true, tile, null, due);
-      for (let q = 0; q < 4; q++) {
-        for (const k of mastsAt.get(`${tile.key}.${q}`) || []) block.add('mast', masts[k].x, masts[k].y, masts[k].z, masts[k].heading, { light: 0 });
       }
       yield;
       // Nothing yields from here on.
@@ -409,10 +420,26 @@ export default function create(ctx) {
       for (const id of rec.lod1[q].mid) batches.mid.show(id, !quad);
       if (!quad || !quad.pending) continue;
       show(quad, true);
+      roads.cover(`${rec.tile.key}.${q}`, true);
       quad.block = props.add(quad.pending);
       quad.pending = null;
     }
     casters(rec);
+    standing(rec);
+  }
+
+  /** Of the furniture of whole tiles, lamps above all, only what lies within the reach of its models goes to the GPU: the ring is larger. */
+  function standing(rec) {
+    if (!rec.lod1) return;
+    const { elements: e } = ctx.camera.matrixWorld;
+    for (let q = 0; q < 4; q++) {
+      const part = rec.lod1[q];
+      const r = rec.rects[q];
+      const on = rectDistance(e[12], e[14], r.x0, r.z0, r.x1, r.z1) <= (rec.rails[q] ? MODELS.mast.farTo : MODELS.lamp.farTo) * knobs.far * trimmed;
+      if (part.standing === on) continue;
+      part.standing = on;
+      for (const id of part.stand) batches.stand.show(id, on);
+    }
   }
 
   function casters(rec) {
@@ -433,7 +460,7 @@ export default function create(ctx) {
   // --- events -----------------------------------------------------------------------------
 
   function onEnter({ tile }) {
-    const rec = { tile, lod1: null, quads: [null, null, null, null], rects: [0, 1, 2, 3].map((q) => quadRect(tile, q)), lamps: null, block: null, glow: null };
+    const rec = { tile, lod1: null, quads: [null, null, null, null], rects: [0, 1, 2, 3].map((q) => quadRect(tile, q)), rails: [0, 1, 2, 3].map((q) => mastsAt.has(`${tile.key}.${q}`)), lamps: null, block: null, glow: null };
     records.set(tile.key, rec);
     const { focus } = ctx.stream;
     const close = rectDistance(focus.x, focus.z, tile.x0, tile.z0, tile.x1, tile.z1) <= ctx.config.knobs.lod0Radius;
@@ -448,6 +475,7 @@ export default function create(ctx) {
     }
     release(rec.quads[q]);
     rec.quads[q] = null;
+    roads.cover(`${tile.key}.${q}`, false);
     swap(rec);
   }
 
@@ -456,6 +484,7 @@ export default function create(ctx) {
     if (!rec) return;
     records.delete(tile.key);
     for (const ids of rec.quads) release(ids);
+    for (let q = 0; q < 4; q++) roads.cover(`${tile.key}.${q}`, false);
     if (rec.lod1) for (const ids of rec.lod1) release(ids);
     if (rec.block) props.remove(rec.block);
     if (rec.lod1 && rec.poles.list.length) askLines();
@@ -469,6 +498,8 @@ export default function create(ctx) {
 
   function reach() {
     const { lod0Radius, lod1Radius } = ctx.config.knobs;
+    shared.uStrStand.value.set(knobs.near * trimmed, knobs.far * trimmed);
+    if (props) props.reach(knobs.near * trimmed, knobs.far * trimmed);
     shared.uStrReach.value.set(lod0Radius * 0.72, lod0Radius * 0.95, lod1Radius * 0.75, lod1Radius);
   }
 
@@ -487,6 +518,8 @@ export default function create(ctx) {
       mid: solidMaterial(ctx, shared, 0, true),
       prop: propMaterial(ctx, shared, knobs.detail),
       glass: propMaterial(ctx, shared, knobs.detail, true),
+      stand: propMaterial(ctx, shared, knobs.detail, false, true),
+      road: roadMaterial(ctx, systems.terrain ? systems.terrain.surfaceMaterial('asphalt') : gfx.litMaterial({ color: 0x55565a, roughness: 0.9 })),
       glow: glowMaterial(ctx, shared, low),
       farPool: farPoolMaterial(ctx, shared, low),
     };
@@ -501,11 +534,13 @@ export default function create(ctx) {
       b.mesh.renderOrder = orders[name] || 0;
       batches[name] = b;
       root.add(b.mesh);
+      if (name === 'shadow') onlyShadow(b.mesh, gfx.lights.sun.shadow);
     }
     props = new PropMeshes(root, materials, knobs, capacities(world, knobs, config.knobs));
     glow = new Glow(root, materials, knobs.glow, shared.uStrReach);
     far = new FarLamps(world);
     materials.farLamps = farLampMaterial(ctx, shared, far.mask, low);
+    roads = new FarRoads(ctx, root, materials.road);
     real = new RealLights(ctx, shared.uStrReal, config.knobs.pointLights);
   }
 
@@ -602,19 +637,19 @@ export default function create(ctx) {
       });
       build();
       ctx.scene.add(root);
+      stay(root);
 
       events.on('tile:enter', onEnter);
       events.on('quad:lod', onLod);
       events.on('tile:exit', onExit);
       const { farRank } = knobs;
+      ctx.scheduler.add(() => roads.build(), { priority: 2, label: 'streets.roads' }).catch(() => {});
       ctx.scheduler.add(() => farLamps(world, farRank), { priority: 3, label: 'streets.farLamps' }).then((found) => {
         if (found && !disposed) far.fill(root, materials.farLamps, found);
       }, () => {});
       events.on('quality:change', ({ quality, prev }) => {
         if ((quality === 'low') !== (prev === 'low')) return;                      // core re-creates us then
         knobs = KNOBS[quality];
-        props.knobs = knobs;
-        props.dirty = true;
         reach();
         // The old variant of the paving goes on working; the new tier has one of its own.
         if (ctx.systems.terrain) {
@@ -625,11 +660,21 @@ export default function create(ctx) {
         }
       });
 
+      ctx.i18n?.register('knobs', { en: { name: { 'streets-reach': 'Reach of street furniture' } }, pt: { name: { 'streets-reach': 'Alcance do mobiliário urbano' } } });
+      unregister = gfx.knobs?.register({
+        id: 'streets.reach', system: 'streets', label: 'knobs.name.streets-reach', levels: ['full', 'less', 'least'].map((w) => 'knobs.level.' + w),
+        start: { medium: 0, high: 0, ultra: 0 }, saves: [null, { triangles: 12000, calls: 3, share: 0.015 }, { triangles: 8000, calls: 3, share: 0.01 }],
+        apply(level) {
+          trimmed = [1, 0.7, 0.45][level];
+          reach();
+        },
+      });
       debug.register('streets.count', count);
       debug.register('streets.check', check);
       debug.register('streets.show', (name, on = true) => {
         if (name === undefined) return (root.visible = true);
         if (typeof name === 'boolean') return (root.visible = name);
+        if (name === 'roads') return (roads.batch ? (roads.batch.mesh.layers.set(on ? 0 : 31), !!on) : false);
         if (name === 'props') {
           root.children.filter((o) => o.isInstancedMesh).forEach((o) => o.layers.set(on ? 0 : 31));
           return on;
@@ -650,15 +695,21 @@ export default function create(ctx) {
 
     preRender() {
       if (!props) return;
-      const { camera, renderer, env, systems, time } = ctx;
-      for (const rec of records.values()) casters(rec);
+      const { camera, renderer, env, systems, time, config } = ctx;
+      for (const rec of records.values()) {
+        casters(rec);
+        standing(rec);
+      }
       const height = Math.max(2, renderer.domElement.height);
       shared.uStrPixel.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / height;
       live.water = systems.ocean || null;
       props.update(camera, live);
+      roads.update(camera, config.knobs.lod1Radius);
       glow.update(env.night, camera);
       far.update(env.night);
-      batches.pool.mesh.visible = env.night > 0.05 && !layerOff.has('pool');
+      if (ctx.game?.phase === 'play') for (const name in batches) if (name !== 'shadow' && !layerOff.has(name)) batches[name].settle(camera, MIRRORED.has(name));
+      if (!(env.night > 0.05)) batches.pool.mesh.visible = false;
+      else if (ctx.game?.phase !== 'play') batches.pool.mesh.visible = !layerOff.has('pool');
       real.update(records.values(), env.night, time.realDt);
     },
 
@@ -673,6 +724,7 @@ export default function create(ctx) {
 
     dispose() {
       disposed = true;
+      unregister?.();
       if (props) {
         for (const rec of [...records.values()]) onExit(rec);
         release(lines);
@@ -680,6 +732,7 @@ export default function create(ctx) {
         props.dispose();
         glow.dispose();
         far.dispose();
+        roads.dispose();
         for (const b of Object.values(batches)) b.dispose();
         for (const m of Object.values(materials)) m.dispose();
       }

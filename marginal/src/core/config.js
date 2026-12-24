@@ -69,8 +69,24 @@ export function phoneScaleFloor(tier) {
 
 /** Hysteresis of both streaming rings, metres (A.1). */
 export const RING_HYSTERESIS = 40;
-/** Scheduler budget in ms per frame (A.8). */
+/** Scheduler budget in ms per frame (A.8), the least of it in play: see `jobBudget`. */
 export const STREAM_BUDGET = { play: 4, loading: 12 };
+/** Share of a frame's time that goes to jobs in play, and the most of it, ms, by how near the nearest work is: its rank in the scheduler, about metres. */
+const JOB_SHARE = [
+  { within: 150, part: 0.25, most: 16 },            // he is about to see that it is missing
+  { within: 350, part: 0.16, most: 10 },
+  { within: Infinity, part: 0.1, most: 8 },
+];
+
+/**
+ * Scheduler budget in play, ms. A fixed number of ms a frame gives a phone the less time to build the map the slower it draws, and at 15
+ * frames a second the map never came. So it is a share of time, and larger when what is missing is near.
+ * @param {number} least ms @param {number} frame usual seconds between two frames @param {number} nearest rank of the nearest work, Infinity: none
+ */
+export function jobBudget(least, frame, nearest = Infinity) {
+  const { part, most } = JOB_SHARE.find((s) => nearest <= s.within);
+  return Math.min(Math.max(frame * 1000 * part, least), Math.max(most, least));
+}
 
 const SETTINGS_KEY = 'marginal.settings';
 /** Setting: `core.quality` is not what the player chose but what the crash guard made of it. */

@@ -453,7 +453,11 @@ export function* roofSteps(b, { overhang = true } = {}) {
   const { faces, lines, slope } = built;
   let rise = 0;
   for (const f of faces) for (const p of f.points) rise = Math.max(rise, p[1] - b.eave);
-  return { pitched: true, faces, lines, slope, rise, ridges: ridgesOf(faces, b.eave), top: (p, q) => profile(faces, b.eave, p, q) };
+  let ridges = null;
+  return {
+    pitched: true, faces, lines, slope, rise, top: (p, q) => profile(faces, b.eave, p, q),
+    get ridges() { return ridges ??= ridgesOf(faces, b.eave); },         // only the near level has tiles on them
+  };
 }
 
 /** Does an outline enclose the area of the footprint, but for the vertices left out? The skeleton fills the outline. */
@@ -476,20 +480,22 @@ function extent(ring, ax, az) {
 /** Edges shared by two faces that stand out (ridges and hips, not valleys). */
 function ridgesOf(faces, eave) {
   const seen = new Map();
-  const key = (p, q) => {
-    const a = `${Math.round(p[0] * 50)},${Math.round(p[2] * 50)}`;
-    const c = `${Math.round(q[0] * 50)},${Math.round(q[2] * 50)}`;
-    return a < c ? a + '|' + c : c + '|' + a;
-  };
+  const [x0, , z0] = faces[0].points[0];
+  // Corners to 2 cm as whole numbers from the first corner: up to 650 m either way.
+  const corner = (p) => (Math.round((p[0] - x0) * 50) + 32768) * 65536 + Math.round((p[2] - z0) * 50) + 32768;
   const out = [];
   for (const f of faces) {
     f.points.forEach((p, k) => {
       const q = f.points[(k + 1) % f.points.length];
       if (Math.max(p[1], q[1]) < eave + 0.3) return;
-      const id = key(p, q);
-      const g = seen.get(id);
+      const a = corner(p);
+      const c0 = corner(q);
+      const [low, high] = a < c0 ? [a, c0] : [c0, a];
+      let ends = seen.get(low);
+      if (!ends) seen.set(low, ends = new Map());
+      const g = ends.get(high);
       if (!g) {
-        seen.set(id, f);
+        ends.set(high, f);
         return;
       }
       // Convex when the eave of the one face lies further from the other's plane: test by a point of f in g's plane.
@@ -536,12 +542,15 @@ function profile(faces, eave, p, q) {
   const ax = p[0] + dz * 0.02;                      // 2 cm inside: a gable wall is itself an edge of the roof
   const az = p[1] - dx * 0.02;
   const cuts = [];
-  for (const f of faces) {
-    for (let k = 0; k < f.points.length; k++) {
-      const a = f.points[k];
-      const b = f.points[(k + 1) % f.points.length];
-      const da = (a[0] - ax) * dz - (a[2] - az) * dx;
-      const db = (b[0] - ax) * dz - (b[2] - az) * dx;
+  for (let i = 0; i < faces.length; i++) {
+    const { points } = faces[i];
+    let b = points[0];
+    let db = (b[0] - ax) * dz - (b[2] - az) * dx;
+    for (let k = 1; k <= points.length; k++) {
+      const a = b;
+      const da = db;
+      b = points[k < points.length ? k : 0];
+      db = (b[0] - ax) * dz - (b[2] - az) * dx;
       if (da > 0 === db > 0) continue;
       const s = da / (da - db);
       const t = ((a[0] + (b[0] - a[0]) * s - ax) * dx + (a[2] + (b[2] - a[2]) * s - az) * dz) / l;

@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { run } from './lib/browser.mjs';
 import { PHONES, runPhone } from './lib/phone.mjs';
 
-const SYSTEMS = ['physics', 'freedrive', 'environment', 'terrain', 'ocean', 'vehicles', 'characters', 'audio', 'radio'];
+const SYSTEMS = ['physics', 'freedrive', 'environment', 'terrain', 'ocean', 'vehicles', 'characters', 'player', 'audio', 'radio'];
+/** He begins on foot: a car is put under him. */
+const seat = async (game) => { await game.cmd('freedrive.vehicle', 'hatch_a'); assert.ok(await game.eval(() => __game.ctx.systems.player.vehicle), 'he sits in it'); };
 /** Frames at the pace of the sound for `s` seconds of it, with their jobs; the level of the music and of everything. */
 const hear = (game, s) => game.eval(async (seconds) => {
   const { audio } = __game.ctx.systems; const c = audio.context; if (!window.ear || window.ear.context !== c) { window.ear = c.createAnalyser(); window.ear.fftSize = 2048; audio.bus('music').connect(window.ear); }
@@ -30,7 +32,7 @@ const listen = (game) => game.eval(() => { window.told = []; for (const type of 
 await runPhone(PHONES.pro.tall, { task: 'radio.game', page: 'index', manifest: SYSTEMS, quality: 'high' }, async ({ game, touch, page, shot, rotate }) => {
   await listen(game); assert.equal(await current(game), null);
   // As while the title stands there: what was asked for while loading gets made.
-  await game.settle(); assert.ok((await game.cmd('radio.stats')).samples > 20, 'nothing made ahead'); await touch.tap('#card-menu li:first-child button'); await page.waitForFunction(() => window.__game.ctx.systems.audio.running);
+  await game.settle(); assert.ok((await game.cmd('radio.stats')).samples > 20, 'nothing made ahead'); await touch.tap('#card-menu li:first-child button'); await page.waitForFunction(() => window.__game.ctx.systems.audio.running); await seat(game);
   // How long one waits for music, with the budget of a frame. The first station was made while the game loaded.
   const first0 = await wait(game); console.log('the first music after', first0); assert.ok(first0.frames < 90, JSON.stringify(first0));
   // The plate comes by itself with the piece.
@@ -53,7 +55,7 @@ await runPhone(PHONES.pro.tall, { task: 'radio.game', page: 'index', manifest: S
 });
 
 await run({ task: 'radio.game', page: 'index', manifest: SYSTEMS, quality: 'high', lang: 'pt', viewport: { width: 1280, height: 720 } }, async ({ game, page, shot }) => {
-  await listen(game); await page.click('#card-menu li:first-child button'); await page.waitForFunction(() => window.__game.ctx.systems.audio.running); await game.settle(); await hear(game, 1.5); await page.keyboard.press('KeyR'); await hear(game, 1.5); let c = await current(game); assert.equal(c.station, 'fadoeletrico'); await game.render(); await shot('plate-computer'); await page.keyboard.press('KeyQ'); await hear(game, 1); assert.equal((await current(game)).station, 'marginal98');
+  await listen(game); await page.click('#card-menu li:first-child button'); await page.waitForFunction(() => window.__game.ctx.systems.audio.running); await seat(game); await game.settle(); await hear(game, 1.5); await page.keyboard.press('KeyR'); await hear(game, 1.5); let c = await current(game); assert.equal(c.station, 'fadoeletrico'); await game.render(); await shot('plate-computer'); await page.keyboard.press('KeyQ'); await hear(game, 1); assert.equal((await current(game)).station, 'marginal98');
   // Stations nobody has listened to yet, nothing made ahead.
   for (const id of ['baialounge', 'linhanoite', 'ondaatlantica', 'classicadacosta']) { const w = await wait(game, id); console.log('wait', w); assert.ok(w.frames < 180, JSON.stringify(w)); }
   // Round the dial fast: one deck at a time, nothing left over.
@@ -62,7 +64,7 @@ await run({ task: 'radio.game', page: 'index', manifest: SYSTEMS, quality: 'high
   c = await current(game); await game.cmd('radio.seek', c.length - 12); await hear(game, 14); let next = null; for (let i = 0; i < 12 && (!next || next.title === c.title); i++) { await hear(game, 1); next = await current(game); } assert.notEqual(next.title, c.title); assert.ok(next.at < 14, JSON.stringify(next));
   await hear(game, 10); const s = await game.cmd('radio.stats'); console.log(s); assert.ok(s.ms < 0.4, s.ms + ' ms a frame'); assert.equal(s.missing, 0); assert.ok(s.highest <= 28);
   // Out of the vehicle: the town. And in again: the piece has gone on.
-  c = await current(game); await game.eval(() => { const { systems } = __game.ctx; window.car = systems.freedrive.car; Object.defineProperty(systems, 'player', { value: { vehicle: null }, configurable: true }); }); await hear(game, 0.8); assert.equal(await current(game), null); assert.ok((await hear(game, 0.5)).rms < 1e-3); await hear(game, 3); await game.eval(() => { __game.ctx.systems.player.vehicle = window.car; }); await hear(game, 1); const back = await current(game); assert.equal(back.title, c.title); assert.ok(back.at > c.at + 2 && back.at < c.at + 9, `${c.at} → ${back.at}`); await game.eval(() => { delete __game.ctx.systems.player; });
+  c = await current(game); await game.eval(() => { const { systems } = __game.ctx; window.him = systems.player; Object.defineProperty(systems, 'player', { value: { vehicle: null }, configurable: true, writable: true, enumerable: true }); }); await hear(game, 0.8); assert.equal(await current(game), null); assert.ok((await hear(game, 0.5)).rms < 1e-3); await hear(game, 3); await game.eval(() => { __game.ctx.systems.player = window.him; }); await hear(game, 1); const back = await current(game); assert.equal(back.title, c.title); assert.ok(back.at > c.at + 2 && back.at < c.at + 9, `${c.at} → ${back.at}`);
   // A context that stops and goes on (a call, another app).
   await game.eval(async () => { await __game.ctx.systems.audio.context.suspend(); __game.step(30); await __game.ctx.systems.audio.context.resume(); }); await hear(game, 1); assert.ok((await hear(game, 1)).rms > 0.01);
   const rest = await game.eval(() => { const { radio } = __game.ctx.systems; const nodes = __game.cmd['radio.stats']().nodes; radio.dispose(); return { nodes, after: __game.cmd['radio.stats']().nodes, plate: Boolean(document.getElementById('radio')) }; }); assert.ok(rest.nodes > 20); assert.equal(rest.after, 0); assert.equal(rest.plate, false);

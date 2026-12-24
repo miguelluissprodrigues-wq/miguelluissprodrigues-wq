@@ -56,7 +56,7 @@ test('meshes are sound: finite, closed weights, sizes within bounds, at both det
   for (const preset of PRESET_NAMES) for (let seed = 0; seed < 5; seed++) for (const detail of [1, 0]) {
     const p = makePerson({ preset, seed }); const g = mesh(p, detail); const n = g.position.length / 3; const id = `${preset} ${seed}`;
     assert.ok(g.position.every(Number.isFinite) && g.normal.every(Number.isFinite), id);
-    assert.ok(g.triangles < (detail ? 7500 : 4200), `${id}: ${g.triangles} triangles`);
+    assert.ok(g.triangles < (detail ? 5700 : 2900), `${id}: ${g.triangles} triangles`);
     let top = 0; let low = 9;
     for (let i = 0; i < n; i++) {
       const w = g.skinWeight[i * 4] + g.skinWeight[i * 4 + 1] + g.skinWeight[i * 4 + 2] + g.skinWeight[i * 4 + 3];
@@ -71,19 +71,39 @@ test('meshes are sound: finite, closed weights, sizes within bounds, at both det
 });
 
 test('surfaces face outwards', () => {
-  // Signed volume of the whole mesh: about that of a person, never negative.
+  // Signed volume of the whole mesh: about that of a person (what clothes hide is not there), never negative.
   for (const preset of PRESET_NAMES) {
     const g = mesh(makePerson({ preset, seed: 1 })); const p = g.position; let v = 0;
     for (let i = 0; i < g.index.length; i += 3) { const [a, b, c] = [g.index[i] * 3, g.index[i + 1] * 3, g.index[i + 2] * 3]; v += (p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) + p[a + 1] * (p[b + 2] * p[c] - p[b] * p[c + 2]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c])) / 6; }
-    assert.ok(v > 0.045 && v < 0.35, `${preset}: ${v.toFixed(3)} m³`);
+    assert.ok(v > 0.038 && v < 0.35, `${preset}: ${v.toFixed(3)} m³`);
   }
 });
 
 test('the reduced figures stay small, and their flags fit a float', () => {
   const mid = buildCrowdGeometry(false); const far = buildCrowdGeometry(true);
-  assert.ok(mid.triangles < 1400, String(mid.triangles)); assert.ok(far.triangles < 240, String(far.triangles));
-  assert.ok(Math.max(...Object.values(BIT)) < 24); assert.equal(POSE_WIDTH, 80);
+  assert.ok(mid.triangles < 1260, String(mid.triangles)); assert.ok(far.triangles < 240, String(far.triangles));
+  assert.ok(Math.max(...Object.values(BIT)) < 24); assert.equal(POSE_WIDTH, 82);
   for (const g of [mid, far]) assert.ok(g.position.every(Number.isFinite) && g.normal.every(Number.isFinite));
+});
+
+test('triangles stay within the budget: the player 14,000, people near by 4,500 on average, 5,700 with everything on', () => {
+  const near = []; for (const preset of PRESET_NAMES) for (let seed = 0; seed < 8; seed++) near.push(mesh(makePerson({ preset, seed }), 1).triangles);
+  assert.ok(Math.max(...near) < 5700, String(Math.max(...near))); assert.ok(near.reduce((a, b) => a + b) / near.length < 4500);
+  const hero = mesh(makePerson({ preset: 'tico' }), 2).triangles; assert.ok(hero > 9000 && hero < 14000, String(hero));
+});
+
+test('the reduced figures face outwards, too', () => {
+  for (const far of [false, true]) {
+    const g = buildCrowdGeometry(far); const p = g.position; let v = 0;
+    for (let i = 0; i < g.index.length; i += 3) { const [a, b, c] = [g.index[i] * 3, g.index[i + 1] * 3, g.index[i + 2] * 3]; if (g.aBit[g.index[i] * 3] > 0) continue; v += (p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) + p[a + 1] * (p[b + 2] * p[c] - p[b] * p[c + 2]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c])) / 6; }
+    assert.ok(v > (far ? 0.02 : 0.05) && v < 0.12, `${far}: ${v.toFixed(3)} m³`);
+  }
+});
+
+test('every kind of officer has clothes of its own', () => {
+  const kinds = ['policePatrol', 'policeTraffic', 'policeFoot', 'policeDetective', 'policeIntervention', 'policeMaritime', 'guard']; const looks = new Set();
+  for (const preset of kinds) { const o = makePerson({ preset, seed: 3 }).outfit; looks.add([o.hat?.kind, o.over?.kind, o.top.kind, o.bottom.kind].join()); }
+  assert.equal(looks.size, kinds.length);
 });
 
 test('a wrong word in an outfit throws when the person is made, and says what is wrong', () => {

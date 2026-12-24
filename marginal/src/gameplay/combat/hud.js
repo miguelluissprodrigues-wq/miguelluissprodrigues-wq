@@ -11,6 +11,8 @@ const ICONS = {
   reload: '<path d="M12 4a8 8 0 017.7 5.8l1.8-.6-2 5-4.4-3 1.9-.6A5.5 5.5 0 007 9.7L4.9 8.3A8 8 0 0112 4zM4.5 9.8l4.4 3-1.9.6A5.5 5.5 0 0017 14.3l2.1 1.4A8 8 0 014.3 14.2l-1.8.6zM10.8 9.5h2.4v5h-2.4z"/>',
   fire: '<path d="M3 8h13v2h5v3h-9l-1 2.5H8.4L7.2 20H3.6L5 12H3zM18 3l1 3.4L16.5 7zm4 2l-1.8 2.8L19.4 5z"/>',
 };
+/** The buttons as bits. */
+export const BIT = { aim: 1, weapon: 2, reload: 4, fire: 8 };
 const CSS = `
 #combat{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 #combat .sight{position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity .12s;color:#fff;will-change:transform}
@@ -32,6 +34,9 @@ const CSS = `
 #touch button[data-arm=fire]{background:rgba(196,104,63,.55)}
 #app[data-layout=tall] #touch button[data-arm=fire]{background:#A8542F}
 #touch button[data-arm].set{background:#F3EBD2;border-color:#F3EBD2}#touch button[data-arm].set svg{fill:#1F4E8C}
+#app.armed-foot #touch [data-touch=attack]{position:absolute}#app.armed-foot #touch [data-touch=attack] svg{visibility:hidden}
+#app.armed-foot #touch [data-touch=attack]::after{content:"";position:absolute;left:26%;top:32%;width:48%;height:38%;background:#fff;clip-path:polygon(4% 8%,100% 8%,100% 42%,58% 42%,52% 58%,34% 58%,26% 100%,0 100%,9% 42%,4% 42%)}
+#app.armed-foot #touch [data-touch=attack].on::after{background:#1F4E8C}
 #app.armed-ride[data-layout=wide] #hud .station{margin-left:var(--arms-w,0px)}
 `;
 
@@ -71,7 +76,7 @@ export function armRects(r, { tall, context, left, w }) {
 export class CombatHud {
   /** @param {object} on what the buttons do: `aim(down)`, `weapon()`, `holster()`, `reload()`, `fire(down)`, `drag(dx, dy, now)`, `lift()` */
   constructor(ctx, on) {
-    this.ctx = ctx; this.on = on; this.off = []; this.buttons = {}; this.seen = ''; this.hurt = 0; this.met = 0; this.rects = {};
+    this.ctx = ctx; this.on = on; this.off = []; this.buttons = {}; this.seen = {}; this.hurt = 0; this.met = 0; this.low = 0; this.rects = {};
     const make = (tag, name, parent) => { const e = document.createElement(tag); if (name) e.className = name; parent.append(e); return e; };
     this.el = make('div', '', ctx.uiRoot); this.el.id = 'combat';
     make('style', '', this.el).textContent = CSS;
@@ -113,22 +118,22 @@ export class CombatHud {
 
   _label() { for (const [id, b] of Object.entries(this.buttons)) b.setAttribute('aria-label', this.ctx.t('combat.button.' + id)); }
 
-  /** @param {{ context: string, show: string[], set: string[] }} o which buttons are there, and which are switched on */
-  arrange({ context, show, set }) {
+  /** Every frame. @param {string} context @param {number} show @param {number} set sums of `BIT`: which buttons are there, and which are switched on */
+  arrange(context, show, set) {
     if (!this.area) return;
-    const { input, config } = this.ctx; const { view } = input;
-    const on = input.device === 'touch' && view && (context === 'foot' || context === 'vehicle') ? show : [];
-    const key = [on.join(), set.join(), context, view?.version, input.offerVersion, config.get('touch.size', 1), config.get('touch.left', false), config.get('touch.scheme')].join('|');
-    if (key === this.seen) return;
-    this.seen = key;
+    const { input, config } = this.ctx; const { view } = input; const s = this.seen;
+    const mask = input.device === 'touch' && view && (context === 'foot' || context === 'vehicle') ? show : 0; const size = config.get('touch.size', 1); const hand = config.get('touch.left', false); const scheme = config.get('touch.scheme');
+    if (s.mask === mask && s.set === set && s.context === context && s.view === view?.version && s.offer === input.offerVersion && s.size === size && s.hand === hand && s.scheme === scheme) return;
+    s.mask = mask; s.set = set; s.context = context; s.view = view?.version; s.offer = input.offerVersion; s.size = size; s.hand = hand; s.scheme = scheme;
+    const on = Object.keys(BIT).filter((id) => mask & BIT[id]);
     const tall = view?.deck > 0; const left = config.get('touch.left', false) === true;
     const rects = this.rects = on.length ? armRects(controlRects({ w: view.w, h: tall ? view.deck : view.h, inset: view.inset, tall, context, scheme: config.get('touch.scheme') === 'stick' ? 'stick' : 'buttons', size: SIZES[config.get('touch.size', 1)] || 1, left }), { tall, context, left, w: view.w }) : {};
     for (const [id, b] of Object.entries(this.buttons)) {
-      const r = on.includes(id) ? rects[id] : null; b.hidden = !r; b.classList.toggle('set', set.includes(id));
+      const r = on.includes(id) ? rects[id] : null; b.hidden = !r; b.classList.toggle('set', Boolean(set & BIT[id]));
       if (r) b.style.cssText = `left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px;width:${r.w}px;height:${r.h}px`;
     }
     const app = document.getElementById('app');
-    app?.classList.toggle('armed-ride', context === 'vehicle' && on.length > 0); app?.style.setProperty('--arms-w', left ? '0px' : '124px');
+    app?.classList.toggle('armed-ride', context === 'vehicle' && on.length > 0); app?.classList.toggle('armed-foot', context === 'foot' && on.includes('aim')); app?.style.setProperty('--arms-w', left ? '0px' : '124px');
   }
 
   /** @param {{ x: number, y: number, gap: number, threat: boolean, held: boolean } | null} o px in the view */
@@ -145,10 +150,12 @@ export class CombatHud {
   /** @param {number} amount health lost @param {number|null} angle where it came from, from the middle of the picture, + right */
   wound(amount, angle) { this.hurt = Math.min(1, Math.max(this.hurt, 0.35 + amount / 45)); this.angle = angle; this.from.style.transform = `rotate(${angle ?? 0}rad)`; }
 
-  frame(dt) {
+  /** @param {number} dt s @param {number} health of the player: little of it stays at the edge of the picture */
+  frame(dt, health = 100) {
+    const low = health > 0 && health < 30 ? Math.round((30 - health) * 1.3) / 100 : 0; if (low !== this.low) { this.low = low; this.shown = true; }
     if (this.met > 0 && (this.met -= dt) <= 0) this.sight.classList.remove('met', 'fell');
-    if (this.hurt > 0 || this.shown) { this.hurt = Math.max(0, this.hurt - dt * 1.9); this.shown = this.hurt > 0; this.red.style.opacity = this.hurt.toFixed(3); this.from.style.opacity = this.angle === null ? '0' : Math.min(1, this.hurt * 1.6).toFixed(3); }
+    if (this.hurt > 0 || this.shown) { this.hurt = Math.max(0, this.hurt - dt * 1.9); this.shown = this.hurt > 0; this.red.style.opacity = Math.max(this.hurt, this.low).toFixed(3); this.from.style.opacity = this.angle === null ? '0' : Math.min(1, this.hurt * 1.6).toFixed(3); }
   }
 
-  dispose() { for (const f of this.off.splice(0)) f(); this.offWords?.(); for (const b of Object.values(this.buttons)) b.remove(); this.el.remove(); document.getElementById('app')?.classList.remove('armed-ride'); }
+  dispose() { for (const f of this.off.splice(0)) f(); this.offWords?.(); for (const b of Object.values(this.buttons)) b.remove(); this.el.remove(); document.getElementById('app')?.classList.remove('armed-ride', 'armed-foot'); }
 }

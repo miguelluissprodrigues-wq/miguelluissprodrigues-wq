@@ -7,7 +7,7 @@ function make() {
   const events = [];
   const ctx = {
     world: { heightAt: () => 12, bounds: { xMin: -10, xMax: 10, zMin: -10, zMax: 10 } },
-    stream: { setFocus() {}, settle: async () => {} },
+    stream: { setFocus() {}, settlePlayable: async () => {}, settle: async () => {} },
     systems: {}, time: { paused: false },
     events: { emit: (type, payload) => events.push([type, payload]) },
   };

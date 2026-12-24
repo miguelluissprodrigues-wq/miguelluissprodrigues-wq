@@ -5,13 +5,13 @@
  * Emits `police:spawn { unit }`, `police:gone { unit }`, `police:order { by }`, `police:block { x, z, level, exit }`, `police:arrest { level, fine }`; tells `heat` who
  * sees the player and of `failToStop`, `officerPunch`, `officerDown`.
  * Consumes `game:ready`, `game:teleport`, `heat:change`, `player:enterVehicle`, `player:attack`, `player:respawn`, `vehicle:despawn`, `combat:hit`, `contact:start` of physics.
- * Needs `physics vehicles traffic player heat`; null-checked: `characters combat environment audio ui map`. Tier knobs: `TIERS` in src/content/police.js.
+ * Needs `physics vehicles traffic player heat`; null-checked: `characters combat environment audio ui map`. Tier knobs: `tierRow` in src/content/police.js; `police.units` for the pace keeper.
  *
  * Files: `unit.js` a vehicle and its crew, `officer.js` somebody on foot, `pursuit.js` and `roads.js` the arithmetic, `block.js` road blocks and spikes,
  * `kit.js` what is drawn, `heli.js`, `strings.js`.
  */
 import { Group, Vector3 } from 'three';
-import { HEAT, KINDS, POLICE, POSTS, RESPONSE, TIERS } from '../../content/police.js';
+import { HEAT, KINDS, POLICE, POSTS, RESPONSE, tierRow } from '../../content/police.js';
 import { Block } from './block.js';
 import { Heli } from './heli.js';
 import { hyp } from './helm.js';
@@ -46,7 +46,8 @@ export default function create(ctx) {
   let way = [];                                          // where he will probably drive
   const him = { x: 0, y: 0, z: 0, vx: 0, vz: 0, speed: 0, heading: 0, vehicle: null, foot: true };
   const mind = { x: 0, y: 0, z: 0 };                     // where they believe he is
-  const tier = () => TIERS[ctx.config.quality] ?? TIERS.low;
+  let row = null; let rowOf = ''; let shed = 0;          // `shed`: by the pace keeper
+  const tier = () => { const { quality } = ctx.config; if (!row || rowOf !== quality) { rowOf = quality; row = tierRow(quality, Boolean(ctx.config.phone), shed); } return row; };
   const rules = () => RESPONSE[heat?.level ?? 0];
   const night = () => 1 - (1 - POLICE.night) * (ctx.env?.night ?? 0);
 
@@ -799,6 +800,12 @@ export default function create(ctx) {
       random = ctx.rng.stream('police').next;
       if (ctx.gfx) {
         kit = new Kit(ctx, root); ctx.scene.add(root);
+        // Script more than drawing: its `calls` count that script in draw calls, as those of `traffic.bodies` do.
+        const drop = ctx.gfx.knobs?.register({
+          id: 'police.units', system: 'police', label: 'police.knobs.units', levels: ['knobs.level.full', 'knobs.level.less'], start: { low: 0, medium: 0, high: 0, ultra: 0 },
+          saves: [null, { calls: 8, triangles: 15000, share: 0.005 }], apply(level) { shed = level; row = null; },
+        });
+        if (drop) offs.push(drop);
         // The vehicle models have clothes of the force for ordinary types; without them `Kit` puts lamps and a band on.
         const visual = await import('../../vehicles/visual/index.js');
         liveries = visual.LIVERIES ?? null;

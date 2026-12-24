@@ -3,6 +3,7 @@
  * only by adding to what the look controls ask for, so the cameras stay the player system's.
  */
 import { AIM, WEAPONS } from '../../content/weapons.js';
+import { BIT } from './hud.js';
 import { RAD, bearing, chooseTarget, clamp, inArc, nextTarget, spreadOf, wrap } from './rules.js';
 
 const share = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -177,12 +178,15 @@ export class Hero {
 
   buttons(context, on) {
     const { hud } = this.sys; if (!hud) return;
-    const p = this.sys.player(); const arm = this.sys.combat.armed(p); const show = []; const set = [];
-    if (on && this.driving) { const d = this.driveArm(); if (d) { show.push('fire'); if (this.sys.arms(p).filter((a) => a.def.drive).length > 1) show.push('weapon'); } } else if (on) {
-      if (this.sys.arms(p).length) show.push('weapon');
-      if (arm?.def.kind === 'gun') { show.push('aim'); if (arm.clip < arm.def.clip && arm.reserve > 0) show.push('reload'); if (this.aimOn) set.push('aim'); }
+    const p = this.sys.player(); let show = 0; let set = 0;
+    if (on && this.sys.combat.carries(p)) {
+      const { aim, weapon, reload, fire } = BIT;
+      if (this.driving) { if (this.driveArm()) { show = fire; if (this.sys.arms(p).filter((a) => a.def.drive).length > 1) show |= weapon; } } else {
+        const arm = this.sys.combat.armed(p); show = weapon;
+        if (arm?.def.kind === 'gun') { show |= aim; if (arm.clip < arm.def.clip && arm.reserve > 0) show |= reload; if (this.aimOn) set = aim; }
+      }
     }
-    hud.arrange({ context, show, set });
+    hud.arrange(context, show, set);
   }
 }
 const at = (p) => ({ x: p.position.x, z: p.position.z });

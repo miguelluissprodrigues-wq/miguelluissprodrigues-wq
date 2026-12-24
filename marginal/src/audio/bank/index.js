@@ -18,15 +18,22 @@ import { INTERFACE } from './interface.js';
 import { NATURE } from './nature.js';
 import { ROAD } from './road.js';
 import { TOWN } from './town.js';
+import { IDLE, NOW, SOON } from '../workshop.js';
 
 export const SOUNDS = { ...ROAD, ...TOWN, ...NATURE, ...INTERFACE };
 
-/** Made at once after the start, in this order: what the first minute needs. */
-export const FIRST = ['ui.confirm', 'ui.move', 'ui.back', 'starter', 'roll.asphalt', 'skid.hard', 'horn.car', 'wind.car', 'impact.metal', 'impact.light', 'thump', 'gear',
-  'surf', 'hum', 'wind', 'roll.cobble', 'impact.heavy', 'lap', 'gull', 'wave', 'murmur', 'clatter', 'pop', 'ui.postcard', 'door.open', 'door.close', 'step.hard', 'step.stone', 'scrape'];
+/** Made at once after the start, in this order: he begins on foot, then takes a car. What is dear and heard only in some places (a café, the shore) is not here. */
+export const FIRST = ['ui.confirm', 'ui.move', 'ui.back', 'step.hard', 'step.stone', 'door.open', 'door.close', 'starter', 'horn.car', 'gear', 'thump', 'pop', 'clatter', 'impact.light', 'impact.metal',
+  'roll.asphalt', 'wind.car', 'surf', 'hum', 'wind', 'skid.hard', 'impact.heavy', 'roll.cobble', 'ui.postcard', 'gull', 'scrape'];
 
-/** Made after those, in the background: all other single sounds, and the alarm, which has to go off at once. One that is made only when it is asked for is silent the first time. */
-export const NEXT = [...Object.keys(SOUNDS).filter((n) => !SOUNDS[n].loop && !FIRST.includes(n)), 'alarm'];
+/**
+ * Made after those, when there is time: the alarm, which has to go off at once, all other single sounds, and the dear beds of shore and cafés, which come sooner where the place
+ * asks for them. One that is made only when it is asked for is silent the first time.
+ */
+export const NEXT = ['alarm', ...Object.keys(SOUNDS).filter((n) => !SOUNDS[n].loop && !FIRST.includes(n)), 'lap', 'murmur'];
+
+/** What is wanted from the start: `[name, rank]`. */
+export const STOCK = [...FIRST.map((n) => [n, SOON]), ...NEXT.map((n) => [n, IDLE])];
 
 /** Channels of one take, in slices. */
 export function render(name, variant = 0) {
@@ -44,11 +51,11 @@ export function toBuffer(channels, sampleRate) {
 
 export class Bank {
   /**
-   * @param {(fn: () => Generator, priority: number, label: string) => Promise<any>} run how jobs are run
+   * @param {{ (fn: () => Generator, rank: number, label: string): Promise<any>, hurry?: (p: Promise, rank: number) => void }} run how jobs are run (`workshop.js`)
    * @param {{ wrap?: typeof toBuffer }} [o]
    */
   constructor(run, { wrap = toBuffer } = {}) {
-    this._run = run; this._wrap = wrap; this._have = new Map(); this._wanted = new Set(); this.bytes = 0;
+    this._run = run; this._wrap = wrap; this._have = new Map(); this._wanted = new Map(); this.bytes = 0;
   }
 
   /** @returns {AudioBuffer|null} null while it is not made yet; asking for it has it made */
@@ -66,19 +73,20 @@ export class Bank {
     return null;
   }
 
-  want(name, variant = 0, priority = 2) {
+  /** Have it made. Who asks for one that is wanted already moves it up. @param {number} [rank] of `workshop.js` */
+  want(name, variant = 0, rank = NOW) {
     if (!SOUNDS[name]) throw new RangeError('unknown sound: ' + name);
-    const key = name + '#' + variant; if (this._have.has(key) || this._wanted.has(key)) return;
-    this._wanted.add(key);
+    const key = name + '#' + variant; if (this._have.has(key)) return;
+    if (this._wanted.has(key)) { this._run.hurry?.(this._wanted.get(key), rank); return; }
     const bank = this;
-    this._job(key, function* () { const c = yield* render(name, variant); yield; bank._keep(key, c, SOUNDS[name].sr); }, priority, 'audio.' + name);
+    this._job(key, function* () { const c = yield* render(name, variant); yield; bank._keep(key, c, SOUNDS[name].sr); }, rank, 'audio.' + name);
   }
 
   /** A job that was cancelled is not wanted any more: the next `get` asks again. */
-  _job(key, fn, priority, label) { const done = () => this._wanted.delete(key); Promise.resolve(this._run(fn, priority, label)).then(done, done); }
+  _job(key, fn, rank, label) { const p = this._run(fn, rank, label); this._wanted.set(key, p); const done = () => { if (this._wanted.get(key) === p) this._wanted.delete(key); }; Promise.resolve(p).then(done, done); }
   _keep(key, channels, sr) { this._have.set(key, this._wrap(channels, sr)); this.bytes += channels.length * channels[0].length * 4; }
   /** Run jobs elsewhere from now on; those under way are forgotten. */
-  use(run) { this._run = run; this._wanted.clear(); }
+  use(run) { if (this._run === run) return; this._run = run; this._wanted.clear(); }
 
   /**
    * Loops of an engine, or null while they are being made.
@@ -86,11 +94,11 @@ export class Bank {
    * @param {{ redline: number, speeds: number[], sr: number }} o `speeds`: rpm of the loops, ascending
    * @returns {{ rpm: number, buffer: AudioBuffer }[]|null} ascending
    */
-  engine(id, { redline, speeds, sr }, priority = 2) {
+  engine(id, { redline, speeds, sr }, rank = NOW) {
     const key = `engine.${id}.${Math.round(redline)}.${speeds.map(Math.round)}.${sr}`; const have = this._have.get(key);
     if (have) return have;
-    if (this._wanted.has(key)) return null;
-    this._wanted.add(key); const bank = this;
+    if (this._wanted.has(key)) { this._run.hurry?.(this._wanted.get(key), rank); return null; }
+    const bank = this;
     this._job(key, function* () {
       const out = [];
       for (const [i, rpm] of speeds.entries()) {
@@ -98,7 +106,7 @@ export class Bank {
         yield; out.push({ rpm: r.rpm, buffer: bank._wrap(r.channels, r.sampleRate) }); bank.bytes += r.channels[0].length * 8;
       }
       bank._have.set(key, out);
-    }, priority, 'audio.engine');
+    }, rank, 'audio.engine');
     return null;
   }
 

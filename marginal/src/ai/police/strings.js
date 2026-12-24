@@ -11,6 +11,7 @@ export const STRINGS = {
       intervention: lines({ order: 'Stop the vehicle. Last warning!', warn: 'Leave. Now.', chase: 'Team moving. Block the way out.', foot: 'On the ground! Now!', lost: 'Target lost. Hold positions.', arrest: 'Target secured.', up: 'Do not move a finger.' }),
     },
     door: 'Out of the car!',
+    knobs: { units: 'Police after you' },
   },
   pt: {
     name: { patrol: 'Patrulha', traffic: 'Brigada de trânsito', foot: 'Agente', detective: 'Inspetor', intervention: 'Unidade de intervenção' },
@@ -22,5 +23,6 @@ export const STRINGS = {
       intervention: lines({ order: 'Pare a viatura. Último aviso!', warn: 'Saia daqui. Já.', chase: 'Equipa em movimento. Cortem a saída.', foot: 'Para o chão! Já!', lost: 'Alvo perdido. Mantenham posições.', arrest: 'Alvo detido.', up: 'Nem um dedo.' }),
     },
     door: 'Fora do carro!',
+    knobs: { units: 'Polícia atrás de ti' },
   },
 };

@@ -80,7 +80,7 @@ test('frame order is exactly DESIGN 4.2', async () => {
   assert.deepEqual(r.errors, []);
 });
 
-test('fixed steps: one per 1/60 step, at most 5, alpha in between, slow motion', async () => {
+test('fixed steps: one per 1/60 step, at most 2, alpha in between, slow motion', async () => {
   let steps = 0;
   const r = await rig({ a: () => ({ id: 'a', fixedUpdate: () => steps++ }) });
   await r.host.load(['a']);
@@ -88,11 +88,13 @@ test('fixed steps: one per 1/60 step, at most 5, alpha in between, slow motion',
   for (let i = 0; i < 600; i++) r.loop.advance(H);
   assert.equal(steps, 600);
   steps = 0;
-  r.loop.advance(3);                              // a hiccup: 0.1 s at most, 5 steps at most
-  assert.equal(steps, 5);
+  const t0 = r.ctx.time.now;
+  r.loop.advance(3);                              // a hiccup: 0.1 s of the clock at most, 3 steps at most
+  assert.equal(steps, 3);
   assert.equal(r.ctx.time.realDt, 0.1);
+  assert.ok(Math.abs(r.ctx.time.dt - 3 * H) < 1e-12 && Math.abs(r.ctx.time.now - t0 - 3 * H) < 1e-9, 'update and the clock of the game go no further than the steps');
   r.loop.advance(0);
-  assert.ok(steps <= 6);
+  assert.ok(steps <= 3);
   r.ctx.time.scale = 0.25;
   steps = 0;
   for (let i = 0; i < 40; i++) {
@@ -185,4 +187,43 @@ test('save: round trip, bad parts skipped with one notice, start position checke
   save.systems.core.x = 500;
   assert.equal(game.savedStart(save), null);
   assert.deepEqual(r.errors, []);
+});
+
+test('jobs get a share of time, not of frames; while loading most of a frame, and few pictures', async () => {
+  const r = await rig({});
+  await r.host.init();
+  const given = () => Number(r.log.filter((l) => l.startsWith('jobs')).at(-1).slice(5));
+  r.loop.scheduler.nearest = 100;
+  for (let i = 0; i < 40; i++) r.loop.frame(1 / 60);
+  assert.ok(Math.abs(given() - 1000 / 60 / 4) < 0.01);
+  for (let i = 0; i < 40; i++) r.loop.frame(0.04);
+  assert.ok(Math.abs(given() - 10) < 0.05);
+  for (let i = 0; i < 40; i++) r.loop.frame(0.09);
+  assert.equal(given(), 16);
+  r.loop.scheduler.nearest = 300;
+  r.loop.frame(0.09);
+  assert.equal(given(), 10);
+  r.loop.scheduler.nearest = Infinity;
+  for (let i = 0; i < 40; i++) r.loop.frame(1 / 60);
+  assert.equal(given(), 4);
+  r.log.length = 0;
+  r.loop.loading = () => true;
+  for (let i = 0; i < 20; i++) r.loop.frame(1 / 60);
+  assert.equal(given(), 28);
+  assert.equal(r.log.filter((l) => l === 'render').length, 2);
+});
+
+test('warm: the game runs hidden behind the title, and stops as soon as somebody plays', async () => {
+  let steps = 0; let drawn = 0; let hidden = true;
+  const r = await rig({ a: () => ({ id: 'a', fixedUpdate: () => steps++ }) });
+  await r.host.load(['a']);
+  await r.host.init();
+  r.ctx.game.pause('loading');
+  const done = r.loop.warm(10, () => hidden, () => drawn++);
+  for (let i = 0; i < 4; i++) { r.loop.frame(H); await null; await null; await null; }
+  assert.deepEqual([steps, drawn, r.ctx.time.paused], [12, 4, true]);   // four warm frames of MAX_FIXED_STEPS (3) each
+  hidden = false;
+  r.loop.frame(H);
+  await done;
+  assert.equal(steps, 12);
 });

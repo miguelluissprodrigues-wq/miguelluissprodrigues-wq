@@ -13,7 +13,7 @@
  */
 import { Group, Quaternion, Vector3 } from 'three';
 import { hash32 } from '../../core/hash.js';
-import { KNOBS } from './knobs.js';
+import { tableOf } from './knobs.js';
 import { Network } from './network.js';
 import { Signals } from './signals.js';
 import { Sim } from './sim.js';
@@ -31,6 +31,7 @@ const SEE = 0.05;                      // slack of the view cone
 const HOUR = 120;                      // s of play in a game hour
 const RAIL_BODY = 160;                 // m within which the train is solid
 const TRAIN_SEEN = 1300;               // m
+const DISTANT = 28;                    // m from the player beyond which a real vehicle feels the ground at half the rate
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const at = { x: 0, y: 0, z: 0 };
@@ -64,11 +65,12 @@ export default function create(ctx) {
   let lanesNear = []; let lanesAt = { x: Infinity, z: Infinity }; let lanesKm = 0;
   let industry = new Map();
   let clock = 0; let clockSeen = NaN; let drift = 0;
+  let opening = false;                                 // a job works out the junctions in reach
   const trainBodies = new Map();
   const shownCars = []; const carPool = [];
   const live = new Set();                              // carriages near the player in this tick
   const movers = [];                                   // vehicles that may hit a parked one
-  const knobs = () => KNOBS[ctx.config.quality] ?? KNOBS.low;
+  const knobs = () => { const table = tableOf(ctx.config); return table[ctx.config.quality] ?? table.low; };
 
   /** Seconds that follow the game clock; where no clock runs, play time. */
   function readClock(dt) {
@@ -120,6 +122,7 @@ export default function create(ctx) {
     const { radius } = knobs();
     if (hyp(focus.x - lanesAt.x, focus.z - lanesAt.z) < 40 && lanesNear.length) return;
     lanesAt = { x: focus.x, z: focus.z };
+    net.forget(focus.x, focus.z, 2 * radius + 400);
     lanesNear = [];
     lanesKm = 0;
     const { edges } = world.roads;
@@ -134,6 +137,32 @@ export default function create(ctx) {
         lanesKm += w / 1000;
       }
     }
+  }
+
+  /**
+   * Work out the junctions in reach before anybody drives up to them, nearest first: a driver who finds one that is not
+   * open yet has to do it within his tick.
+   */
+  function prepare() {
+    if (opening) return;
+    opening = true;
+    ctx.scheduler.add(function* junctions() {
+      try {
+        const seen = new Set();
+        const list = [];
+        for (const { de, x, z } of lanesNear) {
+          for (const end of [world.roads.startNode(de), world.roads.endNode(de)]) {
+            const root = net.cluster[end];
+            if (seen.has(root) || net.clusters.get(root)?.open) continue;
+            seen.add(root);
+            list.push([hyp(x - lanesAt.x, z - lanesAt.z), root]);
+          }
+        }
+        yield;
+        list.sort((a, b) => a[0] - b[0]);
+        for (const [, root] of list) { yield* net.openSteps(net.clusterOf(root)); yield; }
+      } finally { opening = false; }
+    }, { priority: 1, label: 'traffic.junctions' });
   }
 
   function wanted() {
@@ -213,8 +242,10 @@ export default function create(ctx) {
   }
 
   function populate(focus, all = false) {
+    const from = lanesNear;
     survey(focus);
     if (net.stale.size) net.refresh();
+    if (from !== lanesNear && !all) prepare();
     const want = wanted();
     const { agents } = sim;
     const far = knobs().radius * 1.25;
@@ -289,6 +320,7 @@ export default function create(ctx) {
     const a = vehicle.agent;
     if (!a) return;
     vehicle.agent = null;
+    vehicle.distant = false;
     vehicle.ghost = false;
     vehicle.owner = null;
     if (vehicle.driver === 'dummy') vehicle.driver = null;
@@ -345,6 +377,7 @@ export default function create(ctx) {
         if (!vehicle.alive) { a.phys = null; sim.remove(a); return; }
         if (vehicle.driver !== 'dummy' || vehicle.state.wrecked) { letGo(vehicle); return; }
         const d = hyp(a.body.x - focus.x, a.body.z - focus.z);
+        vehicle.distant = d > (vehicle.distant ? DISTANT : DISTANT + 6);
         if (d > 25 && ((a.wedges > 1 && a.push > 4) || (sim.walls.size && walled(a) && Math.abs(a.off - a.lat) < 0.5))) {     // he does not get free by himself: over the obstacle on rails, if nobody is close by
           a.wedges = 0; a.still = 0; a.slides = false; a.onRails = sim.time + 6;
           demote(a);

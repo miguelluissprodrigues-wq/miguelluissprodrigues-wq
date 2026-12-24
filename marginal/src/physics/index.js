@@ -61,6 +61,25 @@ function checkDesc(o) {
   }
 }
 
+/**
+ * After every step, and after every body that goes, Rapier's wrapper asks each collider and body whether a soft body has made new ones:
+ * a call out of WebAssembly for each of some 3,000 colliders, more than the solver takes, and most of a frame's garbage. We have no
+ * soft bodies. What the game makes and removes keeps the wrapper's lists right by itself, except the colliders of a removed body, which
+ * are taken off here. `physics.bodies.test.mjs` holds both lists against each other.
+ */
+function dropSoftBodies(world) {
+  const { colliders } = world;
+  world.mapNewSoftBodies = () => {};
+  colliders.unmapRemovedColliders = () => {};
+  const remove = world.removeRigidBody;
+  world.removeRigidBody = (body) => {
+    const handles = [];
+    for (let i = body.numColliders() - 1; i >= 0; i--) handles.push(body.collider(i).handle);
+    remove.call(world, body);
+    for (const handle of handles) colliders.unmap(handle);
+  };
+}
+
 export default function create(ctx) {
   let world = null;
   let contacts = null;
@@ -197,6 +216,7 @@ export default function create(ctx) {
       await RAPIER.init();
       world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
       world.timestep = H;
+      dropSoftBodies(world);
       rawOrigin = RAPIER.VectorOps.intoRaw(ray.origin);
       rawDir = RAPIER.VectorOps.intoRaw(ray.dir);
       contacts = new Contacts(physics.events, RAPIER);
@@ -213,7 +233,7 @@ export default function create(ctx) {
       controller.setMaxSlopeClimbAngle((45 * Math.PI) / 180);
       controller.setMinSlopeSlideAngle((50 * Math.PI) / 180);
 
-      statics = new StaticColliders(ctx, { create: createStatic, remove: removeStatic, sync: physics.sync, seen: () => steps + syncs });
+      statics = new StaticColliders(ctx, { create: createStatic, remove: removeStatic, sync: physics.sync, seen: () => steps + syncs, reach: ctx.config.get('physics.reach') });
       if (terrainMode === 'tiles') {
         ctx.events.on('tile:enter', ({ tile }) => addTerrain(tile.key, tileHeightfieldDesc(ctx.world, tile.ix, tile.iz)));
         ctx.events.on('tile:exit', ({ tile }) => {
@@ -258,7 +278,7 @@ export default function create(ctx) {
 
     frame() {
       flushRemovals();                         // also while paused
-      statics.check();
+      statics.look();
     },
 
     preRender() {

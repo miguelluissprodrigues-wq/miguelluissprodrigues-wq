@@ -1,6 +1,7 @@
 /**
- * Street furniture as instances. `PropStore` keeps what stands where, in blocks that a tile or a quadrant owns;
- * `PropMeshes` has one `InstancedMesh` per model and level and fills them every frame with what the camera sees.
+ * Street furniture as instances, kept in blocks that a tile or a quadrant owns. `PropMeshes` has one `InstancedMesh` per model for what is near
+ * the camera, and one for the distance of those models that change (signals, boats, power poles); it fills them when the camera has moved, and only
+ * what changes by itself while it has not. All other things in the distance are one batch: stands.js.
  */
 import { DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, Vector4 } from 'three';
 import { hash32 } from '../../core/hash.js';
@@ -8,6 +9,7 @@ import { standingRaise } from '../data/index.js';
 import { rectDistance } from '../stream.js';
 import { MODELS, MODEL_NAMES, modelMesh } from './models.js';
 import { lampModel, lampTint } from './lamps.js';
+import { still } from './stands.js';
 import { rgb } from './writer.js';
 
 const linear = (hex) => rgb(hex).map((v) => (v / 255) ** 2.2);
@@ -18,6 +20,8 @@ const HUES = {
   boatFishing: ['#1F6FB0', '#2E8B62', '#D8552F', '#E8C23A', '#F0ECE2', '#1D8AA0'].map(linear),
 };
 const WHITE = [1, 1, 1];
+/** Farther than this nothing is drawn with its near model, whatever the tier. */
+const MOST_NEAR = 1.6 * Math.max(...MODEL_NAMES.map((name) => MODELS[name].nearTo));
 export const STRIDE = 12;                                  // numbers per instance: x y z sin cos seed light tint r g b ref
 const OWN_SHADOW = 0.02;
 
@@ -48,12 +52,14 @@ export class BlockBuilder {
     this.lists = new Map();
   }
 
+  /** @returns {number[]} the colour that the seed gives it, linear */
   add(model, x, y, z, heading, { seed = 0, light = 0, tint = 0, ref = -1 } = {}) {
     let l = this.lists.get(model);
     if (!l) this.lists.set(model, l = []);
     const hues = HUES[model];
     const c = hues ? hues[Math.floor(seed * 997) % hues.length] : WHITE;
     l.push(x, y, z, Math.sin(heading), Math.cos(heading), seed, light, tint, c[0], c[1], c[2], ref);
+    return c;
   }
 
   /** @param {{ x0, z0, x1, z1 }} rect the square it belongs to @returns {object} a block for `PropMeshes.add` */
@@ -61,13 +67,14 @@ export class BlockBuilder {
     const lists = [];
     let [y0, y1] = [Infinity, -Infinity];
     for (const [model, l] of this.lists) {
-      lists.push({ model, n: l.length / STRIDE, data: Float32Array.from(l) });
+      lists.push({ model, still: still(model), n: l.length / STRIDE, data: Float32Array.from(l) });
       for (let k = 1; k < l.length; k += STRIDE) {
         y0 = Math.min(y0, l[k]);
         y1 = Math.max(y1, l[k]);
       }
     }
-    return { rect, lists, y0: y0 - 1, y1: y1 + 12, count: lists.reduce((s, l) => s + l.n, 0) };
+    const restless = lists.some((l) => !l.still);
+    return { rect, lists, restless, reach: restless ? Infinity : MOST_NEAR, y0: y0 - 1, y1: y1 + 12, count: lists.reduce((s, l) => s + l.n, 0) };
   }
 }
 
@@ -121,6 +128,12 @@ function boxOutside(b, n) {
   return false;
 }
 
+const send = (a, count) => {
+  a.clearUpdateRanges();
+  a.addUpdateRange(0, count);
+  a.needsUpdate = true;
+};
+
 export class PropMeshes {
   /**
    * @param {import('three').Object3D} root
@@ -134,16 +147,20 @@ export class PropMeshes {
     this.blocks = new Set();
     this.dirty = true;
     this.pools = {};
+    this.slots = [];
+    this.restless = [];                             // slots of the models that change by themselves
     this.last = new Float64Array(8);
+    this.camera = null;
     this.dropped = 0;
-    this.drawn = 0;
     this.grown = 0;
     for (const name of MODEL_NAMES) {
       const m = MODELS[name];
       const { near, far } = room[name] || { near: 16, far: 64 };
-      const pool = { near: this._mesh(name, 'near', materials.prop, near), far: this._mesh(name, 'far', materials.prop, far), glass: null };
+      const pool = { near: this._mesh(name, 'near', materials.prop, near), far: still(name) ? null : this._mesh(name, 'far', materials.prop, far), glass: null };
       if (m.glass) pool.glass = this._mesh(name, 'glass', materials.glass, near);
       this.pools[name] = pool;
+      this.slots.push(...[pool.near, pool.far, pool.glass].filter(Boolean));
+      if (!still(name)) this.restless.push(...[pool.near, pool.far].filter(Boolean));
     }
   }
 
@@ -153,7 +170,7 @@ export class PropMeshes {
     mesh.name = `streets.${name}.${part}`;
     if (part === 'glass') mesh.renderOrder = 26;     // after the sea, before vehicle glass
     this.root.add(mesh);
-    return { mesh, capacity, n: 0, triangles: geometry.index.count / 3 };
+    return { mesh, capacity, n: 0, sent: 0, moved: true, dyed: true, triangles: geometry.index.count / 3 };
   }
 
   _instances(geometry, material, capacity) {
@@ -181,7 +198,14 @@ export class PropMeshes {
     geometry.dispose();
     this.root.add(next);
     slot.mesh = next;
+    slot.moved = slot.dyed = true;
     this.grown++;
+  }
+
+  /** Factors on the reach of the near and the far models. */
+  reach(near, far) {
+    this.knobs = { near, far };
+    this.dirty = true;
   }
 
   add(block) {
@@ -195,65 +219,70 @@ export class PropMeshes {
   }
 
   /**
-   * Choose what is drawn. Does nothing while neither the camera nor the furniture has moved.
+   * Choose what is drawn. While neither the camera nor the furniture has moved, only signals and boats are looked at.
    * @param {import('three').Camera} camera
    * @param {{ bits(ref): number, water: ?object }} live lenses of a signal; the `ocean` system or null
    */
   update(camera, live) {
     const e = camera.matrixWorld.elements;
-    const [ex, ey, ez] = [e[12], e[13], e[14]];
-    const now = [ex, ey, ez, e[8], e[9], e[10], camera.fov, camera.aspect];
+    const { last } = this;
     let moved = this.dirty;
-    for (let k = 0; k < 8; k++) if (Math.abs(now[k] - this.last[k]) > 1e-5) moved = true;
+    for (let k = 0; k < 8; k++) {
+      const v = k < 3 ? e[12 + k] : k < 6 ? e[5 + k] : k === 6 ? camera.fov : camera.aspect;
+      if (Math.abs(v - last[k]) <= 1e-5) continue;
+      moved = true;
+      last[k] = v;
+    }
     if (!moved && !this.alive) return;
-    for (let k = 0; k < 8; k++) this.last[k] = now[k];
+    this.camera = camera;
     this.dirty = false;
     this.alive = false;                             // something in view changes by itself
     this.dropped = 0;
-    const n = frustum(camera);
-    for (const name of MODEL_NAMES) {
-      const p = this.pools[name];
-      p.near.n = p.far.n = 0;
-      if (p.glass) p.glass.n = 0;
-    }
-    for (const block of this.blocks) {
-      const { rect } = block;
-      const gap = rectDistance(ex, ez, rect.x0, rect.z0, rect.x1, rect.z1);
-      if (boxOutside(block, n)) continue;
-      for (const { model, n: count, data } of block.lists) {
-        const m = MODELS[model];
-        const farTo = m.farTo * this.knobs.far;
-        if (gap > farTo) continue;
-        this._choose(this.pools[model], m, data, count, ex, ey, ez, n, m.nearTo * this.knobs.near, farTo, live);
+    this._select(camera, live, moved);
+    const list = moved ? this.slots : this.restless;
+    for (const slot of list) {
+      if (slot.n > slot.capacity) {
+        this.dropped += slot.n - slot.capacity;
+        while (slot.capacity < slot.n) this._grow(slot);
+        this.dirty = true;                          // filled in the next pass, below
+        slot.n = 0;
       }
-    }
-    this.drawn = 0;
-    for (const name of MODEL_NAMES) {
-      const p = this.pools[name];
-      for (const slot of [p.near, p.far, p.glass]) {
-        if (!slot) continue;
-        if (slot.n > slot.capacity) {
-          this.dropped += slot.n - slot.capacity;
-          while (slot.capacity < slot.n) this._grow(slot);
-          this.dirty = true;                        // filled in the next pass, below
-          slot.n = 0;
-        }
-        const { mesh } = slot;
-        mesh.count = slot.n;
-        mesh.visible = slot.n > 0;
-        this.drawn += slot.n;
-        if (!slot.n) continue;
-        const upload = (a, size) => {
-          a.clearUpdateRanges();
-          a.addUpdateRange(0, slot.n * size);
-          a.needsUpdate = true;
-        };
-        upload(mesh.instanceMatrix, 16);
-        upload(mesh.geometry.attributes.aProp, 4);
-        upload(mesh.geometry.attributes.aHue, 3);
+      const { mesh } = slot;
+      mesh.count = slot.n;
+      mesh.visible = slot.n > 0;
+      if (!slot.n) continue;
+      // What the buffers of the GPU have already is not sent again.
+      if (slot.moved) send(mesh.instanceMatrix, slot.n * 16);
+      if (slot.dyed) {
+        send(mesh.geometry.attributes.aProp, slot.n * 4);
+        send(mesh.geometry.attributes.aHue, slot.n * 3);
       }
+      slot.moved = slot.dyed = false;
     }
     if (this.dirty) this.update(camera, live);
+  }
+
+  /** Fill the pools: all of them, or those of the restless models. */
+  _select(camera, live, all) {
+    const e = camera.matrixWorld.elements;
+    const [ex, ey, ez] = [e[12], e[13], e[14]];
+    const n = frustum(camera);
+    for (const slot of all ? this.slots : this.restless) slot.n = 0;
+    for (const block of this.blocks) {
+      if (!all && !block.restless) continue;
+      const { rect } = block;
+      const gap = rectDistance(ex, ez, rect.x0, rect.z0, rect.x1, rect.z1);
+      if (gap > block.reach || boxOutside(block, n)) continue;
+      for (let k = 0; k < block.lists.length; k++) {
+        const { model, still: stands, n: count, data } = block.lists[k];
+        if (stands && !all) continue;
+        const m = MODELS[model];
+        const nearTo = m.nearTo * this.knobs.near;
+        const farTo = stands ? nearTo : m.farTo * this.knobs.far;
+        if (gap > farTo) continue;
+        this._choose(this.pools[model], m, data, count, ex, ey, ez, n, nearTo, farTo, live);
+      }
+    }
   }
 
   _choose(pool, m, data, count, ex, ey, ez, np, nearTo, farTo, live) {
@@ -276,6 +305,7 @@ export class PropMeshes {
       }
       if (out) continue;
       const slot = d2 + dy * dy < near2 ? pool.near : pool.far;
+      if (!slot) continue;
       this._write(slot, m, data, o, x, y, z, d2, live);
       if (pool.glass && slot === pool.near) this._write(pool.glass, m, data, o, x, y, z, d2, live);
     }
@@ -289,35 +319,43 @@ export class PropMeshes {
     const s = data[o + 3];
     const c = data[o + 4];
     // Heading h: rotation about y by −h.
-    a[k] = c;
-    a[k + 1] = 0;
-    a[k + 2] = s;
-    a[k + 4] = 0;
-    a[k + 5] = 1;
-    a[k + 6] = 0;
-    a[k + 8] = -s;
-    a[k + 9] = 0;
-    a[k + 10] = c;
-    a[k + 12] = x;
-    a[k + 13] = y;
-    a[k + 14] = z;
-    a[k + 15] = 1;
-    a[k + 3] = a[k + 7] = a[k + 11] = 0;
+    const afloat = m.float && live.water && d2 < 160000;
+    if (afloat || a[k + 12] !== x || a[k + 13] !== y || a[k + 14] !== z || a[k + 10] !== c || a[k + 2] !== s || a[k + 1]) {
+      slot.moved = true;
+      a[k] = c;
+      a[k + 1] = 0;
+      a[k + 2] = s;
+      a[k + 4] = 0;
+      a[k + 5] = 1;
+      a[k + 6] = 0;
+      a[k + 8] = -s;
+      a[k + 9] = 0;
+      a[k + 10] = c;
+      a[k + 12] = x;
+      a[k + 13] = y;
+      a[k + 14] = z;
+      a[k + 15] = 1;
+      a[k + 3] = a[k + 7] = a[k + 11] = 0;
+    }
     let state = 0;
     if (m.lights) {
       state = live.bits(data[o + 11]);
       this.alive = true;
     }
-    if (m.float && live.water && d2 < 160000) {
+    if (afloat) {
       this.alive = true;
       this._float(a, k, m, s, c, x, z, live.water);
     }
     const p = slot.mesh.geometry.attributes.aProp.array;
-    p[4 * i] = data[o + 5];
-    p[4 * i + 1] = state;
-    p[4 * i + 2] = data[o + 6];
-    p[4 * i + 3] = data[o + 7];
     const h = slot.mesh.geometry.attributes.aHue.array;
+    const j = 4 * i;
+    if (p[j] === data[o + 5] && p[j + 1] === state && p[j + 2] === data[o + 6] && p[j + 3] === data[o + 7]
+      && h[3 * i] === data[o + 8] && h[3 * i + 1] === data[o + 9] && h[3 * i + 2] === data[o + 10]) return;
+    slot.dyed = true;
+    p[j] = data[o + 5];
+    p[j + 1] = state;
+    p[j + 2] = data[o + 6];
+    p[j + 3] = data[o + 7];
     h[3 * i] = data[o + 8];
     h[3 * i + 1] = data[o + 9];
     h[3 * i + 2] = data[o + 10];
@@ -340,24 +378,49 @@ export class PropMeshes {
     a[k + 13] = (bow + left + right) / 3;
   }
 
+  /** What the batch of standing things shows for the camera of the last `update`, by model: the sum its vertex shader does. */
+  _standing(models) {
+    const e = this.camera.matrixWorld.elements;
+    const [ex, ey, ez] = [e[12], e[13], e[14]];
+    const np = frustum(this.camera);
+    let all = 0;
+    for (const { lists } of this.blocks) {
+      for (const { model, still: stands, n, data } of lists) {
+        if (!stands) continue;
+        const m = MODELS[model];
+        for (let i = 0; i < n; i++) {
+          const [x, y, z] = [data[i * STRIDE], data[i * STRIDE + 1] + m.middle, data[i * STRIDE + 2]];
+          const d = Math.hypot(x - ex, y - ey, z - ez);
+          if (d < m.nearTo * this.knobs.near || d > m.farTo * this.knobs.far) continue;
+          let out = false;
+          for (let k = 0; k < np && !out; k++) out = planes[k].x * x + planes[k].y * y + planes[k].z * z + planes[k].w < -m.radius;
+          if (out) continue;
+          models[model] = (models[model] || 0) + 1;
+          all++;
+        }
+      }
+    }
+    return all;
+  }
+
   count() {
     const models = {};
     let triangles = 0;
     let calls = 0;
+    let drawn = this.camera ? this._standing(models) : 0;
     for (const name of MODEL_NAMES) {
       const p = this.pools[name];
-      let n = 0;
       for (const slot of [p.near, p.far, p.glass]) {
         if (!slot || !slot.n) continue;
         calls++;
         triangles += slot.n * slot.triangles;
-        if (slot !== p.glass) n += slot.n;
+        drawn += slot.n;
+        if (slot !== p.glass) models[name] = (models[name] || 0) + slot.n;
       }
-      if (n) models[name] = n;
     }
     let stored = 0;
     for (const b of this.blocks) stored += b.count;
-    return { stored, drawn: this.drawn, models, calls, triangles, grown: this.grown };
+    return { stored, drawn, models, calls, triangles, grown: this.grown };
   }
 
   dispose() {

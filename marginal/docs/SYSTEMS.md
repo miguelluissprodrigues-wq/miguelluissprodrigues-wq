@@ -97,7 +97,7 @@ On foot and at the wheel among traffic, with sound, 2026-12-24, fifteen systems,
 - **Sound** (`GAME_PLAY=sound`): none before the first tap, then the town, steps, door, starter, engine, horn, a blow, the clicks of the menu; three volumes and a mute; a browser without sound plays the same opening.
 - The package plays the same opening (`dist.smoke`), with the picture and the counts of the plain modules.
 
-**The traffic**, tested before `player` was in (`tests/e2e/traffic.game.mjs`, not repeated since):
+**The traffic**, tested before `player` was in (`tests/e2e/traffic.game.mjs`; since then only its part `meet` on Low was repeated, see "Known defects and gaps"):
 
 - The 8.1 km lap (station, Marginal, São João, Estoril and back) in the traffic of 17:30, twice round on Low and on High. No console error, nobody of the traffic drove into the player or into another, nobody came or went in view, no
   geometries, textures or vehicles left over. Longest stand in view 45 s, at a lamp. Vehicles at once: 22 on Low (14 real), 64 on High (40 real).
@@ -110,13 +110,12 @@ On foot and at the wheel among traffic, with sound, 2026-12-24, fifteen systems,
 1. Upright, "Turn the phone on its side" covers the bottom of the view just when he looks at himself for the first time (4 s, once).
 2. The people on the forecourt stand like posts; he walks through them, and so does a car.
 3. The car waits on the paving of the forecourt, about 10 m from the lane: the first metres go over paving, grass and a kerb. Nothing tells him where to go: no objective, no map.
-4. The button to get out shows a car, the same picture as the one to get in (an arrow out of a door for the first moment only).
-5. Doors do not open; he vanishes into the seat. On Low nobody is seen at the wheel of a closed car.
-6. Beside a car the camera has a roof in the lower half of the picture, upright most of all.
-7. The first music needs a second or more after the tap, and each new station too.
-8. A theft or a carjack has no consequence: no police, no heat.
-9. The pause menu has nine entries; on a phone held wide it has to be scrolled.
-10. "Rua Particular" and the like: signs of the map data that say nothing to a player.
+4. Doors do not open; he vanishes into the seat. On Low nobody is seen at the wheel of a closed car.
+5. Beside a car the camera has a roof in the lower half of the picture, upright most of all.
+6. The first music needs a second or more after the tap, and each new station too.
+7. A theft or a carjack has no consequence: no police, no heat.
+8. The pause menu has nine entries; on a phone held wide it has to be scrolled.
+9. "Rua Particular" and the like: signs of the map data that say nothing to a player.
 
 **Vehicles in view** up to 200 m, moving, mean of 30 s (the High figure of `systems/traffic.md` in brackets):
 
@@ -154,8 +153,13 @@ From the build of 23 December, not measured again:
 
 **Known defects and gaps**
 
-- **Tests that still expect a car from the first second** and fail since `player` is in; they belong to other tasks: `phone.drive`, `phone.layout`, `phone.lifecycle` (parts `context`, `page`), `phoneperf.leak`, `traffic.game`, `tools/publish/measure.mjs`
-  need `freedrive.reset()` after Play, and the pages expect rows of the old "Free drive" page; `audio.game`, `radio.game`, `peds.look` name `freedrive` in their own list of systems and need `player` in it.
+- **Tests and the start on foot.** `phone.layout` and `phone.lifecycle` begin on foot, go to the wheel with `freedrive.reset()` and pass (24 December, evening). `phone.drive` (part `street`), `phoneperf.leak`
+  (part `laps`, Low) have the same change and pass. `traffic.game` has it too, but its part `meet` fails on Low: two vehicles of the traffic
+  touch each other (three reports in 345 s; nobody touches the player's car, they go round it and keep behind it). `traffic`. The other parts and `tools/publish/measure.mjs` have not been run since. `audio.game`, `radio.game` and `peds.look` name `freedrive` in their own list of systems and need `player` in it: their owners.
+- **The walker sinks into ground that rises by more than about 20°** (`Walker._move` in `src/player/walker.js`: the slower climb of a slope is taken for a seam, and the second try drops the rise). Seen at Parede, Boca do Inferno, Malveira and the
+  marina. Until it is mended there, `freedrive` puts him back onto the ground in every step (`systems/freedrive.md`); the harness without `freedrive` still has the fault.
+- Lines changed for the integration in files of other tasks: `src/player/index.js` (the prompt of the seated player brings no icon, so that the button shows the arrow out of a door); `src/audio/index.js` (the setting
+  `audio.on` with its row "Sound" as the mute that the brief of the integration asks for, and a guard for a missing audio context).
 - No frame rate has been measured on a real GPU or phone; Safari and Firefox are untested.
 - Drivers under orders (`spawnScripted`) turn in car parks wider than the aisle and can touch a wall: at (2595, −195) once a lap, 5 m/s.
 - For the map: a building reaches into the carriageway at (190, 9) and near (2042, −475), a sign stands in the turn at (2215, −371).

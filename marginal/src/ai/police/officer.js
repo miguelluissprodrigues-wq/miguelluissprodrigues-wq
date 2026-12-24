@@ -25,9 +25,10 @@ export class Officer {
     /** 'stand' | 'go' | 'down' | 'gone' */
     this.state = 'stand';
     this.goal = null; this.pace = 0; this.near = 0.4; this.face = null;
-    this.fall = 0; this.out = { x: 0, y: 0, z: 0, grounded: true };
+    this.fall = 0; this.out = { x: 0, y: 0, z: 0, grounded: false };
     this.bias = 0; this.feel = 0; this.stuck = 0; this.age = 0; this.idle = 0;
-    this.sees = false; this.clear = false; this.swing = 0; this.hold = 0; this.shot = 1.5; this.aim = 0; this.hits = 0;
+    this.sees = false; this.clear = false; this.swing = 0; this.hold = 0; this.shot = 1.5; this.aim = 0; this.hits = 0; this.rested = 0; this.pause = 0; this.jam = { x: 0, z: 0, n: 0 };
+    this.d = Infinity; this.seat = -1; this.post = null; this.armed = false; this.rising = 0; this.lies = 0; this.slide = { x: 0, z: 0 };
     this.who = person(ctx, this.def, seed);
     const height = this.who?.height ?? POLICE.officer.height;
     this.body = physics.createCharacterBody(height, { x, y: y + 0.03, z, heading, entity: this });
@@ -73,6 +74,14 @@ export class Officer {
   tick(h) {
     const { physics } = this.sys;
     if (!physics.isAlive(this.body)) return;
+    // Who stands on firm ground stays there: it is felt for three times a second. The controller costs a phone more than all the rest of him.
+    const idle = this.out.grounded && this.speed < 0.02 && (this.state === 'go' ? this.pause > 0 : this.state === 'stand' && (this.face === null || Math.abs(wrap(this.face - this.heading)) < 0.01));
+    this.pause = Math.max(0, this.pause - h);
+    if (idle && ++this.rested % 20) {
+      this.age += h; this.swing = Math.max(0, this.swing - h); this.shot = Math.max(0, this.shot - h); this.aim = Math.max(0, this.aim - h);
+      if (this.speed !== 0) { this.speed = 0; this.who?.setLocomotion(0, 0); }
+      this.stuck = 0; return;
+    }
     const p = this.body.translation(at);
     this.x = this.position.x = p.x; this.y = this.position.y = p.y; this.z = this.position.z = p.z;
     this.age += h; this.swing = Math.max(0, this.swing - h); this.shot = Math.max(0, this.shot - h); this.aim = Math.max(0, this.aim - h);
@@ -89,7 +98,7 @@ export class Officer {
           to = Math.atan2(gx, -gz);
           this._feel(h, to, l);
           to += this.bias;
-          want = l < 1.6 ? Math.min(this.pace, Math.max(1, l * 2.2)) : this.pace;
+          want = this.pause > 0 ? 0 : l < 1.6 ? Math.min(this.pace, Math.max(1, l * 2.2)) : this.pace;
         }
       }
       const off = wrap(to - this.heading);
@@ -108,7 +117,12 @@ export class Officer {
     // Against something that no ray has met.
     const went = hyp(this.out.x, this.out.z);
     this.stuck = this.state === 'go' && this.speed > 1 && went < this.speed * h * 0.3 ? this.stuck + h : Math.max(0, this.stuck - 2 * h);
-    if (this.stuck > 0.35) { this.stuck = 0; this.bias = (this.bias > 0 ? 1 : -1) * 1.5; this.feel = 0.7; }
+    if (this.stuck > 0.35) {
+      this.stuck = 0; this.bias = (this.bias > 0 ? 1 : -1) * 1.5; this.feel = 0.7;
+      // Wedged between vehicles, say: after three tries at one place he waits a moment.
+      const { jam } = this; if (hyp(this.x - jam.x, this.z - jam.z) > 0.6) { jam.x = this.x; jam.z = this.z; jam.n = 0; }
+      if (++jam.n >= 3) { jam.n = 0; this.pause = 1.2; }
+    }
   }
 
   /** Five times a second: is the way free, and if not, on which side? */

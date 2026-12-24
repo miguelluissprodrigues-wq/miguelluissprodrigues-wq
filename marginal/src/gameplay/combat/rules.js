@@ -1,5 +1,5 @@
 /** The arithmetic of combat: three-free, no state of the game, tested in Node. Metres, seconds, radians unless a name says degrees. */
-import { AIM, CAR, ENEMY, WEAPONS, ZONES } from '../../content/weapons.js';
+import { AIM, CAR, ENEMY, WEAPONS, WOUND, ZONES } from '../../content/weapons.js';
 
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -189,4 +189,30 @@ export function crimeOf({ gun, down, officer, foe, def }) {
   if (foe) return null;
   if (gun) return down ? 'killing' : 'assault';
   return down ? 'assault' : def?.crime ?? 'punch';
+}
+
+// ---- being hit -------------------------------------------------------------------------------
+
+/** 'full' | 'reduced' | 'off': what the player has chosen, and what a phone that is short of time still draws. */
+export function goreLevel(setting, shed = false) { return setting === 'off' ? 'off' : setting === 'reduced' || shed ? 'reduced' : 'full'; }
+
+/** 0…1: how hard a hit of so many points is. */
+export const energyOf = (amount) => clamp(amount / 70, 0.08, 1);
+
+/** What a hit in a zone does to somebody who is not the player. @returns {'dead'|'leg'|'arm'|null} */
+export function reactionTo(zone, amount, gun) {
+  if (!gun) return null;
+  if (zone === 'head') return amount >= WOUND.head.from ? 'dead' : null;
+  if (zone === 'leg') return amount >= WOUND.leg.from ? 'leg' : null;
+  if (zone === 'arm') return amount >= WOUND.arm.from ? 'arm' : null;
+  return null;
+}
+
+/** Does it take a limb? `u` in [0, 1). @returns {boolean} */
+export function severs({ zone, amount, distance = 0, pellets = 1, kind = 'shot', kills = false }, u) {
+  const l = WOUND.limb;
+  if (kind === l.kind) return amount >= l.blast && u < 0.7;
+  if (kind !== 'shot' || pellets < 2 || distance > l.near) return false;
+  if (zone === 'arm' || zone === 'leg') return amount >= l.least;
+  return zone === 'torso' && kills && u < l.chance;
 }

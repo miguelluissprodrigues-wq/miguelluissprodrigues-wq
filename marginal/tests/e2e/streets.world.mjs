@@ -122,7 +122,9 @@ await run({ task: 'streets.world', sys: 'physics,streets', at: '-160,160,0', qua
   assert.ok(lights.version > 0);
 
   // --- a layer that was switched off stays off, at night too
-  const pool = () => game.eval(() => window.__game.ctx.scene.getObjectByName('streets.pool').visible);
+  const pool = () => game.eval(() => { window.__game.render(); return window.__game.ctx.scene.getObjectByName('streets.pool').visible; });
+  await game.eval(() => { window.__game.view({ x: -100, z: 0, y: 150, pitch: -1.5 }); });          // a batch out of view is not drawn: look down on the lamps
+  await game.settle();
   assert.equal(await pool(), true);
   await game.cmd('streets.show', 'pool', false);
   await game.step(2);
@@ -130,6 +132,7 @@ await run({ task: 'streets.world', sys: 'physics,streets', at: '-160,160,0', qua
   await game.cmd('streets.show', 'pool', true);
   await game.step(1);
   assert.equal(await pool(), true);
+  await game.eval(() => { window.__game.view(null); });
 
   // --- tiers; crossing Low makes the system anew
   await visit(...HOME);

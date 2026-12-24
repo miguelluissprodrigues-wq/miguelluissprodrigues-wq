@@ -525,3 +525,22 @@ test('batch: the size of a new tier comes once, and before any other growth', ()
   assert.equal(full.grow(), false);
   assert.equal(full.vertices, 64 * 256);
 });
+
+test('the near level built from what the far level has left is the one built from nothing', async () => {
+  const tile = await world.loadTile(...[...world.tileSet][0].split('_').map(Number));
+  const site = { world, palettes: pal, eaveAt: () => NaN, street: () => null };
+  const mid = { ...BARE, overhang: true, chimneys: 1 };
+  const writers = () => ({ wall: new Writer('wall'), solid: new Writer('solid'), shadow: new Writer('shadow') });
+  const run = (steps) => { while (!steps.next().done); };
+  const memo = new Map();
+  const [far, near, alone] = [writers(), writers(), writers()];
+  const n = Math.min(40, tile.bld.count);
+  for (let i = 0; i < n; i++) run(recordSteps(far, { ...site, memo, keep: true }, tile.bld, i, mid));
+  assert.equal(memo.size > 0, true);
+  for (let i = 0; i < n; i++) {
+    run(recordSteps(near, { ...site, memo }, tile.bld, i, FULL));
+    run(recordSteps(alone, site, tile.bld, i, FULL));
+  }
+  assert.equal(memo.size, 0, 'what has been taken is gone');
+  for (const name of Object.keys(near)) assert.deepEqual(near[name].take(), alone[name].take(), name);
+});

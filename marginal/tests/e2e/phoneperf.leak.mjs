@@ -65,6 +65,7 @@ await run({ task: 'phoneperf.leak', page: 'index', world: 'data', quality, viewp
   const { game } = session;
   await phonePixels(game);
   await play(session);
+  await game.cmd('freedrive.reset');                 // the game begins on foot, the laps at the wheel
   // The scripted driver sees neither who drives nor who is parked: the streets to himself.
   await game.cmd('traffic.force', 0);
   await game.eval(() => {

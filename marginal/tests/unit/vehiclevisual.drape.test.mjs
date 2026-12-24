@@ -111,3 +111,21 @@ test('a part is laid over an edge without a hole and with the least of triangles
   }
   assert.ok(Math.abs(area - 0.02) < 1e-6);
 });
+
+test('the solid faces of a part reach over each other, so that no paint shows between those that are cut and those that are not', () => {
+  const paint = style({ mat: MAT.paint });
+  for (const [mat, wide] of [[MAT.grille, true], [MAT.seam, false]]) {
+    const b = new Builder(); const s = style({ mat });
+    const skin = b.chunk(20); skin.skin = true;
+    const h = (x) => 0.1 - 0.3 * Math.max(x, 0);              // flat on the left, sloping on the right
+    const v = [-1, 0, 1].map((x) => [skin.v(x, h(x), 1), skin.v(x, h(x), -1)]);
+    for (const i of [0, 1]) skin.quad(v[i][0], v[i + 1][0], v[i + 1][1], v[i][1], paint);
+    const k = b.chunk(); k.drape = 0.003;                     // one face on the flat, one over the bend beside it
+    const row = [-0.1, -0.05, 0.05].map((x) => [k.v(x, 0.1, 0.05, x * 10, 0), k.v(x, 0.1, -0.05, x * 10, 1)]);
+    for (const i of [0, 1]) k.quad(row[i][0], row[i + 1][0], row[i + 1][1], row[i][1], s);
+    const m = b.finish(); const x = []; for (let i = 0; i < m.mat.length / 4; i++) if (m.mat[4 * i] === mat) x.push([m.position[3 * i], m.extra[3 * i]]);
+    const right = Math.max(...x.filter(([q]) => q < -0.03).map(([q]) => q)); const left = Math.min(...x.filter(([q]) => q > -0.07).map(([q]) => q));
+    assert.ok(Math.abs(right - left - (wide ? 0.003 : 0)) < 1e-4, `${mat}: they share ${((right - left) * 1000).toFixed(2)} mm`);
+    for (const [q, u] of x) assert.ok(Math.abs(u - q * 10) < 2e-3, 'the texture goes on as it was');
+  }
+});

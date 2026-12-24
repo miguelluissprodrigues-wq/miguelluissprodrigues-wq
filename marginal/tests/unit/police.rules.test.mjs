@@ -1,7 +1,7 @@
 /** Arithmetic of a pursuit: places, bends, what is in the way, arrest, road blocks on real roads. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { POLICE } from '../../src/content/police.js';
+import { POLICE, tierRow } from '../../src/content/police.js';
 import { Trail, arrestMeter, avoid, givePlaces, grabMeter, holdSpeed, pitAim } from '../../src/ai/police/pursuit.js';
 import { blockSpot, closeRoad, entries, exits, howMany, pointOn, predict } from '../../src/ai/police/roads.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
@@ -129,4 +129,22 @@ test('the way he takes, and a place for a block on it: on both maps', async () =
     }
     if (root) assert.ok(n > 5);
   }
+});
+
+test('fewer at once on a phone, and fewer still when the pace keeper sheds them; never less than a pursuit needs', () => {
+  for (const quality of ['low', 'medium', 'high', 'ultra']) for (const phone of [false, true]) {
+    const full = tierRow(quality, phone); const less = tierRow(quality, phone, 1); const desk = tierRow(quality, false);
+    for (let level = 0; level <= 5; level++) {
+      assert.ok(full.units[level] <= desk.units[level] && less.units[level] <= full.units[level]); assert.ok(less.units[level] >= Math.min(level + 1, 3), `${quality} ${level}: ${less.units[level]}`);
+      if (level) assert.ok(full.units[level] >= full.units[level - 1] && less.units[level] >= less.units[level - 1], 'never fewer at a higher level');
+    }
+    assert.deepEqual(less.units.slice(1, 3), full.units.slice(1, 3)); assert.ok(less.units[5] < full.units[5]); assert.ok(less.officers >= 3 && less.officers <= full.officers && less.closed >= 1 && less.posts === 1);
+  }
+  assert.equal(tierRow('unknown', false), tierRow('low', false));
+});
+
+test('a point of the trail: the later of equals, as before the squares', () => {
+  const t = new Trail({ step: 2.5, count: 200 }); for (let i = 0; i < 160; i++) t.add(Math.sin(i / 9) * 60 + i, 0, Math.cos(i / 7) * 50, true);
+  const old = (x, z, reach) => { let best = -1; let least = reach; for (let i = t.pts.length - 1; i >= 0; i--) { const d = Math.hypot(t.pts[i].x - x, t.pts[i].z - z); if (d < least - 0.5) { least = d; best = i; } } return best; };
+  for (let k = 0; k < 400; k++) { const x = (k * 37) % 220 - 60; const z = (k * 53) % 140 - 70; for (const reach of [0.4, 9, 13]) assert.equal(t.near(x, z, reach), old(x, z, reach)); }
 });

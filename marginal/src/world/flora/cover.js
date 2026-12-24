@@ -81,6 +81,7 @@ export class GroundCover {
     }
     if (!changed) return;
     pool.n = 0;
+    pool.fresh = true;
     for (let r = 0; r < rings.head.length; r++) {
       for (let e = rings.head[r]; e >= 0; e = rings.next[e]) {
         const c = cells[this.slots[e]];
@@ -206,6 +207,7 @@ export class GrassField {
     }
     if (!changed) return;
     pool.n = 0;
+    pool.fresh = true;
     for (let k = 0; k < cells.length; k++) {
       const m = Math.min(shown[k], pool.capacity - pool.n);
       if (m <= 0) continue;

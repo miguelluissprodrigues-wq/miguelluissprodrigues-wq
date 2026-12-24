@@ -22,13 +22,28 @@ function checkPose({ x, y, z, heading = 0, quaternion: r }) {
   if (!Number.isFinite(x + y + z + heading + (r ? r.x + r.y + r.z + r.w : 0))) throw new TypeError(`vehicle batch: not a finite number: ${x}, ${y}, ${z}, ${heading}`);
 }
 
-/** Send the first `n` numbers of a buffer to the GPU. `range` belongs to the pool and is used again. */
-function upload(buffer, range, n) {
-  range.start = 0;
-  range.count = n;
+/**
+ * Send the numbers `from` … `to` of a buffer to the GPU. `range` belongs to the pool and is used again. three takes it off the list when it has sent
+ * it: while it is still there (a frame that was not drawn), what it holds has to go, too.
+ */
+function upload(buffer, range, from, to) {
+  if (buffer.updateRanges.length) { to = Math.max(to, range.start + range.count); from = Math.min(from, range.start); }
+  range.start = from;
+  range.count = to - from;
   buffer.updateRanges.length = 0;
   buffer.updateRanges.push(range);
   buffer.needsUpdate = true;
+}
+
+/** A pool that has been empty for so many seconds is given back: geometry, instance data, two objects of the scene. */
+const EMPTY = 40;
+const TURN = Math.PI * 2;
+/** Write a number into the look of a vehicle; what is new counts as a change (`item.version`). */
+function put(item, i, v) {
+  const f = Math.fround(v);
+  if (item.data[i] === f) return;
+  item.data[i] = f;
+  item.version++;
 }
 
 export class VehicleBatch {
@@ -63,7 +78,7 @@ export class VehicleBatch {
    */
   add(o) {
     checkPose(o);
-    const item = { id: this._next++, type: modelName(o.type, o.livery), matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, head: 0, fog: 0, lightFrame: -1, lightSlot: 0, dims: entryOf(o.type).dims, motion: new Motion() };
+    const item = { id: this._next++, type: modelName(o.type, o.livery), matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, head: 0, fog: 0, lightFrame: -1, lightSlot: 0, lightOn: undefined, version: 0, pose: new Float64Array(7).fill(NaN), dims: entryOf(o.type).dims, motion: new Motion() };
     this._writeLook(item.data, 0, o.type, o);
     this._items.set(item.id, item);
     this.setPose(item.id, o);
@@ -75,17 +90,21 @@ export class VehicleBatch {
     const item = this._items.get(id);
     if (!item) return;
     checkPose(pose);
-    const { x, y, z, heading = 0, quaternion } = pose;
-    item.matrix.compose(p.set(x, y, z), quaternion ?? q.setFromAxisAngle(UP, -heading), ONE);
+    const { x, y, z, heading = 0, quaternion: r } = pose;
+    const a = item.pose; const qx = r ? r.x : heading; const qy = r ? r.y : 0; const qz = r ? r.z : 0; const qw = r ? r.w : 9;   // 9: a heading
+    if (a[0] === x && a[1] === y && a[2] === z && a[3] === qx && a[4] === qy && a[5] === qz && a[6] === qw) return;
+    a[0] = x; a[1] = y; a[2] = z; a[3] = qx; a[4] = qy; a[5] = qz; a[6] = qw;
+    item.matrix.compose(p.set(x, y, z), r ?? q.setFromAxisAngle(UP, -heading), ONE);
+    item.version++;
   }
 
   /** Steering angle of the front wheels and rolling angle of all wheels, radians. */
   setWheels(id, steer, spin) {
     const item = this._items.get(id);
     if (!item) return;
-    const a = item.data;
-    a[12] = packSteer(steer, steer);
-    a[13] = a[14] = a[15] = a[23] = spin % (Math.PI * 2);
+    const turn = spin % TURN;
+    put(item, 12, packSteer(steer, steer));
+    put(item, 13, turn); put(item, 14, turn); put(item, 15, turn); put(item, 23, turn);
     item.motion.spin = spin;
   }
 
@@ -93,15 +112,15 @@ export class VehicleBatch {
   setLights(id, { head = 0, brake = 0, reverse = 0, indL = 0, indR = 0, fog = 0, siren = 0, beacon = 0 }) {
     const item = this._items.get(id);
     if (!item) return;
-    const a = item.data;
-    a[5] = item.head = +head; item.fog = +fog; a[6] = +brake; a[7] = +reverse;
-    a[8] = packPair(+indL, +indR); a[10] = packPair(+siren, +beacon);
+    item.head = +head; item.fog = +fog;
+    put(item, 5, +head); put(item, 6, +brake); put(item, 7, +reverse);
+    put(item, 8, packPair(+indL, +indR)); put(item, 10, packPair(+siren, +beacon));
   }
 
   /** Dummies on the seats, a bit mask. */
   setOccupants(id, mask) {
     const item = this._items.get(id);
-    if (item) item.data[9] = mask & 0xffff;
+    if (item) put(item, 9, mask & 0xffff);
   }
 
   /** @returns {boolean} whether there was such a vehicle */
@@ -122,7 +141,7 @@ export class VehicleBatch {
     const { mesh, glass } = makeMeshes(lib, wrapGeometry(model, data), capacity, `${type}.${level}`);
     mesh.frustumCulled = glass.frustumCulled = false;         // `update` culls each vehicle
     mesh.castShadow = !lib.low && level < 2;
-    pool = list[level] = { mesh, glass, model, data, capacity, count: 0, casters: 0, want: 0, ranges: [{ start: 0, count: 0 }, { start: 0, count: 0 }] };
+    pool = list[level] = { mesh, glass, model, data, capacity, count: 0, casters: 0, want: 0, holds: new Array(capacity).fill(null), versions: new Float64Array(capacity), from: Infinity, to: 0, used: 0, type, level, ranges: [{ start: 0, count: 0 }, { start: 0, count: 0 }] };
     this._all.push(pool);
     // Only the vehicles near the camera cast; they come first in the pool.
     const before = mesh.onBeforeShadow; const after = mesh.onAfterShadow;
@@ -141,7 +160,7 @@ export class VehicleBatch {
   }
 
   /**
-   * Choose levels, cull and upload. Once per frame, after the camera has moved.
+   * Choose levels, cull and upload what has changed. Once per frame, after the camera has moved.
    * @param {import('three').Camera} [camera] its matrices must be up to date for culling
    */
   update(camera = this.ctx.camera) {
@@ -153,7 +172,7 @@ export class VehicleBatch {
     const { now } = this.ctx.time;
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-    for (const pool of this._all) { pool.count = 0; pool.casters = 0; pool.want = 0; }
+    for (const pool of this._all) { pool.count = 0; pool.casters = 0; pool.want = 0; pool.from = Infinity; pool.to = 0; }
     const order = this._order;
     order.length = 0;
     for (const item of this._items.values()) {
@@ -172,8 +191,8 @@ export class VehicleBatch {
         if (!frustum.intersectsSphere(sphere)) continue;
       }
       item.motion.update(now);
-      item.data[4] = packThree(item.head, item.motion.day, item.fog);
-      item.data[22] = groundOf(this.ctx, k, level, d, 1, item.motion.blur);
+      put(item, 4, packThree(item.head, item.motion.day, item.fog));
+      put(item, 22, groundOf(this.ctx, k, level, d, 1, item.motion.blur));
       order.push(item);
     }
     for (const item of order) this._want(item);
@@ -182,22 +201,30 @@ export class VehicleBatch {
         const casts = item.distance < k.shadow;
         if (casts !== (pass === 0)) continue;
         const pool = this._pools.get(item.type)[item.level];
-        item.matrix.toArray(pool.mesh.instanceMatrix.array, pool.count * 16);
-        pool.data.buffer.array.set(item.data, pool.count * STRIDE);
-        pool.count++;
+        const at = pool.count++;
+        if (pool.holds[at] !== item || pool.versions[at] !== item.version) {   // parked cars stand where they stood
+          pool.holds[at] = item; pool.versions[at] = item.version;
+          item.matrix.toArray(pool.mesh.instanceMatrix.array, at * 16);
+          pool.data.buffer.array.set(item.data, at * STRIDE);
+          if (at < pool.from) pool.from = at;
+          pool.to = at + 1;
+        }
         if (casts) pool.casters++;
       }
     }
+    let idle = null;
     for (const pool of this._all) {
       const { mesh, glass, count } = pool;
       mesh.count = glass.count = count;
       mesh.visible = count > 0;
       const { userData } = mesh.geometry;
       glass.visible = count > 0 && hasOverlay(userData);
-      if (!count) continue;
-      upload(mesh.instanceMatrix, pool.ranges[0], count * 16);
-      upload(pool.data.buffer, pool.ranges[1], count * STRIDE);
+      if (count) pool.used = now; else if (now - pool.used > EMPTY) idle = pool;
+      if (pool.from >= pool.to) continue;
+      upload(mesh.instanceMatrix, pool.ranges[0], pool.from * 16, pool.to * 16);
+      upload(pool.data.buffer, pool.ranges[1], pool.from * STRIDE, pool.to * STRIDE);
     }
+    if (idle) { this._pools.get(idle.type)[idle.level] = undefined; this._drop(idle); }   // one a frame
   }
 
   /** Count what each pool will hold and make it large enough. */

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TileStream, inRing, quadRect, rectDistance, tilesWithin } from '../../src/world/stream.js';
+import { Reach, TileStream, inRing, quadRect, rectDistance, tilesWithin } from '../../src/world/stream.js';
 import { JobScheduler } from '../../src/core/scheduler.js';
 import { EventBus } from '../../src/core/events.js';
 import { emptyTile } from '../../src/world/data/index.js';
@@ -232,7 +232,7 @@ test('a quadrant that goes 0 → 1 → 0 between two yields completes one build'
     await new Promise((r) => { setTimeout(r, 0); });
   }
   assert.equal(turn, 1);
-  scheduler.run(0);
+  while (!log.length) scheduler.run(0);            // the LOD1 of the tile goes first
   assert.deepEqual(log, ['start 1']);
   move(10);                                        // 240 m: LOD1
   assert.deepEqual(log, ['start 1', 'clean 1'], 'its finally block ran at once');
@@ -314,4 +314,44 @@ test('on the fixture: data arrives, the class grid is built as a job, the missin
   world.surfaceGridJob(0, 0).next().done && built++;
   assert.equal(built, 1, 'already built: the job returns at once');
   assert.deepEqual(errors, []);
+});
+
+test('the rings are drawn in ahead of a fast driver and when work waits, and tiles that are there stay', async () => {
+  const reach = new Reach();
+  reach.set(350, 1100, false);
+  assert.deepEqual([reach.near, reach.far, reach.near_.x, reach.far_.x], [350, 1100, 0, 0], 'on foot: those of the tier');
+  for (let i = 0; i < 600; i++) reach.moved(33 / 60, 0, 1 / 60);
+  reach.set(350, 1100, false);
+  assert.deepEqual([reach.near, reach.far].map(Math.round), [200, 700]);
+  assert.ok(Math.abs(reach.near_.x - 66) < 1 && reach.near_.z === 0, 'two seconds ahead');
+  reach.moved(4000, 0, 1 / 60);
+  assert.equal(reach.vx, 0, 'a teleport is no speed');
+  for (let i = 0; i < 8; i++) reach.look(0.5, () => 3);
+  reach.set(350, 1100, false);
+  assert.deepEqual([reach.near, reach.far], [130, 500], 'late');
+  for (let i = 0; i < 12; i++) reach.look(0.5, () => 0);
+  reach.set(350, 1100, false);
+  assert.deepEqual([reach.near, reach.far], [350, 1100], 'and back');
+
+  // The running game at 120 km/h: nobody who drives past sees a tile go that is within the ring of the tier, and what is near him is there.
+  const world = bigWorld();
+  let ms = 1;
+  const { stream, camera, log, scheduler } = rig(world, { manual: false, nextFrame: async () => {}, clock: () => ms, knobs: () => ({ lod0Radius: 350, lod1Radius: 1100 }) });
+  scheduler.manual = false;
+  stream.setFrozen(false);
+  camera.x = -5000; camera.z = -2000;
+  const frame = async () => { ms += 1000 / 60; stream.update(); scheduler.run(1); await null; await null; };
+  for (let i = 0; i < 60; i++) await frame();
+  log.length = 0;
+  for (let i = 0; i < 1800; i++) {
+    camera.x += 120 / 3.6 / 60;
+    await frame();
+    if (i % 20) continue;
+    for (const t of stream.active.values()) {
+      for (let q = 0; q < 4; q++) { const r = quadRect(t, q); if (rectDistance(camera.x, camera.z, r.x0, r.z0, r.x1, r.z1) < 115) assert.equal(t.qlod[q], 0, `${t.key}.${q} at ${camera.x}`); }
+    }
+  }
+  const seen = new Set();
+  for (const l of log) { if (l[0] === '+') { assert.ok(!seen.has(l), 'built twice: ' + l); seen.add(l); } }
+  assert.ok(stream.reach.far < 701 && stream.active.size < 34, `${stream.active.size} tiles`);
 });

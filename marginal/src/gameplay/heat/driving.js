@@ -24,10 +24,10 @@ export class DrivingWatch {
 
   /** @param {number} dt s @param {{ x, y, z }} p @param {number} heading way he moves, rad @param {number} speed m/s ≥ 0 */
   tick(dt, p, heading, speed) {
-    for (const [k, v] of this.quiet) if (v > 0) this.quiet.set(k, v - dt);
     this.t += dt;
     if (this.t < EVERY) return;
     const step = this.t; this.t = 0;
+    for (const [k, v] of this.quiet) if (v > 0) this.quiet.set(k, v - step);
     const { roads, classes } = this.world;
     this.near.heading = undefined; this.near.y = p.y;
     const e = roads.nearestEdge(p.x, p.z, this.near, this.hit);

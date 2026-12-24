@@ -2,6 +2,7 @@
 import {
   BatchedMesh, BufferAttribute, BufferGeometry, Group, Matrix4, ShaderMaterial,
 } from 'three';
+import { cullPieces } from '../buildings/culling.js';
 import { buildBasins } from './basins.js';
 import { RIPPLE_RANGE } from './textures.js';
 import { lightGlsl } from './seashader.js';
@@ -133,6 +134,7 @@ void main() {
     batch.frustumCulled = false;
     batch.renderOrder = order;
     batch.visible = false;
+    batch.userData.culled = cullPieces(batch);
     this.group.add(batch);
     return batch;
   }
@@ -148,6 +150,11 @@ void main() {
     let any = false;
     for (let i = 0; i < surf.count && !any; i++) any = surf.cls[i] === pool || surf.cls[i] === water;
     if (any) this.ctx.scheduler.add(() => this._build(tile, q), { priority: 1, tile, q, label: 'ocean.pools' });
+  }
+
+  /** Once a frame. */
+  settle(camera) {
+    for (const batch of [this.basins, this.water]) batch.visible = batch.instanceCount > 0 && batch.userData.culled.inView(camera);
   }
 
   exit(tile) {

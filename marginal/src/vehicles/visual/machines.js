@@ -219,6 +219,7 @@ export function* buildTuk(b, entry, design, level) {
     tube(b, [[0.59, 0.86, 1.32 + z0], [0.605, 1.7, 1.32 + z0]], 0.017, r, black);
     tube(b, [[0.585, 0.93, 2.5 + z0], [0.6, 1.66, 2.5 + z0]], 0.02, r, black);
   });
+  yield;
   // Windscreen: flat glass in a frame.
   const g = b.chunk();
   const at = (x, t) => [x * (0.43 + 0.1 * t), 1.0 + 0.64 * t, 0.36 + 0.2 * t + z0];
@@ -259,7 +260,7 @@ export function* buildTuk(b, entry, design, level) {
   box(b, [0, y - 0.13, 0.62], [1.06, 0.15, 0.46], cc, s);
   box(b, [0, y - 0.3, 0.64], [1.0, 0.22, 0.4], 0, floor);
   box(b, [0, y + 0.2, 0.93], [1.06, 0.5, 0.1], cc, s, { map: tiltX(0.2) });
-  seats.forEach((p, i) => occupant(b, p, i, level, i ? { back: 0.2 } : { back: 0.06, hands: [[0.14, 1.03, -0.6], [-0.14, 1.03, -0.6]] }));
+  for (const [i, p] of seats.entries()) { yield; occupant(b, p, i, level, i ? { back: 0.2 } : { back: 0.06, hands: [[0.14, 1.03, -0.6], [-0.14, 1.03, -0.6]] }); }
 }
 
 export const TUK = {

@@ -26,7 +26,8 @@ export async function rig({ at = [0, 0], settings = {}, lod0 = 150, lod1 = 500, 
     world, events, scheduler, systems, camera,
     scene: new Scene(),
     time: { alpha: 0 },
-    config: { knobs, get: (key, fallback) => settings[key] ?? fallback },
+    // Tests set the focus once and drive far from it: colliders reach as far as the quadrants, unless they ask otherwise.
+    config: { knobs, get: (key, fallback) => settings[key] ?? (key === 'physics.reach' ? lod0 : fallback) },
     debug: { cmd, register(name, fn) { cmd[name] = fn; }, error: (id, e, where) => report(e, `${id} ${where}`) },
     stream: new TileStream({
       world, events, scheduler, knobs: () => knobs, slack: 40, camera: () => camera.position,

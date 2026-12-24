@@ -5,12 +5,21 @@
  *
  * Emits, only from `update()`: `tile:enter { tile }`, `quad:lod { tile, q, lod, prevLod }`,
  * `tile:exit { tile }`. After `tile:enter` it queues the 1 m surface class grid as a job.
- * Tier knobs: `lod0Radius`, `lod1Radius` of `ctx.config.knobs`.
+ * Tier knobs: `lod0Radius`, `lod1Radius` of `ctx.config.knobs`: how far tiles stay, and how far they come from when there is time.
+ * Driving fast, and whenever work near the player waits, they come from less far, from ahead first (`Reach`).
  */
 import { emptyTile } from './data/index.js';
 import { sortInPlace } from '../core/sort.js';
 
 const RETRIES = 3;
+/** Radii from which tiles and quadrants come, m: driving fast, and when the queue does not keep up or while the game waits for them. */
+const LESS = { fast: { near: 200, far: 700 }, late: { near: 130, far: 500 } };
+const PACE = { slow: 17, fast: 25, most: 90, lead: 2 };     // m/s from and at which `fast` counts, more is a jump; s to look ahead
+const BEHIND = 120;                    // m: quadrants this near come whatever the direction
+const LATE = { every: 0.5, wait: 2, calm: 0.7, up: 0.5, down: 0.1 };    // s between looks; s of waiting that are too long, and short again; steps
+const ROOM = 30;                       // m, less than any slack: a circle may lie so far beyond that of the tier
+const MOVED = 2;                       // m of the focus before the rings are looked at again in the running game
+const RERANK = 10;                     // m, for the order of the jobs
 
 /** Distance from a point to a rectangle, 0 inside. */
 export function rectDistance(x, z, x0, z0, x1, z1) {
@@ -32,6 +41,68 @@ export function quadRect(tile, q, out = { x0: 0, z0: 0, x1: 0, z1: 0 }) {
   out.x1 = out.x0 + half;
   out.z1 = out.z0 + half;
   return out;
+}
+
+const mix = (a, b, t) => a + (b - a) * t;
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/**
+ * From how far tiles come, by speed and by how late the work near the player is. Tiles that are there stay until the full radius
+ * of the tier plus slack, so nothing is built twice for a change of pace.
+ */
+export class Reach {
+  constructor() {
+    this.near = 0;                     // m, of LOD0 quadrants
+    this.far = 0;                      // m, of tiles
+    /** Metres a second, smoothed; the direction is that of travel. */
+    this.vx = 0;
+    this.vz = 0;
+    /** 0…1: how far the rings are drawn in because work near the player waits. */
+    this.late = 0;
+    /** Middle of the circles, metres from the focus. */
+    this.near_ = { x: 0, z: 0 };
+    this.far_ = { x: 0, z: 0 };
+    this._look = 0;
+  }
+
+  /** The focus has moved by (dx, dz) within dt seconds. */
+  moved(dx, dz, dt) {
+    if (!(dt > 0)) return;
+    const v = Math.sqrt(dx * dx + dz * dz) / dt;
+    if (v > PACE.most) { this.vx = this.vz = 0; return; }
+    const k = Math.min(1, dt * 2);
+    this.vx += (dx / dt - this.vx) * k;
+    this.vz += (dz / dt - this.vz) * k;
+  }
+
+  /** @param {number} dt s @param {() => number} waiting s that the oldest job near the player has waited */
+  look(dt, waiting) {
+    this._look += dt;
+    if (this._look < LATE.every) return;
+    this._look = 0;
+    const age = waiting();
+    if (age > LATE.wait) this.late = Math.min(1, this.late + LATE.up);
+    else if (age < LATE.calm) this.late = Math.max(0, this.late - LATE.down);
+  }
+
+  /** @param {number} r0 @param {number} r1 radii of the tier @param {boolean} hold the game waits for what is near */
+  set(r0, r1, hold) {
+    const v = Math.sqrt(this.vx * this.vx + this.vz * this.vz);
+    const fast = clamp01((v - PACE.slow) / (PACE.fast - PACE.slow));
+    if (hold) this.late = 1;                        // and then they grow step by step
+    const { late } = this;
+    this.near = mix(mix(r0, Math.min(r0, LESS.fast.near), fast), Math.min(r0, LESS.late.near), late);
+    this.far = mix(mix(r1, Math.min(r1, LESS.fast.far), fast), Math.min(r1, LESS.late.far), late);
+    this._lead(this.near_, v, r0 - this.near);
+    this._lead(this.far_, v, r1 - this.far);
+  }
+
+  /** The circle moves ahead, but no farther beyond that of the tier than tiles stay (`slack`). */
+  _lead(out, v, room) {
+    const d = v > PACE.slow / 2 ? Math.min(v * PACE.lead, Math.max(room, 0) + ROOM) / v : 0;
+    out.x = this.vx * d;
+    out.z = this.vz * d;
+  }
 }
 
 const byDistance = (a, b) => a.dist - b.dist || a.iz - b.iz || a.ix - b.ix;
@@ -85,17 +156,22 @@ export class TileStream {
    * @param {() => object|undefined} [o.physics] the physics system, when installed
    * @param {() => boolean} [o.loading] true while loading: more parallel fetches
    * @param {() => Promise<void>} [o.nextFrame] end of the next frame; absent in manual mode
-   * @param {boolean} [o.manual] no frame loop: `settle()` drives `update()` and `flush()` itself
+   * @param {boolean} [o.manual] no frame loop: `settle()` drives `update()` and `flush()` itself, and the rings keep the size of the tier
+   * @param {() => number} [o.clock] ms
    * @param {(error: Error, where: string) => void} [o.onError]
    */
   constructor(o) {
     Object.assign(this, {
-      physics: () => undefined, loading: () => false, nextFrame: null, manual: false, onError: () => {},
+      physics: () => undefined, loading: () => false, nextFrame: null, manual: false, onError: () => {}, clock: () => performance.now(),
     }, o);
     /** Active tiles, key → tile. */
     this.active = new Map();
     /** Current focus point. */
     this.focus = { x: 0, z: 0 };
+    /** From how far tiles come at the moment. */
+    this.reach = new Reach();
+    this._time = 0;                     // ms of the last look
+    this._ranked = { x: Infinity, z: Infinity, vx: 0, vz: 0 };
     this._pin = null;
     this._frozen = true;
     this._dirty = true;                 // rings not evaluated for the current focus yet
@@ -198,7 +274,9 @@ export class TileStream {
     const { x, z } = c;
     const { lod0Radius: r0, lod1Radius: r1 } = this.knobs();
     const { focus, _seen: seen } = this;
-    const same = !this._dirty && x === focus.x && z === focus.z && r0 === seen.r0 && r1 === seen.r1;
+    this._pace(x, z, r0, r1);
+    const moved = Math.abs(x - focus.x) + Math.abs(z - focus.z);
+    const same = !this._dirty && (this.manual ? moved === 0 : moved < MOVED && this._still(moved)) && r0 === seen.r0 && r1 === seen.r1;
     if (!same || this._loads.size > 0) {
       focus.x = x;
       focus.z = z;
@@ -206,12 +284,77 @@ export class TileStream {
       seen.r1 = r1;
       this._dirty = false;
       this._evaluate(x, z, r0, r1);
+      this._rank();
     }
     this._checkGround();
   }
 
+  /** The running game: how fast, how late, and from how far tiles come therefore. */
+  _pace(x, z, r0, r1) {
+    const { reach, focus } = this;
+    const t = this.clock();
+    const dt = this._time ? Math.min((t - this._time) / 1000, 0.5) : 0;
+    this._time = t;
+    if (this.manual) {
+      reach.set(r0, r1, false);
+      return;
+    }
+    const from = this._from ||= { x: focus.x, z: focus.z };
+    reach.moved(x - from.x, z - from.z, dt);
+    from.x = x;
+    from.z = z;
+    reach.look(dt, () => this.scheduler.waiting(LESS.fast.near));
+    const { near, far } = reach;
+    reach.set(r0, r1, this._ground !== 'done' && this.loading());
+    if (Math.abs(near - reach.near) + Math.abs(far - reach.far) > 1) this._dirty = true;
+  }
+
+  /** Standing still less than `MOVED` away from the last look: once more, a second later, for the last metres. */
+  _still(moved) {
+    if (moved === 0) { this._rest = 0; return true; }
+    this._rest = (this._rest || 0) + 1;
+    if (this._rest < 60) return true;
+    this._rest = 0;
+    return false;
+  }
+
+  /** The order of the jobs follows the player. */
+  _rank() {
+    const { focus, reach: { vx, vz }, _ranked: at } = this;
+    if (Math.abs(focus.x - at.x) + Math.abs(focus.z - at.z) < RERANK && Math.abs(vx - at.vx) + Math.abs(vz - at.vz) < 5) return;
+    at.x = focus.x; at.z = focus.z; at.vx = vx; at.vz = vz;
+    this.scheduler.focus(focus.x, focus.z, vx, vz);
+    if (!this.manual) this._shed();
+  }
+
+  /** What was asked for from farther away and is not finished, though he has passed it or drives too fast for it, is given up: he needs the time ahead. */
+  _shed() {
+    const { reach, focus, slack } = this;
+    if (reach.near > this._seen.r0 - 1) return;
+    const near = Math.max(reach.near, BEHIND) + slack / 2;
+    const far = reach.far + slack / 2;
+    const quads = new Set();
+    const tiles = new Set();
+    for (const { tile, q, distance } of this.scheduler.tileWork()) {
+      if (tile.alive === false || this.active.get(tile.key) !== tile) continue;
+      const whole = q === null || q === undefined;
+      if (distance <= (whole ? far : near)) continue;
+      const c = whole ? reach.far_ : reach.near_;
+      const r = whole ? tile : quadRect(tile, q, rect);
+      if (rectDistance(focus.x + c.x, focus.z + c.z, r.x0, r.z0, r.x1, r.z1) <= (whole ? far : near)) continue;
+      if (whole) tiles.add(tile); else if (tile.qlod[q] === 0) quads.add(tile.key + '.' + q);
+    }
+    for (const tile of tiles) this._exit(tile);
+    if (tiles.size) this.scheduler.sweep();
+    for (const key of quads) { const tile = this.active.get(key.slice(0, -2)); if (tile) this._setLod(tile, Number(key.slice(-1)), 1); }
+  }
+
   _evaluate(x, z, r0, r1) {
-    const { slack } = this;
+    const { slack, reach } = this;
+    const { near_: a, far_: b } = reach;
+    const far = Math.min(reach.far, r1);
+    const ts = this.world.tileSize;
+    const { xMin, zMin } = this.world.bounds;
 
     let gone = false;
     for (const tile of this.active.values()) {
@@ -233,7 +376,9 @@ export class TileStream {
       let tile = this.active.get(key);
       if (!tile) {
         let load = this._loads.get(key);
-        if (!inRing(dist, r1, slack, load !== undefined)) continue;
+        const x0 = xMin + ix * ts;
+        const z0 = zMin + iz * ts;
+        if (load ? dist > r1 + slack : rectDistance(x + b.x, z + b.z, x0, z0, x0 + ts, z0 + ts) > far && dist > reach.near) continue;
         if (!load) {
           load = { data: null, busy: false, failures: 0, wait: 0, turn };
           this._loads.set(key, load);
@@ -244,7 +389,7 @@ export class TileStream {
           this._loads.delete(key);
         } else {
           this._wanted++;
-          if (dist <= r0) this._wantedNear++;
+          if (dist <= reach.near) this._wantedNear++;
           if (!load.busy && --load.wait <= 0 && busy < parallel) {
             busy++;
             this._fetch(ix, iz, load);
@@ -252,7 +397,7 @@ export class TileStream {
           continue;
         }
       }
-      this._updateQuads(tile, x, z, r0, slack);
+      this._updateQuads(tile, x, z, r0, slack, a);
     }
     for (const [key, load] of this._loads) if (load.turn !== turn && !load.busy) this._loads.delete(key);
   }
@@ -299,6 +444,7 @@ export class TileStream {
     this._frozen = true;
     this._dirty = true;
     this._ground = null;
+    this.reach = new Reach();
   }
 
   async _until(condition) {
@@ -345,11 +491,14 @@ export class TileStream {
     return tile;
   }
 
-  _updateQuads(tile, x, z, r0, slack) {
+  _updateQuads(tile, x, z, r0, slack, a) {
+    const near = Math.min(this.reach.near, r0);
     for (let q = 0; q < 4; q++) {
       quadRect(tile, q, rect);
       const d = rectDistance(x, z, rect.x0, rect.z0, rect.x1, rect.z1);
-      const lod = inRing(d, r0, slack, tile.qlod[q] === 0) ? 0 : 1;
+      const is = tile.qlod[q] === 0;
+      const comes = !is && (rectDistance(x + a.x, z + a.z, rect.x0, rect.z0, rect.x1, rect.z1) <= near || d <= Math.min(BEHIND, near));
+      const lod = (is ? d <= r0 + slack : comes) ? 0 : 1;
       if (lod !== tile.qlod[q]) this._setLod(tile, q, lod);
     }
   }

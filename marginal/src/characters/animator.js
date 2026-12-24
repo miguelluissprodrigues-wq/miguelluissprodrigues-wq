@@ -4,6 +4,7 @@
  * calls the second one as often as the distance deserves.
  */
 import { CLIPS, CLIP_NAMES, ENTER, GAITS, PACE, SEAT } from './clips.js';
+import { LIMBS, collapse } from './injury.js';
 import { Rest } from './rest.js';
 import { bake, mirror } from './rig.js';
 import { ANKLE, B, BALL, BONE_COUNT, HEEL, forward, identityPose, mul, mulInv, nlerp, rotate, setAxis, setEuler, twoBone } from './skeleton.js';
@@ -74,6 +75,7 @@ const LEFT = 0; const RIGHT = 1;
 const pair = (n) => [B[n + 'L'], B[n + 'R']];
 const ARM = pair('arm'); const FORE = pair('fore'); const HAND = pair('hand'); const FING = pair('fing');
 const THIGH = pair('thigh'); const SHIN = pair('shin'); const FOOT = pair('foot'); const TOE = pair('toe');
+const CLAV = pair('clav'); const SHLD = pair('shld'); const ELBOW = pair('elbow'); const HIP = pair('hip'); const KNEE = pair('knee'); const TIP = pair('tip'); const THUMB = pair('thumb');
 const HOLDING = [B.armR, B.foreR, B.handR, B.fingR];
 /** How the way of the head is shared out: bone, part of the yaw, part of the pitch. */
 const LOOK = [[B.chest, 0.14, 0.05], [B.neck, 0.33, 0.35], [B.head, 0.45, 0.5]];
@@ -131,10 +133,15 @@ export class Animator {
     this.fall = null;                                          // how the last knockdown went
     this.look = { on: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, wyaw: 0, wpitch: 0 };
     this.steer = 0;
+    /** Harm: how far each arm hangs and each leg fails, 0…1, now and wanted; `cuts`: limbs that are off (names of `LIMBS`). */
+    this.slack = [0, 0]; this.wantSlack = [0, 0]; this.lame = [0, 0]; this.wantLame = [0, 0]; this.cuts = null;
+    /** Height of the ground under each foot over that under the origin, wanted and now; the system measures it for those near the camera. */
+    this.floors = [0, 0]; this.floorNow = [0, 0];
+    this.blink = 1.2 + 2 * person.manner.phase; this.blinks = person.seed % 97;
     this.held = person.outfit.items.find((i) => i.kind === 'trolley' || i.kind === 'stick')?.kind || null;
     this.holding = 1; this.phoneOut = 0;
     const { over, bottom } = person.outfit;                    // arms clear of a stout body and of wide clothes
-    this.armOut = Math.max(0, (person.shape.girth - 0.97) * 0.32) + (over ? 0.035 : 0) + (over?.kind === 'tied' ? 0.07 : 0) + (bottom.kind === 'dress' || bottom.kind === 'skirt' ? 0.04 : 0);
+    this.armOut = Math.max(0, (person.shape.girth - 0.97) * 0.24) + (over ? 0.02 : 0) + (over?.kind === 'tied' ? 0.07 : 0) + (bottom.kind === 'dress' || bottom.kind === 'skirt' ? 0.04 : 0);
     this.stoop = person.stoop; this.dirty = true;
     this.origin = 'ground';
     this.evaluate();
@@ -161,14 +168,14 @@ export class Animator {
   play(name, { fade = 0.2, loop, speed = 1, side = 'L', seat = null, dir = null, ground = null, layer = 'full', floor, wheel, time = 0, heading = 0 } = {}) {
     if (!CLIP_NAMES.includes(name)) throw new Error('unknown clip: ' + name);
     let use = name; let yaw = 0; let tilt = null;
-    if (name === 'knockdown') {
+    if (name === 'knockdown' || name === 'collapse') {
       // `dir`: which way the body is pushed (world x, z). It falls that way: backwards or forwards, turned by the rest.
       let way = Math.PI;                                       // 0 = to the front
       if (dir && (dir.x || dir.z)) way = Math.atan2(dir.x, -dir.z) - heading;
       way = Math.atan2(Math.sin(way), Math.cos(way));
-      const front = Math.abs(way) < Math.PI / 2 - 0.15;
+      const front = name === 'knockdown' && Math.abs(way) < Math.PI / 2 - 0.15;
       if (front) use = 'knockdownFront';
-      yaw = front ? way : way > 0 ? way - Math.PI : way + Math.PI;
+      yaw = front ? way : way > 0 ? way - Math.PI : way + Math.PI; if (name === 'collapse' && !front) yaw = clamp(yaw, -0.9, 0.9);
       if (ground) tilt = [ground.x * Math.cos(heading) + ground.z * Math.sin(heading), ground.y, -ground.x * Math.sin(heading) + ground.z * Math.cos(heading)];
       this.fall = { front, yaw, tilt };
     } else if (name === 'getUp' && this.fall) {
@@ -180,7 +187,7 @@ export class Animator {
     const upper = layer === 'upper';
     const slot = upper ? 'upper' : 'clip';
     this._interrupt(slot);
-    if (!upper) { this._startFade(fade, tr.origin); this.origin = tr.origin; this.frozen = false; if (name !== 'knockdown' && name !== 'getUp') this.fall = null; }
+    if (!upper) { this._startFade(fade, tr.origin); this.origin = tr.origin; this.frozen = false; if (name !== 'knockdown' && name !== 'collapse' && name !== 'getUp') this.fall = null; }
     const c = {
       name, tr, t: clamp(time, 0, tr.duration), speed, loop: loop ?? tr.loop, ended: false, resolve: null, weight: upper && fade > 0 ? 0 : 1, fade: Math.max(1e-3, fade),
       yaw, tilt, seat, release: spec.release, leaving: false, floor: floor ?? spec.floor, wheel: spec.wheel ? { ...SEAT.wheel, ...wheel } : null, spec,
@@ -256,6 +263,10 @@ export class Animator {
     k.yaw += (k.wyaw - k.yaw) * rate; k.pitch += (k.wpitch - k.pitch) * rate;
     this.holding = approach(this.holding, this._holds() ? 1 : 0, 8, dt);
     this._phone();
+    for (let i = 0; i < 2; i++) { this.slack[i] = approach(this.slack[i], this.wantSlack[i], 6, dt); this.lame[i] = approach(this.lame[i], this.wantLame[i], 5, dt); }
+    for (let i = 0; i < 2; i++) { this.floorNow[i] = approach(this.floorNow[i], this.floors[i], 13, dt); if (Math.abs(this.floorNow[i]) < 0.004) this.floorNow[i] = this.floors[i]; }
+    // A blink every two to six seconds, now and then two of them.
+    if ((this.blink -= dt) < -0.17) { this.blinks = (this.blinks * 31 + 17) % 101; this.blink = this.blinks < 14 ? 0.12 : 1.8 + this.blinks * 0.042; }
     this.dirty = true;
     return true;
   }
@@ -277,6 +288,9 @@ export class Animator {
       if (c.resolve) { const r = c.resolve; c.resolve = null; r(true); }
     }
   }
+
+  /** Turn of head and eyes, + to the left and up, without a point to look at. */
+  glance(yaw, pitch) { const k = this.look; k.on = true; k.wyaw = clamp(yaw, -1.3, 1.3); k.wpitch = clamp(pitch, -0.7, 0.75); }
 
   /** Point to look at in the character's own frame, or null. */
   aimHead(x, y, z) {
@@ -328,6 +342,8 @@ export class Animator {
       this.rest.solve(this.P, this.Q, c.tilt, c.spec.rises ? 1 - smooth(0.6, 0.95, s) : c.loop ? 1 : smooth(0, 0.3, s), left, !c.spec.space);
     } else if (left > 0) this.rest.fade(this.P, this.Q, left); else this.rest.clear();
     if (c) this._limbs(c); else this._ground();
+    if (!(c && (c.spec.lies || c.spec.rises))) for (let i = 0; i < 2; i++) if (this.slack[i] > 0.01) this._hang(i);
+    if (this.blink < 0) q[B.lids * 4] = Math.max(q[B.lids * 4], 1 - Math.abs(this.blink + 0.085) / 0.085);
     this._prop();
     this._skin();
     this.dirty = false;
@@ -345,6 +361,11 @@ export class Animator {
       setAxis(t0, 0, 0, -0.26 * this.stoop); mul(q, B.chest * 4, t0, 0, q, B.chest * 4);
       setAxis(t0, 0, 0, 0.4 * this.stoop); mul(q, B.neck * 4, t0, 0, q, B.neck * 4);
       this.hips[1] -= 0.012 * this.stoop;
+    }
+    for (let i = 0; i < 2; i++) if (this.lame[i] > 0.01) {      // sinks and leans over the leg that hurts while he stands on it
+      const on = this.lame[i] * (w > 0.05 ? smooth(-0.2, 0.8, Math.cos(2 * Math.PI * (this.phase - (i ? 0.75 : 0.25)))) : 0.35); const s = i ? 1 : -1;
+      this.hips[1] -= 0.05 * on; this.hips[0] -= s * 0.02 * on;
+      setAxis(t0, 0, 2, s * 0.1 * on); mul(q, B.spine * 4, t0, 0, q, B.spine * 4); setAxis(t0, 0, 0, -0.14 * on); mul(q, B.chest * 4, t0, 0, q, B.chest * 4);
     }
   }
 
@@ -454,9 +475,14 @@ export class Animator {
     }
   }
 
-  /** While gaits are blended a foot can dip into the ground: lift it out. */
+  /** The feet stand on kerbs, steps and slopes, the hips as low as the lower foot asks for; and while gaits are blended a foot can dip into the ground: lift it out. */
   _ground() {
-    const { P, Q } = this; const k = this.skel.legScale;
+    const { P, Q, floorNow: fl } = this; const k = this.skel.legScale;
+    if (fl[0] || fl[1]) {
+      const drop = Math.min(0, fl[0], fl[1]); if (drop) for (let b = 0; b < BONE_COUNT; b++) if (b !== B.prop) P[b * 3 + 1] += drop;
+      for (let side = LEFT; side <= RIGHT; side++) { const up = fl[side] - drop; const f = FOOT[side] * 3; if (up > 0.002) this._leg(side, P[f], P[f + 1] + up, P[f + 2]); }
+      return;
+    }
     for (let side = LEFT; side <= RIGHT; side++) {
       const f = FOOT[side];
       rotate(Q, f * 4, BALL[0], BALL[1], BALL[2], v3); let low = Math.min(0, P[f * 3 + 1] + v3[1] * k);
@@ -487,6 +513,16 @@ export class Animator {
   _place(i, p) {
     const o = this.skel.offset; rotate(this.Q, p * 4, o[i * 3], o[i * 3 + 1], o[i * 3 + 2], v3);
     for (let j = 0; j < 3; j++) this.P[i * 3 + j] = this.P[p * 3 + j] + v3[j];
+  }
+
+  /** The arm hangs from the shoulder, whatever the clip wants of it. */
+  _hang(i) {
+    const { Q } = this; const a = ARM[i]; const f = FORE[i]; const h = HAND[i]; const g = FING[i]; const s = i ? 1 : -1; const w = this.slack[i]; const c = B.chest * 4;
+    const y = Math.atan2(2 * (Q[c + 3] * Q[c + 1] + Q[c] * Q[c + 2]), 1 - 2 * (Q[c + 1] * Q[c + 1] + Q[c] * Q[c]));   // where the chest faces; down is down
+    const sway = 0.12 * Math.sin(2 * Math.PI * this.phase) * (1 - this.weights[0]);
+    setEuler(t0, 4, 0.04 + sway, y, s * (0.1 + this.armOut)); nlerp(Q, a * 4, t0, 4, w, Q, a * 4); this._place(f, a);
+    setAxis(t0, 8, 0, 0.16 + sway * 0.8); mul(t0, 4, t0, 8, t0, 8); nlerp(Q, f * 4, t0, 8, w, Q, f * 4); this._place(h, f);
+    nlerp(Q, h * 4, t0, 8, w, Q, h * 4); this._place(g, h); setAxis(t0, 4, 2, -s * 0.35); mul(t0, 8, t0, 4, t0, 4); nlerp(Q, g * 4, t0, 4, w, Q, g * 4);
   }
 
   /** The thing on the ground (trolley, stick) or the phone in the hand; scale 0 hides it. */
@@ -539,6 +575,48 @@ export class Animator {
       skin[o + 4] = r10; skin[o + 5] = r11; skin[o + 6] = r12; skin[o + 7] = py - r10 * cx - r11 * cy - r12 * cz;
       skin[o + 8] = r20; skin[o + 9] = r21; skin[o + 10] = r22; skin[o + 11] = pz - r20 * cx - r21 * cy - r22 * cz;
     }
+    if (this.cuts) for (const name of this.cuts) collapse(skin, P, LIMBS[name].index, B[LIMBS[name].joint]);
+  }
+
+  /**
+   * The bones that no clip knows (see `skeleton.js`), from the others as they are shown now: half turns over the shoulder, the hip, the elbow and the knee,
+   * the outer finger joints and the thumb. For meshes near the camera only; the system calls it before it sends the bones.
+   */
+  helpers() {
+    const { P, Q, q, skel, skin } = this; const { bindQ } = skel;
+    for (let i = 0; i < 2; i++) {
+      const arm = ARM[i]; const fore = FORE[i]; const hand = HAND[i]; const fing = FING[i];
+      // Turns away from the bind pose are what has to be halved: the arm is raised in it.
+      mulConj(Q, arm * 4, bindQ, arm * 4, t0, 0); nlerp(Q, CLAV[i] * 4, t0, 0, 0.5, t0, 0); this._helper(SHLD[i], arm, t0, 0);
+      nlerp(Q, arm * 4, Q, fore * 4, 0.5, t0, 0); this._helper(ELBOW[i], fore, t0, 0);
+      nlerp(Q, 0, Q, THIGH[i] * 4, 0.5, t0, 0); this._helper(HIP[i], THIGH[i], t0, 0);
+      nlerp(Q, THIGH[i] * 4, Q, SHIN[i] * 4, 0.5, t0, 0); this._helper(KNEE[i], SHIN[i], t0, 0);
+      // How far the fist is closed, 0…1.5: the outer joints and the thumb go with it.
+      const s = i ? 1 : -1; const a = clamp(-s * 2 * Math.atan2(q[fing * 4 + 2], q[fing * 4 + 3]), -0.3, 1.7);
+      setAxis(t0, 0, 2, -s * a * 1.02); mul(Q, fing * 4, t0, 0, t0, 0);
+      const o = skel.offset; const tip = TIP[i]; const thumb = THUMB[i];
+      rotate(Q, fing * 4, o[tip * 3], o[tip * 3 + 1], o[tip * 3 + 2], v3); for (let j = 0; j < 3; j++) P[tip * 3 + j] = P[fing * 3 + j] + v3[j];
+      this._helper(tip, tip, t0, 0);
+      setEuler(t0, 0, 0.22 * a, s * 0.35 * a, -s * 0.42 * a); mul(Q, hand * 4, t0, 0, t0, 0);
+      rotate(Q, hand * 4, o[thumb * 3], o[thumb * 3 + 1], o[thumb * 3 + 2], v3); for (let j = 0; j < 3; j++) P[thumb * 3 + j] = P[hand * 3 + j] + v3[j];
+      this._helper(thumb, thumb, t0, 0);
+      // A limb that has been taken off is drawn in its joint: its helpers go with it.
+      if (gone(skin, hand)) { copyRow(skin, hand, tip); copyRow(skin, hand, thumb); }
+      if (gone(skin, fore)) copyRow(skin, gone(skin, arm) ? fore : arm, ELBOW[i]);
+      if (gone(skin, arm)) copyRow(skin, CLAV[i], SHLD[i]);
+      if (gone(skin, SHIN[i])) copyRow(skin, gone(skin, THIGH[i]) ? SHIN[i] : THIGH[i], KNEE[i]);
+      if (gone(skin, THIGH[i])) copyRow(skin, 0, HIP[i]);
+    }
+  }
+  /** Matrix of helper `b`, turned by `r[o]`, at the place of bone `at`. */
+  _helper(b, at, r, o) {
+    const { P, Q, skin, skel } = this; const { bindP, bindQ } = skel; const g = b * 4; const d = b * 12;
+    for (let j = 0; j < 4; j++) Q[g + j] = r[o + j]; if (at !== b) for (let j = 0; j < 3; j++) P[b * 3 + j] = P[at * 3 + j];
+    mulConj(Q, g, bindQ, g, t0, 12); const x = t0[12]; const y = t0[13]; const z = t0[14]; const w = t0[15]; const cx = bindP[b * 3]; const cy = bindP[b * 3 + 1]; const cz = bindP[b * 3 + 2];
+    skin[d] = 1 - 2 * (y * y + z * z); skin[d + 1] = 2 * (x * y - w * z); skin[d + 2] = 2 * (x * z + w * y);
+    skin[d + 4] = 2 * (x * y + w * z); skin[d + 5] = 1 - 2 * (x * x + z * z); skin[d + 6] = 2 * (y * z - w * x);
+    skin[d + 8] = 2 * (x * z - w * y); skin[d + 9] = 2 * (y * z + w * x); skin[d + 10] = 1 - 2 * (x * x + y * y);
+    for (let j = 0; j < 3; j++) skin[d + j * 4 + 3] = P[b * 3 + j] - skin[d + j * 4] * cx - skin[d + j * 4 + 1] * cy - skin[d + j * 4 + 2] * cz;
   }
 
   /** Lowest point the feet reach now, for tests. */
@@ -547,4 +625,11 @@ export class Animator {
   dispose() { this._interrupt('clip'); this._interrupt('upper'); }
 }
 
+/** out[o] = a[i] · conjugate(b[j]). */
+function mulConj(a, i, b, j, out, o) {
+  const ax = a[i]; const ay = a[i + 1]; const az = a[i + 2]; const aw = a[i + 3]; const bx = -b[j]; const by = -b[j + 1]; const bz = -b[j + 2]; const bw = b[j + 3];
+  out[o] = aw * bx + ax * bw + ay * bz - az * by; out[o + 1] = aw * by - ax * bz + ay * bw + az * bx; out[o + 2] = aw * bz + ax * by - ay * bx + az * bw; out[o + 3] = aw * bw - ax * bx - ay * by - az * bz;
+}
+const gone = (skin, b) => { const o = b * 12; return skin[o] * skin[o] + skin[o + 1] * skin[o + 1] + skin[o + 2] * skin[o + 2] < 0.01; };
+const copyRow = (skin, from, to) => { for (let j = 0; j < 12; j++) skin[to * 12 + j] = skin[from * 12 + j]; };
 const lerpFloor = (floor) => 1 - 0.55 * clamp((floor - SEAT.floor) / 0.2, 0, 1);

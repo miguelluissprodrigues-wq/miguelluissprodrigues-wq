@@ -226,8 +226,11 @@ function assemble(rings, edges, nodes) {
   const id = new Int32Array(nodes.length);
   for (let i = 0; i < nodes.length; i++) {
     id[i] = i;
+    const [x, z] = nodes[i];
     for (let j = 0; j < i; j++) {
-      if (id[j] === j && Math.hypot(nodes[i][0] - nodes[j][0], nodes[i][1] - nodes[j][1]) < WELD) {
+      const dx = x - nodes[j][0];
+      const dz = z - nodes[j][1];
+      if (id[j] === j && dx < WELD && dx > -WELD && dx * dx + dz * dz < WELD * WELD) {
         id[i] = j;
         break;
       }

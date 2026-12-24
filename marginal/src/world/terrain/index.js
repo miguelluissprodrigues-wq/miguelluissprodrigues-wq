@@ -9,12 +9,13 @@
  * Tier knobs: `KNOBS` below, plus core's `terrainStep1`, `terrainStepFar` and ring radii.
  */
 import {
-  BatchedMesh, BufferAttribute, BufferGeometry, Color, DataArrayTexture, DataTexture, GLSL3, Group,
-  LinearFilter, Mesh, NearestFilter, PlaneGeometry, RGBAFormat, ShaderMaterial, SRGBColorSpace, Texture, UnsignedByteType, UnsignedShort4444Type,
-  Vector3, Vector4,
+  BatchedMesh, BufferAttribute, BufferGeometry, Color, DataTexture, GLSL3, Group,
+  LinearFilter, Mesh, NearestFilter, NoColorSpace, PlaneGeometry, RGBAFormat, ShaderMaterial, SRGBColorSpace, Texture, UnsignedByteType, UnsignedShort4444Type,
+  Vector3, Vector4, WebGLArrayRenderTarget,
 } from 'three';
 import { rectDistance } from '../stream.js';
 import { acquireMatlib } from '../../gfx/matlib/index.js';
+import { cullPieces, stay } from '../buildings/culling.js';
 import { Decals } from './decals.js';
 import { Facts, patternPlaces } from './facts.js';
 import { backdropRings, farChunk, highest, patchIndex, patchSize, patchVertices } from './grid.js';
@@ -43,6 +44,12 @@ const SKIRT = { lod0: 6, lod1: 12, far: 25 };
 /** Hysteresis of the stream's rings (4.8) and of the map size, metres. */
 const RING_SLACK = 40;
 const MAP_SLACK = 20;
+/** Faster than this, metres a second, maps are not painted again in their larger size: a road at 60 km/h is no blurrier for it. */
+const FAST = 17;
+/** Nothing in the game moves faster than this, metres a second: more is a jump to another place. */
+const JUMP = 90;
+/** Drawn before everything else that is solid: the ribbons of roads (`streets`) lie on it, one place later. */
+const EARLY = 2;
 /** Sea bed below this depth is not drawn near the camera: no light comes back from there. */
 const DEEP = -9;
 const TINTS = { lod0: 0x40ff60, lod1: 0xffa030, far: 0x5080ff };
@@ -71,9 +78,11 @@ export default function create(ctx) {
   let disposed = false;
   const lastFocus = { x: Infinity, z: Infinity };   // where map sizes were last looked at; Infinity: look again
   let short = false;                                // a quadrant waits for a layer of the other map size
+  const pace = { x: 0, z: 0, speed: 0 };            // of the camera, m/s, over about half a second
 
   const seen = (quality) => KNOBS[quality];
   const u = (value) => ({ value });
+  const corner = new Vector3();
 
   // --- materials -------------------------------------------------------------------------
 
@@ -108,13 +117,13 @@ export default function create(ctx) {
     mesh.frustumCulled = false;                     // each patch is culled by itself
     mesh.receiveShadow = true;
     mesh.castShadow = false;
-    mesh.renderOrder = ctx.gfx.layers.TERRAIN;
+    mesh.renderOrder = ctx.gfx.layers.TERRAIN - EARLY;
     mesh.matrixAutoUpdate = false;
     for (let k = 0; k < count; k++) {
       mesh.addInstance(mesh.addGeometry(blank));
       mesh.setVisibleAt(k, false);
     }
-    mesh.userData = { index: blank.index, n };
+    mesh.userData = { index: blank.index, n, culled: cullPieces(mesh) };
     root.add(mesh);
     return mesh;
   }
@@ -142,6 +151,7 @@ export default function create(ctx) {
       twin.setVisibleAt(k, false);
     }
     for (const key of ['sortObjects', 'frustumCulled', 'receiveShadow', 'castShadow', 'renderOrder', 'matrixAutoUpdate']) twin[key] = mesh[key];
+    twin.userData.culled = cullPieces(twin);
     root.add(twin);
     return twin;
   }
@@ -154,6 +164,7 @@ export default function create(ctx) {
     g.computeBoundingBox();
     g.computeBoundingSphere();
     mesh.setGeometryAt(slot, g);
+    if (mesh === near?.mesh0) near.twin0.userData.culled.forget();
   }
 
   function buildNear() {
@@ -168,26 +179,22 @@ export default function create(ctx) {
     const slots1 = Math.min(ringCapacity(ts, lod1Radius + RING_SLACK).all, tiles);
     if (quads > 64 || slots1 > 64) throw new RangeError('terrain: more than 64 patches; raise uTerPatch');
     const big = new MapStore(ctx, 'map1024', 1024, Math.min(inner, quads));
-    const small = new MapStore(ctx, 'map512', 512, Math.min(ring.outer, quads));
+    const small = new MapStore(ctx, 'map512', 512, Math.min(ring.outer, quads) + 1);      // one to spare: a near and a far quadrant change places through it
     const tile = new MapStore(ctx, 'map256', 256, slots1);
     const layers = quads + slots1;
-    const ids = new DataArrayTexture(new Uint8Array(4 * ID_SIZE * ID_SIZE * layers), ID_SIZE, ID_SIZE, layers);
-    ids.format = RGBAFormat;
-    ids.type = UnsignedByteType;
-    ids.minFilter = NearestFilter;
-    ids.magFilter = NearestFilter;
-    ids.generateMipmaps = false;
-    ids.name = 'terrain.ids';
-    ids.needsUpdate = true;
-    const facts = new DataArrayTexture(new Uint16Array(ID_SIZE * ID_SIZE * layers), ID_SIZE, ID_SIZE, layers);
-    facts.format = RGBAFormat;
-    facts.type = UnsignedShort4444Type;
-    facts.minFilter = LinearFilter;
-    facts.magFilter = LinearFilter;
-    facts.generateMipmaps = false;
-    facts.name = 'terrain.facts';
-    facts.needsUpdate = true;
-    ctx.gfx.track('terrain.ids', ids.image.data.byteLength + facts.image.data.byteLength);
+    // Render targets only because three then allocates the layers without a copy of them in memory (18 MB on High).
+    const cells = (name, type, filter) => {
+      const target = new WebGLArrayRenderTarget(ID_SIZE, ID_SIZE, layers, {
+        depthBuffer: false, generateMipmaps: false, format: RGBAFormat, type, minFilter: filter, magFilter: filter, colorSpace: NoColorSpace,
+      });
+      target.texture.name = 'terrain.' + name;
+      return target;
+    };
+    const idCells = cells('ids', UnsignedByteType, NearestFilter);
+    const factCells = cells('facts', UnsignedShort4444Type, LinearFilter);
+    const ids = idCells.texture;
+    const facts = factCells.texture;
+    ctx.gfx.track('terrain.ids', 6 * ID_SIZE * ID_SIZE * layers);
 
     const patches0 = new Float32Array(4 * 64);
     const patches1 = new Float32Array(4 * 64);
@@ -202,7 +209,7 @@ export default function create(ctx) {
       uTerSpan: u(new Vector4(ts, MARGIN1, tile.size, tile.size)), uTerFade: u(new Vector4(...fade)), uTerTint: u(new Color(TINTS.lod1)),
     };
     near = {
-      big, small, tile, ids, facts, patches0, patches1, u0, u1,
+      big, small, tile, ids, idCells, factCells, patches0, patches1, u0, u1,
       layers: new Pool(layers), slots0: new Pool(quads), slots1: new Pool(slots1),
       mesh0: slotMesh('lod0', quads, half / world.gridStep, nearMaterial('lod0', u0, false)),
       mesh1: slotMesh('lod1', 4 * slots1, half / terrainStep1, nearMaterial('lod1', u1, false)),
@@ -220,8 +227,8 @@ export default function create(ctx) {
       mesh.material.dispose();
     }
     for (const store of [near.big, near.small, near.tile]) store.dispose();
-    near.ids.dispose();
-    near.facts.dispose();
+    near.idCells.dispose();
+    near.factCells.dispose();
     decals.dispose();
     decals = null;
     ctx.gfx.untrack('terrain.ids');
@@ -232,19 +239,27 @@ export default function create(ctx) {
     patches.set([x0, z0, layer, id], 4 * slot);
   }
 
-  function uploadIds(n, layer, bytes, texels) {
-    for (const [texture, data] of [[n.ids, bytes], [n.facts, texels]]) {
-      texture.image.data.set(data, layer * data.length);
-      texture.addLayerUpdate(layer);
-      texture.needsUpdate = true;
+  /** What `fillIds` made of a quadrant or a tile, to its layer. */
+  function uploadIds(n, layer, { ids, texels }) {
+    const { renderer } = ctx;
+    corner.set(0, 0, layer);
+    for (const [target, texture] of [[n.idCells, ids], [n.factCells, texels]]) {
+      renderer.initRenderTarget(target);
+      renderer.copyTextureToTexture(texture, target.texture, null, corner);
     }
   }
 
   // --- jobs ------------------------------------------------------------------------------
 
-  /** Work buffers of finished jobs, half a megabyte each. A cancelled job simply lets go of its own. */
+  /** Work buffers of finished jobs, a megabyte each: at most two jobs are half done at a time. A cancelled job simply lets go of its own. */
   const spare = [];
-  const takeFacts = () => spare.pop() || new Facts(ID_SIZE);
+  const takeFacts = () => {
+    if (spare.length) return spare.pop();
+    const facts = new Facts(ID_SIZE);
+    facts.ids = new DataTexture(new Uint8Array(4 * ID_SIZE * ID_SIZE), ID_SIZE, ID_SIZE, RGBAFormat, UnsignedByteType);
+    facts.texels = new DataTexture(new Uint16Array(ID_SIZE * ID_SIZE), ID_SIZE, ID_SIZE, RGBAFormat, UnsignedShort4444Type);
+    return facts;
+  };
 
   /** Whether a pool, a pond or a stream lies in a quadrant: only then does it need holes. */
   function watery(tile, r, half) {
@@ -285,15 +300,13 @@ export default function create(ctx) {
         if (top > 0) {
           taken.map = n.tile.pool.take();
           taken.id = n.layers.take();
-          const bytes = new Uint8Array(4 * ID_SIZE * ID_SIZE);
-          const texels = new Uint16Array(ID_SIZE * ID_SIZE);
           const facts = takeFacts();
-          for (const _ of fillIds(world, tile, tile.x0, tile.z0, ts, table, bytes, facts, places, texels)) {
+          for (const _ of fillIds(world, tile, tile.x0, tile.z0, ts, table, facts.ids.image.data, facts, places, facts.texels.image.data)) {
             yield;
             if (stale()) return;
           }
+          uploadIds(n, taken.id, facts);
           spare.push(facts);
-          uploadIds(n, taken.id, bytes, texels);
           for (const _ of painter.paint(tile, tile.x0, tile.z0, ts, MARGIN1, n.tile, taken.map)) {
             yield;
             if (stale()) return;
@@ -328,7 +341,7 @@ export default function create(ctx) {
     let done = false;
     try {
       if (top > 0) {
-        const wanted = mapSize(quadDistance(tile, q), knobs.near1024) === 1024 ? n.big : n.small;
+        const wanted = (resize || !fast()) && mapSize(quadDistance(tile, q), knobs.near1024) === 1024 ? n.big : n.small;
         if (resize && wanted === old.store) return;
         taken.store = wanted;
         taken.map = wanted.pool.take();
@@ -348,15 +361,13 @@ export default function create(ctx) {
         if (stale()) return;
         if (top > 0) {
           taken.id = n.layers.take();
-          const bytes = new Uint8Array(4 * ID_SIZE * ID_SIZE);
-          const texels = new Uint16Array(ID_SIZE * ID_SIZE);
           const facts = takeFacts();
-          for (const _ of fillIds(world, tile, r.x0, r.z0, half, table, bytes, facts, places, texels)) {
+          for (const _ of fillIds(world, tile, r.x0, r.z0, half, table, facts.ids.image.data, facts, places, facts.texels.image.data)) {
             yield;
             if (stale()) return;
           }
+          uploadIds(n, taken.id, facts);
           spare.push(facts);
-          uploadIds(n, taken.id, bytes, texels);
         }
       }
       if (taken.map >= 0) {
@@ -472,7 +483,8 @@ export default function create(ctx) {
     if (compiling) return;
     const turn = generation;
     if (resize) rec.sizing[q] = true;
-    ctx.scheduler.add(() => quadJob(rec, q, turn, resize), { priority: 1, tile: rec.tile, q, label: resize ? 'terrain.resize' : 'terrain.quad' });
+    // A map of another size makes the ground a little crisper: it comes after everything that is missing.
+    ctx.scheduler.add(() => quadJob(rec, q, turn, resize), { priority: resize ? 2 : 1, tile: rec.tile, q, label: resize ? 'terrain.resize' : 'terrain.quad' });
   }
 
   function onEnter({ tile }) {
@@ -500,21 +512,62 @@ export default function create(ctx) {
     dropTile(rec);
   }
 
-  /** Quadrants whose distance class has changed get a map of the other size (A.6). */
+  const fast = () => pace.speed > FAST;
+
+  /** How fast the camera moves (the focus of the stream goes in steps): a jump is no speed. */
+  function measurePace(dt) {
+    const { elements: e } = ctx.camera.matrixWorld;
+    const [x, z] = [e[12], e[14]];
+    const way = Math.hypot(x - pace.x, z - pace.z);
+    pace.x = x;
+    pace.z = z;
+    if (!(dt > 0)) return;
+    const before = fast();
+    if (way > JUMP * dt) pace.speed = 0;
+    else pace.speed += (way / dt - pace.speed) * Math.min(1, 2 * dt);
+    if (before && !fast()) lookAgain();
+  }
+
+  /**
+   * Quadrants that have come near get the large map (A.6), but not at speed. One that is left behind keeps its map while it stands; only when
+   * a near one finds no layer free does the farthest give its own back.
+   */
   function resizeMaps() {
     const { focus } = ctx.stream;
-    if (Math.abs(focus.x - lastFocus.x) + Math.abs(focus.z - lastFocus.z) < 5) return;
+    if (fast() || Math.abs(focus.x - lastFocus.x) + Math.abs(focus.z - lastFocus.z) < 5) return;
     lastFocus.x = focus.x;
     lastFocus.z = focus.z;
-    for (const grow of [false, true]) {             // first those that give back a large map
-      for (const rec of records.values()) {
-        for (let q = 0; q < 4; q++) {
-          const quad = rec.quads[q];
-          if (!quad || quad.map < 0 || rec.sizing[q] || (quad.store === near.small) !== grow) continue;
-          const d = quadDistance(rec.tile, q);
-          if (grow ? d <= knobs.near1024 : d > knobs.near1024 + MAP_SLACK) queueQuad(rec, q, true);
-        }
+    let free = near.big.pool.size - near.big.pool.used;
+    let coming = 0;                                 // layers that quadrants farther off are about to give back
+    const spareOnes = [];
+    const wanting = [];
+    for (const rec of records.values()) {
+      for (let q = 0; q < 4; q++) {
+        const quad = rec.quads[q];
+        if (!quad || quad.map < 0) continue;
+        const d = quadDistance(rec.tile, q);
+        const large = quad.store === near.big;
+        if (rec.sizing[q] && large) coming++;
+        else if (rec.sizing[q]) free--;
+        else if (large && d > knobs.near1024 + MAP_SLACK) spareOnes.push({ rec, q, d });
+        else if (!large && d <= knobs.near1024) wanting.push({ rec, q, d });
       }
+    }
+    if (!wanting.length) return;
+    wanting.sort((a, b) => a.d - b.d);
+    spareOnes.sort((a, b) => b.d - a.d);
+    // One that finds no layer free now is asked for again when one comes back (`giveMap`): a job that has to wait would only be made over and over.
+    for (const { rec, q } of wanting) {
+      if (free > 0) {
+        free--;
+        queueQuad(rec, q, true);
+        continue;
+      }
+      short = true;
+      if (coming-- > 0) continue;
+      const far = spareOnes.shift();
+      if (!far) break;
+      queueQuad(far.rec, far.q, true);
     }
   }
 
@@ -542,7 +595,7 @@ export default function create(ctx) {
     mesh.frustumCulled = false;
     mesh.receiveShadow = false;                     // far beyond the shadow distance
     mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = ctx.gfx.layers.TERRAIN;
+    mesh.renderOrder = ctx.gfx.layers.TERRAIN - EARLY;
     for (const c of chunks) {
       const g = new BufferGeometry();
       g.setAttribute('position', new BufferAttribute(c.position, 3));
@@ -554,6 +607,7 @@ export default function create(ctx) {
       mesh.addInstance(mesh.addGeometry(g));
       yield;
     }
+    cullPieces(mesh);
     if (disposed) return;
     disposeFar();
     far = mesh;
@@ -584,7 +638,7 @@ export default function create(ctx) {
     backdropMesh.name = 'terrain.backdrop';
     backdropMesh.frustumCulled = false;             // it surrounds the camera
     backdropMesh.matrixAutoUpdate = false;
-    backdropMesh.renderOrder = ctx.gfx.layers.TERRAIN;
+    backdropMesh.renderOrder = ctx.gfx.layers.TERRAIN - EARLY;
     root.add(backdropMesh);
   }
 
@@ -888,6 +942,7 @@ void main() {
       painter = new Painter(ctx, { wear: knobs.wear });
       buildNear();
       ctx.scene.add(root);
+      stay(root);
 
       events.on('tile:enter', onEnter);
       events.on('quad:lod', onLod);
@@ -923,8 +978,12 @@ void main() {
         shared.uTerShoreGrid.value = shore.grid;
       }
       shared.uTerRunUp.value = shore ? ocean.runUp : -1;
+      measurePace(ctx.time.realDt);
       resizeMaps();
       painter.tick();
+      if (ctx.game?.phase !== 'play' || compiling) return;
+      near.twin0.visible = near.twin0.userData.culled.any();       // hardly ever is there water near by
+      decals.settle(ctx.camera);
     },
 
     surfaceLook,

@@ -14,6 +14,9 @@ const GAP = 0.25;                      // m between two passing vehicles
 const LARGE = 0.7;                     // extra half width of a bus or minibus, with what its tail sweeps
 const BEND = 0.2;                      // m more in a bend, where the corners stick out
 const BUS = { length: 11, wb: 5.5, over: 2.6, hw: 1.35 };
+const BUS_R = Math.hypot(BUS.length / 2, BUS.hw + 0.2);   // m from its middle to a corner
+const BUS_BOX = { x: 0, z: 0, s: 0, c: 0, hl: BUS.length / 2, hw: 0 };
+const PACE = 1.6;                      // m that the middle of a bus moves, at most, while its front goes 1 m
 const SHARED = 2.42;                   // m; lanes narrower than that are one shared lane
 const LONGS = 2.9;                     // m; lanes narrower than that take one bus at a time
 const PASS = 4;                        // m before and after parked cars over which a driver moves aside
@@ -219,7 +222,7 @@ export class Network {
     if (!c) {
       c = {
         id: root, nodes: this.members.get(root) ?? [root], x: this.roads.nodes.xz[2 * root], z: this.roads.nodes.xz[2 * root + 1],
-        holders: [], waiting: [], allWay: false, open: false,
+        holders: [], waiting: [], allWay: false, open: false, turn: 0,
       };
       this.clusters.set(root, c);
     }
@@ -295,6 +298,7 @@ export class Network {
         const { id } = lane;
         Object.assign(lane, this._build(lane.de, lane.k), { id });                 // `moves` goes with it
         lane.from.open = lane.to.open = false;
+        lane.from.turn++; lane.to.turn++;
         // The ways into it end where it begins. Nobody is on them: he would be about to be here.
         for (const node of lane.from.nodes) {
           for (let i = this.armStart[node]; i < this.armStart[node + 1]; i++) {
@@ -348,28 +352,45 @@ export class Network {
     const mid = roads.pointAlong(e, len / 2);
     const others = [];
     for (const o of roads.edgesNear(mid[0], mid[1], len / 2 + 9)) if (o !== e && this.usable[o] && !this.interior[o] && edges.level[o] === edges.level[e] && edges.length[o] > 12) others.push(o);
+    // Every 2 m of a street against every piece of all others near it takes 0.2 s on the motorway: ten points at a time, by their box.
+    const { vertStart, xz } = edges;
     let touched = false;
-    const p = [0, 0, 0];
-    for (let i = 0; i <= n && others.length; i++) {
-      roads.pointAlong(e, (len * i) / n, p);
-      const dx = Math.sin(p[2]); const dz = -Math.cos(p[2]);
+    if (others.length) {
+      const p = [0, 0, 0];
+      const px = new Float64Array(n + 1); const pz = new Float64Array(n + 1); const dirx = new Float64Array(n + 1); const dirz = new Float64Array(n + 1);
+      const boxes = new Float64Array(4 * Math.ceil((n + 1) / 10));
+      for (let k = 0; k < boxes.length; k += 4) { boxes[k] = boxes[k + 2] = Infinity; boxes[k + 1] = boxes[k + 3] = -Infinity; }
+      for (let i = 0; i <= n; i++) {
+        roads.pointAlong(e, (len * i) / n, p);
+        px[i] = p[0]; pz[i] = p[1]; dirx[i] = Math.sin(p[2]); dirz[i] = -Math.cos(p[2]);
+        const k = 4 * Math.floor(i / 10);
+        boxes[k] = Math.min(boxes[k], p[0]); boxes[k + 1] = Math.max(boxes[k + 1], p[0]); boxes[k + 2] = Math.min(boxes[k + 2], p[1]); boxes[k + 3] = Math.max(boxes[k + 3], p[1]);
+      }
       for (const o of others) {
-        const { vertStart, xz } = edges;
         const his = edges.width[o] / 2;
+        const far = half + his + 0.01;
         for (let v = vertStart[o]; v < vertStart[o + 1] - 1; v++) {
-          const ux = xz[2 * v + 2] - xz[2 * v]; const uz = xz[2 * v + 3] - xz[2 * v + 1];
+          const ax = xz[2 * v]; const az = xz[2 * v + 1]; const bx = xz[2 * v + 2]; const bz = xz[2 * v + 3];
+          const x0 = Math.min(ax, bx) - far; const x1 = Math.max(ax, bx) + far; const z0 = Math.min(az, bz) - far; const z1 = Math.max(az, bz) + far;
+          const ux = bx - ax; const uz = bz - az;
           const l = Math.hypot(ux, uz) || 1;
-          if (Math.abs(ux * dx + uz * dz) < 0.85 * l) continue;                  // not side by side
-          const ex = p[0] - xz[2 * v]; const ez = p[1] - xz[2 * v + 1];
-          const t = (ex * ux + ez * uz) / l;
-          if (t < 0 || t > l) continue;
-          const wx = xz[2 * v] + (ux * t) / l - p[0]; const wz = xz[2 * v + 1] + (uz * t) / l - p[1];
-          const side = -wx * dz + wz * dx;                                       // + the other road is on the right
-          const d = Math.abs(side);
-          if (d < 0.8 || d > half + his) continue;
-          touched = true;
-          const b = (half + d - his) / 2;                                        // half way between the two edges
-          if (side > 0) hi[i] = Math.min(hi[i], b); else lo[i] = Math.max(lo[i], -b);
+          for (let k = 0; k < boxes.length; k += 4) {
+            if (boxes[k] > x1 || boxes[k + 1] < x0 || boxes[k + 2] > z1 || boxes[k + 3] < z0) continue;
+            for (let i = (k / 4) * 10, end = Math.min(n + 1, i + 10); i < end; i++) {
+              const dx = dirx[i]; const dz = dirz[i];
+              if (Math.abs(ux * dx + uz * dz) < 0.85 * l) continue;                // not side by side
+              const ex = px[i] - ax; const ez = pz[i] - az;
+              const t = (ex * ux + ez * uz) / l;
+              if (t < 0 || t > l) continue;
+              const wx = ax + (ux * t) / l - px[i]; const wz = az + (uz * t) / l - pz[i];
+              const side = -wx * dz + wz * dx;                                     // + the other road is on the right
+              const d = Math.abs(side);
+              if (d < 0.8 || d > half + his) continue;
+              touched = true;
+              const mid2 = (half + d - his) / 2;                                   // half way between the two edges
+              if (side > 0) hi[i] = Math.min(hi[i], mid2); else lo[i] = Math.max(lo[i], -mid2);
+            }
+          }
         }
       }
     }
@@ -591,7 +612,7 @@ export class Network {
     const hold = lane.de & 1 ? this.trimA[edge] - this.lineA[edge] : this.trimB[edge] - this.lineB[edge];
     const move = {
       id: this.nextId++, kind: 'move', from: lane, to: next, cluster: lane.to, track, len: track.len, occ: [], hold: Math.max(0, Math.min(hold, track.len * 0.5)),
-      extra: 0, sweeps: false, turn, through, back, via, share, sig: lane.sig, control: lane.control, stops: [], deck: false, y0: 0, y1: 0, conf: new Map(), minRadius: track.minRadius,
+      extra: 0, sweeps: false, turn, through, back, via, share, sig: lane.sig, control: lane.control, stops: [], deck: false, y0: 0, y1: 0, conf: new Map(), bus: null, minRadius: track.minRadius,
       heading: Math.atan2(e0[2], -e0[3]), ring: via.some((de) => roads.edges.flags[de >> 1] & this.flags.ring) || Boolean(roads.edges.flags[next.edge] & this.flags.ring),
       out: Boolean(roads.edges.flags[lane.edge] & this.flags.ring) && !(roads.edges.flags[next.edge] & this.flags.ring),
     };
@@ -693,7 +714,13 @@ export class Network {
    */
   open(cluster) {
     if (cluster.open) return;
-    cluster.open = true;
+    for (const steps = this.openSteps(cluster); !steps.next().done;);
+  }
+
+  /** The same in slices, for a job. Somebody who cannot wait calls `open` meanwhile: then this ends, and does nothing twice. */
+  * openSteps(cluster) {
+    if (cluster.open) return;
+    const { turn } = cluster;                           // goes up when a lane here is made anew: then from the start
     const { roads } = this;
     const { control } = this.world.ids;
     const moves = [];
@@ -705,9 +732,19 @@ export class Network {
         n++;
         const c = roads.edges.ctl[de];
         if (c !== control.stop && c !== control.giveWay) all = false;
-        for (let k = 0; k < roads.laneCount(de); k++) { const lane = this.lane(de, k); if (lane) moves.push(...this.movesOf(lane)); }
+        for (let k = 0; k < roads.laneCount(de); k++) { const lane = this.lane(de, k); if (!lane) continue; yield; moves.push(...this.movesOf(lane)); }
+        yield;
+        if (cluster.open || cluster.turn !== turn) { yield* this.openSteps(cluster); return; }
       }
     }
+    // What takes long, without a change to anything that is read meanwhile: the pairs, kept in `conf`, and the ways of the buses.
+    for (const m of moves) {
+      if (m.hold > 0) for (const o of moves) if (o.from !== m.from) this.conflict(m, o);
+      this._sweep(m, false);
+      yield;
+      if (cluster.open || cluster.turn !== turn) { yield* this.openSteps(cluster); return; }
+    }
+    cluster.open = true;
     cluster.allWay = all && n > 1;
     this._merging(moves);
     for (const m of moves) {
@@ -737,6 +774,28 @@ export class Network {
         if (back < 2.6) o.hold -= back;
       }
     }
+    for (const m of moves) if (!m.sweeps) m.bus = null;       // only where a bus sweeps is its way asked for again
+  }
+
+  /**
+   * Let go of the ways across junctions that lie farther than `reach` from a place, or they pile up with every street he has ever been near.
+   * The lanes stay the same objects; whoever comes back has the ways worked out again. Junctions that somebody uses or holds stay.
+   * @returns {number} junctions
+   */
+  forget(x, z, reach) {
+    let n = 0;
+    const busy = (s) => s.occ.length > 0 || s.used > 0;
+    const into = [];
+    for (const c of this.clusters.values()) {
+      if (!c.open || c.holders.length || c.waiting.length || (c.x - x) ** 2 + (c.z - z) ** 2 < reach * reach) continue;
+      into.length = 0;
+      for (const node of c.nodes) for (let i = this.armStart[node]; i < this.armStart[node + 1]; i++) for (let k = 0; k < 4; k++) { const l = this.lanes.get((this.arms[i] ^ 1) * 4 + k); if (l?.moves) into.push(l); }
+      if (into.some((l) => busy(l) || l.moves.some((m) => m.occ.length || busy(m.to)))) continue;
+      for (const l of into) l.moves = null;
+      c.open = false;
+      n++;
+    }
+    return n;
   }
 
   /**
@@ -744,25 +803,45 @@ export class Network {
    * @param {boolean} [cuts] with the rear axle dragged after the front one, as real wheels are: the tail cuts the bend. Else both keep to the line.
    */
   brushes(move, box, cuts = false) {
-    const key = cuts ? 'tail' : 'bus';
-    if (!move[key]) {
-      const f = [0, 0, 0, 0]; const r = [0, 0, 0, 0];
-      const point = (s, out) => (s < 0 ? move.from.track.at(move.from.len + s, out) : s > move.len ? move.to.track.at(s - move.len, out) : move.track.at(s, out));
-      const list = move[key] = [];
-      point(-BUS.over - BUS.wb, r);
-      for (let s = 0; s <= move.len + BUS.length; s += 1) {
-        point(s - BUS.over, f);
-        if (!cuts) point(s - BUS.over - BUS.wb, r);
-        const l = Math.hypot(f[0] - r[0], f[1] - r[1]) || 1;
-        const sin = (f[0] - r[0]) / l; const cos = (r[1] - f[1]) / l;
-        if (cuts) { r[0] = f[0] - sin * BUS.wb; r[1] = f[1] + cos * BUS.wb; }
-        const ahead = BUS.wb / 2 + BUS.over - BUS.length / 2;
-        list.push({ x: (f[0] + r[0]) / 2 + sin * ahead, z: (f[1] + r[1]) / 2 - cos * ahead, s: sin, c: cos, hl: BUS.length / 2, hw: BUS.hw + (cuts ? 0.2 : 0) });
-      }
+    const way = cuts ? this._sweep(move, true) : this._sweep(move, false);
+    const near = BUS_R + Math.hypot(box.hl, box.hw);
+    BUS_BOX.hw = BUS.hw + (cuts ? 0.2 : 0);
+    for (let i = 0; i < way.length;) {
+      const dx = way[i] - box.x; const dz = way[i + 1] - box.z;
+      const d = Math.sqrt(dx * dx + dz * dz) - near;
+      if (d > 0) { i += 4 * Math.max(1, Math.floor(d / PACE)); continue; }
+      BUS_BOX.x = way[i]; BUS_BOX.z = way[i + 1]; BUS_BOX.s = way[i + 2]; BUS_BOX.c = way[i + 3];
+      if (boxesOverlap(BUS_BOX, box)) return true;
+      i += 4;
     }
-    return move[key].some((b) => boxesOverlap(b, box));
+    return false;
+  }
+
+  /** Where a bus is on this move, metre by metre: x, z, sine and cosine of its heading. Kept, but for the tail: only `open` asks for that. */
+  _sweep(move, cuts) {
+    if (!cuts && move.bus) return move.bus;
+    if (cuts && TAIL.move === move) return TAIL.way;
+    const f = [0, 0, 0, 0]; const r = [0, 0, 0, 0];
+    const point = (s, out) => (s < 0 ? move.from.track.at(move.from.len + s, out) : s > move.len ? move.to.track.at(s - move.len, out) : move.track.at(s, out));
+    const n = Math.floor(move.len + BUS.length) + 1;
+    const way = new Float64Array(4 * n);
+    point(-BUS.over - BUS.wb, r);
+    for (let s = 0; s < n; s++) {
+      point(s - BUS.over, f);
+      if (!cuts) point(s - BUS.over - BUS.wb, r);
+      const l = Math.hypot(f[0] - r[0], f[1] - r[1]) || 1;
+      const sin = (f[0] - r[0]) / l; const cos = (r[1] - f[1]) / l;
+      if (cuts) { r[0] = f[0] - sin * BUS.wb; r[1] = f[1] + cos * BUS.wb; }
+      const ahead = BUS.wb / 2 + BUS.over - BUS.length / 2;
+      const i = 4 * s;
+      way[i] = (f[0] + r[0]) / 2 + sin * ahead; way[i + 1] = (f[1] + r[1]) / 2 - cos * ahead; way[i + 2] = sin; way[i + 3] = cos;
+    }
+    if (cuts) { TAIL.move = move; TAIL.way = way; } else move.bus = way;
+    return way;
   }
 }
+
+const TAIL = { move: null, way: null };  // of the last move asked for
 
 /** Distance two moves must keep to be driven at the same time. */
 function clearance(A, B, large) {

@@ -26,8 +26,11 @@ export class Trail {
 
   /** Index of the point nearest to a place, the later of equals; −1 when none is within `reach`. */
   near(x, z, reach) {
-    let best = -1; let least = reach;
-    for (let i = this.pts.length - 1; i >= 0; i--) { const d = hyp(this.pts[i].x - x, this.pts[i].z - z); if (d < least - 0.5) { least = d; best = i; } }
+    const { pts } = this; let best = -1; let bar = reach > 0.5 ? (reach - 0.5) * (reach - 0.5) : 0;      // squared: what the next one has to stay under, half a metre nearer than the last
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i]; const dx = p.x - x; const dz = p.z - z; const d2 = dx * dx + dz * dz;
+      if (d2 < bar) { best = i; const d = Math.sqrt(d2) - 0.5; if (d <= 0) break; bar = d * d; }
+    }
     return best;
   }
 

@@ -8,8 +8,8 @@
  * A knob that is not named here comes last, in the order of registration.
  */
 export const ORDER = [
-  'shadow.soft:1', 'sky.detail:1', 'flora.taps:1', 'vehicles.near:1', 'traffic.parked:1', 'shadow.far:1', 'post.ao:1', 'flora.near:1',
-  'vehicles.shadow:1', 'flora.fine:1', 'vehicles.rich:1', 'shadow.size:1', 'vehicles.cube:1', 'vehicles.hero:1', 'traffic.cars:1', 'world.near:1',
+  'shadow.soft:1', 'sky.detail:1', 'flora.taps:1', 'vehicles.near:1', 'traffic.bodies:1', 'traffic.parked:1', 'shadow.far:1', 'post.ao:1', 'flora.near:1',
+  'vehicles.shadow:1', 'flora.fine:1', 'vehicles.rich:1', 'shadow.size:1', 'vehicles.cube:1', 'vehicles.hero:1', 'traffic.cars:1', 'world.far:1', 'world.near:1',
   'post.bloom:1', 'shadow.soft:2', 'sky.detail:2', 'traffic.parked:2', 'vehicles.near:2', 'shadow.far:2', 'world.near:2', 'post.smaa:1',
 ];
 

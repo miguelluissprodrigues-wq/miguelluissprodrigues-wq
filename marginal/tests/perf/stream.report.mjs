@@ -57,7 +57,7 @@ for (const file of files) {
     for (const [k, n] of near) {
       if (!hasFile.has(k)) continue;
       const base = n.fresh ? n.wanted : 0;
-      const ts = TILE.map((l) => first(`${l}|${k}|`, n.fresh ? n.wanted - 50 : (r.tiles[k]?.filter((x) => x.in <= n.wanted).pop()?.in ?? n.wanted)));
+      const ts = TILE.map((l) => first(`${l}|${k}|`, Math.min(n.fresh ? n.wanted - 50 : n.wanted, r.tiles[k]?.filter((x) => x.in <= n.wanted && (!n.fresh || !x.out || x.out > n.wanted)).pop()?.in ?? Infinity)));
       const last = Math.max(...ts);
       if (n.fresh) TILE.forEach((l, i) => { if (ts[i] <= b) { rows[l].wait.push((ts[i] - base) / 1000); const p = posAt(ts[i]); rows[l].dist.push(rectD(p[9], p[10], n.x0, n.z0, w.tileSize)); } else rows[l].never++; });
       if (n.fresh && last <= b) { const p = posAt(last); all.wait.push((last - base) / 1000); all.dist.push(rectD(p[9], p[10], n.x0, n.z0, w.tileSize)); }
@@ -101,6 +101,26 @@ for (const file of files) {
     console.log(`share of time with something missing within   40 m  120 m`);
     for (const l of QUAD) console.log(`  LOD0 ${l.padEnd(15)} ${f(share((x) => x === l, 40), 0).padStart(20)} % ${f(share((x) => x === l, 120), 0).padStart(4)} %`);
     for (const l of TILE) console.log(`  LOD1 ${l.padEnd(15)} ${f(lodShare(l, 40), 0).padStart(20)} % ${f(lodShare(l, 120), 0).padStart(4)} %`);
+
+    // --- K3 again, without names of jobs and sizes of rings: a tile or quadrant is not complete while it is not active or any job of it is open
+    {
+      const open = jobs.filter((j) => j.k && hasFile.has(j.k) && j.t < b && (!j.e || j.e > a)).map((j) => { const [x0, z0] = origin(j.k); const whole = j.q === null || j.q === undefined; return { l: j.l, k: j.k, t: j.t, e: j.e || Infinity, x0: whole ? x0 : x0 + (j.q & 1) * half, z0: whole ? z0 : z0 + (j.q >> 1) * half, s: whole ? w.tileSize : half }; });
+      const active = (k, t) => (r.tiles[k] || []).some((x) => x.in <= t && (!x.out || x.out > t));
+      const by = {}; let any = 0; let absent = 0; let old = 0; const ages = [];
+      const stood = new Set();                                // tiles in work within D m of him while he comes
+      for (const x of pos) {
+        const now = open.filter((j) => x[0] >= j.t && x[0] < j.e);
+        const seen = new Set(); let age = 0;
+        for (const j of now) { const d = rectD(x[9], x[10], j.x0, j.z0, j.s); if (d <= 120) seen.add(j.l); if (d <= D) { age = Math.max(age, x[0] - j.t); stood.add(j.k); } }
+        for (const l of seen) by[l] = (by[l] || 0) + 1;
+        if (seen.size) any++;
+        if (age > 2000) old++;
+        ages.push(age / 1000);
+        for (const [k, n] of near) if (hasFile.has(k) && rectD(x[9], x[10], n.x0, n.z0, w.tileSize) <= 120 && !active(k, x[0])) { absent++; break; }
+      }
+      console.log(`K3 by open jobs of any kind: within 120 m something open in ${f(100 * any / pos.length)} % of the time, a tile not there at all ${f(100 * absent / pos.length)} %; oldest job within ${D} m: median ${f(pct(ages, 0.5))} p95 ${f(pct(ages, 0.95))} max ${f(Math.max(...ages))} s, over 2 s ${f(100 * old / pos.length)} % of the time; tiles with work open within ${D} m: ${stood.size}`);
+      console.log('  by job within 120 m, % of the time: ' + Object.entries(by).sort((x, y) => y[1] - x[1]).map(([l, n]) => `${l} ${f(100 * n / pos.length)}`).join(', '));
+    }
 
     const lot = (r.park || []).filter((x) => x[0] >= a && x[0] <= b);
     if (lot.length) console.log(`parked cars: ${f(pct(lot.map((x) => x[1]), 0.5), 0)} wanted, missing median ${pct(lot.map((x) => x[2]), 0.5)} p90 ${pct(lot.map((x) => x[2]), 0.9)}; one missing within 60 m in ${f(100 * lot.filter((x) => x[3] !== null && x[3] <= 60).length / lot.length, 0)} % of looks`);

@@ -155,13 +155,15 @@ export class Builder {
         if (++n % 600 === 0) yield;
       }
     }
-    for (const c of draped) { yield* drapeChunk(c, skin, writer(out, c.part), (s) => groups[groupOf(s)]); yield; }
-    for (const k of this.layered ? [0, 3, 1, 2, 4] : [1, 0, 2, 3, 4]) for (const i of groups[k]) out.index.push(i);
+    for (const c of draped) { yield* drapeChunk(c, skin, writer(out, c.part), (s) => groups[groupOf(s)], (s) => groupOf(s) === 0); yield; }
+    for (const k of this.layered ? [0, 3, 1, 2, 4] : [1, 0, 2, 3, 4]) { let n = 0; for (const i of groups[k]) { out.index.push(i); if (++n % 30000 === 0) yield; } }
+    yield;
     const [solid, , , pane, clear] = groups.map((g) => g.length);
     const n = out.position.length / 3;
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < n * 3; i++) {
+      if (i % 40000 === 39999) yield;
       const m = out.mat[4 * ((i / 3) | 0)];
       if (m === MAT.blob) continue;
       const a = i % 3;

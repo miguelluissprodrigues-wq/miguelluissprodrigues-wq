@@ -6,8 +6,8 @@
 import { ShapeUtils, Vector2 } from 'three';
 import { mitres } from '../world/data/meshbuilder.js';
 
-/** Most triangles handed to one `createCollider` call. */
-export const MAX_TRIANGLES = 3000;
+/** Most triangles handed to one `createCollider` call: it cannot be interrupted, and 3,000 take up to 20 ms on a phone's better days. */
+export const MAX_TRIANGLES = 600;
 const SKIRT = 1;                       // building walls start this far below the base
 const SINK = 0.5;                      // barriers reach this far below the terrain
 const MIN_THICKNESS = 0.2;
@@ -26,9 +26,26 @@ export function headingQuat(h, p = 0) {
   return { x: c * sp, y: s * cp, z: -s * sp, w: c * cp };
 }
 
+/** tile data → mass id → its records */
+const MASSES = new WeakMap();
+function massesOf(data) {
+  let masses = MASSES.get(data);
+  if (masses) return masses;
+  masses = new Map();
+  const { mass } = data.bld;
+  for (let i = 0; i < mass.length; i++) {
+    const list = masses.get(mass[i]);
+    if (list) list.push(i);
+    else masses.set(mass[i], [i]);
+  }
+  MASSES.set(data, masses);
+  return masses;
+}
+
 /**
  * Group the solid buildings of a quadrant into 125 m sub-chunks of at most
- * `MAX_TRIANGLES` triangles.
+ * `MAX_TRIANGLES` triangles, unless one terrace has more: houses that touch stay in one mesh, or a vehicle that
+ * slides along them catches on the joint.
  * @param {object} data TileData
  * @param {number} q quadrant
  * @param {object} world
@@ -39,26 +56,35 @@ export function buildingGroups(data, q, world) {
   const cell = world.tileSize / 4;
   const open = new Map();
   const groups = [];
+  const terraces = new Map();                      // mass → { size, x, z of the first house, ids }
   for (let i = b.qStart[q]; i < b.qStart[q + 1]; i++) {
     if (!world.classes.buildingKind[b.kind[i]].solid) continue;
     const v0 = b.vertStart[b.ringStart[i]];
-    const v1 = b.vertStart[b.ringStart[i] + 1];
-    let x = 0;
-    let z = 0;
-    for (let v = v0; v < v1; v++) {
-      x += b.xz[2 * v];
-      z += b.xz[2 * v + 1];
-    }
-    const key = Math.floor((x / (v1 - v0) - data.x0) / cell) + ',' + Math.floor((z / (v1 - v0) - data.z0) / cell);
     const size = 3 * (b.vertStart[b.ringStart[i + 1]] - v0) + 2 * (b.ringStart[i + 1] - b.ringStart[i]);
+    let t = terraces.get(b.mass[i]);
+    if (!t) {
+      const v1 = b.vertStart[b.ringStart[i] + 1];
+      let x = 0;
+      let z = 0;
+      for (let v = v0; v < v1; v++) {
+        x += b.xz[2 * v];
+        z += b.xz[2 * v + 1];
+      }
+      terraces.set(b.mass[i], t = { size: 0, x: x / (v1 - v0), z: z / (v1 - v0), ids: [] });
+    }
+    t.size += size;
+    t.ids.push(i);
+  }
+  for (const t of terraces.values()) {
+    const key = Math.floor((t.x - data.x0) / cell) + ',' + Math.floor((t.z - data.z0) / cell);
     let g = open.get(key);
-    if (!g || g.size + size > MAX_TRIANGLES) {
+    if (!g || g.size + t.size > MAX_TRIANGLES) {
       g = { size: 0, ids: [] };
       open.set(key, g);
       groups.push(g);
     }
-    g.size += size;
-    g.ids.push(i);
+    g.size += t.size;
+    g.ids.push(...t.ids);
   }
   return groups.map((g) => g.ids);
 }
@@ -77,11 +103,7 @@ export function buildingPrisms(data, ids) {
   const b = data.bld;
   const positions = [];
   const indices = [];
-  const masses = new Map();
-  for (let i = 0; i < b.mass.length; i++) {
-    if (masses.has(b.mass[i])) masses.get(b.mass[i]).push(i);
-    else masses.set(b.mass[i], [i]);
-  }
+  const masses = massesOf(data);
   for (const i of ids) {
     const lo = b.base[i] - SKIRT;
     const hi = b.eave[i];

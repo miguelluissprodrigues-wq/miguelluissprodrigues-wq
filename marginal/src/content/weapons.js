@@ -59,8 +59,24 @@ export const AIM = {
 /** Against the player. */
 export const HARM = { npc: 0.36, cabin: 0.3, throughGlass: 0.55, fists: 0.55 };
 
-/** People who are hurt: health of who has none of his own, s that they lie. */
-export const PEOPLE = { health: 70, lie: 7, gone: 16, shoveSpeed: 3.4 };
+/** People who are hurt: health of who has none of his own, s that they lie; the dead lie for `gone` s, or until he is `far` m away. */
+export const PEOPLE = { health: 70, lie: 7, gone: 75, far: 90, shoveSpeed: 3.4 };
+
+/**
+ * What a round does beyond the health it takes, by zone. Not to the player.
+ *   head: from `from` points on it takes all there is; leg: from `from` on it gives way, and he limps then (`limp` of his speed); arm: it hangs, what the right hand
+ *   held falls; `skill` is what is left of his aim. limb: what may take one: a shotgun nearer than `near` m with `least` points in the limb, or, killing, with the chance
+ *   `chance` in the trunk; anything called `kind` from `blast` points on.
+ */
+export const WOUND = {
+  head: { from: 16, amount: 200 }, leg: { from: 9, limp: 0.5 }, arm: { from: 9, skill: 0.5 },
+  limb: { near: 6, least: 26, chance: 0.4, kind: 'explosion', blast: 60 },
+};
+
+/** Blood. m, s. `pool`: radius under the dead and under who only lies there; `spread` s it takes; `soles`, `treads`: m that prints go on after a pool. */
+export const BLOOD = {
+  pool: [0.62, 0.26], spread: 14, wait: 1.3, behind: 4.2, soles: 9, treads: 14, step: 0.72, tread: 0.42, car: 4.5, dry: 50,
+};
 
 export const CAR = {
   glassFrom: 0.62, engine: 0.27, engineTimes: 3,     // share of the height above which there is glass; of the length that is bonnet; a round there counts so many times
@@ -75,7 +91,7 @@ export const ENEMY = {
   sight: 38, hear: 45, cone: 1.25, notice: 0.45, forget: 14,
   keep: { fists: 0.95, baton: 1.2, pistol: 13, revolver: 14, smg: 11, shotgun: 7, rifle: 22 },
   burst: { fists: [1, 0.9], baton: [1, 1], pistol: [2, 1.25], revolver: [1, 1.3], smg: [5, 1.5], shotgun: [1, 1.5], rifle: [3, 1.5] },   // shots, s of rest
-  cover: [2, 9], hide: [1.2, 2.6], giveUp: 0.3, lie: 5, gone: 18,
+  cover: [2, 9], hide: [1.2, 2.6], giveUp: 0.3, lie: 5,
   miss: { skill: 2.2, target: 0.32, self: 0.5 },     // degrees: for no skill at all, for each m/s of the target, of himself
 };
 

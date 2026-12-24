@@ -2,7 +2,7 @@
  * An armed person who is not of the police: a guard, one of Caixão's men. He stands or walks his round, notices, keeps the distance that suits his weapon,
  * sidesteps, goes behind a wall or a car when he is hit or has to load, and gives up when he is hurt badly or left alone. Shots go through `combat.fire`.
  */
-import { ENEMY, WEAPONS } from '../../content/weapons.js';
+import { ENEMY, PEOPLE, WEAPONS, WOUND } from '../../content/weapons.js';
 import { bearing, clamp, wrap } from './rules.js';
 
 const at = { x: 0, y: 0, z: 0 }; const A = { x: 0, y: 0, z: 0 }; const D = { x: 0, y: 0, z: 0 }; const STEP = { x: 0, y: 0, z: 0 };
@@ -21,7 +21,7 @@ export class Fighter {
     /** 'guard' 'notice' 'fight' 'cover' 'seek' 'yield' 'leave' 'down' 'gone' */
     this.state = 'guard'; this.t = 0; this.alive = true; this.provoked = false;
     this.speed = 0; this.vx = 0; this.vz = 0; this.fall = 0; this.out = { x: 0, y: 0, z: 0, grounded: true };
-    this.side = seed % 2 ? 1 : -1; this.turnAt = 1; this.sees = false; this.unseen = 0; this.last = { x, z }; this.leg = 0; this.spot = null; this.burst = 0; this.rest = 0.5; this.beat = serial % 6; this.bias = 0; this.lies = 0; this.coverIn = 0;
+    this.side = seed % 2 ? 1 : -1; this.turnAt = 1; this.sees = false; this.unseen = 0; this.last = { x, z }; this.leg = 0; this.spot = null; this.burst = 0; this.rest = 0.5; this.beat = serial % 6; this.bias = 0; this.lies = 0; this.coverIn = 0; this.lame = false; this.knee = 0; this.maimed = false;
     this.who = ctx.systems.characters?.create({ preset, seed, ...(outfit ? { outfit } : {}) }) ?? null;
     this.height = this.who?.height ?? 1.78;
     this.body = physics.createCharacterBody(this.height, { x, y: this.y + 0.03, z, heading, entity: this });
@@ -46,8 +46,11 @@ export class Fighter {
     if (this.state === 'guard') { this._to('notice'); this.unseen = 0; }
   }
 
+  /** For good. */
+  get dead() { return this.state === 'down' && this.lies === Infinity; }
+
   /** @returns {boolean} whether he fell */
-  hurt(amount, dir = null, speed = 2.5, by = null) {
+  hurt(amount, dir = null, speed = 2.5, by = null, drops = false) {
     if (!this.alive || this.down) return false;
     this.health -= amount; this.provoke(by?.position ?? null);
     if (this.health > 0 && speed < 3.6) {
@@ -59,7 +62,7 @@ export class Fighter {
     this.vx = (dir?.x ?? 0) * speed; this.vz = (dir?.z ?? 0) * speed;
     const n = this.sys.ctx.world.normalAt(this.x, this.z);
     this.who?.stop({ layer: 'upper', fade: 0.1 }); this.who?.lookAt(null);
-    this.who?.play('knockdown', { dir: { x: this.vx || Math.sin(this.heading), z: this.vz || -Math.cos(this.heading) }, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.08 });
+    this.who?.play(drops && this.sys.ctx.systems.characters?.clips?.includes('collapse') ? 'collapse' : 'knockdown', { dir: { x: this.vx || Math.sin(this.heading), z: this.vz || -Math.cos(this.heading) }, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.08 });
     return true;
   }
 
@@ -178,6 +181,15 @@ export class Fighter {
     if (Math.abs(physics.groundAt(this.x + x * 0.8, this.z + z * 0.8, this.y + 1) - this.y) > 0.6 || physics.raycast(A, D, 0.8, physics.GROUPS.STATIC | physics.GROUPS.VEHICLE, this.ray)) { this.side = -this.side; this.turnAt = this.t + 1.2; this.stop = true; this.wx = this.wz = 0; }
   }
 
+  /** A leg gives way: he is on his knee for a moment, and limps from then on. */
+  buckle(limb) {
+    this.lame = true; this.knee = 1.6; this.burst = 0; this.rest = Math.max(this.rest, 1.2);
+    if (this.sys.ctx.systems.characters?.clips?.includes('buckle')) { this.who?.stop({ layer: 'upper', fade: 0.1 }); this.who?.play('buckle', { fade: 0.08, side: limb?.endsWith('R') ? 'R' : 'L' }); }
+  }
+
+  /** An arm hangs: he aims badly; the right one lets go of what it held. */
+  maim(right) { this.maimed = true; if (right) this.sys.combat.drop(this); }
+
   _attack(h, him, id, d, to) {
     const { combat, random } = this.sys; const def = WEAPONS[id]; const [shots, rest] = ENEMY.burst[id];
     this.aiming = this.sees && d < def.reach * 0.8 ? (this.aiming ?? 0) + h : 0;
@@ -185,7 +197,7 @@ export class Fighter {
     if (def.kind === 'melee') { if (d < def.reach + 0.2 && combat.strike(this, him.entity)) this.rest = rest * (0.8 + 0.5 * random()); return; }
     if (this.aiming < 0.35 || d > def.far * 1.1) return;
     if (this.burst <= 0) this.burst = Math.max(1, Math.round(shots * (0.7 + 0.6 * random())));
-    if (combat.fire(this, him.entity, { skill: this.skill })) { if (--this.burst <= 0) this.rest = rest * (0.8 + 0.7 * random()); else this.rest = def.auto ? 0 : def.held ?? def.every; }
+    if (combat.fire(this, him.entity, { skill: this.skill * (this.maimed ? WOUND.arm.skill : 1) })) { if (--this.burst <= 0) this.rest = rest * (0.8 + 0.7 * random()); else this.rest = def.auto ? 0 : def.held ?? def.every; }
   }
 
   _calm() { this._to('guard'); this.sees = false; this.unseen = 0; this.aiming = 0; this.leg = 0; }
@@ -197,12 +209,14 @@ export class Fighter {
 
   _lying(h) {
     const k = Math.exp(-3.5 * h); this.vx *= k; this.vz *= k; this.wx = this.vx; this.wz = this.vz;
-    if (this.rising > 0) { if ((this.rising -= h) <= 0) { this.who?.stop({ fade: 0.25 }); this._to(this.hostile ? 'fight' : 'guard'); } } else if (this.t > this.lies) { this.rising = 1.9; this.who?.play('getUp', { fade: 0.1 }); } else if (this.lies === Infinity && this.t > ENEMY.gone) this.leave(1.6);
+    if (this.rising > 0) { if ((this.rising -= h) <= 0) { this.who?.stop({ fade: 0.25 }); this._to(this.hostile ? 'fight' : 'guard'); } } else if (this.t > this.lies) { this.rising = 1.9; this.who?.play('getUp', { fade: 0.1 }); } else if (this.lies === Infinity && (this.t > PEOPLE.gone || (this.t > 6 && this.sys.away(this)))) this.leave(1.6);
   }
 
   _move(h, face) {
     const { physics } = this.sys; const lying = this.state === 'down';
+    if (this.dead && this.t > 3) { this.speed = 0; return; }                       // he lies, and costs nothing
     if (!lying) {
+      if (this.knee > 0) { this.knee -= h; this.wx = this.wz = 0; } else if (this.lame) { this.wx *= WOUND.leg.limp; this.wz *= WOUND.leg.limp; }
       const pull = 11 * h; const dx = this.wx - this.vx; const dz = this.wz - this.vz; const l = Math.hypot(dx, dz) || 1; const k = Math.min(1, pull / l); this.vx += dx * k; this.vz += dz * k;
       this.speed = Math.hypot(this.vx, this.vz);
       const want = face ?? (this.speed > 0.3 ? bearing(this.vx, this.vz) : this.heading); const turn = clamp(wrap(want - this.heading), -7 * h, 7 * h); this.heading = wrap(this.heading + turn);

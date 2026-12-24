@@ -43,6 +43,7 @@ float vehCoatRough = 0.05;
 float vehMirror = 0.0;
 vec3 vehBump = vec3(0.0);
 vec3 vehDrop = vec3(0.0);
+bool vehRim = false;                                          // the thin folded edge of a panel or a strip
 
 float vehHash(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 vec2 vehHash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
@@ -240,7 +241,9 @@ export const FRAGMENT_COLOR = /* glsl */`
         if (finish == 1) { vehMetal = 0.62; vehRough = 0.36; vehC = vehC * 1.12 + 0.004; }
         else if (finish == 2) { vehMetal = 0.3; vehRough = 0.32; vehC = mix(vehC, vehC.zxy * 0.7 + vehC * 0.5, vehF * 2.0 / (1.0 + vehF)); }
         else if (finish == 3) { vehCoat = 0.0; vehRough = 0.5; vehMetal = 0.25; }
-        if (vVehMat.z > 0.7 && vVehMat.z < 0.95) { vehC *= 0.1; vehCoat = 0.0; vehMetal = 0.0; vehRough = 1.0; finish = 0; }   // the edge of a panel, in its gap
+        if (vVehMat.z > 0.7 && vVehMat.z < 0.95) {   // the edge of a panel, in its gap: as dark as the line beside it
+          vehC *= 0.2; vehCoat = 0.0; vehMetal = 0.0; vehRough = 1.0; finish = 0; vehRim = true;
+        }
         if ((finish == 1 || finish == 2) && vehPx < 0.009) {  // flakes, never smaller than a pixel; a few of them lie flat and flash
           vec3 cell = floor(vVehLocal * 900.0 / exp2(ceil(max(log2(vehPx * 1000.0), 0.0)))) + 7.0;
           vec3 h = vec3(vehHash(cell), vehHash(cell + 19.7), vehHash(cell + 47.3));
@@ -274,7 +277,8 @@ export const FRAGMENT_COLOR = /* glsl */`
         line *= broken * step(0.42, vehNoise(vVehLocal * 1.6 + vVehInfo.y * 17.0) + broken * 0.25);
         vehC = mix(vehC, vec3(0.42, 0.46, 0.46), line * 0.7); vehRough = mix(vehRough, 0.6, line); vehA = max(vehA, line * 0.5);
       }
-    } else if (vehM == 4) vehMirror = 1.0;                    // chrome
+    } else if (vehM == 11) vehRim = true;
+    else if (vehM == 4) vehMirror = 1.0;                    // chrome
     else if (vehM == 5) {                                     // tyres: tread blocks, rings on the side wall
       float R = vVehMat.z * 0.6;
       float r = length(vVehUv.yz);
@@ -536,6 +540,7 @@ export const PHYSICAL = /* glsl */`
   material.clearcoatRoughness = pow(pow(clamp(vehCoatRough, 0.045, 1.0), 4.0) + vehWide, 0.25);
   material.clearcoatF0 = vec3(vehM < 2 ? 0.095 : 0.05);       // a little more than lacquer has: the picture has no polariser and less contrast than the eye
   if (vehM == 3) material.specularColorBlended = vec3(0.11);
+  if (vehRim) { material.specularColorBlended = vec3(0.0); material.specularF90 = 0.0; }   // in the sun it would stand out from the black beside it
 `;
 
 /**

@@ -11,6 +11,7 @@ import { BatchedMesh, BufferAttribute, CanvasTexture, Group, LinearFilter, Linea
 import { acquireMatlib } from '../../gfx/matlib/index.js';
 import { quadRect, rectDistance } from '../stream.js';
 import { Batch } from './batch.js';
+import { onlyShadow, stay } from './culling.js';
 import { layoutRecord, recordSteps } from './builder.js';
 import { placeFinder } from './character.js';
 import { FarBuildings } from './far.js';
@@ -175,12 +176,12 @@ export default function create(ctx) {
   // --- jobs ------------------------------------------------------------------------------
 
   /** Build quadrant q of a tile into batches; returns the ids. Yields; `into` collects them for cleaning up. */
-  function* buildQuadrant(tile, q, lod, into) {
+  function* buildQuadrant(tile, q, lod, into, memo = null) {
     const { bld } = tile.data;
     const detail = lod ? knobs.mid : knobs.near;
     const targets = batchesOf(lod);
     const out = { wall: new Writer('wall'), solid: new Writer('solid'), shadow: targets[SHADOW] ? new Writer('shadow') : null, bars: targets[3] ? new Writer('solid') : null };
-    const here = { ...siteOf(bld), debug: debugTint(bld, lod) };
+    const here = { ...siteOf(bld), debug: debugTint(bld, lod), memo, keep: !!memo && !!lod };
     if (detail.apron) yield* ctx.world.surfaceGridJob(tile.ix, tile.iz);
     const cell = (i) => {
       const v = bld.vertStart[bld.ringStart[i]];
@@ -246,13 +247,19 @@ export default function create(ctx) {
     if (total > worst.ms) worst = { ms: Math.round(total * 10) / 10, slice: Math.round(slice * 10) / 10, key };
   }
 
+  /** Is there a loading screen, or a pause for loading? */
+  const waiting = () => ctx.game?.phase !== 'play' || !!ctx.game.isPausedFor?.('loading');
+
   /** LOD1 of a whole tile in four parts, then the hand-over from the far field (S5). */
   function* tileJob(rec, turn) {
     const parts = [noIds(), noIds(), noIds(), noIds()];
     let kept = false;
     try {
       for (let q = 0; q < 4; q++) {
-        yield* buildQuadrant(rec.tile, q, 1, parts[q]);
+        // While the game waits for its surroundings the near level comes next: what the two share is kept for it. In play the houses of a tile, held for
+        // seconds, would cost the garbage collector pauses of 8 ms (30 on a slow phone).
+        const memo = waiting() && rec.tile.qlod[q] === 0 && !rec.quads[q] ? rec.memo[q] = new Map() : null;
+        yield* buildQuadrant(rec.tile, q, 1, parts[q], memo);
         yield;
       }
       if (turn !== rec.turn1) return;
@@ -271,7 +278,9 @@ export default function create(ctx) {
     const ids = noIds();
     let kept = false;
     try {
-      yield* buildQuadrant(rec.tile, q, 0, ids);
+      const memo = rec.memo[q];
+      rec.memo[q] = null;
+      yield* buildQuadrant(rec.tile, q, 0, ids, memo);
       if (turn !== rec.turn[q] || rec.tile.qlod[q] !== 0) return;
       release(rec.quads[q], 0);
       rec.quads[q] = ids;
@@ -289,6 +298,7 @@ export default function create(ctx) {
     if (!rec.lod1) return;
     for (let q = 0; q < 4; q++) {
       if (rec.quads[q] && rec.tile.qlod[q] !== 0) dropQuad(rec, q);
+      if (rec.quads[q]) rec.memo[q] = null;
       const quad = rec.quads[q];
       showIds(rec.lod1[q], 1, !quad);
       if (quad) showIds(quad, 0, true);
@@ -335,7 +345,7 @@ export default function create(ctx) {
 
   function onEnter({ tile }) {
     const rec = {
-      tile, lod1: null, quads: [null, null, null, null], turn: [0, 0, 0, 0], turn1: 0,
+      tile, lod1: null, quads: [null, null, null, null], turn: [0, 0, 0, 0], turn1: 0, memo: [null, null, null, null],
       rects: [0, 1, 2, 3].map((q) => quadRect(tile, q)),
     };
     records.set(tile.key, rec);
@@ -349,6 +359,7 @@ export default function create(ctx) {
       return;
     }
     rec.turn[q]++;
+    rec.memo[q] = null;
     if (rec.lod1) swap(rec);
     else dropQuad(rec, q);
   }
@@ -624,6 +635,7 @@ export default function create(ctx) {
       midSolid: new Batch('buildings.mid.solid', materials.solidFar, caps('midSolid')),
     };
     for (const b of Object.values(batches)) if (b) root.add(b.mesh);
+    if (batches.nearShadow) onlyShadow(batches.nearShadow.mesh, ctx.gfx.lights.sun.shadow);
   }
 
   // --- system ----------------------------------------------------------------------------
@@ -668,6 +680,7 @@ export default function create(ctx) {
       kit.setReach(...knobs.kit);
       root.add(kit.group);
       ctx.scene.add(root);
+      stay(root);
 
       events.on('tile:enter', onEnter);
       events.on('quad:lod', onLod);
@@ -702,7 +715,9 @@ export default function create(ctx) {
     preRender() {
       Object.values(batches).some((batch) => batch?.grow());                         // new buffers go to the GPU whole: one batch a frame
       for (const rec of records.values()) casters(rec);
-      far.update();
+      // Until play begins all of them are drawn, so that everything is on the GPU before anybody looks.
+      if (ctx.game?.phase === 'play') for (const name in batches) if (name !== 'nearShadow') batches[name].settle(ctx.camera, name !== 'nearBars');      // the paint of cars mirrors walls and roofs
+      far.update(ctx.camera, ctx.game?.phase === 'play');
       const { elements } = ctx.camera.matrixWorld;
       kit.update(elements[12], elements[14]);
     },

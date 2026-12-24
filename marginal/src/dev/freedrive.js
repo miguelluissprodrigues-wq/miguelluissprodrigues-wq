@@ -28,6 +28,9 @@ const APART = 1.2;                     // m between him and the body of the car,
 const LEAVES = { oneWay: 3.1, twoWay: 5.4 };         // m of carriageway that should be left for the others
 const KEEP = 90;                       // m: a waiting car is part of the save within this, and is forgotten beyond 3 × this
 const NOTICE = 7;                      // s that a line about the car stays
+const LEVEL = 3;                       // m: a street whose height differs from his by more is the one above or below
+const SUNK = 0.05;                     // m that his feet may be under the ground, see `lift`
+const STAND = 0.02;                    // m that his body rides above it (`OFFSET` of the walker)
 
 /**
  * Where the page can take him: anchors of the world; `track`: a vehicle is put at the anchor itself, not on the nearest public road.
@@ -46,6 +49,7 @@ const STRINGS = {
     title: 'Free roam', place: 'Go to', vehicle: 'Have a vehicle brought', time: 'Time of day', weather: 'Weather',
     clear: 'Clear', cloudy: 'Cloudy', overcast: 'Overcast', fog: 'Fog', rain: 'Rain',
     waits: { ahead: 'Yours: {name}, {metres} m ahead of you', right: 'Yours: {name}, {metres} m to your right', left: 'Yours: {name}, {metres} m to your left', behind: 'Yours: {name}, {metres} m behind you' },
+    above: '{line}, on the road above', below: '{line}, on the road below',
     noRoom: 'There is no room for it here.',
     at: {
       station: 'Cascais, the station', oldtown: 'Cascais, the old town', quay: 'The fish quay', marina: 'The marina', boca: 'Boca do Inferno', guia: 'Guia, the lighthouse',
@@ -61,6 +65,7 @@ const STRINGS = {
     title: 'Passeio livre', place: 'Ir para', vehicle: 'Mandar vir um veículo', time: 'Hora do dia', weather: 'Tempo',
     clear: 'Limpo', cloudy: 'Nuvens', overcast: 'Encoberto', fog: 'Nevoeiro', rain: 'Chuva',
     waits: { ahead: 'É teu: {name}, {metres} m à tua frente', right: 'É teu: {name}, {metres} m à tua direita', left: 'É teu: {name}, {metres} m à tua esquerda', behind: 'É teu: {name}, {metres} m atrás de ti' },
+    above: '{line}, na estrada lá em cima', below: '{line}, na estrada lá em baixo',
     noRoom: 'Aqui não há lugar para ele.',
     at: {
       station: 'Cascais, estação', oldtown: 'Cascais, centro histórico', quay: 'Cais dos pescadores', marina: 'Marina', boca: 'Boca do Inferno', guia: 'Guia, farol',
@@ -81,7 +86,7 @@ const kindOf = (type) => { const { service, class: name } = VEHICLES[type]; retu
  * Places beside the kerb of the public streets round a point, nose with the traffic, best first: near him, on his side, and with room left for the others.
  * Only the map is asked; whether something stands there is for the caller.
  * @param {object} world ctx.world @param {number} x @param {number} z metres
- * @param {{ length: number, width: number }} dims of the vehicle @param {{ y?: number, reach?: number }} [o] `y`: his height, which chooses between a bridge and the street below
+ * @param {{ length: number, width: number }} dims of the vehicle @param {{ y?: number, reach?: number }} [o] `y`: his height, which chooses between a bridge and the street below; without it every level
  * @returns {{ x: number, y: number, z: number, heading: number, score: number }[]}
  */
 export function kerbSpots(world, x, z, dims, { y, reach = REACH } = {}) {
@@ -113,7 +118,7 @@ export function kerbSpots(world, x, z, dims, { y, reach = REACH } = {}) {
         const d = Math.hypot(p[0] - x, p[1] - z);
         if (d > reach) continue;
         const h = roads.heightAlong(edge, s, offset);
-        if (y !== undefined && Math.abs(h - y) > 3) continue;
+        if (y !== undefined && Math.abs(h - y) > LEVEL) continue;
         // On the far side he has to cross the street; where the rest is narrow the others have to wait for each other.
         roads.pointAlong(edge, s, p);
         const across = (p[0] - x) ** 2 + (p[1] - z) ** 2 < d * d;
@@ -126,7 +131,7 @@ export function kerbSpots(world, x, z, dims, { y, reach = REACH } = {}) {
 }
 
 /**
- * The place where a vehicle is put down for him: a free bay or the kerb, else level ground beside him.
+ * The place where a vehicle is put down for him: a free bay or the kerb, else level ground beside him, else a bay or the kerb of the road above or below.
  * @param {object} ctx @param {number} x @param {number} z @param {number} y his feet @param {number} heading
  * @param {object} dims of the vehicle @param {{ ground?: boolean, near?: number }} [o] `ground`: only beside him, not in the street; `near`: m, a place in the street
  *   further off than this is taken only when there is none beside him
@@ -153,27 +158,28 @@ export function kerbSpot(ctx, x, z, y, heading, dims, { ground = false, near = S
       return Math.hypot(p.x - c.x, p.z - c.z) < (dims.length + c.length) / 2 + 0.8 + Math.max(0, ahead > 0 ? c.speed : 0);
     });
   };
-  const spots = ground ? [] : kerbSpots(world, x, z, dims, { y });
-  if (!ground) {
+  /** Bays and kerbs, best first; `level`: only those at his height. */
+  const street = (level) => {
+    const spots = kerbSpots(world, x, z, dims, level ? { y } : {});
     const kinds = world.classes.parkingKind;
     for (const tile of ctx.stream.active.values()) {
       const p = tile.data.parking;
       for (let i = 0; i < p.count; i++) {
         const sx = p.xz[2 * i]; const sz = p.xz[2 * i + 1]; const d = Math.hypot(sx - x, sz - z);
         const kind = kinds[p.kind[i]];
-        if (d > REACH || kind.name === 'private' || kind.length < dims.length + 0.2 || kind.width < dims.width + 0.1 || Math.abs(p.y[i] - y) > 3) continue;
+        if (d > REACH || kind.name === 'private' || kind.length < dims.length + 0.2 || kind.width < dims.width + 0.1 || (level && Math.abs(p.y[i] - y) > LEVEL)) continue;
         spots.push({ x: sx, y: p.y[i], z: sz, heading: p.heading[i], score: d - 3 });
       }
     }
-    spots.sort((a, b) => a.score - b.score);
-  }
-  const spot = spots.find(fits);
+    return spots.sort((a, b) => a.score - b.score);
+  };
+  const spot = ground ? null : street(true).find(fits);
   if (spot && Math.hypot(spot.x - x, spot.z - z) <= near) return spot;
   // No street, or none close by: hard, level ground he can see from where he stands.
   const { surface } = world.ids;
   const hard = new Set([surface.asphalt, surface.plaza, surface.concrete, surface.parking, surface.track, surface.gravel, surface.dirt, surface.bare, surface.cobble, surface.sand, surface.ground]);
   const soft = new Set([...hard, surface.pavement, surface.lawn, surface.meadow, surface.dune, surface.scrub]);
-  const street = world.roads.nearestEdge(x, z, { maxDist: 60 });
+  const road = world.roads.nearestEdge(x, z, { maxDist: 60 });
   // Far enough off to be seen whole, and to walk to; closer only when there is nothing.
   const least = dims.length / 2 + 4;
   /** All of it on such ground? */
@@ -188,14 +194,15 @@ export function kerbSpot(ctx, x, z, y, heading, dims, { ground = false, near = S
       const floor = physics.groundAt(px, pz, y + 1.5);
       if (Math.abs(floor - y) > 1.2 || floor < 0.4 || world.normalAt(px, pz)[1] < 0.985) continue;
       // Nose to the street, so that he only has to drive off.
-      const out = street ? Math.atan2(street.x - px, pz - street.z) : heading;
-      for (const h of [out, ...(street ? [street.heading, street.heading + Math.PI].sort((g, i) => Math.cos(i - out) - Math.cos(g - out)) : [])]) {
+      const out = road ? Math.atan2(road.x - px, pz - road.z) : heading;
+      for (const h of [out, ...(road ? [road.heading, road.heading + Math.PI].sort((g, i) => Math.cos(i - out) - Math.cos(g - out)) : [])]) {
         const p = { x: px, y: floor, z: pz, heading: h };
         if (on(kinds, px, pz, h) && fits(p)) return p;
       }
     }
   }
-  return spot ?? null;
+  // On the rocks under a sea front the only street is up there.
+  return spot ?? (ground ? null : street(false).find(fits)) ?? null;
 }
 
 export default function create(ctx) {
@@ -208,6 +215,7 @@ export default function create(ctx) {
   let next = null;                     // { type, pose, color, old }: at the wheel once the old vehicle has gone
   let page = null; let line = null;
   let notice = 0;                      // s that the line stays
+  let lifts = 0;                       // times that he had sunk into the ground
 
   const say = (text, seconds = NOTICE) => { line?.set(text); notice = text ? seconds : 0; };
   const nameOf = (type) => `${VEHICLE_NAMES[type]} (${ctx.t('freedrive.kind.' + kindOf(type))})`;
@@ -220,7 +228,9 @@ export default function create(ctx) {
     const yaw = ctx.game.cameraOwner === 'player' ? player.aim().yaw : player.heading;
     const off = Math.atan2(Math.sin(Math.atan2(dx, -dz) - yaw), Math.cos(Math.atan2(dx, -dz) - yaw));
     const side = Math.abs(off) < 0.7 ? 'ahead' : Math.abs(off) > 2.4 ? 'behind' : off > 0 ? 'right' : 'left';
-    say(ctx.t('freedrive.waits.' + side, { name: nameOf(vehicle.type), metres: Math.round(Math.hypot(dx, dz)) }));
+    const line = ctx.t('freedrive.waits.' + side, { name: nameOf(vehicle.type), metres: Math.round(Math.hypot(dx, dz)) });
+    const up = v.y - p.y;
+    say(Math.abs(up) > LEVEL ? ctx.t(up > 0 ? 'freedrive.above' : 'freedrive.below', { line }) : line);
   }
 
   function drop() {
@@ -239,15 +249,16 @@ export default function create(ctx) {
 
   /**
    * A vehicle to the kerb beside him, unlocked. The one that waited before goes, unless he has driven it.
-   * @param {string} [type] @param {{ quiet?: boolean, ground?: boolean, near?: number, color?: number }} [o] `ground`, `near`: as `kerbSpot` @returns {object | null} the Vehicle; null where there is no room
+   * @param {string} [type] @param {{ quiet?: boolean, asked?: boolean, ground?: boolean, near?: number, color?: number }} [o] `asked`: false says nothing when there is no room;
+   *   `ground`, `near`: as `kerbSpot` @returns {object | null} the Vehicle; null where there is no room
    */
-  function bring(type = FIRST, { quiet = false, ground = false, near, color } = {}) {
+  function bring(type = FIRST, { quiet = false, asked = true, ground = false, near, color } = {}) {
     known(type);
     if (!started) return null;
     const p = player.position;
     drop();
     const spot = kerbSpot(ctx, p.x, p.z, p.y, player.heading, VEHICLES[type].dims, { ground, near });
-    if (!spot) { if (!quiet) say(ctx.t('freedrive.noRoom')); return null; }
+    if (!spot) { if (!quiet && asked) say(ctx.t('freedrive.noRoom')); return null; }
     const v = put(type, spot, { color });
     if (!quiet) tell(v);
     return v;
@@ -258,7 +269,7 @@ export default function create(ctx) {
   /** On foot and without a car: one waits. */
   function provide({ track = false, near } = {}) {
     if (player.vehicle || beside(player.lastVehicle) || beside(gift)) return;
-    bring(FIRST, { ground: track, near, color: FIRST_COLOR });
+    bring(FIRST, { asked: false, ground: track, near, color: FIRST_COLOR });
   }
 
   /** Room in a lane, with the traffic that is about to be there? */
@@ -302,6 +313,23 @@ export default function create(ctx) {
     drop();
     await ctx.game.teleport(to.x, to.z, to.heading, to.y);
     provide({ track });
+  }
+
+  /**
+   * On ground that rises more steeply than about 20° the walker takes a step for a seam and goes on without the height of it: he sinks, and
+   * once he is under it nothing holds him. Until that is mended in `src/player/walker.js` (`_move`): back onto it, before his next step. The
+   * terrain is the lowest ground there is; every pavement and deck lies above it.
+   */
+  function lift() {
+    const { body, phase } = player;
+    if (!body || phase === 'swim' || phase === 'climb') return;
+    const p = body.translation();
+    const floor = ctx.world.heightAt(p.x, p.z);
+    if (p.y > floor - SUNK) return;
+    // Not `physics.setPose`: that would stop the smooth drawing for a frame.
+    body.setTranslation({ x: p.x, y: floor + STAND, z: p.z }, true);
+    physics.sync();
+    lifts++;
   }
 
   // --- people, until `peds` ------------------------------------------------------------
@@ -382,7 +410,7 @@ export default function create(ctx) {
       ...(environment ? [
         { type: 'range', key: 'freedrive.time', min: 0, max: 23.75, step: 0.25, big: 0.5, get: () => ctx.time.clock % 24, set: (h) => environment.setTime(h), format: clock },
         {
-          type: 'choice', key: 'freedrive.weather', options: () => kinds.map((value) => ({ value, key: 'freedrive.' + value })),
+          type: 'list', key: 'freedrive.weather', options: () => kinds.map((value) => ({ value, key: 'freedrive.' + value })),
           get: () => ctx.env.weather.kind, set: (kind) => environment.setWeather(kind, { instant: true, hold: WEATHER_HOLD }),
         },
       ] : []),
@@ -422,8 +450,10 @@ export default function create(ctx) {
       debug.register('freedrive.goTo', (id) => goTo(id));
       debug.register('freedrive.vehicle', (type) => drive(type));
       debug.register('freedrive.reset', () => (player.vehicle ? player.reset() : drive()));
-      debug.register('freedrive.scene', () => ({ waiting: gift?.alive ? gift.type : null, people: people.length }));
+      debug.register('freedrive.scene', () => ({ waiting: gift?.alive ? gift.type : null, people: people.length, lifts }));
     },
+
+    fixedUpdate() { if (started) lift(); },
 
     /** The new vehicle once the old one has gone, and the end of a waiting car that nobody wants. */
     update() {

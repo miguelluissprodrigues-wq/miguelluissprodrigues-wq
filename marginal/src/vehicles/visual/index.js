@@ -16,7 +16,7 @@ import { VEHICLES } from '../../content/vehicles.js';
 import { hash32 } from '../../core/hash.js';
 import { encodePlate } from './atlas.js';
 import { boundsOf } from './bounds.js';
-import { applyDent, dropPart, hangBumper, lampFails } from './damage.js';
+import { applyDent, dentRadius, dropPart, hangBumper, lampFails } from './damage.js';
 import { HERO, Motion, VEHICLE_KNOBS, beamOf, chooseLevel, disposeLibrary, dress, gloomOf, groundOf, hasOverlay, instanceBuffer, libraryOf, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
 import { packPair, packSteer, packThree } from './material.js';
 import { TAG } from './mesh.js';
@@ -40,8 +40,6 @@ const FLASH = { position: scratch.p, color: SIREN, intensity: 0, distance: 25 };
 const SPOT_REQUEST = { kind: 'spot', priority: 1 };
 const FLASH_REQUEST = { kind: 'point', priority: 2 };
 const FAR = 2;
-/** Metres within which what a dent needs to know of a model is worked out before there is one. */
-const DENTS = 15;
 const POLICE_WHITE = 0xf0f1f0;
 const level01 = (v) => (v === true ? 1 : v ? Math.min(Math.max(Number(v), 0), 1) : 0);
 
@@ -179,7 +177,7 @@ class VehicleVisual {
   setWheel(i, { steer, spin, travel }) {
     const w = this.wheels[i];
     if (!w) return;
-    const a = this._a;
+    const a = this._a; const s0 = a[12]; const t0 = a[i < 3 ? 13 + i : 23]; const h0 = a[16 + i];
     if (steer !== undefined && i < this._front) {
       this._steer[i] = steer;
       a[12] = packSteer(this._steer[0], this._steer[1]);
@@ -200,7 +198,7 @@ class VehicleVisual {
         this._air = Math.min(Math.max(1 + (sum / (i + 1) + 0.04) * 14, 0), 1);   // applied by `lod`
       }
     }
-    this._data.buffer.needsUpdate = true;
+    if (a[12] !== s0 || a[i < 3 ? 13 + i : 23] !== t0 || a[16 + i] !== h0) this._data.buffer.needsUpdate = true;
   }
 
   /**
@@ -299,9 +297,9 @@ class VehicleVisual {
       if (this._mesh?.geometry === g) this._mesh.geometry = this._glass.geometry = fresh;
       return;
     }
-    if (own && own.shape === this._shape && own.dent === this._dentCount && own.settled === Boolean(model.settling)) return;
+    if (own && own.shape === this._shape && own.dent === this._dentCount && (own.settled || !(model.settling || own.local !== own.used))) return;
     if (!own) {
-      own = this._own[level] = { position: new BufferAttribute(new Float32Array(model.position), 3), normal: new BufferAttribute(new Int16Array(model.normal), 4, true), extra: new BufferAttribute(new Float32Array(model.extra), 3), base: model.position, shape: -1, dent: 0, settled: false };
+      own = this._own[level] = { position: new BufferAttribute(new Float32Array(model.position), 3), normal: new BufferAttribute(new Int16Array(model.normal), 4, true), extra: new BufferAttribute(new Float32Array(model.extra), 3), base: model.position, shape: -1, dent: 0, settled: false, local: null, used: null, covers: 0, asked: false };
       g.setAttribute('position', own.position);
       g.setAttribute('normal', own.normal);
       g.setAttribute('aExtra', own.extra);
@@ -322,14 +320,23 @@ class VehicleVisual {
     for (const d of this._dents) if (d.id > own.dent) applyDent(own.position.array, own.normal.array, own.base, model.mat, d, own.extra.array);
     own.dent = this._dentCount;
     if (this._dents.length) {                                 // plates, lamps and gaps back on to the bent skin
-      if (model.settling) settle(own.position.array, own.base, model.settling, this._hang ? model.tags : null);
-      else this._lib.prepareDents(this.model, level);
+      const table = model.settling ?? own.local;
+      if (table) settle(own.position.array, own.base, table, this._hang ? model.tags : null);
+      if (model.settling) { this._lib.settled.used(model); own.local = null; } else this._seat(own, model);
+      own.used = own.local;
     }
-    own.settled = Boolean(model.settling);
+    own.settled = Boolean(model.settling) || !this._dents.length;
     if (this._lost) dropPart(own.position.array, model.tags, this._lost);
     own.extra.needsUpdate = true;
     own.position.needsUpdate = true;
     own.normal.needsUpdate = true;
+  }
+
+  /** Have the tables made that put the parts back on the bent skin: one for these dents at once, that of the whole model after it. */
+  _seat(own, model) {
+    const { settled } = this._lib;
+    if (own.covers !== this._dentCount) settled.patch(own, model, own.zones ??= () => ({ zones: this._dents.map((d) => ({ x: d.x, y: d.y, z: d.z, r: dentRadius(d.amount) + (this._hang ? 0.3 : 0) })), last: this._dentCount }), this.followed);
+    settled.ask(model);
   }
 
   /** @param {number} mask bit i shows the dummy on seat i */
@@ -357,8 +364,9 @@ class VehicleVisual {
     this._ground(distance);
     if (changed) this._show();
     else this._showGlass();
-    if (this._own[drawn]?.settled === false) this._sync(drawn);
-    if (level < (this._lib.low ? 2 : 1) && distance < DENTS) this._lib.prepareDents(this.model, drawn);
+    const own = this._own[drawn];
+    if (own?.settled === false) { this._sync(drawn); if (!own.settled && this._dents.length) this._seat(own, this._lib.model(this.model, drawn)); }   // as soon as what it takes is made
+    else if (this.followed && level < (this._lib.low ? 2 : 1)) this._lib.settled.ahead(this._lib.model(this.model, drawn));
     this._mesh.castShadow = !this._lib.low && level < 2 && distance < k.shadow;
     this._lamps(distance, k);
     this._shed?.update(this.ctx.time.now, this.ctx.camera.position);

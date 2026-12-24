@@ -2,12 +2,21 @@
  * Growable triangle mesh used by the kerb and deck builders. Quads are wound so that their
  * front face looks along the given normal, whatever order the corners come in.
  */
+const longer = (old) => {
+  const next = new old.constructor(2 * old.length);
+  next.set(old);
+  return next;
+};
+
 export class MeshBuilder {
-  constructor() {
-    this.positions = [];
-    this.normals = [];
-    this.uvs = [];
-    this.indices = [];
+  /** @param {number} [room] vertices to begin with */
+  constructor(room = 128) {
+    this.count = 0;                                 // vertices
+    this.used = 0;                                  // indices
+    this.positions = new Float64Array(3 * room);
+    this.normals = new Float32Array(3 * room);
+    this.uvs = new Float32Array(2 * room);
+    this.indices = new Uint32Array(6 * room);
     this.groups = {};
   }
 
@@ -15,15 +24,33 @@ export class MeshBuilder {
   endGroup(name) {
     let start = 0;
     for (const g of Object.values(this.groups)) start = Math.max(start, g.start + g.count);
-    this.groups[name] = { start, count: this.indices.length - start };
+    this.groups[name] = { start, count: this.used - start };
   }
 
   /** @returns {number} vertex index */
   vertex(x, y, z, nx, ny, nz, u, v) {
-    this.positions.push(x, y, z);
-    this.normals.push(nx, ny, nz);
-    this.uvs.push(u, v);
-    return this.positions.length / 3 - 1;
+    const at = this.count++;
+    if (3 * at === this.positions.length) {
+      this.positions = longer(this.positions);
+      this.normals = longer(this.normals);
+      this.uvs = longer(this.uvs);
+    }
+    const { positions: p, normals: n, uvs } = this;
+    const k = 3 * at;
+    p[k] = x; p[k + 1] = y; p[k + 2] = z;
+    n[k] = nx; n[k + 1] = ny; n[k + 2] = nz;
+    uvs[2 * at] = u;
+    uvs[2 * at + 1] = v;
+    return at;
+  }
+
+  /** Triangle as it is. */
+  index(a, b, c) {
+    if (this.used + 3 > this.indices.length) this.indices = longer(this.indices);
+    const { indices } = this;
+    indices[this.used++] = a;
+    indices[this.used++] = b;
+    indices[this.used++] = c;
   }
 
   /** Triangle a, b, c facing (nx, ny, nz); skipped when degenerate. */
@@ -39,8 +66,8 @@ export class MeshBuilder {
     const cy = uz * vx - ux * vz;
     const cz = ux * vy - uy * vx;
     if (cx * cx + cy * cy + cz * cz < 1e-10) return;
-    if (cx * nx + cy * ny + cz * nz >= 0) this.indices.push(a, b, c);
-    else this.indices.push(a, c, b);
+    if (cx * nx + cy * ny + cz * nz >= 0) this.index(a, b, c);
+    else this.index(a, c, b);
   }
 
   /**
@@ -59,8 +86,8 @@ export class MeshBuilder {
   /** Typed-array mesh. */
   finish() {
     return {
-      positions: Float32Array.from(this.positions), normals: Float32Array.from(this.normals),
-      uvs: Float32Array.from(this.uvs), indices: Uint32Array.from(this.indices), groups: this.groups,
+      positions: new Float32Array(this.positions.subarray(0, 3 * this.count)), normals: this.normals.slice(0, 3 * this.count),
+      uvs: this.uvs.slice(0, 2 * this.count), indices: this.indices.slice(0, this.used), groups: this.groups,
     };
   }
 }

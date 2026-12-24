@@ -92,6 +92,10 @@ await run({ task: 'vehiclevisual.polish', sys: 'environment,post,fx', at: '445,-
       console.log('bumper: ' + JSON.stringify(fell));
       assert.ok(fell.to < fell.from && Math.abs(fell.to - fell.floor - fell.lies) < 0.01 && fell.lies < 0.35, 'it lies on the ground');
     }
+    if (!POLISH_CODE) {                                       // plates and lamps are back on the bent skin
+      const seated = await game.eval(() => { const g = window.__game; g.ctx.scheduler.flush(); g.step(2); return g.ctx.systems.fx.visuals.map((v) => v._dents.length === 0 || v._own[v._drawn].settled); });
+      assert.deepEqual(seated, [true, true, true, true]);
+    }
     for (let i = 0; i < 2; i++) await game.render();
     await shot('damage');
     if (!POLISH_CODE) {

@@ -7,6 +7,7 @@
 const CELL = 0.2;                                             // metres, of the grid that finds the skin under a face
 const REACH = 0.035;                                          // metres between where a part was placed and the skin it belongs to
 const EVEN = 0.001;                                           // metres; how far the skin may lie from a straight piece above it
+const OVERLAP = 0.0015;                                       // metres by which a solid face reaches over its neighbours
 const SLIVER = 2e-8;                                          // square metres; smaller pieces are left out
 
 const key = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + (z + 512);
@@ -85,19 +86,35 @@ const mid = (a, b) => a.map((v, k) => (v + b[k]) / 2);
  * under it, else in halves or cut along the edges of the skin's triangles, whichever takes fewer. The pieces take the shading
  * normals of the skin. A generator; appends to the builder's arrays.
  * @param {(s: object, vertex: number[]) => number} put adds a vertex, position, normal and uv, and gives its index
- * @param {(s: object) => number[]} target index list of a style
+ * @param {(s: object) => number[]} target index list of a style @param {(s: object) => boolean} solid whether it is not blended
  */
-export function* drapeChunk(c, skin, put, target) {
+export function* drapeChunk(c, skin, put, target, solid) {
   let done = 0;
   for (const { ids, s } of c.faces) {
     if (++done % 8 === 0) yield;
-    const at = ids.map((i) => [c.pos[3 * i], c.pos[3 * i + 1], c.pos[3 * i + 2], c.uv[3 * i], c.uv[3 * i + 1], c.uv[3 * i + 2]]);
+    let at = ids.map((i) => [c.pos[3 * i], c.pos[3 * i + 1], c.pos[3 * i + 2], c.uv[3 * i], c.uv[3 * i + 1], c.uv[3 * i + 2]]);
+    if (solid(s)) at = wider(at);
     const list = target(s);
     for (const piece of yield* lay(at, 3, skin, c.drape, skin.near(at))) {
       const made = piece.corners().map((q) => put(s, q));
       for (let i = 1; i + 1 < made.length; i++) if (made[0] !== made[i] && made[i] !== made[i + 1] && made[0] !== made[i + 1]) list.push(made[0], made[i], made[i + 1]);
     }
   }
+}
+
+/**
+ * A face with its corners moved outwards, texture and all. Neighbours are cut differently, so their common edge has corners that only one of them
+ * has: paint would show through the crack in single pixels.
+ */
+function wider(at) {
+  return at.map((p, i) => {
+    const out = p.slice();
+    for (const q of [at[(i + 1) % 4], at[(i + 3) % 4]]) {
+      const l = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+      if (l > 1e-5) for (let k = 0; k < 6; k++) out[k] += (p[k] - q[k]) * Math.min(OVERLAP / l, 0.2);
+    }
+    return out;
+  });
 }
 
 const triangles = (list) => list.reduce((n, p) => n + p.n, 0);

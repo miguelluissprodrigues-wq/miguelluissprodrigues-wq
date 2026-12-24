@@ -180,6 +180,8 @@ function markWalls(b, i, f, wx, wz, cell) {
   const { xz } = b;
   const limit = REACH / cell + 0.2;                 // cells
   const near = Math.ceil(limit);
+  const most = limit * limit;
+  const scale = (cell / REACH) * 7;
   const from = b.vertStart[b.ringStart[i]];
   const to = b.vertStart[b.ringStart[i] + 1];
   for (let v = from, w = to - 1; v < to; w = v++) {
@@ -205,20 +207,28 @@ function markWalls(b, i, f, wx, wz, cell) {
         k0 = Math.max(i0, Math.floor(at - wide));
         k1 = Math.min(i1, Math.ceil(at + wide));
       }
+      const rz = j - az;
+      const row = j * n;
+      const zz = rz * dz;
       for (let k = k0; k <= k1; k++) {
-        let s = ((k - ax) * dx + (j - az) * dz) * ll;
+        const rx = k - ax;
+        let s = (rx * dx + zz) * ll;
         s = s < 0 ? 0 : s > 1 ? 1 : s;
-        const ex = ax + s * dx - k;
-        const ez = az + s * dz - j;
+        const ex = s * dx - rx;
+        const ez = s * dz - rz;
         const dd = ex * ex + ez * ez;
-        if (dd > limit * limit) continue;
+        if (dd > most) continue;
+        const p = k + row;
         const d = Math.sqrt(dd);
-        const p = k + j * n;
         const steps = (2 * d + 0.5) | 0;
         if (steps > dist[p]) continue;
         dist[p] = steps;
         label[p] = i;
-        wall[p] = Math.max(wall[p], d * cell >= REACH ? 0 : 7 - (((d * cell) / REACH) * 7 | 0));
+        const at = d * scale;                       // 0 at the wall, 7 where it counts no more
+        if (at < 7) {
+          const v = 7 - (at | 0);
+          if (v > wall[p]) wall[p] = v;
+        }
       }
     }
   }
@@ -340,18 +350,25 @@ function around({ n, own, style }, p, what, out) {
 
 function writeRow(f, j, what, low, out, facts, wz, cell, wx) {
   const { n, own, style, dist, wall } = f;
-  const z = wz + j * cell;
-  for (let i = 0, p = j * n; i < n; i++, p++) {
-    const inside = i >= 1 && j >= 1 && i < n - 1 && j < n - 1;
+  const { plaza, natural: soft } = what;
+  const row = low.row(wz + j * cell);
+  const inner = j >= 1 && j < n - 1;
+  const step = cell / low.g;
+  let u = (wx - low.x) / low.g;
+  for (let i = 0, p = j * n; i < n; i++, p++, u += step) {
     const c = own[p];
-    const natural = what.natural[c];
-    const calm = inside && dist[p] >= 2 * (natural ? CALM : CALM_HARD) && !(natural && wall[p]);
-    out[4 * p + 2] = style[p];
-    const edge = inside && dist[p] < 4 ? around(f, p, what, out) : 0;
-    if (calm) out[4 * p + 3] |= 128;
+    const d = inner && i >= 1 && i < n - 1 ? dist[p] : 0;
+    const natural = soft[c];
+    const s = style[p];
+    const near = wall[p];
+    out[4 * p + 2] = s;
+    const edge = d < 4 && inner && i >= 1 && i < n - 1 ? around(f, p, what, out) : 0;
+    if (d >= 2 * (natural ? CALM : CALM_HARD) && !(natural && near)) out[4 * p + 3] |= 128;
     else out[4 * p + 3] &= 127;
-    const plain = c === what.plaza && ((style[p] & 15) < PLAZA.waves || (style[p] & 15) > PLAZA.scales);
-    facts[p] = packFacts(wall[p] ? 2 * wall[p] + 1 : 0, Math.round(15 * low(wx + i * cell, z)), plain ? 0 : 15, edge);
+    const plain = c === plaza && ((s & 15) < PLAZA.waves || (s & 15) > PLAZA.scales);
+    const k = u < 0 ? 0 : u > row.length - 2 ? row.length - 2 : u | 0;
+    const t = u - k;
+    facts[p] = packFacts(near ? 2 * near + 1 : 0, (15 * (row[k] * (1 - t) + row[k + 1] * t) + 0.5) | 0, plain ? 0 : 15, edge);
   }
 }
 
@@ -471,7 +488,7 @@ function bilinear(a, m, u, v) {
   return (a[p] * (1 - s) + a[p + 1] * s) * (1 - t) + (a[p + m] * (1 - s) + a[p + m + 1] * s) * t;
 }
 
-/** How likely water stands somewhere, 0…1, from the shape of the height field: hollows and flat ground, never a slope. */
+/** How likely water stands somewhere, 0…1, from the shape of the height field: hollows and flat ground, never a slope. `(x, z) → share`, and `row(z)`. */
 export function hollows(world, wx, wz, extent) {
   const g = world.gridStep;
   const { xMin, zMin } = world.bounds;
@@ -494,5 +511,17 @@ export function hollows(world, wx, wz, extent) {
       out[q] = flat * Math.min(1, Math.max(0, 0.42 + close / 0.09 + wide / 0.3));
     }
   }
-  return (x, z) => bilinear(out, m, (x - xMin) / g - i0, (z - zMin) / g - j0);
+  const at = (x, z) => bilinear(out, m, (x - xMin) / g - i0, (z - zMin) / g - j0);
+  const line = new Float32Array(m);
+  /** Values at the nodes along x for one z: what lies between two of them is their mix. The array is written anew by each call. */
+  at.row = (z) => {
+    const v = (z - zMin) / g - j0;
+    const j = Math.min(m - 2, Math.max(0, Math.floor(v)));
+    const t = v - j;
+    for (let i = 0; i < m; i++) line[i] = out[i + j * m] * (1 - t) + out[i + (j + 1) * m] * t;
+    return line;
+  };
+  at.g = g;
+  at.x = xMin + i0 * g;
+  return at;
 }

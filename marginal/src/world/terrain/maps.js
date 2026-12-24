@@ -231,6 +231,10 @@ function lists(table) {
 /** Class codes of family `f` in byte R. */
 function familyPass(own, kind, f, out) {
   const { value, dist } = scratch;
+  if (!own.some((c) => kind.family[c] === f)) {     // most squares have neither water nor sand; code 0 stands for none
+    if (!f) for (let p = 0; p < cells; p++) out[4 * p] = 0;
+    return;
+  }
   let known = 0;
   for (let p = 0; p < cells; p++) {
     const c = own[p];
@@ -277,27 +281,32 @@ function besideRow(own, kind, codes, j, out) {
   const n = ID_SIZE;
   const up = j > 0 ? -n : 0;
   const down = j < n - 1 ? n : 0;
+  const { family, code } = kind;
   for (let i = 0, p = j * n; i < n; i++, p++) {
     const c = own[p];
+    const f = family[c];
+    const plain = f === 255 ? codes[c] : f < 2 ? code[c] : 0;
+    out[4 * p + 3] = plain;
+    if (f > 1 && f !== 255) continue;
     const left = i > 0 ? -1 : 0;
     const right = i < n - 1 ? 1 : 0;
-    const [e, w, s, t] = [own[p + right], own[p + left], own[p + down], own[p + up]];
-    const f = kind.family[c];
-    let a = 0;
+    const e = own[p + right];
+    const w = own[p + left];
+    const s = own[p + down];
+    const t = own[p + up];
+    const beside = e === c && w === c && s === c && t === c;
     if (f === 255) {
-      a = codes[c];
-      let other = -1;
-      for (const o of [e, w, s, t]) if (other < 0 && o !== c && kind.family[o] === 255) other = o;
-      if (other >= 0) a = codes[other] | (packSides(e === other ? 1 : w === other ? -1 : 0, s === other ? 1 : t === other ? -1 : 0) << 4);
-    } else if (f < 2) {
-      a = kind.code[c];
-      if (e !== c || w !== c || s !== c || t !== c || own[p + right + down] !== c || own[p + left + down] !== c || own[p + right + up] !== c || own[p + left + up] !== c) {
-        for (const o of [e, w, s, t, own[p + right + down], own[p + left + down], own[p + right + up], own[p + left + up]]) {
-          if (o !== c && kind.family[o] === f) { a = kind.code[o]; break; }
-        }
-      }
+      if (beside) continue;
+      const wild = (o) => o !== c && family[o] === 255;
+      const other = wild(e) ? e : wild(w) ? w : wild(s) ? s : wild(t) ? t : -1;
+      if (other >= 0) out[4 * p + 3] = codes[other] | (packSides(e === other ? 1 : w === other ? -1 : 0, s === other ? 1 : t === other ? -1 : 0) << 4);
+      continue;
     }
-    out[4 * p + 3] = a;
+    if (beside && own[p + right + down] === c && own[p + left + down] === c && own[p + right + up] === c && own[p + left + up] === c) continue;
+    const kin = (o) => o !== c && family[o] === f;
+    const other = kin(e) ? e : kin(w) ? w : kin(s) ? s : kin(t) ? t : kin(own[p + right + down]) ? own[p + right + down] : kin(own[p + left + down]) ? own[p + left + down]
+      : kin(own[p + right + up]) ? own[p + right + up] : kin(own[p + left + up]) ? own[p + left + up] : -1;
+    if (other >= 0) out[4 * p + 3] = code[other];
   }
 }
 

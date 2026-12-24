@@ -340,6 +340,28 @@ export const CLIPS = {
     ],
   },
 
+  collapse: {                                               // the legs fold and he drops where he stands
+    duration: 1.15, loop: false, release: 'never', lies: true, base: straight,
+    keys: [
+      [0, { hipY: 0, hipZ: 0, hipPitch: 0, hipRoll: 0, bend: 0, nod: 0, tilt: 0, footY: 0, footZL: 0, footZR: 0, footPitch: 0, footYaw: 0.12, footX: 0, swing: 0.05, out: 0.12, elbow: 0.25, roll: 0.1, lid: 0, knee: 0.06 }],
+      [0.14, { hipY: -0.16, hipZ: 0.02, hipPitch: 0.1, bend: 0.12, nod: 0.45, tilt: 0.12, swing: 0.1, out: 0.16, elbow: 0.3, footPitch: -0.15, lid: 1, knee: 0.25 }],
+      [0.4, { hipY: -0.6, hipZ: 0.16, hipPitch: -0.2, hipRoll: 0.12, bend: 0.5, nod: 0.6, tilt: 0.2, swing: -0.05, out: 0.3, elbow: 0.35, footZL: -0.02, footZR: -0.1, footPitch: -0.3, knee: 0.55 }],
+      [0.62, { ...back, hipY: -0.83, hipZ: 0.24, hipPitch: -0.95, hipRoll: 0.06, bend: 0.32, nod: 0.4, footZL: -0.2, footZR: -0.26, footPitch: 0.35, knee: 0.75, lid: 1 }],
+      [0.84, { ...back, hipZ: 0.32, footZL: -0.3, footZR: -0.33, footPitch: 0.8, nod: -0.04, hipRoll: 0, tilt: 0.25, knee: 0.7, lid: 1 }],
+      [1.15, { ...back, hipZ: 0.34, footZL: -0.36, footZR: -0.35, footPitch: 1.0, tilt: 0.28, knee: 0.6, lid: 1 }],
+    ],
+  },
+  buckle: {                                                 // the left leg gives way: down on that knee, a hand to the thigh, up again
+    duration: 1.6, loop: false, release: 'end', base: straight,
+    keys: [
+      [0, { hipY: 0, hipX: 0, hipZ: 0, hipPitch: 0, hipRoll: 0, bend: 0, side: 0, nod: 0, swingL: 0.05, swingR: 0.05, elbowL: 0.25, elbowR: 0.25, outL: 0.12, outR: 0.12, footZL: 0, footZR: 0, footYL: 0, footPitchL: 0, footPitchR: 0, jaw: 0, lid: 0, gripL: 0.4 }],
+      [0.16, { hipY: -0.2, hipX: -0.05, hipRoll: 0.12, hipPitch: 0.15, bend: 0.2, side: -0.1, nod: 0.1, swingR: 0.5, outR: 0.6, elbowR: 0.6, footPitchL: -0.7, footZR: -0.08, jaw: 0.6, lid: 0.7 }],
+      [0.42, { hipY: -0.45, hipX: -0.02, hipZ: 0.05, hipRoll: 0.04, hipPitch: 0.3, bend: 0.4, side: 0, nod: 0.12, swingL: 0.55, elbowL: 0.5, outL: 0.1, swingR: 0.75, elbowR: 0.7, outR: 0.25, footZL: 0.34, footZR: -0.22, footYL: 0.03, footPitchL: -1.25, footPitchR: 0, gripL: 0.8, lid: 0.4 }],
+      [0.85, { hipY: -0.46, hipZ: 0.05, hipPitch: 0.36, bend: 0.46, nod: 0.05, jaw: 0.35, lid: 0 }],
+      [1.6, { hipY: -0.02, hipX: 0.03, hipZ: 0, hipPitch: 0.06, hipRoll: 0, bend: 0.1, side: 0.05, nod: 0, swingL: 0.2, elbowL: 0.3, swingR: 0.1, elbowR: 0.35, outR: 0.14, footZL: 0.02, footZR: -0.05, footYL: 0, footPitchL: -0.1, jaw: 0, gripL: 0.5 }],
+    ],
+  },
+
   handsUp: alive({
     duration: 3, loop: true, release: 'move', upper: true,
     base: { swing: 0.25, out: 1.75, elbow: 1.35, roll: -1.35, pron: 0.1, grip: 0.12, shrug: 0.28, footX: 0.025, nod: -0.03, jaw: 0.1 },
@@ -446,4 +468,4 @@ for (const [name, c] of Object.entries(CLIPS)) { c.name = name; c.origin ??= 'gr
 
 /** The public clip names, in the order of DESIGN 6.1. */
 export const CLIP_NAMES = ['idle', 'walk', 'run', 'sprint', 'jump', 'fall', 'land', 'turn', 'sit', 'drive', 'enterCar', 'exitCar', 'punch',
-  'aim', 'shoot', 'hit', 'knockdown', 'getUp', 'handsUp', 'cower', 'flee', 'phone', 'lieTowel', 'swim', 'tread', 'wave', 'talk'];
+  'aim', 'shoot', 'hit', 'knockdown', 'getUp', 'handsUp', 'cower', 'flee', 'phone', 'lieTowel', 'swim', 'tread', 'wave', 'talk', 'buckle', 'collapse'];

@@ -32,6 +32,7 @@ export class Unit {
     this.aim = { x: 0, z: 0 }; this.why = { want: 0, side: 0, at: 0, off: 0 };
     this.to = null; this.since = 9; this.pit = 0; this.age = 0; this.how = '';
     this.still = 0; this.out = [];
+    this.lamps = null; this.flip = -1; this.arrived = false; this.goal = null;      // all there is from the start: one shape for the compiler
     vehicle.police = this;
     for (let i = 1; i < Math.min(this.def.crew, vehicle.seats.length); i++) vehicle.setOccupant(i, 'dummy');
     this.read();
@@ -143,7 +144,7 @@ export class Unit {
     } else {
       const held = input.throttle > 0.2 ? 1 : 0.4;          // pushing at something, or waiting behind it
       this.jam = Math.abs(this.v) < 0.6 ? this.jam + held / 60 : Math.max(0, this.jam - 1 / 30);
-      if (this.jam > 1.3) { this.jam = 0; this.back = 1.1 + 0.25 * (this.id % 4); this.backSteer = clamp(-Math.sign(input.steer) * 0.85 * (this.flip = -(this.flip ?? -1)), -0.9, 0.9); }
+      if (this.jam > 1.3) { this.jam = 0; this.back = 1.1 + 0.25 * (this.id % 4); this.backSteer = clamp(-Math.sign(input.steer) * 0.85 * (this.flip = -this.flip), -0.9, 0.9); }
     }
     vehicle.setInput(input);
   }

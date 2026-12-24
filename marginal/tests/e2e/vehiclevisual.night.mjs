@@ -84,7 +84,7 @@ for (const quality of ['low', 'medium', 'high']) {
     assert.deepEqual((await state()).lamps, [1, 1]);
     const dead = await game.eval(() => { const { visual } = window.__v; const seen = []; for (let d = 0.35; d <= 1; d += 0.01) { visual.setDamage(d); seen.push(visual._dead.slice(0, 2).filter(Boolean).length); } visual.setDamage(0.35); return seen; });
     assert.ok(dead.includes(1) && dead.at(-1) === 2, 'the lamps fail one after the other');
-    await game.eval((d) => window.__v.visual.setDamage(d), 0.35 + 0.01 * dead.indexOf(1) + 0.001); await game.step(1);
+    await game.eval((d) => window.__v.visual.setDamage(d), 0.35 + 0.01 * dead.indexOf(1) + 0.001); await game.step(1); await game.render();
     let s = await state();
     assert.equal(s.lamps[0] + s.lamps[1], 1, 'one lamp still lights the road');
     await shot(`night-${quality}-one-lamp`);

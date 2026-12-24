@@ -1,7 +1,7 @@
 /**
- * Static colliders of the LOD0 quadrants (DESIGN 6.3 R5): built from tile records in
+ * Static colliders of the LOD0 quadrants within `REACH` of the focus (DESIGN 6.3 R5): built from tile records in
  * scheduler jobs of priority 0, one `createCollider` per slice, removed when the quadrant
- * leaves LOD0. Also answers "are the colliders around this point there yet?".
+ * leaves LOD0 or lies `SLACK` beyond that reach. Also answers "are the colliders around this point there yet?".
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { buildDeckMesh, buildKerbMesh, standingRaise } from '../world/data/index.js';
@@ -9,10 +9,16 @@ import { columnsOf } from '../world/data/deckcolumns.js';
 import { MAST_HEIGHT, MAST_RADIUS, mastsOf } from '../world/data/masts.js';
 import { buildIsland, isPlatform } from '../world/data/platforms.js';
 import { quadRect, rectDistance, tilesWithin } from '../world/stream.js';
-import { barrierMesh, buildingGroups, buildingPrisms, headingQuat, splitMesh } from './shapes.js';
+import { MAX_TRIANGLES, barrierMesh, buildingGroups, buildingPrisms, headingQuat, splitMesh } from './shapes.js';
 
 const FOOT = 0.3;                      // poles, trunks and boxes reach this far into the ground
 const TRUNK_SHARE = 0.6;               // height of the trunk collider / height of the tree
+/** m from the focus: farther off nothing is solid but the ground. Vehicles there are on rails; what one sees needs no collider. */
+export const REACH = 200;
+const SLACK = 60;
+const RIBBON = 40;                     // points of pavement lines that go into one mesh
+const LOOK = 10;                       // frames between two looks at who has come into reach
+const RECT = { x0: 0, z0: 0, x1: 0, z1: 0 };
 
 export class StaticColliders {
   /**
@@ -22,16 +28,21 @@ export class StaticColliders {
    * @param {(collider: object) => void} o.remove
    * @param {() => void} o.sync refresh query state
    * @param {() => number} o.seen how often query state was refreshed so far
+   * @param {number} [o.reach] m
    */
-  constructor(ctx, { create, remove, sync, seen }) {
+  constructor(ctx, { create, remove, sync, seen, reach = REACH }) {
     this.ctx = ctx;
+    this.reach = reach;
     this.create = create;
     this.remove = remove;
     this.sync = sync;
     this.seen = seen;
     /** '<tile key>.<q>' → { tile, q, colliders, built, at } for every LOD0 quadrant. */
     this.quads = new Map();
+    /** tile → its quadrants at LOD0, four places: the same records, for `isBuilt`, which is asked many times a tick. */
+    this.byTile = new Map();
     this.count = 0;
+    this._frame = 0;
     this._waiters = [];
     this._tags = new Map();
   }
@@ -42,16 +53,51 @@ export class StaticColliders {
     const old = this.quads.get(key);
     if (old) {
       this.quads.delete(key);
+      const four = this.byTile.get(old.tile);
+      if (four) {
+        four[old.q] = null;
+        if (!four.some(Boolean)) this.byTile.delete(old.tile);
+      }
       this._drop(old);
     }
     if (lod !== 0) {
       this.check();
       return;
     }
-    const quad = { tile, q, colliders: [], built: false, at: 0 };
+    const quad = { tile, q, colliders: [], built: false, at: 0, wanted: false, turn: 0 };
     this.quads.set(key, quad);
-    const current = () => this.quads.get(key) === quad;
-    this.ctx.scheduler.add(() => this._build(quad, current), { priority: 0, tile, q, label: 'physics.quad' });
+    if (!this.byTile.has(tile)) this.byTile.set(tile, [null, null, null, null]);
+    this.byTile.get(tile)[q] = quad;
+    this._consider(quad);
+  }
+
+  /** Metres from the focus to a quadrant. */
+  _far(tile, q) {
+    const { focus } = this.ctx.stream;
+    quadRect(tile, q, RECT);
+    return rectDistance(focus.x, focus.z, RECT.x0, RECT.z0, RECT.x1, RECT.z1);
+  }
+
+  /** Build a quadrant that has come into reach, take one down that has left it. */
+  _consider(quad) {
+    const d = this._far(quad.tile, quad.q);
+    if (!quad.wanted && d <= this.reach) {
+      quad.wanted = true;
+      const turn = ++quad.turn;
+      const key = quad.tile.key + '.' + quad.q;
+      const current = () => quad.turn === turn && this.quads.get(key) === quad;
+      this.ctx.scheduler.add(() => this._build(quad, current), { priority: 0, tile: quad.tile, q: quad.q, label: 'physics.quad' });
+    } else if (quad.wanted && d > this.reach + SLACK) {
+      quad.wanted = quad.built = false;
+      quad.turn++;
+      this._drop(quad);
+    }
+  }
+
+  /** Once a frame. */
+  look() {
+    if (++this._frame % LOOK === 0) for (const quad of this.quads.values()) this._consider(quad);
+    this.check();
   }
 
   /**
@@ -68,8 +114,9 @@ export class StaticColliders {
 
   /** Colliders of a quadrant exist and a step or a sync has run since, so that queries see them. */
   isBuilt(tile, q) {
-    for (const quad of this.quads.values()) if (quad.tile === tile && quad.q === q) return quad.built && this.seen() > quad.at;
-    return false;
+    const four = this.byTile.get(tile);
+    const quad = four && four[q];
+    return Boolean(quad) && quad.built && this.seen() > quad.at;
   }
 
   /** Resolve the waiters whose condition holds. */
@@ -91,17 +138,18 @@ export class StaticColliders {
   clear() {
     for (const quad of this.quads.values()) this._drop(quad);
     this.quads.clear();
+    this.byTile.clear();
     for (const w of this._waiters.splice(0)) w.resolve(false);
   }
 
   /**
    * 'pending' while a quadrant in range is, or is about to be, at LOD0 without colliders;
-   * 'partial' when some of them are outside the LOD0 ring; else 'complete'.
+   * 'partial' when some of them are beyond the reach of colliders, or of the ring; else 'complete'.
    */
   _state(x, z, r) {
     const { world, stream, config } = this.ctx;
     const { focus } = stream;
-    const lod0 = config.knobs.lod0Radius;
+    const near = Math.min(config.knobs.lod0Radius, stream.reach?.near ?? Infinity);
     const ts = world.tileSize;
     let state = 'complete';
     for (const { ix, iz } of tilesWithin(world, x, z, r)) {
@@ -112,8 +160,9 @@ export class StaticColliders {
         const rect = quadRect({ x0, z0, x1: x0 + ts, z1: z0 + ts }, q);
         if (rectDistance(x, z, rect.x0, rect.z0, rect.x1, rect.z1) > r) continue;
         const quad = this.quads.get(key + '.' + q);
-        if (quad ? !quad.built : rectDistance(focus.x, focus.z, rect.x0, rect.z0, rect.x1, rect.z1) <= lod0) return 'pending';
-        if (!quad) state = 'partial';
+        const d = rectDistance(focus.x, focus.z, rect.x0, rect.z0, rect.x1, rect.z1);
+        if (quad ? !quad.built && (quad.wanted || d <= this.reach) : d <= near) return 'pending';
+        if (!quad || !quad.built) state = 'partial';
       }
     }
     return state;
@@ -174,21 +223,28 @@ export class StaticColliders {
       }
     }
 
-    for (const ids of buildingGroups(data, q, world)) {
-      const parts = splitMesh(buildingPrisms(data, ids));
+    const groups = buildingGroups(data, q, world);
+    yield null;
+    for (const ids of groups) {
+      const mesh = buildingPrisms(data, ids);
       yield null;
-      for (const part of parts) yield { desc: trimesh(part), group: 'static', tag: this._tag('building', -1) };
+      yield { desc: trimesh(mesh), group: 'static', tag: this._tag('building', -1) };      // whole, however large: see `buildingGroups`
     }
 
-    const ribbon = buildKerbMesh(data, q, world);
-    yield null;
-    const floor = new Floor();
-    for (let i = data.kerbs.qStart[q]; i < data.kerbs.qStart[q + 1]; i++) {
-      if (isPlatform(world, data.kerbs, i)) for (const _ of buildIsland(floor, world, data.kerbs, i)) yield null; // eslint-disable-line no-unused-vars
+    // Pavements, a few ribbons at a time, each with the floor of its island: no mesh ends in the middle of one.
+    const { kerbs } = data;
+    const tag = this._tag('kerb', -1);
+    for (let i = kerbs.qStart[q]; i < kerbs.qStart[q + 1];) {
+      const first = i;
+      const floor = new Floor();
+      for (let points = 0; i < kerbs.qStart[q + 1] && (i === first || points + kerbs.vertStart[i + 1] - kerbs.vertStart[i] <= RIBBON); i++) {
+        points += kerbs.vertStart[i + 1] - kerbs.vertStart[i];
+        if (isPlatform(world, kerbs, i)) for (const _ of buildIsland(floor, world, kerbs, i)) yield null; // eslint-disable-line no-unused-vars
+      }
+      const ribbon = buildKerbMesh({ ...data, kerbs: { ...kerbs, qStart: [first, i] } }, 0, world);
+      yield null;
+      for (const part of splitMesh(floor.joined(ribbon), 3 * MAX_TRIANGLES)) yield { desc: trimesh(part), group: 'kerb', tag };
     }
-    const kerbs = splitMesh(floor.joined(ribbon));
-    yield null;
-    for (const part of kerbs) yield { desc: trimesh(part), group: 'kerb', tag: this._tag('kerb', -1) };
 
     for (let i = barriers.qStart[q]; i < barriers.qStart[q + 1]; i++) {
       if (!classes.barrierType[barriers.type[i]].solid) continue;

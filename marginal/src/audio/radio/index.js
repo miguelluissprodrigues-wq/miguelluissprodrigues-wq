@@ -12,6 +12,7 @@ import { Plate } from './plate.js';
 import { Samples } from './samples.js';
 import { STRINGS } from './strings.js';
 import { Transmitter } from './transmitter.js';
+import { LATER, NOW, makerOf } from '../workshop.js';
 
 /** voices: sources that sound at once, at most; doubles: second voices of chords, thirds, octaves; hall: a convolver, else two echoes. */
 export const TIERS = {
@@ -29,7 +30,8 @@ let shared = null;
 export default function create(ctx) {
   const { events, config } = ctx; const random = Math.random; let tier = TIERS[config.quality] || TIERS.medium;
   let station = FIRST; let audition = false; let plate = null; let page = null; let timer = 0; let context = null; let nodes = null; let ran = 0; let spent = 0; let frames = 0; let burst = false;
-  const run = (fn, label, idle = false) => ctx.scheduler.add(fn, { priority: idle ? 3 : 2, label });
+  // Pieces and notes are made in the workshop of `audio`, out of the way of the map: a station that is heard first, one that is only set later.
+  const maker = makerOf(ctx); const run = (fn, label, idle = false) => maker.run(fn, idle ? LATER : NOW, label); run.hurry = maker.run.hurry && ((p) => maker.run.hurry(p, NOW));
   const transmitter = new Transmitter({ run, samples: null, tier: () => tier, random, onTrack(piece) { const { station: id, artist, title, length } = piece; const { name } = STYLES[id]; plate?.set(name, `${artist} — ${title}`); plate?.say(5); page?.refresh(); events.emit('radio:track', { station: id, name, artist, title, length }); } });
 
   const vehicle = () => { const v = ctx.systems.player ? ctx.systems.player.vehicle : ctx.systems.freedrive?.car; return v && v.alive !== false && !v.state?.wrecked ? v : null; };

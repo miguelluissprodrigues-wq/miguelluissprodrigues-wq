@@ -17,8 +17,25 @@ Units: metres, seconds, m/s, Hz; `gain` is a factor (1 = as made), `pitch` a fac
 | `cars.js` | `OwnCar` (full model), `OtherCars` (cheap ones), horns and sirens |
 | `ambience.js` | `Place` (what is around), `ambienceMix` (the table), `Beds`, `Moments` |
 | `steps.js`, `town.js` | steps of people; church bells, train, signals for people on foot |
+| `workshop.js` | where sounds and the notes of the radio are made: `Workshop`, `makerOf(ctx)`; see "Where sounds are made" |
 | `bank/index.js` | `SOUNDS`, `render`, `Bank`; tables in `bank/{road,town,nature,interface,engines}.js` |
 | `synth/*.js` | the toolkit, see "For the radio" |
+
+## Where sounds are made
+
+Sounds, engine loops and the notes, pieces and hall of the radio are made in slices by **one workshop with a queue of its own** (`workshop.js`), which `audio` drives in its
+`frame` hook; not by `ctx.scheduler`. On a slow phone the scheduler's queue is never empty while the player moves, and sound stood behind the map: measured at
+4× slower than the build machine, 27 of 120 sounds were there after three minutes, and the radio had not played a note.
+
+- The workshop gets a **share of the time by the clock**, not so many ms a frame: 10 % while somebody waits for the sound (`NOW`), 7 % for the first minute's (`SOON`), 4 % for a
+  station that is set but not heard (`LATER`), 2.5 % for rare ones (`IDLE`); three times that while the scheduler has nothing to do, never over 5 ms a frame. In a menu and behind the title 9 ms a
+  frame. A slice that took longer than the share is taken off the next frames. When everything is made it costs nothing: nothing is made twice.
+- What is asked for while it still waits moves up (`hurry`): a loop that should sound, the station he turns to.
+- The first list (`FIRST` in `bank/index.js`) is what somebody hears who walks off and takes a car; dear sounds that only some places have (`murmur`, `lap`, `wave`) come after it, or when the
+  place asks for them.
+- `tone` reads its sine from a table, and plucked partials end 87 dB down instead of being computed on: `murmur` 265 → 128 ms, `ui.passed` 293 → 25, `ui.failed` 75 → 13, a horn 33 → 14 (Node, busy
+  machine, best of four). The difference to the sounds of before is 90 dB below them.
+- With a scheduler that only runs when told (`flush()`, in tests) the jobs go there, so tests decide when sounds are made.
 
 ## Start, phones, interruptions
 
@@ -32,7 +49,8 @@ Units: metres, seconds, m/s, Hz; `gain` is a factor (1 = as made), `pitch` a fac
 ## iPhone
 
 The owner heard nothing on an iPhone 15 Pro Max, in the web view of an app that shows the game in a sandboxed frame of another origin. Nobody who wrote this could hear or see an
-iPhone. What follows is read from WebKit's source and from reports; **"tested" below means: in Chromium, or against stand-ins.**
+iPhone. **That phone has no ring/silent switch**: since the iPhone 15 Pro an Action button and *Silent Mode* take its place (Control Center; a crossed-out bell in the status bar). For the sound of a page both are the same thing, and
+"silent mode" below means either. What follows is read from WebKit's source and from reports; **"tested" below means: in Chromium, or against stand-ins.**
 
 ### What WebKit does
 
@@ -65,26 +83,29 @@ without any the test sound still plays.
 | `session` | the type was set **and reads back** as `playback` | straight to the destination | music of other apps stops |
 | `beside` | an iPhone or iPad without that | straight to the destination, and beside it a silent `<audio>` in a loop, made here (4 s, 64 KB; `data:`, if refused `blob:`) | as above; the lock screen may show a player; no latency |
 | `through` | the files are refused or stand still | the sound itself through `createMediaStreamDestination()` into an `<audio>` | as above; some latency (not measured on a phone), clicks when the phone is overloaded |
-| `direct` | all refused, not an iPhone, or the player follows the switch | straight to the destination | the switch mutes the game |
+| `direct` | all refused, not an iPhone, the player respects silent mode, or the sound is switched off | straight to the destination | silent mode mutes the game |
 
-An element counts only when its clock was seen to move; one that stands for 3 s is dropped for the next kind. Until the stream is known to play the sound goes straight out as well, and again as soon as it is paused. The element stands while the page is hidden. `beside` comes before
-`through`, although `through` needs no file, because its failure costs only the switch, not the sound; and it is the one with years of use.
+An element counts only when its clock was seen to move; one that stands for 3 s while the context runs is dropped for the next kind (while the context does not run, nothing is held against it). A kind that only stood still is tried again in the first gesture after an interruption or after the page was hidden, and, when no element plays,
+after 30 s, then 2, 8, 32 minutes; one that was refused, only by *try another way*, by the silent mode setting, or in a new visit. Until the stream is known to play the sound goes straight out as well, and again as soon as it is paused. The element stands while the page is hidden. `beside` comes before
+`through`, although `through` needs no file, because its failure costs only silent mode, not the sound; and it is the one with years of use.
+**While Sound is off** no element plays and the session is `ambient`, so that the player's own music goes on; both come back when it is switched on, and for the test sound until the page closes.
 
 ### The Sound page (Pause, Settings, Sound; Pause, Sound while there is no `ui`)
 
-**Test sound**: two notes, C5 and G5, in the tap, past all volumes and the mixing desk. **I hear nothing: try another way**: the next way out (`beside`, `through`, `direct`, `auto`), kept for the next visit, with the test sound over it. **Follow the silent switch** (iPhone and iPad).
-Under the test button, four times a second: sound engine (state, sample rate, number of contexts if more than one), clock, silent switch (the session), way out and what failed, the event that started it (the first in which the browser says that the player acts), level of the last second behind all volumes, volume, last error, system and version.
+It opens with the two buttons side by side and the lines under them; on a wide phone all of that fits on the first screen. **Test sound**: two notes, C5 and G5, in the tap, past all volumes and the mixing desk. **I hear nothing: try another way**: the next way out (`beside`, `through`, `direct`, `auto`), kept for the next visit, with the test sound over it; it switches *Respect silent mode* off first. **Respect silent mode** (iPhone and iPad; setting `audio.follow`).
+Under the buttons, three times a second: **the last test** (`not tested yet`; `played, peak −9 dB, 12 s ago` and the way it took; `played, level not measured`; `NOT PLAYED, the engine stands`; `FAILED`), which stays until the next one, sound engine (state, sample rate, number of contexts if more than one), clock, silent mode (the session, and whether the player chose to respect it), way out (`chosen by you` only while the choice is in effect) and what failed, the event that started it (the first in which the browser says that the player acts), level of the last second behind all volumes, volume, last error, system and version.
 
-**Which cause was it?** Let the owner play with the ring switch as it was, open the page, tap **Test sound**, photograph the page, and say whether the two notes were heard.
+**Which cause was it?** Let the owner leave the phone as it was, open the page, tap **Test sound**, take a screenshot at any time after the notes, and say (1) whether the two notes were heard and (2) whether the crossed-out bell showed in the status bar or Silent Mode was on in Control Center (on
+models before the iPhone 15 Pro: where the switch stood). Read the line **Last test**; `Level, last second` is empty again two or three seconds after the notes, because a paused game is silent, and proves nothing by itself. A page that says `not tested yet` has to be taken again.
 
 | cause | what the game does now | what the page shows |
 |---|---|---|
-| 1. The silent switch: the session could not be switched | `beside`, else `through` | `Silent switch: session refused, it stays "auto"` (or `not available`), `Way out: straight, silent player beside it`, clock moves, level shows bars. **Notes heard: it was this.** Not heard: tap *try another way* once (`through a media player`); heard then: the silent player did not move the session |
-| 2. The context never runs | asks again in every gesture, off and on, then a new context | `Sound engine: suspended` or `interrupted`, `Clock: not running` or `STANDS STILL`, `Started by: nothing yet`; `#2` and more after several taps |
-| 3. It runs, and its output goes nowhere | the game cannot notice it. *Try another way* leads the sound through a media player, which has an output of its own | engine `running`, clock moves, level shows bars, no error, and **no notes with the ring switch on "ring" and the volume up**. Heard after *try another way*: it was this |
-| 4. Something throws in the start | caught at each step; the test sound needs only a context | `Last error: ` with the step: `context`, `desk`, `resume`, `way out`, `start`, `frame`, `player data` and so on. Test notes heard but no game: `desk` or `frame` |
+| 1. Silent mode: the session could not be switched | `beside`, else `through` | `Silent mode: session refused, it stays "auto"` (or `not available`), `Last test: played, peak −9 dB, … · straight, silent player beside it`, clock moves. **Notes heard with silent mode on: it was this.** Not heard: tap *try another way* once (`through a media player`); heard then: the silent player did not move the session |
+| 2. The context never runs | asks again in every gesture, off and on, then a new context | `Sound engine: suspended` or `interrupted`, `Clock: not running` or `STANDS STILL`, `Last test: NOT PLAYED, the engine stands`, `Started by: nothing yet`; `#2` and more after several taps |
+| 3. It runs, and its output goes nowhere | the game cannot notice it. *Try another way* leads the sound through a media player, which has an output of its own | engine `running`, clock moves, `Last test: played, peak −9 dB`, no error, and **no notes with silent mode off and the volume up**. (`peak −∞ dB` would mean that the browser's engine runs and makes nothing: not one of the four, a fault inside WebAudio.) Heard after *try another way*: it was this |
+| 4. Something throws in the start | caught at each step; the test sound needs only a context | `Last error: ` with the step: `context`, `desk`, `resume`, `way out`, `start`, `frame`, `test`, `player data` and so on; `Last test: FAILED` when not even the notes could be made. Test notes heard but no game: `desk` or `frame` |
 
-A session line `session "playback": the switch does not matter` with notes heard means that the frame has the policy after all and the switch was not the cause, unless something else changed. `Volume: … sound is switched off` is the fifth, trivial cause.
+A session line `session "playback": it does not matter` with notes heard means that the frame has the policy after all and the switch was not the cause, unless something else changed. `Volume: … sound is switched off` is the fifth, trivial cause.
 
 ### WebAudio calls checked against Safari
 
@@ -94,7 +115,7 @@ sample rate of the context, as WebKit demands (another rate throws); all other b
 
 ### Not verified
 
-Everything that only an iPhone can tell: that `beside` and `through` are heard with the switch on silent inside this app; that `data:` media pass the real host's policy; what the lock screen shows; how the context comes back after a call; latency of `through`. The surest cure is outside the game: `allow="microphone; autoplay"` on the host's frame makes `session` work (it gives the
+Everything that only an iPhone can tell: that `beside` and `through` are heard in silent mode inside this app; that `data:` media pass the real host's policy; what the lock screen shows; how the context comes back after a call; latency of `through`. The surest cure is outside the game: `allow="microphone; autoplay"` on the host's frame makes `session` work (it gives the
 policy, not the microphone).
 
 ## API — `ctx.systems.audio`
@@ -110,10 +131,10 @@ policy, not the microphone).
 | `bus(name)` | `GainNode` of `player vehicles world ambience ui music`, and `master`; null before the start; unknown: `RangeError` |
 | `context`, `now()`, `running`, `start()` | the `AudioContext` or null; its clock; is anything heard; start or wake (inside a gesture) |
 | `nodes`, `room` | counted node factory of this context; input of the street reverb (null on Low) |
-| `names`, `stats()` | all names; `{ state: 'none' \| 'refused' \| 'waiting' \| the context's, unlocked, stuck, way, session, by, error, sources, limit, highest, nodes, made, loops, started, stolen, missed, sounds, pending, megabytes, ms, unknown }` |
+| `names`, `stats()` | all names; `{ state: 'none' \| 'refused' \| 'waiting' \| the context's, unlocked, stuck, way, session, by, error, sources, limit, highest, nodes, made, loops, started, stolen, missed, sounds, pending, making, making_ms, longest, megabytes, ms, unknown }`; `making`: jobs in the workshop, those of the radio included, `making_ms` spent there so far, `longest` its longest slice, ms |
 
 **Settings** (`ctx.config`, saved): `audio.master` 0.9, `audio.effects` 0.9, `audio.music` 0.75 (0…1; gain = v^1.7), `audio.on` true (the mute: false silences everything and leaves the volumes as they are), `audio.muteUnfocused` true (computers only: silent while the window has
-no focus), `audio.follow` false (true: the silent switch of an iPhone silences the game), `audio.route` `'auto'` (or `'beside'`, `'through'`, `'direct'`: the way out that the player chose). They are on the page "Sound" of core's pause menu (`shell.page('audio')`); `ui` takes the page over as it is.
+no focus), `audio.follow` false (true: silent mode of an iPhone silences the game), `audio.route` `'auto'` (or `'beside'`, `'through'`, `'direct'`: the way out that the player chose). They are on the page "Sound" of core's pause menu (`shell.page('audio')`); `ui` takes the page over as it is.
 
 **Events.** Emitted: `audio:start { context }`. Consumed, so **do not play these yourself**: `vehicle:impact` (blow by change of speed and kind, once per pair; `other.kind` `'character'` a thud;
 downward normal a landing), `vehicle:wrecked`, `player:enterVehicle` (door shut, starter unless somebody else drove it within the last 20 s), `player:exitVehicle` (door open, shut 0.95 s later), `player:land { speed, water }` (landing with a step on that ground, or a splash), `player:alarm { vehicle }` (13 s, or until the vehicle despawns or its hazard lamps, once on, stay dark for 0.5 s; `play('alarm', { vehicle })` beside it is the same alarm), `traffic:horn`, `time:hour` (bells, only when the clock came to the hour by itself: not after `setTime` or `skip`),
@@ -376,8 +397,11 @@ feedback, dispose }`; `noiseChannels(seconds, sampleRate, { color, seed, channel
 - `audio.drive.mjs`, 3 simulated minutes from the station of Cascais towards Estoril and back with traffic and people, rain at the end. **Low**: at most 22 of 24 sources, 77 to 98 nodes without a trend, 0.20 ms a frame; 414 sounds started, 23 stolen, 6 missed. **High**: at most 38 of 40, 143 to 162 nodes, 0.32 ms; 413, 13, 3. `dispose` leaves 0 nodes and 0 sources. The times are
   those of the hook `frame` in Chromium on the shared 4-core test machine; not measured on a phone. The threads of the browser that mix are not in it.
 - `audio.town.mjs`, Low: on foot at `spawn.default` at 15 h the output has RMS 0.026 to 0.027 (0.015 before the beds were raised).
-- Memory of the samples: 10 MB for the first 29 sounds, 22 MB on Low after that drive, 28 MB on High; 30 MB if every sound with every take is made. It is not in `gpuMB`; it counts as array buffers of the page.
-- Making the sounds: 2.5 to 3.2 s of computing for everything with every take in Node on the busy test machine, as background jobs, slices at most 1.7 ms (best of four warmed runs each, `murmur`); a cold first run on a busy machine takes longer; the first 29 sounds and the player's engine come before the rest. A sound that is not made yet is not played. In the package: about 165 KB of code, not compressed.
+- Memory of the samples: about 8 MB for the first 26 sounds, 22 MB on Low after that drive, 28 MB on High; 30 MB if every sound with every take is made. It is not in `gpuMB`; it counts as array buffers of the page.
+- **On a slow phone** (`tests/perf/sound.mjs`: real page, High, by the clock, processor slowed 4×, another half as slow because the machine was shared; 40 s on foot, then a drive through town with the radio on). Before the
+  workshop: 29 sounds of 116 after 160 s, 89 sound jobs in the queue of the map, no note of the radio. With it: 45 after 40 s, 115 after 160 s, the station that is set ready before he sits down, another one heard 15 s after he turned to it,
+  1,166 notes by the end, none missing or late; no sound job in the scheduler. While sounds are being made that costs 3 to 5 ms a frame there, afterwards nothing.
+- Making the sounds: 2.5 to 3.2 s of computing for everything with every take in Node on the busy test machine, in the workshop, slices at most 1.7 ms (best of four warmed runs each, `murmur`); a cold first run on a busy machine takes longer; the first 26 sounds and the player's engine come before the rest. A sound that is not made yet is not played. In the package: about 165 KB of code, not compressed.
 
 
 ## Known limits

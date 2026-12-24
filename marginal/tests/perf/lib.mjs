@@ -44,7 +44,7 @@ export const FIELDS = [
 ];
 
 /** Runs in the page before any script. */
-function pageInit({ draw }) {
+function pageInit({ draw, passes }) {
   Object.defineProperty(window, 'devicePixelRatio', { get: () => 3 });
   const P = WebGL2RenderingContext.prototype;
   const get = P.getParameter;
@@ -55,7 +55,9 @@ function pageInit({ draw }) {
   P.viewport = function sized(x, y, w, h) { gl.small = w <= 8 && h <= 8; viewport.call(this, x, y, w, h); };
   const quiet = (proto, name) => {
     const f = proto[name];
-    if (f) proto[name] = function drawn(...a) { gl.draws++; if (!gl.off || gl.small) f.apply(this, a); };
+    // `passes`: full-screen passes, by which light and pictures are made, are carried out, too: for whoever draws a picture in the end.
+    const pass = !passes ? () => false : name === 'drawArrays' ? (a) => a[2] <= 36 : name === 'drawElements' ? (a) => a[1] <= 36 : name === 'clear' || name === 'generateMipmap' ? () => true : () => false;
+    if (f) proto[name] = function drawn(...a) { gl.draws++; if (!gl.off || gl.small || pass(a)) f.apply(this, a); };
   };
   if (!draw) {
     for (const n of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements', 'clear', 'clearBufferfv', 'blitFramebuffer', 'generateMipmap']) quiet(P, n);
@@ -190,9 +192,11 @@ async function instrument({ fields, frames, pace, heat, src }) {
   const proto = Object.getPrototypeOf(config);
   const real = Object.getOwnPropertyDescriptor(proto, 'knobs').get;
   const tiny = new Map();
+  let whole = false;                                 // `size(true)`: the canvas of the phone, for a picture
   Object.defineProperty(config, 'knobs', {
     get() {
       const k = real.call(this);
+      if (whole) return k;
       if (!tiny.has(k)) tiny.set(k, { ...k, maxPixels: 96 * 54 });
       return tiny.get(k);
     },
@@ -212,6 +216,7 @@ async function instrument({ fields, frames, pace, heat, src }) {
   ctx.input.addProvider({
     poll(input, dt) {
       const t0 = now();
+      if (!sys.player) return;                           // another tier: the systems are made anew
       if (hands.walk) walk(input, dt);
       else if (hands.drive) drive(dt);
       const ms = now() - t0;
@@ -339,6 +344,7 @@ async function instrument({ fields, frames, pace, heat, src }) {
 
   Object.assign(perf, {
     record(on) { recording = on; },
+    size(on) { whole = on; perf.gl.off = !on; ctx.gfx.resize(ctx.gfx.width, ctx.gfx.height); },
     begin(name, o) {
       segments.push({ name, at: now(), frame: n });
       hands.walk = null; hands.drive = null;
@@ -402,8 +408,9 @@ function onFoot([from, to]) {
  * @param {number|null} [o.heat] 0 (default): no police heat, whatever the scripted driver runs into
  * @param {number} [o.frames] room for so many frames
  * @param {string[]} [o.flags] more switches for Chromium
+ * @param {boolean} [o.passes] carry full-screen passes out although `draw` is false
  */
-export async function open({ throttle = 4, slowStart = false, draw = false, pace = false, quality, view = 'wide', heat = 0, frames = 80000, flags = [], manifest = null } = {}) {
+export async function open({ throttle = 4, slowStart = false, draw = false, pace = false, quality, view = 'wide', heat = 0, frames = 80000, flags = [], manifest = null, passes = false } = {}) {
   const { serve } = await import(pathToFileURL(join(ROOT, 'tools/serve.mjs')).href);
   const { acquire } = await import(new URL('../e2e/lib/semaphore.mjs', import.meta.url).href);
   const undo = process.env.PERF_SLOT === 'held' ? [] : [await acquire('perf.session')];      // held: whoever started us has the slot
@@ -426,7 +433,7 @@ export async function open({ throttle = 4, slowStart = false, draw = false, pace
     if (manifest) {
       await context.route((url) => url.pathname === '/src/systems.manifest.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: `export const MANIFEST = ${JSON.stringify(manifest)};` }));
     }
-    await context.addInitScript(pageInit, { draw });
+    await context.addInitScript(pageInit, { draw, passes });
     if (quality) await context.addInitScript((q) => localStorage.setItem('marginal.settings', JSON.stringify({ 'core.quality': q })), quality);
     const page = await context.newPage();
     const problems = [];

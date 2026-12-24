@@ -31,23 +31,24 @@ const FLOOD_TIME = 10;                 // s until an open-water car has no buoya
 const TILT_ON = Math.cos((80 * Math.PI) / 180);
 const TILT_OFF = Math.cos((60 * Math.PI) / 180);
 const BLINK = 1.4;                     // Hz
+const O = -0;
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const moveTo = (v, to, step) => (v < to ? Math.min(v + step, to) : Math.max(v - step, to));
 
 // Scratch, shared by all vehicles: a tick never nests.
-const P = { x: 0, y: 0, z: 0 };
-const Q = { x: 0, y: 0, z: 0, w: 1 };
-const V = { x: 0, y: 0, z: 0 };
-const W = { x: 0, y: 0, z: 0 };
-const ORIGIN = { x: 0, y: 0, z: 0 };
-const DOWN = { x: 0, y: 0, z: 0 };
-const J = { x: 0, y: 0, z: 0 };        // sum of the impulses, N·s
-const T = { x: 0, y: 0, z: 0 };        // sum of their moments about the centre of mass
-const AT = { x: 0, y: 0, z: 0 };
-const F = { x: 0, y: 0, z: 0 };        // forward, right and up of the body
-const R = { x: 0, y: 0, z: 0 };
-const U = { x: 0, y: 0, z: 0 };
+const P = { x: -0, y: -0, z: -0 };
+const Q = { x: -0, y: -0, z: -0, w: -0 };
+const V = { x: -0, y: -0, z: -0 };
+const W = { x: -0, y: -0, z: -0 };
+const ORIGIN = { x: -0, y: -0, z: -0 };
+const DOWN = { x: -0, y: -0, z: -0 };
+const J = { x: -0, y: -0, z: -0 };        // sum of the impulses, N·s
+const T = { x: -0, y: -0, z: -0 };        // sum of their moments about the centre of mass
+const AT = { x: -0, y: -0, z: -0 };
+const F = { x: -0, y: -0, z: -0 };        // forward, right and up of the body
+const R = { x: -0, y: -0, z: -0 };
+const U = { x: -0, y: -0, z: -0 };
 const SURFACE = { mu: 1, roll: 0, id: 0 };
 
 /** Directions of the body axes from its rotation. */
@@ -56,6 +57,18 @@ function axes(q) {
   R.x = 1 - 2 * (y * y + z * z); R.y = 2 * (x * y + w * z); R.z = 2 * (x * z - w * y);
   U.x = 2 * (x * y - w * z); U.y = 1 - 2 * (x * x + z * z); U.z = 2 * (y * z + w * x);
   F.x = -2 * (x * z + w * y); F.y = -2 * (y * z - w * x); F.z = -(1 - 2 * (x * x + y * y));
+}
+
+/** The ray of a wheel against the plane of its last contact. @returns {boolean} within `reach`; `hit` then tells where */
+function overPlane(hit, reach) {
+  const { normal: n, point: p } = hit;
+  const down = DOWN.x * n.x + DOWN.y * n.y + DOWN.z * n.z;
+  if (down > -0.3) return false;
+  const d = ((p.x - ORIGIN.x) * n.x + (p.y - ORIGIN.y) * n.y + (p.z - ORIGIN.z) * n.z) / down;
+  if (!(d >= 0 && d <= reach)) return false;
+  hit.distance = d;
+  p.x = ORIGIN.x + DOWN.x * d; p.y = ORIGIN.y + DOWN.y * d; p.z = ORIGIN.z + DOWN.z * d;
+  return true;
 }
 
 /** Add an impulse (N·s) at an arm from the centre of mass. */
@@ -130,12 +143,16 @@ export class Vehicle {
     this.mode = 'dynamic';
     /** True while a dynamic vehicle waits for the colliders under it: without them only the terrain is solid. */
     this.frozen = false;
+    /** Set by whoever drives it when nobody can see its wheels work: they look at the ground every other tick only, and take it for flat meanwhile. */
+    this.distant = false;
+    this._turn = 0;
 
     const n = spec.wheels;
     this.state = {
-      speed: 0, rpm: tuning.idle, gear: 1, slip: new Array(n).fill(0), onGround: 0, steerAngle: 0, health: 1, wrecked: false,
-      inWater: false, upsideDown: false, throttle: 0, brake: 0, horn: false, lean: 0, stalled: false, fallen: false,
+      speed: O, rpm: tuning.idle, gear: 1, slip: new Array(n).fill(0), onGround: 0, steerAngle: O, health: 1, wrecked: false,
+      inWater: false, upsideDown: false, throttle: O, brake: O, horn: false, lean: O, stalled: false, fallen: false,
     };
+    for (const k in this.state) if (this.state[k] === 0) this.state[k] = 0;
     this.input = { throttle: 0, brake: 0, steer: 0, handbrake: 0, horn: false, lights: undefined };
 
     // ---- mass properties
@@ -172,11 +189,15 @@ export class Vehicle {
         arb: isFront ? tuning.arbF : tuning.arbR, pair: -1,
         driven: spec.drive === 'awd' || (spec.drive === 'fwd') === isFront,
         inertia: 0.55 * (n === 2 ? 5 : 10 + spec.mass * 0.007) * wheelRadius * wheelRadius,
-        omega: 0, spin: 0, spin0: 0, travel: 0, travel0: 0, touch: 0, compression: 0, step: 0, dist: this.hard,
-        load: 0, fx: 0, fy: 0, slip: 0, slide: 0, mu: 1, surface: 0, sliding: false, steer: 0,
-        hit: { collider: null, tag: null, distance: 0, point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } },
+        // Every field from the start and fractions as such (−0 is none to the engine but for that): one shape for all wheels, or it makes
+        // garbage of every number that goes in.
+        torque: O, omega: O, spin: O, spin0: O, travel: O, travel0: O, touch: 0, compression: O, step: O, dist: this.hard + O, on: false,
+        load: O, fx: O, fy: O, slip: O, slide: O, mu: 1 + O, roll: O, surface: 0, sliding: false, steer: O,
+        ax: O, ay: O, az: O, vx: O, vy: O, vz: O,
+        hit: { collider: null, tag: null, distance: O, point: { x: O, y: O, z: O }, normal: { x: O, y: O, z: O } },
       };
     });
+    for (const w of this.wheels) { for (const k in w) if (w[k] === 0) w[k] = 0; w.hit.normal.y = 1; }
     this.wheels.forEach((w, i) => {
       w.pair = this.wheels.findIndex((o2, j) => j !== i && o2.z === w.z && o2.x === -w.x && w.x !== 0);
     });
@@ -678,6 +699,7 @@ export class Vehicle {
     DOWN.x = -U.x; DOWN.y = -U.y; DOWN.z = -U.z;
     state.onGround = 0;
     this.onStatic = true;
+    const again = this.distant && (++this._turn & 1) === 1;
     for (const w of wheels) {
       w.travel0 = w.travel;
       const { hit } = w;
@@ -685,7 +707,7 @@ export class Vehicle {
       ORIGIN.y = P.y + R.y * w.x + U.y * hard - F.y * w.z;
       ORIGIN.z = P.z + R.z * w.x + U.z * hard - F.z * w.z;
       this._cast.out = hit;
-      let on = physics.raycast(ORIGIN, DOWN, hard + sag, mask, this._cast) !== null;
+      let on = again && w.touch === 1 && hit.tag.kind === 'static' ? overPlane(hit, hard + sag) : physics.raycast(ORIGIN, DOWN, hard + sag, mask, this._cast) !== null;
       const { normal: n, point } = hit;
       if (on) {
         w.dist = hit.distance;

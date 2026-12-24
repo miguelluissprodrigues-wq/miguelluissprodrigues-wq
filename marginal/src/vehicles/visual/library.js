@@ -12,7 +12,7 @@ import { Followed, followRange, followScore } from './followed.js';
 import { SLOT, STRIDE, createMaterial, packPair } from './material.js';
 import { LEVELS, buildModel, buildModelSteps } from './models.js';
 import { RoadLight } from './roadlight.js';
-import { settlingSteps } from './settle.js';
+import { Settled } from './settled.js';
 import { StreetCube } from './street.js';
 
 /**
@@ -55,6 +55,8 @@ class Library {
     this.gfx = ctx.gfx;
     this.low = low;
     this.models = new Map();
+    /** What dents need to know of a model, as `model.settling`. */
+    this.settled = new Settled(ctx.scheduler);
     const sharp = low ? 1 : 2;
     this.atlas = createAtlas(sharp);
     ctx.gfx.track('vehicles.lettering', Math.round(1024 * 512 * sharp * sharp * 4 / 3));
@@ -169,14 +171,6 @@ class Library {
     if (!this.models.has(key) && !this.disposed) this._keep(key, m);
   }
 
-  /** Work out ahead what lies on what in a model, for its dents (`settle.js`): in slices, once, as `model.settling`. */
-  prepareDents(id, level) {
-    const m = this.model(id, level);
-    if (m.settling || m.asked) return;
-    m.asked = true;
-    this.scheduler.add(function* () { m.settling = yield* settlingSteps(m); }, { priority: 4, label: 'vehicles.dents' });
-  }
-
   _keep(key, m) {
     m.attributes = {
       position: new BufferAttribute(m.position, 3), normal: new BufferAttribute(m.normal, 4, true), aMat: new BufferAttribute(m.mat, 4),
@@ -218,6 +212,7 @@ class Library {
 
   dispose() {
     this.disposed = true;
+    this.settled.dispose();
     this._freeModels();
     this.models.clear();
     for (const pair of this.dress) for (const material of pair) material.dispose();

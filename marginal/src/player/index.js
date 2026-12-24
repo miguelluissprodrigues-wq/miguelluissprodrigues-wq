@@ -227,7 +227,7 @@ export default function create(ctx) {
       lamps = undefined; hop = false; overturned = sinking = 0; assist.reset();
       v.body.linvel(vel); lastSpeed = Math.hypot(vel.x, vel.y, vel.z);
       input.setBase('vehicle');
-      input.setPrompt('enterExit', true, { icon: 'car', label: 'player.exit' });
+      input.setPrompt('enterExit', true, { label: 'player.exit' });
       emit('player:enterVehicle', { vehicle: v });
     } else if (type === 'out') {
       release(o.vehicle);

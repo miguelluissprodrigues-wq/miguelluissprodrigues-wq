@@ -332,6 +332,7 @@ ${sway ? WIND : ''}`,
     if (mode > 0.5 && mode < 1.5) keep.y = smoothstep(uFade.z, uFade.w, dist);
     if (mode > 2.5 && mode < 3.5) keep.x = smoothstep(uFade.z, uFade.w, dist);
     if (mode < 0.5) size *= 1.0 - smoothstep(uRing.x, uRing.y, dist);
+    if (mode > 3.5) size *= smoothstep(80.0, 150.0, dist);      // clumps of the far field stand where they like, on roads too: seen near only while a tile is late
     if (keep.x <= 0.0 || keep.y >= 1.0) size = 0.0;
     vec2 flat2 = to.xz / max(length(to.xz), 1e-3);
     float c = cos(iB.x); float s = sin(iB.x);

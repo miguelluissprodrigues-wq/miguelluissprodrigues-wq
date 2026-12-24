@@ -3,12 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { InstancedMesh, MeshBasicMaterial, Object3D, Scene, Vector3 } from 'three';
 import { VEHICLES } from '../../src/content/vehicles.js';
-import { applyDent, hangBumper, lampFails } from '../../src/vehicles/visual/damage.js';
+import { applyDent, dentRadius, hangBumper, lampFails } from '../../src/vehicles/visual/damage.js';
 import { levelIndex } from '../../src/vehicles/visual/index.js';
 import { instanceBuffer } from '../../src/vehicles/visual/library.js';
 import { LAMP, MAT, TAG } from '../../src/vehicles/visual/mesh.js';
 import { buildModel } from '../../src/vehicles/visual/models.js';
 import { INNER, REACH, RoadLight, groundBelow, halfWidth } from '../../src/vehicles/visual/roadlight.js';
+import { Settled } from '../../src/vehicles/visual/settled.js';
 import { settle, settlingOf } from '../../src/vehicles/visual/settle.js';
 import { Shed } from '../../src/vehicles/visual/shed.js';
 import { FRAGMENT_COLOR } from '../../src/vehicles/visual/surfaces.js';
@@ -65,6 +66,32 @@ for (const id of ['hatch_a', 'sedan_a', 'suv_a', 'van_a']) {
     }
   });
 }
+
+test('the table for the zone of a dent alone serves as well as that of the whole model', () => {
+  for (const id of ['hatch_a', 'sedan_a', 'suv_a', 'van_a']) for (const level of ['near', 'hero']) for (const amount of [0.1, 0.2, 0.3]) {
+    const m = buildModel(id, level); const dent = { x: 0.1, y: 0.5, z: nose(id), dx: 0, dy: 0, dz: 1, amount };
+    const zone = settlingOf(m, [{ x: dent.x, y: dent.y, z: dent.z, r: dentRadius(amount) }]);
+    const position = new Float32Array(m.position);
+    applyDent(position, new Int16Array(m.normal), m.position, m.mat, dent);
+    settle(position, m.position, zone);
+    for (const mat of [MAT.plate, MAT.grille, MAT.lens]) { const share = hidden(m, position, [mat]); assert.ok(share < 0.02, `${id} ${level} ${amount}: ${(share * 100).toFixed(1)} % of ${mat}`); }
+    for (let i = 0; i < position.length; i += 3) if (m.position[i + 2] > 0) assert.equal(position[i + 2], m.position[i + 2], 'the rear stays');
+    if (amount === 0.2) assert.ok(zone.over.length < 0.6 * settlingOf(m).over.length, 'less work');
+  }
+});
+
+test('the table of one vehicle: one job at a time, urgent for the driven one, over all dents there are when it begins', () => {
+  const jobs = []; const settled = new Settled({ pending: 0, manual: false, add(fn, o) { jobs.push([fn, o]); return Promise.resolve(); } });
+  const run = () => { for (const step of jobs.shift()[0]()) void step; };
+  const m = buildModel('hatch_a', 'mid'); const own = { local: null, covers: 0, asked: false }; const dents = [{ x: 0, y: 0.5, z: -2, r: 0.5 }];
+  const all = () => ({ zones: dents, last: dents.length });
+  settled.patch(own, m, all, true); dents.push({ x: 0, y: 0.5, z: 2, r: 0.5 }); settled.patch(own, m, all, true);
+  assert.equal(jobs.length, 1); assert.equal(jobs[0][1].priority, 1); run();
+  assert.ok(own.local && own.covers === 2 && !own.asked && !m.settling);
+  settled.patch(own, m, all, false); assert.equal(jobs[0][1].priority, 3);
+  m.settling = settlingOf(m); const before = own.local; run(); assert.equal(own.local, before, 'that of the model is there: no work'); assert.ok(!own.asked);
+  settled.patch(own, m, all, false); assert.equal(jobs.length, 0);
+});
 
 test('without a dent nothing moves, and points at one place stay together', () => {
   const m = buildModel('hatch_a', 'near'); const on = settlingOf(m);
@@ -179,6 +206,19 @@ test('the light on the road follows the ground, and nothing is lit without lamps
   assert.equal(road.count, 0, 'not from a car on its roof');
   road.dispose();
   assert.equal(scene.children.length, 0);
+});
+
+test('the light on the road asks for the ground in every frame for the followed car, in every fourth for the others', () => {
+  const scene = new Scene(); const time = { frame: 1 };
+  const road = new RoadLight({ scene, time, gfx: { uniforms: { uFogDensity: { value: 0 } }, layers: { DECAL: 10, WATER: 20 } } }, true);
+  const { dims } = VEHICLES.hatch_a; const car = new Object3D(); let asked = 0; const ground = (x, z) => { asked++; return -0.1 * z; };
+  const drive = (who, frames, step) => { asked = 0; for (let i = 0; i < frames; i++) { time.frame++; car.position.z -= step; car.position.y = -0.1 * car.position.z; car.updateMatrixWorld(); road.add(who, car.matrixWorld.elements, dims, 1, 1, 0, ground); } return asked / 23; };
+  assert.equal(drive({ followed: true }, 12, 0.2), 12);
+  const other = {}; assert.equal(drive(other, 12, 0.2), 3);
+  const seen = road.mesh.geometry.attributes.iMiddle.array[0]; const d = dims.wheelbase / 2 + dims.overhangF - 0.1 + REACH[1];
+  assert.ok(Math.abs(seen - 0.1 * d) < 0.1, `old heights are off by little: ${seen}`);
+  assert.equal(drive(other, 3, 5), 3, 'gone too far');
+  road.dispose();
 });
 
 test('the ground below: the terrain, or the deck that physics knows of', () => {

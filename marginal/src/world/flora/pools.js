@@ -41,6 +41,8 @@ export class StreamPool {
     this.a = this.geometry.attributes.iA.array;
     this.b = this.geometry.attributes.iB.array;
     this.n = 0;
+    /** Something has been written that the GPU has not got: while a view stands still its pools are not sent again. */
+    this.fresh = true;
     this.range = { start: 0, count: 0 };           // of both attributes, written every frame
     /** Set by the owner: the shadow pass sets `instanceCount` for itself. */
     this.shadowOnly = false;
@@ -51,9 +53,16 @@ export class StreamPool {
   /** Draw something, if only one instance of size 0, in the next frame. */
   warm(on = true) {
     this.cold = on;
-    if (on && !this.n) this.a[3] = 0;
+    if (on && !this.n) this._still();
     if (!this.n) this.geometry.instanceCount = on && !this.shadowOnly ? 1 : 0;
     this.mesh.visible = on || this.n > 0;
+  }
+
+  /** Size 0 for the first instance. */
+  _still() {
+    if (this.a[3] === 0) return;
+    this.a[3] = 0;
+    this.fresh = true;
   }
 
   begin() {
@@ -66,14 +75,21 @@ export class StreamPool {
     const o = 4 * this.n++;
     const k = 4 * i;
     const { a, b } = this;
+    const old = b[o + 3];
+    b[o + 3] = last;
+    // The same plant in the same place of the list as before: only its share in the cross-fade can have changed.
+    if (a[o] === block.a[k] && a[o + 2] === block.a[k + 2] && a[o + 1] === block.a[k + 1] && a[o + 3] === block.a[k + 3]
+      && b[o] === block.b[k] && b[o + 1] === block.b[k + 1] && b[o + 2] === block.b[k + 2] && b[o + 3] === old) return true;
+    this.fresh = true;
     a[o] = block.a[k]; a[o + 1] = block.a[k + 1]; a[o + 2] = block.a[k + 2]; a[o + 3] = block.a[k + 3];
-    b[o] = block.b[k]; b[o + 1] = block.b[k + 1]; b[o + 2] = block.b[k + 2]; b[o + 3] = last;
+    b[o] = block.b[k]; b[o + 1] = block.b[k + 1]; b[o + 2] = block.b[k + 2];
     return true;
   }
 
   /** @param {boolean} [show] false: only the shadow pass uses the data and sets `instanceCount` itself */
   end(show = true) {
-    if (this.n) {
+    if (this.n && this.fresh) {
+      this.fresh = false;
       const { iA, iB } = this.geometry.attributes;
       this.range.count = 4 * this.n;
       iA.clearUpdateRanges();
@@ -83,7 +99,7 @@ export class StreamPool {
       iA.needsUpdate = true;
       iB.needsUpdate = true;
     }
-    if (!this.n && this.cold) this.a[3] = 0;
+    if (!this.n && this.cold) this._still();
     this.geometry.instanceCount = show ? this.n || (this.cold ? 1 : 0) : 0;
     this.mesh.visible = this.n > 0 || this.cold;
   }

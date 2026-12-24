@@ -4,8 +4,11 @@
  */
 import { DESKS } from './desks.js';
 import { INSTRUMENTS, hertz, sampleFor } from './instruments.js';
-import { createDelay, createReverb } from '../synth/space.js';
+import { createDelay } from '../synth/space.js';
+import { Hall } from './hall.js';
 
+/** Notes that sound sooner than this are placed even when the time for it is up, s. */
+const SOON = 0.12;
 /** What a note later than this has missed, s: struck notes are dropped, held ones come in for what is left of them. */
 const LATE = 0.03;
 /** A stolen voice is silent after this, s. */
@@ -44,7 +47,7 @@ export class Deck {
    * @param {object} o
    * @param {import('../synth/nodes.js').Nodes} o.nodes @param {AudioNode} o.dest @param {string} o.station
    * @param {(id: string, pitch: number) => { buffer: AudioBuffer, start?: number, end?: number }|null} o.sample
-   * @param {{ voices: number, doubles: boolean, hall: boolean }} o.tier @param {AudioBuffer|null} [o.hall] impulse response
+   * @param {{ voices: number, doubles: boolean, hall: boolean }} o.tier @param {Hall|AudioBuffer|null} [o.hall] a hall that outlives the deck, or an impulse response
    */
   constructor({ nodes, dest, station, sample, tier, hall = null }) {
     this.nodes = nodes; this.station = station; this.sample = sample; this.tier = tier; const desk = this.desk = DESKS[station]; const n = nodes; this.seats = new Seats(tier.voices); this.items = []; this.skipped = 0; this.played = 0; this.missing = 0; this.gone = false; this.live = new Set(); this.kicks = 0;
@@ -52,7 +55,7 @@ export class Deck {
     this.sum.connect(this.low); this.low.connect(this.high); this.high.connect(this.glue); this.glue.connect(this.trim); this.trim.connect(this.limit); this.limit.connect(this.fader); this.fader.connect(dest); this.fixed = [this.sum, this.low, this.high, this.glue, this.trim, this.limit, this.fader];
     const [, feedback, damp, gain] = desk.echo; this.echo = gain ? createDelay(n, this.sum, { time: 0.4, feedback, damp, gain }) : null;
     // Without a convolver two short echoes stand for the hall.
-    this.hall = hall ? [createReverb(n, this.sum, hall, desk.hall * 1.6)] : [[0.061, 0.5], [0.097, 0.44]].map(([time, fb]) => createDelay(n, this.sum, { time, feedback: fb, damp: 2600, gain: desk.hall * 0.55 }));
+    this.own = hall && !(hall instanceof Hall) ? new Hall(n, hall) : null; this.hall = hall ? [(this.own || hall).enter(this.sum, desk.hall * 1.6)] : [[0.061, 0.5], [0.097, 0.44]].map(([time, fb]) => createDelay(n, this.sum, { time, feedback: fb, damp: 2600, gain: desk.hall * 0.55 }));
     this.pump = n.gain(1); this.pump.connect(this.sum); this.strips = new Map();
   }
 
@@ -73,14 +76,18 @@ export class Deck {
   /** The piece at a moment: the last one that has begun. */
   at(now) { let r = this.items[0] || null; for (const i of this.items) if (i.origin <= now + 0.02) r = i; return r; }
 
-  /** Place all notes that begin before `until`. What should have begun before `now` is not made up for in a heap. */
-  schedule(now, until) {
+  /**
+   * Place all notes that begin before `until`. What should have begun before `now` is not made up for in a heap.
+   * @param {number} [most] ms that it may take; the rest is placed with the next call
+   */
+  schedule(now, until, most = Infinity) {
+    const t0 = most < Infinity ? performance.now() : 0;
     while (this.items.length > 1 && this.items[0].i >= this.items[0].piece.events.length && this.items[1].origin <= now) this.items.shift();
     for (const item of this.items) {
       const { piece, origin } = item; const { events } = piece; if (origin > until) break;
       if (!item.begun) { item.begun = true; this.echo?.delayTime.setValueAtTime(Math.min(1.9, this.desk.echo[0] * 60 / piece.bpm), Math.max(origin, now)); }
       while (item.i < events.length) {
-        const e = events[item.i]; let at = origin + e.at; if (at >= until) break; item.i++; let left = e.dur;
+        const e = events[item.i]; let at = origin + e.at; if (at >= until) break; if (most < Infinity && at > now + SOON && performance.now() - t0 > most) return; item.i++; let left = e.dur;
         if (at < now) { const held = INSTRUMENTS[this.desk.parts[e.part].i].kind === 'loop'; if (now - at > LATE) { left -= now - at; if (!held || left < 0.4) { this.skipped++; continue; } } at = now; }
         this.note(e, at, left, now);
       }
@@ -115,5 +122,5 @@ export class Deck {
   /** End all notes within `fade` seconds; the deck may be used again. */
   hush(now, fade = 0.15) { this.fade(0, now, fade / 5); for (const s of this.seats.list) if (s.end > now + fade) s.stop(Math.max(now + fade, s.at + 0.002)); this.items.length = 0; this.seats.list = this.seats.list.filter((s) => s.end > now); }
 
-  dispose() { if (this.gone) return; this.gone = true; for (const drop of [...this.live]) drop(); this.seats.list.length = 0; this.items.length = 0; for (const s of this.strips.values()) this.nodes.drop(...s.parts); this.echo?.dispose(); for (const h of this.hall) h.dispose(); this.nodes.drop(...this.fixed, this.pump); }
+  dispose() { if (this.gone) return; this.gone = true; for (const drop of [...this.live]) drop(); this.seats.list.length = 0; this.items.length = 0; for (const s of this.strips.values()) this.nodes.drop(...s.parts); this.echo?.dispose(); for (const h of this.hall) h.dispose(); this.own?.dispose(); this.nodes.drop(...this.fixed, this.pump); }
 }

@@ -35,11 +35,12 @@ const STREET_RADIUS = 30;                           // metres, world.streetAt
  * @param {string} o.baseUrl data root, with a trailing slash; prefixed to every path
  * @param {(path: string) => Promise<object>} o.fetchJson
  * @param {(path: string) => Promise<ArrayBuffer|Uint8Array>} o.fetchBytes
- * @param {number} [o.tileCacheSize] decoded tiles kept besides retained ones (default 48, about 25 MB)
+ * @param {number} [o.tileCacheSize] decoded tiles held at most, those of the rings counted (which stay in any case): default 24, about 12 MB.
+ *   One that has gone is read again from the browser's cache and decoded in about a millisecond
  * @param {(message: string) => void} [o.onWarning] told when `height.png` needed the second way to decode
  * @returns {Promise<object>} the `world` object
  */
-export async function loadWorld({ baseUrl, fetchJson, fetchBytes, tileCacheSize = 48, onWarning = () => {} }) {
+export async function loadWorld({ baseUrl, fetchJson, fetchBytes, tileCacheSize = 24, onWarning = () => {} }) {
   if (typeof fetchJson !== 'function' || typeof fetchBytes !== 'function') {
     throw new Error('loadWorld needs fetchJson and fetchBytes');
   }

@@ -8,8 +8,9 @@ import { makePerson } from '../../src/characters/person.js';
 import { B, BONE_COUNT, REFERENCE, buildSkeleton, forward, identityPose, rotate, twoBone } from '../../src/characters/skeleton.js';
 
 const H = 1 / 60;
+/** Those of DESIGN 6.1, and two for GAME_DESIGN C10. */
 const DESIGN_CLIPS = `idle walk run sprint jump fall land turn sit drive enterCar exitCar punch aim shoot hit knockdown getUp
-  handsUp cower flee phone lieTowel swim tread wave talk`.split(/\s+/);
+  handsUp cower flee phone lieTowel swim tread wave talk buckle collapse`.split(/\s+/);
 
 function plain(height = 1.75, preset = 'casual') {
   const p = makePerson({ preset, seed: 3 });
@@ -131,7 +132,7 @@ test('play resolves true at the end and false when interrupted', async () => {
   run(a, 0.3); await null; assert.deepEqual(log, []);
   run(a, 0.4); await null; assert.deepEqual(log, [['punch', true]]);
   // it holds the last frame until something else happens
-  const hold = a.clip; assert.ok(hold.ended); const before = a.q.slice(); run(a, 0.5); assert.deepEqual(a.q, before);
+  const hold = a.clip; assert.ok(hold.ended); const body = () => a.q.slice(0, B.eyes * 4); const before = body(); run(a, 0.5); assert.deepEqual(body(), before);   // the eyes go on blinking
   a.play('wave').then((r) => log.push(['wave', r])); run(a, 0.2);
   a.play('hit').then((r) => log.push(['hit', r])); await null; await null;
   assert.deepEqual(log[1], ['wave', false]);
@@ -246,7 +247,7 @@ test('getUp goes on from the way a person lies: no joint jumps, for every direct
 
 test('nobody sinks into the ground when lying or getting up: the skin of the stoutest and of the thinnest', () => {
   const lowest = (a, g) => {
-    let low = 9; const p = g.position;
+    let low = 9; const p = g.position; a.helpers();
     for (let i = 0; i < p.length / 3; i++) { let y = 0; for (let j = 0; j < 4; j++) { const w = g.skinWeight[i * 4 + j] / 255; const o = g.skinIndex[i * 4 + j] * 12 + 4; if (w) y += w * (a.skin[o] * p[i * 3] + a.skin[o + 1] * p[i * 3 + 1] + a.skin[o + 2] * p[i * 3 + 2] + a.skin[o + 3]); } low = Math.min(low, y); }
     return low;
   };

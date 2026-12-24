@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Meter, STRINGS, chime, levelText, platformOf, report } from '../../src/audio/diagnose.js';
-import { Route, STALL, hasSwitch, silence } from '../../src/audio/route.js';
+import { Meter, STRINGS, Trial, chime, levelText, platformOf, report } from '../../src/audio/diagnose.js';
+import { AGAIN, Route, STALL, hasSwitch, silence } from '../../src/audio/route.js';
 import { EVENTS, PATIENCE, Unlock } from '../../src/audio/unlock.js';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
@@ -63,9 +63,9 @@ const refusal = (name) => Object.assign(new Error('refused'), { name });
 const deaf = () => ({ get type() { return 'auto'; }, set type(v) { /* ignored, without a word */ } });
 
 function phone(o = {}) {
-  const world = { contexts: [], elements: [], obeys: () => true, moves: () => true, media: () => 'plays', t: 1000, seen: true, choice: 'auto', follow: false, nav: { userAgent: IPHONE, maxTouchPoints: 5, audioSession: deaf() }, ready: [], lost: [], timers: [], ...o };
+  const world = { contexts: [], elements: [], obeys: () => true, moves: () => true, media: () => 'plays', t: 1000, seen: true, choice: 'auto', follow: false, on: true, nav: { userAgent: IPHONE, maxTouchPoints: 5, audioSession: deaf() }, ready: [], lost: [], timers: [], ...o };
   const fails = []; const make = elementOf(world);
-  const route = new Route({ navigator: world.nav, make: () => { if (world.noElement) throw new Error('no element'); return make(); }, choice: () => world.choice, follow: () => world.follow, now: () => world.t, fail: (w, e) => machine.fail(w, e) });
+  const route = new Route({ navigator: world.nav, make: () => { if (world.noElement) throw new Error('no element'); return make(); }, choice: () => world.choice, follow: () => world.follow, on: () => world.on, now: () => world.t, fail: (w, e) => machine.fail(w, e) });
   const machine = new Unlock({
     Context: 'Context' in o ? o.Context : contextOf(world), route, visible: () => world.seen, now: () => world.t, later: (f, ms) => { world.timers.push({ f, at: world.t + ms }); }, active: () => world.active?.(),
     ready: (c) => world.ready.push(c), lost: (c) => world.lost.push(c),
@@ -171,6 +171,35 @@ test('the player may let the switch rule, and choose a way', async () => {
   p.world.follow = false; p.route.again(); assert.equal(p.route.way, 'session'); p.world.choice = 'beside'; p.route.again(); await p.wait(300); assert.equal(p.route.way, 'beside'); p.world.follow = true; p.route.again(); assert.equal(p.route.way, 'direct'); assert.equal(p.el, null); assert.ok(p.world.elements.every((e) => e.paused));
 });
 
+test('an interruption is no fault of the silent player, whatever its kind and whether or not it tells of a pause', async () => {
+  const p = phone(); await p.tap(); await p.wait(500); p.world.obeys = () => false; p.c._go('interrupted'); p.el.runs = false; await p.wait(20000); assert.deepEqual(p.route.failed, {}); assert.equal(kindOf(p.el), 'data');
+  p.world.obeys = () => true; p.world.elements.forEach((e) => { e.runs = true; }); await p.tap(); await p.wait(500); assert.deepEqual(p.route.failed, {}); assert.equal(p.route.way, 'beside'); assert.ok(p.machine.well);
+});
+
+test('what only stood still is tried again: after an interruption, when the page is seen again, and after a while; what was refused is not', async () => {
+  const stalled = async (o) => { const p = phone({ media: () => 'stands', ...o }); await p.tap(); for (let i = 0; i < 4; i++) { await p.wait(4500); await p.tap(); } assert.equal(p.route.way, 'direct'); assert.equal(Object.keys(p.route.failed).length, 3); p.world.media = () => 'plays'; return p; };
+  let p = await stalled(); p.world.obeys = () => false; p.c._go('interrupted'); await p.wait(300); p.world.obeys = () => true; await p.tap(); await p.wait(300); await p.tap(); await p.wait(500); assert.equal(p.route.way, 'beside'); assert.equal(kindOf(p.el), 'data');
+  p = await stalled(); p.world.seen = false; p.machine.look(); p.world.seen = true; p.machine.look(); await p.tap(); await p.wait(500); assert.equal(p.route.way, 'beside');
+  p = await stalled(); await p.tap(); await p.wait(500); assert.equal(p.route.way, 'direct', 'not at once'); await p.wait(AGAIN); await p.tap(); await p.wait(500); assert.equal(p.route.way, 'beside'); const { el } = p; await p.wait(AGAIN); await p.tap(); assert.equal(p.el, el, 'and one that plays is left alone');
+  // One that never moves is asked less and less often.
+  p = await stalled(); p.world.media = () => 'stands'; const before = p.world.elements.length; for (let i = 0; i < 60; i++) { await p.wait(5000); await p.tap(); } assert.ok(p.world.elements.length - before <= 6, String(p.world.elements.length - before)); assert.ok(leads(p.route.input, p.c.destination));
+  // Stood still once, cannot even be made the next time: that is a refusal, and the end of it.
+  p = await stalled(); p.world.noElement = true; await p.wait(AGAIN); await p.tap(); assert.equal(p.route.way, 'direct'); assert.deepEqual(p.route.stalls, {}); assert.equal(Object.keys(p.route.failed).length, 3); assert.ok(p.machine.well);
+  p = phone({ media: () => refusal('NotSupportedError') }); await p.tap(); await p.wait(500); const { length } = p.world.elements; p.world.obeys = () => false; p.c._go('interrupted'); await p.wait(AGAIN + 1000); p.world.obeys = () => true; await p.tap(); await p.wait(300); await p.tap(); assert.equal(p.world.elements.length, length);
+});
+
+test('a pause that is told of after the element plays again means nothing', async () => {
+  const p = phone(); await p.tap(); await p.wait(500); const late = p.el.on.pause; p.el.on.pause = () => {}; p.world.seen = false; p.machine.look(); assert.ok(p.el.paused); p.world.seen = true; p.machine.look(); late(); assert.ok(!p.route.waiting); await p.wait(500); assert.ok(p.machine.well); assert.equal(p.route.way, 'beside');
+});
+
+test('switched off: no player and the ambient session; switched on, all is back', async () => {
+  for (const settable of [false, true]) {
+    const p = phone({ on: false }); if (settable) p.world.nav.audioSession = { type: 'auto' }; const type = () => p.world.nav.audioSession.type; await p.tap(); await p.wait(500); assert.equal(p.world.elements.length, 0); assert.equal(p.route.way, 'direct'); assert.ok(p.machine.well); if (settable) assert.equal(type(), 'ambient');
+    p.world.on = true; p.route.renew(); await p.wait(500); assert.equal(p.route.way, settable ? 'session' : 'beside'); if (settable) assert.equal(type(), 'playback');
+    p.world.on = false; p.route.renew(); assert.equal(p.el, null); assert.ok(p.world.elements.every((e) => e.paused)); assert.equal(p.route.way, 'direct'); if (settable) assert.equal(type(), 'ambient');
+  }
+});
+
 test('a new context takes the way out with it', async () => {
   const p = phone({ choice: 'through' }); await p.tap(); await p.wait(400); const old = p.c; await old.close(); await p.tap(); await p.wait(400); assert.notEqual(p.c, old); assert.equal(p.route.way, 'through'); assert.equal(p.route.input.context, p.c); assert.ok(p.world.elements[0].paused);
 });
@@ -185,7 +214,7 @@ test('the lines tell the four causes apart, in both languages', async () => {
   assert.deepEqual(Object.keys(STRINGS.en).sort(), Object.keys(STRINGS.pt).sort());
   for (const lang of ['en', 'pt']) {
     const t = (key, vars) => { const s = STRINGS[lang][key.replace('audio.', '')]; assert.ok(s !== undefined, key); return s.replace(/\{(\w+)\}/g, (all, k) => { assert.ok(k in vars, all); return vars[k]; }); };
-    const lines = (p, o = {}) => Object.fromEntries(report({ machine: p.machine, route: p.route, peak: 0.2, on: true, master: 0.9, framed: true, ...o }, t).map(([id, , value]) => [id, value])); const say = (k) => STRINGS[lang][k];
+    const lines = (p, o = {}) => Object.fromEntries(report({ machine: p.machine, route: p.route, trial: new Trial(), peak: 0.2, on: true, master: 0.9, framed: true, ...o }, t).map(([id, , value]) => [id, value])); const say = (k) => STRINGS[lang][k];
     let p = phone(); let l = lines(p); assert.equal(l.context, say('state.waiting')); assert.equal(l.by, say('nobody'));
     await p.tap(); await p.wait(500); l = lines(p); assert.ok(l.context.includes('48000 Hz')); assert.ok(l.session.includes('"auto"')); assert.equal(l.way, say('way.beside')); assert.ok(l.by.startsWith('pointerup') && l.level.includes('▮')); assert.equal(l.error, say('nothing')); assert.ok(l.page.startsWith('iOS 18.1, web view'));
     p = phone({ obeys: () => false }); await p.tap(); await p.wait(500); l = lines(p); assert.ok(l.context.startsWith(say('state.suspended'))); assert.equal(l.clock, say('idle')); assert.match(l.error, /resume/);
@@ -193,6 +222,22 @@ test('the lines tell the four causes apart, in both languages', async () => {
     p = phone({ throws: 99 }); await p.tap(); l = lines(p); assert.equal(l.context, say('state.refused')); assert.match(l.error, /no more sound/);
   }
   assert.equal(levelText(1).split('▮').length - 1, 10); assert.ok(levelText(0.1).startsWith('−20 dB')); assert.equal(platformOf({ userAgent: DESKTOP }), 'Linux, Chrome 140');
+});
+
+test('the last test is remembered: played, how loud, which way, how long ago; or not played', async () => {
+  const t = (key, vars = {}) => STRINGS.en[key.replace('audio.', '')].replace(/\{(\w+)\}/g, (all, k) => vars[k]);
+  const p = phone(); const trial = new Trial(() => p.world.t); const line = () => report({ machine: p.machine, route: p.route, trial, peak: 0, on: true, master: 1, framed: false }, t)[0]; const run = async (ms, peak) => { for (let i = 0; i < ms; i += 100) { await p.wait(100); trial.look(peak, p.route.way); } };
+  assert.deepEqual(line(), ['tested', 'Last test', 'not tested yet']); await p.tap(); trial.begin(p.c, p.c.currentTime + 1.2, p.route.way); assert.match(line()[2], /^playing now/);
+  await run(600, 0.355); await run(900, 0.01); await run(10500, 0); assert.equal(line()[2], 'played, peak −9 dB, 12 s ago · straight, silent player beside it'); trial.look(1, 'direct'); assert.equal(trial.peak, 0.355);
+  trial.begin(p.c, p.c.currentTime + 1.2, 'direct'); await run(2000, 0); assert.match(line()[2], /^played, peak −∞ dB, 2 s ago/, 'nothing came out, and that is said'); trial.begin(p.c, p.c.currentTime + 1.2, 'direct'); await p.wait(2000); trial.look(0, 'direct'); assert.equal(trial.state, 'unmeasured');
+  p.world.moves = () => false; trial.begin(p.c, p.c.currentTime + 1.2, 'direct'); await run(4000, 0.3); assert.match(line()[2], /^NOT PLAYED/); p.world.moves = () => true; await run(1500, 0.3); assert.equal(trial.state, 'played', 'late, but played');
+  trial.begin(null, 0, 'none', true); assert.equal(line()[2], 'FAILED, 0 s ago');
+});
+
+test('silent mode respected is said, and a way counts as chosen only while it is the way', async () => {
+  const t = (key) => key.replace('audio.', ''); const row = (p, id) => report({ machine: p.machine, route: p.route, trial: new Trial(), peak: 0, on: true, master: 1, framed: false }, t).find(([k]) => k === id)[2];
+  const p = phone({ follow: true, choice: 'through' }); await p.tap(); await p.wait(400); assert.equal(row(p, 'way'), 'way.direct'); assert.equal(row(p, 'session'), 'session.refused · following'); p.world.follow = false; p.route.again(); await p.wait(400); assert.equal(row(p, 'way'), 'way.through · chosen'); assert.equal(row(p, 'session'), 'session.refused');
+  p.world.choice = 'beside'; p.world.media = (el) => (kindOf(el) === 'stream' ? 'plays' : refusal('NotSupportedError')); p.route.again(); await p.wait(1000); assert.equal(row(p, 'way'), 'way.through · failed');
 });
 
 test('chime and meter', async () => {
@@ -226,6 +271,7 @@ test('the system starts on a browser that lacks one thing after another', async 
       assert.equal(audio.context.state, 'running', what); assert.equal(audio.wanted, true); if (o.desk !== false) { assert.ok(told.includes('audio:start'), what); assert.equal(audio.stats().error.replace(/^player \w+: .*/, ''), what === 'createConvolver' ? audio.stats().error : '', what); } else assert.match(audio.stats().error, /^desk: /);
       audio.context.currentTime += 0.1; for (let i = 0; i < 30; i++) audio.frame(1 / 60); audio.context.currentTime += 0.1; for (let i = 0; i < 30; i++) audio.frame(1 / 60); assert.ok(audio.stats().unlocked, what); assert.equal(audio.running, o.desk !== false);
       const n = audio.context.started.length; const rows = page.rows(); assert.ok(rows.some((r) => r.id === 'soundother') && rows.some((r) => r.key === 'audio.follow')); rows.find((r) => r.id === 'soundtest').run(); assert.equal(audio.context.started.filter((s) => s.node.frequency).length >= 6 && audio.context.started.length > n, true, 'the test sound: ' + what);
+      assert.deepEqual(rows.slice(0, 2).map((r) => r.id), ['soundtest', 'soundother']); values['audio.follow'] = true; rows.find((r) => r.id === 'soundother').run(); assert.equal(values['audio.follow'], false, 'he hears nothing: silent mode is no longer respected');
       for (let i = 0; i < 4; i++) rows.find((r) => r.id === 'soundother').run(); assert.ok(['auto', 'beside', 'through', 'direct'].includes(values['audio.route'])); await tick(); await new Promise((r) => { setTimeout(r, 130); }); audio.dispose(); assert.equal(Object.keys(handlers).length, 0);
     } finally { for (const [k, d] of Object.entries(before)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } }
   }

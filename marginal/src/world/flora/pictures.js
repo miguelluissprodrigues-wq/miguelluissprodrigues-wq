@@ -163,6 +163,7 @@ export class PictureField {
     this.who.length = 0;
     for (let k = 0; k < this.blocks.length; k++) this._choose(this.blocks[k], camera.position, frustum, fade, ring);
     pool.begin();
+    pool.fresh = true;
     let dropped = 0;
     for (let r = 0; r < rings.head.length; r++) {
       for (let e = rings.head[r]; e >= 0; e = rings.next[e]) {

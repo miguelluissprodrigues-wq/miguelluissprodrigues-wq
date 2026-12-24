@@ -149,7 +149,7 @@ export class Pavements {
     let u1 = u0;
     for (let v = from; v < to; v++) u1 += Math.hypot(all[2 * v + 2] - all[2 * v], all[2 * v + 3] - all[2 * v + 1]);
     const kerb = { qStart: [0, 1], vertStart: [0, line.length / 2], xz: Float64Array.from(line), width: [kerbs.width[i]] };
-    const { positions: p, uvs, indices, groups: { top } } = buildKerbMesh({ kerbs: kerb }, 0, this.world);
+    const { positions: p, uvs, indices, groups: { top } } = buildKerbMesh({ kerbs: kerb }, 0, this.world, true);
     const out = [];
     for (let k = top.start; k < top.start + top.count; k += 3) {
       const u = (uvs[2 * indices[k]] + uvs[2 * indices[k + 1]] + uvs[2 * indices[k + 2]]) / 3;
@@ -657,6 +657,7 @@ export class Decals {
       batch('terrain.grates', DECAL + 0.5, [KIND.gully], this.level.grates),
     ];
     this.ids = new Map();                           // 'tile.q' → ids in the two batches
+    this.shown = true;
   }
 
   get meshes() {
@@ -664,7 +665,13 @@ export class Decals {
   }
 
   set visible(on) {
+    this.shown = on;
     for (const mesh of this.meshes) mesh.visible = on;
+  }
+
+  /** Once a frame: neither batch is drawn while none of it is in view. */
+  settle(camera) {
+    if (this.shown) for (const { batch } of this.parts) batch.settle(camera);
   }
 
   /** Scheduler job: the decals of one quadrant. */

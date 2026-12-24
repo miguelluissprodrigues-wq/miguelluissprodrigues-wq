@@ -6,6 +6,7 @@ melody, no voice, no real name. Runs on `audio` (bus `music`); without it, or wh
 | file | what |
 |---|---|
 | `index.js` | the system: when it plays, keys, menu page, save; `TIERS`, `DIAL` |
+| `hall.js` | the one hall that all decks play into |
 | `transmitter.js` | what is on the air: the dial, the next piece, the ident between, how far ahead notes are placed |
 | `deck.js` | a mixing desk with a list of notes: strips, hall, echo, voices, `Seats` (who gives way) |
 | `desks.js` | table: instrument, level, place, sends and filter of each part; the idents |
@@ -37,7 +38,7 @@ melody, no voice, no real name. Runs on `audio` (bus `music`); without it, or wh
 - Heard while somebody sits in `player.vehicle` (without `player`: `freedrive.car`) that is not wrecked, in play and not paused. On foot, in a pause, in the title: silent. The first station of a new game is Hora Laranja.
 - A station is joined 3 to 10 s into a piece, at a bar. It goes on while others play: whoever comes back finds the same piece further on, or another one when that is over. A pause stops this clock.
 - Twelve pieces a station, always in the same order, begun at a random one: a piece returns after eleven others. Between two pieces an ident of about 3 s, a little melody of the station's own.
-- A burst of static covers the change of station, about 0.3 s. The first time a station needs a moment while its notes are rendered (see Known limits); for the station that is set this happens while the game loads (`Transmitter.warm`, priority 3, raised to 2 when somebody listens first).
+- A burst of static covers the change of station, about 0.3 s. The first time a station needs a moment while its notes are rendered (see Known limits); for the station that is set this happens while the game loads (`Transmitter.warm`, rank `LATER` of the workshop of `audio`, moved up to `NOW` when somebody listens first).
 - **On screen** (until `ui` calls `showPlate(false)`): a plate with station, artist and title, 5 s for a new piece, 3 s for "Radio off". On touch a 48 px button with a note stands under the small buttons (wide) or at the lower right of the view (tall); it opens the plate with an arrow at each side.
 - Page "Radio" of the pause menu: a list of stations; a tap tunes and plays at once. Volume is `audio.music` on the page "Sound".
 
@@ -67,7 +68,9 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 
 - Notes are placed `AHEAD` = 0.25 s ahead on the clock of the context, at each frame and, when none came for 90 ms, from a timer; when calls come slowly, 1.8 × the longest gap, up to 0.8 s. After a longer stop struck notes that were missed are left out, held ones come in for the rest of their time, and the beat stays where it was. A context that stands still is given nothing.
 - One source a note: the timbre, vibrato and detuning are in the buffers. `Seats` counts at each beginning; when all are taken the least important note ends 30 ms earlier, or the new one is not played.
-- Buffers are made when a piece needs them, as jobs of priority 2; the notes least recently used make room.
+- Buffers are made when a piece needs them, in the workshop of `audio` (`docs/systems/audio.md`, "Where sounds are made"): at once for a station that is heard but not playing yet, without haste for the piece after the one that plays; the notes least recently used make room.
+- One hall (`hall.js`) serves all stations and stays with the context; making one for each station held up a frame for 14 ms on the build machine. It is five convolvers one behind the other, made in five frames, which together are the one echo. For 0.9 s the hall of a new station fades in, so that the echo of the last one is not heard in it.
+- Placing notes takes at most 1.5 ms of a frame; notes that begin within 0.12 s are placed all the same.
 
 | `TIERS` | low | medium | high, ultra |
 |---|---|---|---|
@@ -105,7 +108,7 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 - Held tune notes a semitone or a minor ninth from a chord note under them: Baía Lounge 0.2 % (16 % before its chords made room for the tune), the others up to 5 %.
 - A multiple of 2 in the tempo is the eighth or, in Baía Lounge, the beat of the bossa; the search prefers a beat near 110 as listeners do.
 - Script: 0.15 to 0.18 ms a frame on average in `radio.game.mjs` (shared 4-core machine; no phone measured), without the jobs that compose and render, which run in slices of the scheduler (the largest slice of an instrument touches 365,000 samples, the limit of `audio` is 450,000; composing: at most 1.9 ms a slice in a fresh process, best of seven runs, below 1 ms once warm. An instrument's very first slice, before the code is compiled, takes up to 5.7 ms on the loaded test machine, most of it in `strike` and `saturate` of `synth/dsp.js`, which do not yield within a partial or 8,192 samples). The browser's own mixing is not in it.
-- Nodes: 61 to 65 in that test, below 200 over a simulated hour of two stations without a trend, 0 after `dispose`. Buffers: at most 7.9 MB for a piece, the next one and the ident; at most 11.5 MB going round the dial.
+- Nodes: 61 to 65 in that test, below 200 over a simulated hour of two stations without a trend, 11 when it is off (the hall), 0 after `dispose`. Buffers: at most 7.9 MB for a piece, the next one and the ident; at most 11.5 MB going round the dial.
 - Tuning of the struck, plucked and simple held instruments: within 4 cents. The detuned ones (pad, saw, lead, bow) are not checked by the test.
 
 ## Known limits
@@ -124,7 +127,7 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 - Struck instruments have one timbre at every loudness. Neighbouring pitches come from one buffer, up to 3 semitones away.
 - On a phone's own speaker the lowest octave is gone (up to 66 % of Linha Noite's power lies below 120 Hz): basses are heard by their overtones only.
 - A main thread that stands still for longer than 0.25 to 0.8 s leaves a hole in the music. Seen in the tests during screenshots (53 notes left out).
-- **Wait for music**, with 4 ms of jobs a frame and nothing else in the queue (`radio.game.mjs`, loaded 4-core machine): 1.0 to 1.3 s (55 to 71 frames) for the first station after the tap that starts the sound, of which the radio's own jobs are 85 ms (the hall, made again when the context does not run at 48,000 Hz) and 400 ms are the sounds of `audio`, first in the queue; 0.4 to 1.3 s (23 to 64 frames, 185 to 335 ms of jobs) for a station nobody has listened to. The test allows 90 and 180 frames. The jobs have priority 2, behind the tiles (0 and 1): longer while driving fast, and not measured on a phone.
+- **Wait for music**, with 4 ms of jobs a frame and nothing else in the queue (`radio.game.mjs`, loaded 4-core machine): 1.0 to 1.3 s (55 to 71 frames) for the first station after the tap that starts the sound, of which the radio's own jobs are 85 ms (the hall, made again when the context does not run at 48,000 Hz) and 400 ms are the sounds of `audio`, first in the queue; 0.4 to 1.3 s (23 to 64 frames, 185 to 335 ms of jobs) for a station nobody has listened to. The test allows 90 and 180 frames. In the game the jobs run in the workshop of `audio`, with a tenth of the time while somebody waits: on a processor slowed 4× and shared, 15 s for a station nobody has listened to while driving through town (never, before that; `tests/perf/sound.mjs`).
 
 ## Needs from others
 

@@ -225,6 +225,18 @@ test('spikes: half the grip, until the repair', async () => {
   car.repair(); assert.equal(car.tuning.grip, grip); assert.equal(car.punctured, null);
 });
 
+test('what they cost: who stands is moved three times a second, a road block comes one thing a tick', async () => {
+  await scene({ foot: true, s: 60 }); const q = pose(75); r.cmd['police.officer']('foot', q.x, q.z, 0); const o = r.police.officers.at(-1); r.step(1);
+  let moves = 0; const { moveCharacter } = r.physics; r.physics.moveCharacter = (body, ...a) => { if (body === o.body) moves++; return moveCharacter(body, ...a); };
+  try {
+    r.step(2); assert.ok(moves >= 5 && moves <= 8, `${moves} in two seconds`); assert.equal(o.state, 'stand');
+    o.stand(o.heading + 1); r.step(0.8); assert.ok(moves > 12, 'turning he moves'); const { x, z } = o; r.cmd['heat.set'](2, true); r.step(2); assert.ok(Math.hypot(o.x - x, o.z - z) > 3, 'he runs when he is needed'); r.heat.clear('arrest');
+  } finally { r.physics.moveCharacter = moveCharacter; }
+  await scene({ s: 20 }); r.cmd['heat.set'](4, true); const release = r.police.suspend('test'); r.told.length = 0; const block = r.cmd['police.block'](45);
+  if (block) { const b = r.police.blocks.at(-1); let before = b.units.length + b.officers.length; assert.equal(b.units.length, 1); let most = 0; r.step(0.4, () => { const n = b.units.length + b.officers.length; most = Math.max(most, n - before); before = n; }); assert.equal(most, 1, 'one a tick'); assert.ok(b.strip && b.officers.length && !b.todo.length); }
+  assert.ok(block, 'a street for a block'); release(); r.heat.clear('arrest'); r.cmd['police.clear']();
+});
+
 test('a minute at each level, he on the run: as many vehicles as the level and the tier allow, only the kinds of the level', async () => {
   const cap = TIERS.high.units; let taken = 0;
   for (const level of [1, 2, 3, 4, 5]) {

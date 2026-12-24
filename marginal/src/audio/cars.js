@@ -7,6 +7,7 @@ import { DOOR_OF, HORN_OF, STARTER_OF } from './bank/road.js';
 import { SOUNDS } from './bank/index.js';
 import { Glide } from './synth/nodes.js';
 import { airTone, doppler, rolloff } from './voices.js';
+import { LATER } from './workshop.js';
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -92,7 +93,7 @@ export class OwnCar {
   get sources() { return (this.layers ? this.layers.length : 0) + this.roll.sources + this.slide.sources + this.wind.sources; }
 
   _engine(now) {
-    const set = this.bank.engine(this.engineId, { redline: this.redline, speeds: this.speeds, sr: this.tier.engineRate }, 1); if (!set) return;
+    const set = this.bank.engine(this.engineId, { redline: this.redline, speeds: this.speeds, sr: this.tier.engineRate }); if (!set) return;
     this.layers = set.map(({ rpm, buffer }) => {
       const src = this.nodes.source(buffer, { loop: true, rate: this.idle / rpm }); const amp = this.nodes.gain(0); src.connect(amp); amp.connect(this.sum);
       return { rpm, src, gain: new Glide(amp.gain, 0.03), amp };
@@ -288,7 +289,7 @@ export class OtherCars {
       if (x.has || this.slots.length >= this.tier.cars) continue;
       const { spec, tuning } = x.v; const id = ENGINE_OF[spec.class] || 'four'; const idle = tuning?.idle || 850;
       const speeds = this.tier.carLayers > 1 ? [idle * 1.25, spec.redline * 0.42] : [Math.max(idle * 1.3, spec.redline * 0.27)];
-      const buffers = this.bank.engine(id, { redline: spec.redline, speeds, sr: 22050 }, 3); if (!buffers) continue;
+      const buffers = this.bank.engine(id, { redline: spec.redline, speeds, sr: 22050 }, LATER); if (!buffers) continue;
       const p = x.v.object3D.position; const g = this.groupAt(p.x, p.z); const name = g === 'roll' && wet ? 'roll.wet' : (ROLL[g] || ROLL.roll)[0] || 'roll.asphalt'; const s = new Passing(this, x.v, buffers, this.bank.any(name), now); s.update(now, l); this.slots.push(s);
     }
   }

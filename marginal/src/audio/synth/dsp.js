@@ -18,6 +18,9 @@ export const SINE = 4;
 export const work = { done: 0 };
 export const worked = (n) => { work.done += n; };
 export const TAU = 2 * Math.PI;
+/** One turn of a sine, read between two entries: 140 dB below it is the error. */
+const WAVE = 8192;
+const TABLE = Float64Array.from({ length: WAVE + 2 }, (_, i) => Math.sin((TAU * i) / WAVE));
 
 /** Run a generator to its end. @returns its return value */
 export function finish(gen) {
@@ -158,17 +161,20 @@ export function* tone(buf, sr, { f, a = 1, partials = [[1, 1]], from = 0, second
   const i0 = Math.max(0, Math.round(from * sr)); const i1 = Math.min(buf.length, i0 + (seconds === Infinity ? buf.length : Math.round(seconds * sr)));
   const freq = typeof f === 'function' ? f : null; const amp = typeof a === 'function' ? a : null;
   let ph = 0; let hz = freq ? 0 : f; let lev = amp ? 0 : a; let next = lev;
-  for (let i = i0; i < i1; i++) {
-    const k = i - i0;
-    if ((k & 15) === 0) {
-      if (freq) hz = freq(k / sr);
-      if (amp) { lev = k ? next : amp(0); next = amp((k + 16) / sr); }
+  // Sixteen samples at a time. The sine comes from a table: `Math.sin` here was half of what all sounds together cost.
+  const mult = Float64Array.from(partials, (p) => p[0]); const gain = Float64Array.from(partials, (p) => p[1]); const count = mult.length;
+  for (let k = 0; k < i1 - i0; k += 16) {
+    if (freq) hz = freq(k / sr);
+    if (amp) { lev = k ? next : amp(0); next = amp((k + 16) / sr); }
+    const m = Math.min(16, i1 - i0 - k); const d = hz / sr; const slope = (next - lev) / 16;
+    if (lev === 0 && next === 0) ph += d * m;                 // a rest
+    else for (let j = 0; j < m; j++) {
+      ph += d; let v = 0;
+      for (let p = 0; p < count; p++) if (mult[p] * hz < sr * 0.45) { let x = ph * mult[p]; x = (x - Math.floor(x)) * WAVE; const w = x | 0; v += gain[p] * (TABLE[w] + (TABLE[w + 1] - TABLE[w]) * (x - w)); }
+      buf[i0 + k + j] += v * (lev + slope * j);
     }
-    ph += hz / sr; if (ph > 1e6) ph -= 1e6;
-    let v = 0;
-    for (let p = 0; p < partials.length; p++) if (partials[p][0] * hz < sr * 0.45) v += partials[p][1] * Math.sin(TAU * ph * partials[p][0]);
-    buf[i] += v * (lev + (next - lev) * ((k & 15) / 16));
-    if ((k & 1023) === 1023) yield worked(1024 * SINE * partials.length);
+    if (ph > 1e6) ph -= 1e6;
+    if ((k & 1023) === 1008) yield worked(1024 * SINE * count);
   }
   worked((Math.max(0, i1 - i0) & 1023) * SINE * partials.length); return buf;
 }

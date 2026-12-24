@@ -57,6 +57,7 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
 | `layers.js`, `pictures.js` | texture array of tile designs and rooms; the drawings, trades and sign atlas |
 | `palette.js` | colours and debug colours |
 | `far.js` | far chunks |
+| `culling.js` | `cullPieces`, `onlyShadow`, `stay`: less work for the renderer with static batches, used by `terrain`, `streets`, `flora` and `ocean` too |
 
 ## How it is drawn
 
@@ -65,8 +66,10 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
   Positions are 16-bit numbers around the middle of a piece (8 bytes a vertex, 2 mm in 130 m), scaled by the matrix of its instance. LOD1 is one piece per quadrant, hidden while that quadrant shows LOD0. A removed piece leaves its range
   to the next that fits; when nothing fits the buffers are compacted, a few pieces per slice, then grown (one
   slice). When the tier goes up every batch is asked to have the first size of the new tier (`Batch.want`) and grows to it once: one batch a frame (`grow`, in `preRender`), or when a piece finds no room before that. Both happen inside a build job; between two slices the batch is whole and can be drawn and changed. First capacities are `KNOBS.room` (on a phone `ultra` has nearly those of `high`, because it has its rings), vertices per footprint vertex of the fullest quadrant or tile (`manifest.max`): what the fullest place of the real world needs, with a little for tiles that leave late.
-- **Shadows.** `nearShadow` is a batch of bare positions that draws in the shadow pass only (it empties its draw
-  list in `onBeforeRender`): walls, roof planes with soffits, balcony slabs. It takes the place of the proxy index
+- **Choosing pieces.** `cullPieces` takes the place of three's own walk over the pieces of a batch: spheres in world space are kept instead of being worked out from matrices for every camera, and the list of what is drawn goes to the
+  GPU only when it is another one. `Batch.settle(camera)` in `preRender` hides a batch with nothing in view. `stay(root)` takes the static groups out of the walk for matrices.
+- **What the two levels share.** Layout and roof of a house are the same at LOD1 and LOD0. When the LOD1 of a tile is built behind a loading screen or in the pause of a jump and a quadrant of it waits for its LOD0, they are kept for that (`rec.memo`) and taken out again as it is built.
+- **Shadows.** `nearShadow` is a batch of bare positions that draws in the shadow pass only (outside it, its material is one that is not drawn: `onlyShadow`): walls, roof planes with soffits, balcony slabs. It takes the place of the proxy index
   range of DESIGN 4.4, which `setDrawRange` cannot select inside a `BatchedMesh`. Shown for LOD0 quadrants within
   `shadowDistance` + 100 m of the focus. LOD1 and far never cast.
   Into the last cascade (65 m and more away on High, 35 m on Medium; texels of 30 to 40 cm) only walls and roofs are drawn: the small things (balconies, soffits, chimneys, insides of parapets) come last
@@ -119,7 +122,7 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
   of eave, 1.2 m² at most. Ends of eaves that meet no other eave are closed.
 - **Balconies** are left out, storey by storey, where the slab would run into another footprint or the building itself;
   the tall window then has a rail on the wall.
-- **Far field.** One mesh per 2.5 km chunk, hidden per tile in the vertex shader through channel G. Rows of windows, darker by day
+- **Far field.** One batch and so one draw call for the whole map, a piece per 2.5 km chunk (on Low per tile, shown within `farRange`), hidden per tile in the vertex shader through channel G. Rows of windows, darker by day
   and lit at night, fade to their mean when they are smaller than a pixel; every prism has a tone of its own. The far data has
   no roof type: prisms over 11 m high or 700 m² get a grey top, others a clay one.
 

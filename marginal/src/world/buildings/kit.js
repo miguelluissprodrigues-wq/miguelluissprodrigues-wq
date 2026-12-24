@@ -11,7 +11,8 @@ import { OPENING, openingsOf, STONE_STYLES } from './openings.js';
 import { ACCENTS } from './palette.js';
 import { pacer } from './writer.js';
 
-const MOVE = 7;                                     // metres the focus moves before the kit is built anew
+const MOVE = 7;                                     // metres the focus moves before the kit is built anew,
+const FAST = { speed: 15, move: 22 };               // and at speed (m/s), when nobody looks at window sills
 const BOX = [208, 206, 196];
 const DEEP = 0.032;                                 // metres a surround stands out
 const linear = (v) => (v / 255) ** 2.2;
@@ -174,7 +175,10 @@ export class Kit {
 
   _clear() {
     this.uniform.value.w = 0;
-    for (const m of this.meshes) m.userData.all = m.userData.casting = m.count = 0;
+    for (const m of this.meshes) {
+      m.userData.all = m.userData.casting = m.count = 0;
+      m.visible = false;
+    }
     this.cache.clear();
   }
 
@@ -186,9 +190,13 @@ export class Kit {
   /** Every frame: ask for a new list when the focus has moved. */
   update(x, z) {
     if (!this.reach || this.busy) return;
-    if (this.at && Math.hypot(this.at.x - x, this.at.z - z) < MOVE) return;
+    const now = this.ctx.time?.realNow ?? 0;
+    if (this.at) {
+      const way = Math.hypot(this.at.x - x, this.at.z - z);
+      if (way < MOVE || (way < FAST.move && way > FAST.speed * (now - this.at.t))) return;
+    }
     this.busy = true;
-    this.at = { x, z };
+    this.at = { x, z, t: now };
     const turn = ++this.turn;
     this.ctx.scheduler.add(() => this._build(x, z, turn), { priority: 1, label: 'buildings.kit' });
   }

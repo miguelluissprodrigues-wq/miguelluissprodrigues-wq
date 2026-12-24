@@ -40,7 +40,8 @@ export function pickPreset(context, u) {
   return Object.keys(table)[0];
 }
 
-const FACE = { width: 1, jaw: 1, nose: 1, brow: 1, browTilt: 0, chin: 1, eye: 1, mouth: 1, smile: 0 };
+/** Measures of a face around 1 or 0; `noseLong`, `bridge`, `nostrils`: length, height of its root, width of its wings; `slant`: outer corner of the eye; `cleft` in the chin. */
+const FACE = { width: 1, jaw: 1, nose: 1, brow: 1, browTilt: 0, chin: 1, eye: 1, mouth: 1, smile: 0, noseLong: 0, bridge: 0.5, nostrils: 1, lips: 1, slant: 0, cleft: 0 };
 
 /**
  * @param {{ seed?: number, preset?: string, outfit?: string|object|null }} o
@@ -88,6 +89,9 @@ export function makePerson({ seed = 0, preset = 'casual', outfit = null } = {}) 
       width: 1 + 0.03 * r.gauss(), jaw: (female ? 0.95 : 1.03) + 0.04 * r.gauss(), nose: (female ? 0.86 : 1.05) + 0.12 * r.gauss() + old * 0.12, brow: (female ? 0.75 : 1.15) + 0.15 * r.gauss(),
       browTilt: r.gauss(0, 0.5), chin: 1 + 0.3 * r.gauss(), eye: 1 + 0.05 * r.gauss(), mouth: 1 + 0.07 * r.gauss(), smile: r.range(-0.2, 0.5),
     });
+    const s = new RandomStream(hash32(hashString(preset), seed, 31)); const g = (sd, most) => Math.max(-most, Math.min(most, s.gauss(0, sd)));   // its own numbers: what else is drawn stays
+    Object.assign(face, { noseLong: g(0.5, 1.1), bridge: 0.5 + g(0.3, 0.6), nostrils: 1 + g(0.11, 0.24) + (dark ? 0.1 : 0), lips: 1 + g(0.2, 0.4) + (dark ? 0.22 : 0), slant: g(0.6, 1.3), cleft: !female && s.chance(0.25) ? s.range(0.4, 1) : 0 });
+    face.jaw += g(0.035, 0.08); face.width += g(0.02, 0.045); face.chin += g(0.2, 0.45);
   } else Object.assign(face, female ? { jaw: 0.95, nose: 0.88, brow: 0.8 } : { jaw: 1.03, brow: 1.15 }, def.face);
   const eyes = def.eyes ?? r.pick(EYES);
   const lips = def.lips ?? (female && age < 70 && r.chance(0.3) ? r.pick([0xA8383C, 0xB85A50, 0x9A3A50]) : null);
@@ -108,6 +112,7 @@ function dress(r, def, female, outfit) {
   const name = typeof outfit === 'string' ? outfit : base;
   let spec = name ? OUTFITS[name] : def.outfit;
   if (spec.m || spec.f) spec = r.pick(spec[female ? 'f' : 'm'] || spec.m || spec.f);
+  if (Array.isArray(spec)) spec = r.pick(spec);
   const whole = spec;
   if (outfit && typeof outfit === 'object') spec = { ...spec, ...outfit };
   const o = draw(r, spec);

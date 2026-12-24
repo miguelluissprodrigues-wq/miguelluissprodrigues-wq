@@ -39,6 +39,20 @@ const TABLE = [
   ['lids', 'head', 0, 0.075, -0.07],
   ['jaw', 'head', 0, 0.02, -0.05],
   ['prop', null, 0, 0, 0],                 // something carried along that touches the ground
+  // Helpers: never animated by a clip, the animator derives them last (`_helpers`). The first eight take half of the turn
+  // of a joint, so that the skin over it keeps its volume; the others are the outer finger joints and the thumb.
+  ['shldL', 'clavL', -0.137, 0, 0.01],
+  ['shldR', 'clavR', 0.137, 0, 0.01],
+  ['elbowL', 'armL', 0, -0.275, 0],
+  ['elbowR', 'armR', 0, -0.275, 0],
+  ['hipL', 'hips', -0.09, -0.035, 0],
+  ['hipR', 'hips', 0.09, -0.035, 0],
+  ['kneeL', 'thighL', 0, -0.425, 0],
+  ['kneeR', 'thighR', 0, -0.425, 0],
+  ['tipL', 'fingL', 0, -0.044, 0],
+  ['tipR', 'fingR', 0, -0.044, 0],
+  ['thumbL', 'handL', 0, -0.03, -0.024],
+  ['thumbR', 'handR', 0, -0.03, -0.024],
 ];
 
 /** Bone names in index order. */
@@ -50,14 +64,14 @@ export const B = Object.freeze(Object.fromEntries(BONES.map((n, i) => [n, i])));
 export const PARENT = Int8Array.from(TABLE, (r) => (r[1] ? B[r[1]] : -1));
 
 /** Sideways angle of the arms in the bind pose. */
-export const BIND_ARM = 0.82;
+export const BIND_ARM = 0.5;
 export const ANKLE = 0.08;                 // ankle above the sole, reference body
 export const BALL = [0, -0.08, -0.135];    // ball of the foot from the ankle
 export const HEEL = [0, -0.08, 0.055];
 
-const LEG = new Set(['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'toeL', 'toeR'].map((n) => B[n]));
+const LEG = new Set(['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'toeL', 'toeR', 'hipL', 'hipR', 'kneeL', 'kneeR'].map((n) => B[n]));
 const HEAD = new Set(['eyes', 'lids', 'jaw'].map((n) => B[n]));
-const ARM = new Set(['armL', 'armR', 'foreL', 'foreR', 'handL', 'handR', 'fingL', 'fingR'].map((n) => B[n]));
+const ARM = new Set(['armL', 'armR', 'foreL', 'foreR', 'handL', 'handR', 'fingL', 'fingR', 'elbowL', 'elbowR', 'tipL', 'tipR', 'thumbL', 'thumbR'].map((n) => B[n]));
 const HEAD_TOP = 0.19;                     // crown above the head joint
 const HEAD_JOINT = 1.56;                   // head joint above the ground
 const HIP = 0.95;
@@ -84,8 +98,8 @@ export function buildSkeleton({ height, legs = 1, shoulders = 1, hips = 1, head 
     const s = LEG.has(i) || i === 0 ? legScale : HEAD.has(i) || name === 'head' ? headScale : ARM.has(i) ? k : torso;
     scale[i] = s;
     let sx = s; let o = s;
-    if (name.startsWith('clav') || name === 'armL' || name === 'armR') { sx = k * shoulders; o = torso; }
-    if (name.startsWith('thigh')) sx = k * hips;
+    if (name.startsWith('clav') || name === 'armL' || name === 'armR' || name.startsWith('shld')) { sx = k * shoulders; o = torso; }
+    if (name.startsWith('thigh') || name === 'hipL' || name === 'hipR') sx = k * hips;
     if (name === 'head') o = torso;
     offset[i * 3] = x * sx; offset[i * 3 + 1] = y * o; offset[i * 3 + 2] = z * o;
   });

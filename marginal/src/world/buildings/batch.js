@@ -4,6 +4,7 @@
  * buffers are compacted rarely; when nothing fits they are compacted, a few pieces at a time, then grown.
  */
 import { Box3, BatchedMesh, BufferAttribute, BufferGeometry, Matrix4, Sphere, Vector3 } from 'three';
+import { cullPieces } from './culling.js';
 
 const ROUND = 256;                                  // vertices; reserved ranges are multiples of this
 const SLICE = 1.5;                                  // milliseconds of moving pieces between two yields
@@ -36,6 +37,7 @@ export class Batch {
     this.mesh.sortObjects = false;
     this.mesh.perObjectFrustumCulled = true;
     this.mesh.frustumCulled = false;                // culled piece by piece; the whole surrounds the player
+    this.culled = cullPieces(this.mesh);
     this.mesh.castShadow = casts;
     this.mesh.receiveShadow = !casts;
     if (casts) {
@@ -192,6 +194,7 @@ export class Batch {
     }
     mesh._nextVertexStart = vertex;
     mesh._nextIndexStart = first;
+    this.culled.forget();
     return true;
   }
 
@@ -219,6 +222,14 @@ export class Batch {
     this.live.delete(id);
     this.mesh.deleteInstance(id);
     this.free.push({ geometry, vertices, indices });
+  }
+
+  /**
+   * Once a frame, before the picture is drawn: a batch with nothing to show takes no draw call and no change of program.
+   * @param {import('three').Camera} camera @param {boolean} [mirrored] other cameras look at it too: hidden only when no piece is shown at all
+   */
+  settle(camera, mirrored = false) {
+    this.mesh.visible = mirrored ? this.culled.any() : this.culled.inView(camera);
   }
 
   /** @returns {{ pieces, visible, triangles, vertices, capacity, free, compactions, growths }} */

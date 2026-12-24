@@ -490,3 +490,28 @@ test('40 driving and 80 sleeping parked cars: at most 2 ms a tick', async () => 
   assert.ok(best <= 2, `median ${best}`);
   r.end();
 });
+
+test('a distant car feels the ground every other tick, and drives as one that is near', async () => {
+  // Bumps 0.3 m high every 40 m, on a slope.
+  const hills = await provingGround((x) => 20 + x * 0.03 + 0.15 * Math.sin((x * Math.PI * 2) / 40));
+  const drive = async (distant) => {
+    const r = await vehiclesRig({ world: hills, given: hills, at: [-300, 0] });
+    const v = r.spawn('hatch_a', { x: -300, z: 0, heading: EAST });
+    v.distant = distant;
+    let rays = 0; const { raycast } = r.physics;
+    r.physics.raycast = (...a) => { rays++; return raycast(...a); };
+    const ys = []; let worst = 0; let last = null;
+    for (let i = 0; i < 480; i++) {
+      r.run(v, H, { throttle: 0.5 });
+      const y = v.body.linvel().y; if (last !== null && i > 60) worst = Math.max(worst, Math.abs(y - last)); last = y;
+      ys.push(v.body.translation());
+    }
+    const out = { rays, x: ys.at(-1).x, speed: v.state.speed, worst, high: ys.reduce((m, p) => Math.max(m, Math.abs(p.y - hills.heightAt(p.x, p.z))), 0) };
+    r.end();
+    return out;
+  };
+  const near = await drive(false); const far = await drive(true);
+  assert.ok(far.rays < near.rays * 0.6, `${far.rays} of ${near.rays} rays`);
+  assert.ok(near.speed > 10 && Math.abs(far.speed - near.speed) < 0.3 && Math.abs(far.x - near.x) < 1, JSON.stringify([near, far]));
+  assert.ok(far.high < near.high + 0.03 && far.worst < near.worst + 0.15, JSON.stringify([near, far]));
+});

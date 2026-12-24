@@ -9,7 +9,8 @@ A.2, A.6. Receives shadows, never casts. Owns channel `terrain` (R) of `ctx.gfx.
 | `index.js` | the system: streaming, swaps, pools, commands. `KNOBS` at the top |
 | `grid.js` | patches with skirts, far chunks, backdrop rings (pure, Node) |
 | `maps.js` | class families, id packing, ring capacities (pure, Node) |
-| `painter.js` | canvases → coverage layers; `MapStore` |
+| `raster.js` | polygons → texels with exact coverage, mip levels (pure, Node) |
+| `painter.js` | `surf` polygons and wheel tracks → coverage layers; `MapStore` |
 | `looks.js` | `LOOKS`: colours, detail, relief, roughness of the 26 classes. **Tune the look here** |
 | `facts.js` | what the shader knows of a place besides its class: pattern and direction of paving, house walls, hollows, calm cells (pure, Node) |
 | `decals.js` | manholes, gullies, trenches, cracks, oil, tyre marks, leaves along the road graph and the kerbs; `Pavements`: the raised surface they lie on (pure but for `Decals`) |
@@ -64,10 +65,13 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 - Backdrop: rings around the world, spacing growing outwards. The innermost ring shares every far-grid node of the border.
 - Ground that lies wholly deeper than 9 m under the sea is not drawn near the camera; all-sea tiles never in the far field; all-sea quads
   of the backdrop neither. The `ocean` surface has to be opaque there.
-- **Coverage maps** as in DESIGN 6.4 (R road, G hardscape, B water, A sand; two opaque canvases, GPU merge, own mip chain
-  per layer; painted, uploaded and merged in strips of 64 or 128 rows; every polygon is cut to the strip, and the canvas is made to draw after a few hundred
-  corners, because browsers otherwise do all of it at the upload), in three texture arrays of 1024², 512² and 256² layers. A map reaches 4 m (LOD1: 8 m) beyond its square so that filtering shows
+- **Coverage maps** as in DESIGN 6.4 (R road, G hardscape, B water, A sand; filled by the processor, own mip chain
+  per layer, uploaded in rows of at most half a megabyte), in three texture arrays of 1024², 512² and 256² layers. A map reaches 4 m (LOD1: 8 m) beyond its square so that filtering shows
   no seam. The shader sharpens the border between the two strongest families to one pixel, measured across the edge.
+- **How a map is filled** (`raster.js`). Every edge of a polygon adds what it covers to a sheet of sums; the running sum of a row is then the share of each texel inside. The cost follows the length of
+  the outlines, not the area, so a 1024² map costs about twice a 512² one, and nothing waits for a canvas or a driver. Until 24 December the maps were drawn on canvases: 80 to 120 ms a quadrant where this takes 6 to 15.
+- **Which size.** Low and Medium within 100 m, High and Ultra within 150 m: 1024², else 512². A quadrant that comes near is painted again, as the last work of all (priority 2) and only below 17 m/s. A large
+  map is never made smaller while its quadrant stands, except when a near quadrant finds no layer free: then the farthest gives its own back.
 - **Additions to 6.4**, same formats:
   - The value in a channel is coverage × a `LEVEL` per class, so that classes of one family (asphalt and cobble, pavement and
     plaza) also meet in a crisp line, not on the 1 m grid. Wheel tracks are a shortfall of up to 6 % along the lanes.
@@ -132,7 +136,7 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 | backdrop spacing | 250 m | 250 m | 125 m | 125 m |
 | map, id and facts memory reserved | 44 MB | 57 MB | 82 MB | about 111 MB |
 
-Maps are reserved for the largest ring at `init`; staging strips (1.4 MB at 1024²) come on demand and are freed after 240 idle frames. The
+Maps are reserved for the largest ring at `init`; the texels of a layer in work (6 MB at 1024², and 4 MB of sums that all jobs share) are ordinary memory, come on demand and are freed after 900 idle frames. The 512² store has one layer more than the ring needs: a near and a far quadrant change places through it. Id and facts textures have no copy in memory. The
 material library (`docs/systems/matlib.md`, 33.3 MB, Low 5.0) is one copy shared with `buildings`. All world systems at the square of Cascais, High at 1280 × 720:
 430 MB tracked, Low at 960 × 540: 122 MB, the library once in both.
 

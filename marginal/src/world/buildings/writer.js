@@ -14,7 +14,10 @@ const LAYOUTS = {
   shadow: [['position', Float32Array, 3, false]],
 };
 
-const clampCm = (v) => Math.max(-32768, Math.min(32767, Math.round(v * 100)));
+const clampCm = (v) => {
+  const c = Math.round(v * 100);
+  return c < -32768 ? -32768 : c > 32767 ? 32767 : c;
+};
 
 export class Writer {
   /** @param {'wall'|'solid'|'shadow'} layout */
@@ -28,6 +31,19 @@ export class Writer {
     this.last = [];
     this.data = this.layout.map(([, Type, size]) => new Type(this.capacity * size));
     this.columns = Object.fromEntries(this.layout.map(([name], k) => [name, k]));
+    this._name();
+  }
+
+  /** The arrays by name: `vertex` is called some hundred thousand times a tile. */
+  _name() {
+    const of = (name) => this.data[this.layout.findIndex((l) => l[0] === name)] || null;
+    this.position = of('position');
+    this.normal = of('normal');
+    this.uv = of('aUv');
+    this.look = of('aLook');
+    this.tint = of('aTint');
+    this.bay = of('aBay');
+    this.more = of('aMore');
   }
 
   _grow() {
@@ -37,26 +53,31 @@ export class Writer {
       next.set(old);
       return next;
     });
+    this._name();
   }
 
   /** One vertex. `u`, `v` in metres; the byte columns are `[a, b, c, d]`. @returns {number} its index */
   vertex(x, y, z, normal, u, v, look, tint, bay, more) {
     if (this.n === this.capacity) this._grow();
-    const { n, data, columns } = this;
-    data[0][3 * n] = x;
-    data[0][3 * n + 1] = y;
-    data[0][3 * n + 2] = z;
-    if (data.length > 1) {
-      for (let k = 0; k < 3; k++) data[1][4 * n + k] = Math.round(normal[k] * 127);
-      data[2][2 * n] = clampCm(u);
-      data[2][2 * n + 1] = clampCm(v);
-      for (let k = 0; k < 4; k++) {
-        data[columns.aLook][4 * n + k] = look[k];
-        data[columns.aTint][4 * n + k] = tint[k];
-        if (bay) {
-          data[columns.aBay][4 * n + k] = bay[k];
-          data[columns.aMore][4 * n + k] = more[k];
-        }
+    const { n, position } = this;
+    position[3 * n] = x;
+    position[3 * n + 1] = y;
+    position[3 * n + 2] = z;
+    const { normal: to } = this;
+    if (to) {
+      const k = 4 * n;
+      to[k] = Math.round(normal[0] * 127);
+      to[k + 1] = Math.round(normal[1] * 127);
+      to[k + 2] = Math.round(normal[2] * 127);
+      this.uv[2 * n] = clampCm(u);
+      this.uv[2 * n + 1] = clampCm(v);
+      const { look: l, tint: t } = this;
+      l[k] = look[0]; l[k + 1] = look[1]; l[k + 2] = look[2]; l[k + 3] = look[3];
+      t[k] = tint[0]; t[k + 1] = tint[1]; t[k + 2] = tint[2]; t[k + 3] = tint[3];
+      if (bay) {
+        const { bay: b, more: m } = this;
+        b[k] = bay[0]; b[k + 1] = bay[1]; b[k + 2] = bay[2]; b[k + 3] = bay[3];
+        m[k] = more[0]; m[k + 1] = more[1]; m[k + 2] = more[2]; m[k + 3] = more[3];
       }
     }
     return this.n++;
@@ -132,7 +153,13 @@ function pack(piece) {
   piece.origin = [0, 1, 2].map((k) => (box[k] + box[k + 3]) / 2);
   piece.unit = Math.max(1 / 1024, box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 65000;
   const array = new Int16Array((p.length / 3) * 4);
-  for (let i = 0, j = 0; i < p.length; i += 3, j += 4) for (let k = 0; k < 3; k++) array[j + k] = Math.round((p[i + k] - piece.origin[k]) / piece.unit);
+  const [x, y, z] = piece.origin;
+  const { unit } = piece;
+  for (let i = 0, j = 0; i < p.length; i += 3, j += 4) {
+    array[j] = Math.round((p[i] - x) / unit);
+    array[j + 1] = Math.round((p[i + 1] - y) / unit);
+    array[j + 2] = Math.round((p[i + 2] - z) / unit);
+  }
   piece.attributes.position = { array, itemSize: 4, normalized: false };
 }
 

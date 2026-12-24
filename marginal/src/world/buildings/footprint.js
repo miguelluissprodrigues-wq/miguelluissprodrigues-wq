@@ -27,8 +27,31 @@ export function massIndex(bld) {
   return map;
 }
 
+const boxes = new WeakMap();
+/** Bounds x0, z0, x1, z1 of the outer ring of every record of a tile, worked out once. */
+export function boxesOf(bld) {
+  let box = boxes.get(bld);
+  if (box) return box;
+  box = new Float32Array(4 * bld.count);
+  for (let i = 0; i < bld.count; i++) {
+    let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let v = bld.vertStart[bld.ringStart[i]], e = bld.vertStart[bld.ringStart[i] + 1]; v < e; v++) {
+      x0 = Math.min(x0, bld.xz[2 * v]);
+      x1 = Math.max(x1, bld.xz[2 * v]);
+      z0 = Math.min(z0, bld.xz[2 * v + 1]);
+      z1 = Math.max(z1, bld.xz[2 * v + 1]);
+    }
+    box.set([x0, z0, x1, z1], 4 * i);
+  }
+  boxes.set(bld, box);
+  return box;
+}
+
 /** Is (x, z) inside the outer ring of record i? */
 export function insideOuter(bld, i, x, z) {
+  const box = boxesOf(bld);
+  const b = 4 * i;
+  if (x < box[b] - 0.01 || z < box[b + 1] - 0.01 || x > box[b + 2] + 0.01 || z > box[b + 3] + 0.01) return false;
   const r = bld.ringStart[i];
   const { xz } = bld;
   let inside = false;
@@ -45,15 +68,9 @@ export class FootprintGrid {
   constructor(bld) {
     this.bld = bld;
     this.cells = new Map();
-    const { xz } = bld;
+    const box = boxesOf(bld);
     for (let i = 0; i < bld.count; i++) {
-      let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (let v = bld.vertStart[bld.ringStart[i]], e = bld.vertStart[bld.ringStart[i] + 1]; v < e; v++) {
-        x0 = Math.min(x0, xz[2 * v]);
-        x1 = Math.max(x1, xz[2 * v]);
-        z0 = Math.min(z0, xz[2 * v + 1]);
-        z1 = Math.max(z1, xz[2 * v + 1]);
-      }
+      const [x0, z0, x1, z1] = box.subarray(4 * i, 4 * i + 4);
       for (let cx = Math.floor(x0 / GRID); cx <= Math.floor(x1 / GRID); cx++) {
         for (let cz = Math.floor(z0 / GRID); cz <= Math.floor(z1 / GRID); cz++) {
           const key = cx * 65536 + cz;

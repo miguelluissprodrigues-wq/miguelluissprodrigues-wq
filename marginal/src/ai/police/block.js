@@ -14,7 +14,7 @@ export class Block {
    */
   constructor(sys, spot, rules, { make, officer, kit, traffic, random, exit = false }) {
     Object.assign(this, { sys, kit, x: spot.x, z: spot.z, heading: spot.heading, width: spot.width, edges: spot.edges, exit, age: 0, passed: 0 });
-    const { ctx, physics } = sys;
+    const { physics } = sys;
     this.y = physics.groundAt(spot.x, spot.z);
     const side = spot.side ?? (random() < 0.5 ? -1 : 1);
     this.gapSide = side;
@@ -22,35 +22,47 @@ export class Block {
     const kinds = [rules.heavy && !exit ? 'intervention' : 'patrol', 'patrol', 'patrol', 'patrol'];
     const chosen = kinds.slice(0, Math.min(kinds.length, howMany(spot.width, kinds.map((k) => SIZES[k]), this.gap)));
     const c = Math.cos(spot.heading); const s = Math.sin(spot.heading);
-    this.units = closeRoad(spot.width, chosen.map((k) => SIZES[k]), this.gap, side).map((p) => {
-      const x = spot.x + c * p.s + s * p.a; const z = spot.z + s * p.s - c * p.a;
-      const u = make(chosen[p.unit], { x, z, heading: wrap(spot.heading + p.turn) }, { driver: false });
-      u.mode = 'block'; u.siren = true;
-      return u;
-    });
-    this.officers = [];
-    for (let i = 0; i < (exit ? 0 : rules.heavy ? 2 : 1); i++) {                              // behind the vehicles, on the side away from the gap
-      const k = -side * (spot.width / 2 + 1.1 + i * 0.4); const a = 5 + i * 2.4;
-      const x = spot.x + c * k + s * a; const z = spot.z + s * k - c * a;
-      const o = officer(rules.heavy ? 'intervention' : 'patrol', { x, z, y: physics.groundAt(x, z), heading: spot.heading + Math.PI });
-      if (o) this.officers.push(o);
-    }
-    this.strip = null;
-    if (rules.spikes && !exit) {                                                            // across the lane of the vehicles, not across the gap
-      const w = spot.width + 0.4 - this.gap;
-      const k = -side * ((spot.width + 0.4) / 2 - w / 2); const a = -13;
-      this.strip = { x: spot.x + c * k + s * a, z: spot.z + s * k - c * a, half: w / 2, mesh: null };
-      this.strip.y = physics.groundAt(this.strip.x, this.strip.z);
-      this.strip.mesh = kit?.strip(this.strip, spot.heading) ?? null;
-    }
-    this.cones = kit?.cones(this, physics) ?? null;
+    this.units = []; this.officers = []; this.strip = null; this.cones = null;
     this.free = traffic.reserve?.({ edges: spot.edges }) ?? null;
-    ctx.systems.audio?.play?.('whistle', { x: this.x, y: this.y + 1.5, z: this.z });
+    /** What is still to come, last first: one thing a tick, because each is up to a millisecond of work. */
+    this.todo = [];
+    const { todo } = this;
+    todo.push(() => {
+      this.cones = kit?.cones(this, physics) ?? null;
+      sys.ctx.systems.audio?.play?.('whistle', { x: this.x, y: this.y + 1.5, z: this.z });
+    });
+    if (rules.spikes && !exit) {                                                            // across the lane of the vehicles, not across the gap
+      todo.push(() => {
+        const w = spot.width + 0.4 - this.gap;
+        const k = -side * ((spot.width + 0.4) / 2 - w / 2); const a = -13;
+        const strip = { x: spot.x + c * k + s * a, z: spot.z + s * k - c * a, half: w / 2, mesh: null };
+        strip.y = physics.groundAt(strip.x, strip.z);
+        strip.mesh = kit?.strip(strip, spot.heading) ?? null;
+        this.strip = strip;
+      });
+    }
+    for (let i = exit ? 0 : rules.heavy ? 2 : 1; i-- > 0;) {                                 // behind the vehicles, on the side away from the gap
+      todo.push(() => {
+        const k = -side * (spot.width / 2 + 1.1 + i * 0.4); const a = 5 + i * 2.4;
+        const x = spot.x + c * k + s * a; const z = spot.z + s * k - c * a;
+        const o = officer(rules.heavy ? 'intervention' : 'patrol', { x, z, y: physics.groundAt(x, z), heading: spot.heading + Math.PI });
+        if (o) this.officers.push(o);
+      });
+    }
+    for (const p of closeRoad(spot.width, chosen.map((k) => SIZES[k]), this.gap, side).reverse()) {
+      todo.push(() => {
+        const u = make(chosen[p.unit], { x: spot.x + c * p.s + s * p.a, z: spot.z + s * p.s - c * p.a, heading: wrap(spot.heading + p.turn) }, { driver: false });
+        u.mode = 'block'; u.siren = true;
+        this.units.push(u);
+      });
+    }
+    todo.pop()();
   }
 
   /** @returns {boolean} false when it can go */
   tick(h, him, level) {
     this.age += h;
+    if (this.todo.length) this.todo.pop()();
     const dx = him.x - this.x; const dz = him.z - this.z; const d = hyp(dx, dz);
     const along = dx * Math.sin(this.heading) - dz * Math.cos(this.heading);
     if (along > 8 && !this.exit) this.passed += h;
@@ -72,6 +84,7 @@ export class Block {
 
   /** The vehicles stay units that nobody needs; index.js takes them away out of sight. */
   end() {
+    this.todo.length = 0;
     this.free?.(); this.free = null;
     if (this.strip?.mesh) this.kit.drop(this.strip.mesh);
     if (this.cones) this.kit.drop(this.cones);

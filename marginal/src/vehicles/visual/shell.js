@@ -437,7 +437,9 @@ export class Shell {
         return r.map(([x, y]) => (pane ? chunk.v(side * x, y, n + this.z0, x / r[first][0], lower, 1) : chunk.v(side * x, y, n + this.z0, 0, clamp((y - yB) / Math.max(yr - yB, 0.01), 0, 1), 0)));
       });
       const quad = (p, q, r, t, s) => (side > 0 ? chunk.quad(p, q, r, t, s) : chunk.quad(p, t, r, q, s));
+      yield;
       for (let j = 0; j + 1 < st.length; j++) {
+        if (j % 16 === 15) yield;
         const cav = Boolean(st[j].cav && st[j + 1].cav) || (st[j].n === st[j + 1].n && Boolean(st[j].cav || st[j + 1].cav));
         for (let i = 0; i + 1 < m; i++) {
           const s = pick(rows[i], st[j].n, st[j + 1].n, (rings[j][i][1] + rings[j][i + 1][1] + rings[j + 1][i][1] + rings[j + 1][i + 1][1]) / 4, cav);

@@ -110,7 +110,7 @@ export const RESPONSE = [
   { units: {}, every: 0 },
   { units: { patrol: 1 }, every: 0, skill: 0.9 },
   { units: { patrol: 2, traffic: 1 }, every: 7, skill: 0.57, box: true },
-  { units: { patrol: 2, traffic: 1, detective: 1 }, every: 9, skill: 0.57, box: true, pit: 14, block: 1, blockEvery: 38, arms: true },
+  { units: { patrol: 2, traffic: 1, detective: 1 }, every: 9, skill: 0.76, box: true, pit: 14, block: 1, blockEvery: 38, arms: true },
   { units: { patrol: 3, detective: 2, traffic: 1, intervention: 1 }, every: 6, skill: 0.9, box: true, pit: 8, block: 1, blockEvery: 30, heavy: true, spikes: true, arms: true, heli: true },
   { units: { patrol: 4, intervention: 2, detective: 2, traffic: 2 }, every: 4, skill: 1, box: true, pit: 5, block: 2, blockEvery: 20, heavy: true, spikes: true, arms: true, heli: true, close: true },
 ];
@@ -125,6 +125,21 @@ export const TIERS = {
   high: { units: [2, 2, 3, 4, 7, 9], closed: 4, patrols: 2, officers: 7, posts: 2, appear: 280 },
   ultra: { units: [2, 2, 3, 4, 7, 9], closed: 4, patrols: 2, officers: 7, posts: 2, appear: 350 },
 };
+
+/** On a phone each of them costs four times the script: fewer at once, the same kinds (docs/PHONE.md 5). */
+export const PHONE_TIERS = {
+  low: { ...TIERS.low, units: [1, 2, 3, 3, 4, 5], officers: 3 },
+  medium: { ...TIERS.medium, units: [1, 2, 3, 3, 5, 6], closed: 2, officers: 4, posts: 1 },
+  high: { ...TIERS.high, units: [1, 2, 3, 4, 5, 7], closed: 3, patrols: 1, officers: 5 },
+  ultra: { ...TIERS.ultra, units: [1, 2, 3, 4, 6, 8], closed: 3, patrols: 1, officers: 6 },
+};
+/** What the pace keeper sheds (`police.units`): a vehicle at levels 3 to 5, an officer, a street, the second at a post. Up to level 2 nothing: that is the pursuit itself. */
+const LESS = (row) => ({ ...row, units: row.units.map((n, level) => (level < 3 ? n : Math.max(3, n - 1 - Math.floor(level / 5)))), officers: Math.max(3, row.officers - 2), closed: Math.max(1, row.closed - 1), patrols: 1, posts: 1 });
+/** The row in force. @param {string} quality @param {boolean} phone @param {number} shed 0, 1 */
+export function tierRow(quality, phone, shed = 0) {
+  const row = (phone ? PHONE_TIERS : TIERS)[quality] ?? TIERS.low;
+  return shed ? LESS(row) : row;
+}
 
 export const POLICE = {
   spawn: { near: 85, far: 260, clear: 9, ahead: 0.5 },        // m; nothing within `ahead` rad of his nose nearer than 160 m

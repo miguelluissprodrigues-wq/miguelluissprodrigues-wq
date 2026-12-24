@@ -56,7 +56,7 @@ export class Unlock {
     this.contexts = 0; this.tries = 0;
     /** The last thing that went wrong, as text, and how many did. */
     this.error = ''; this.errors = 0;
-    this._refused = 0; this._asked = null; this._seen = null; this._peeks = 0; this._peeking = false; this._last = null;
+    this._refused = 0; this._asked = null; this._seen = null; this._peeks = 0; this._peeking = false;
     this._onState = () => this._state();
   }
 
@@ -135,7 +135,7 @@ export class Unlock {
   /** A call or an alarm ended, or the system took the sound away for a moment. Core stops it itself only when the page is hidden. */
   _state() {
     const c = this.context; if (!c || !this.wanted || !this.visible()) return;
-    if (c.state === 'interrupted' || c.state === 'suspended') { this._last = c.state; this._seen = null; this._asked ??= this.now(); this._call(c, 'resume', true); this._peek(); }
+    if (c.state === 'interrupted' || c.state === 'suspended') { this._seen = null; this._asked ??= this.now(); this._call(c, 'resume', true); this._peek(); }
   }
 
   /** Look at the clocks. As often as one likes; from a frame, from a timer, before a gesture. */

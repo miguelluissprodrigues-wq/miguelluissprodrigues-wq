@@ -15,3 +15,17 @@ export const KNOBS = {
   high: { cars: 64, dynamic: 40, radius: 360, appear: 270, real: 120, parked: 170, bodies: 80, reach: 210, variety: null, trainGlow: true },
   ultra: { cars: 84, dynamic: 48, radius: 450, appear: 350, real: 150, parked: 260, bodies: 100, reach: 280, variety: null, trainGlow: true },
 };
+
+/**
+ * On a phone (docs/PHONE.md): fewer of each. A real vehicle costs a phone about as much script as ten on rails, and one beyond 55 m
+ * looks the same on rails; what is lost is that it can be hit from afar, by somebody else than the player.
+ */
+export const PHONE_KNOBS = {
+  low: { ...KNOBS.low, cars: 18, dynamic: 7, real: 38, parked: 30, bodies: 18, reach: 90 },
+  medium: { ...KNOBS.medium, cars: 30, dynamic: 10, radius: 270, real: 48, parked: 70, bodies: 34, reach: 130 },
+  high: { ...KNOBS.high, cars: 42, dynamic: 12, radius: 300, appear: 230, real: 55, parked: 110, bodies: 44, reach: 160 },
+  ultra: { ...KNOBS.ultra, cars: 54, dynamic: 16, radius: 340, appear: 260, real: 65, parked: 150, bodies: 60, reach: 190 },
+};
+
+/** The table this device goes by. @param {{ phone?: boolean }} config */
+export const tableOf = (config) => (config.phone ? PHONE_KNOBS : KNOBS);

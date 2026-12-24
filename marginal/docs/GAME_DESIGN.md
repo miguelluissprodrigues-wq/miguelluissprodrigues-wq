@@ -763,7 +763,7 @@ nothing saved is lost.
 ### C2. Tone
 A crime caper with real stakes: sun, salt, dry humour, small-town loyalties, and a town
 that answers back. The player can steal cars, fight, carry firearms and run from the
-police. Violence is stylised and without gore; hurting bystanders is never rewarded and
+police. Violence is shown with blood and gore in the game's drawn style (C10); hurting bystanders is never rewarded and
 always raises the alert.
 
 ### C3. The first full build
@@ -909,3 +909,23 @@ the bay, a table at the Casino. They remember what the player did to them.
 
 Rules: everyone is invented; nothing rewards hurting bystanders; an active alert
 changes or cancels a happening; everything is seeded and can be saved.
+
+### C10. Guns, blood and gore (added 24 December — replaces the "without gore" of C2)
+The owner asked for it in these words: "we need guns, blood, gore". Combat is shown as
+what it is, in the game's own drawn style:
+- **Guns** as C3.5 says: the invented set, with weight, recoil, muzzle flash, casings,
+  tracers at night, holes and chips where rounds land, glass that breaks, tyres that burst.
+- **Blood:** a burst where a round or a blow lands, in the direction of the hit; spatter
+  on the ground, on walls and on vehicles behind the person; a wound that shows on the
+  body where it was hit and darkens; a pool that spreads under someone who stays down;
+  prints from shoes and tyres that went through it. A vehicle that hits a person carries
+  the mark. The player's own hurt shows on his figure and at the edge of the screen.
+- **Gore:** people react to where they are hit (a leg gives way, an arm hangs, a head
+  shot drops them at once); at close range the shotgun and anything that explodes can
+  take a limb; the dead lie where they fell for a while before the town tidies up.
+- **Setting:** "Blood and gore": full (the default), reduced (bursts and falls, no
+  pools, wounds or lost limbs) and off (dust and sparks only). Reduced is also what the
+  pace keeper falls back to when a phone is short of time.
+- **Unchanged:** every character is invented; hurting bystanders pays nothing and raises
+  the alert at once; children are not in the game; nothing is cruel for its own sake in
+  missions.

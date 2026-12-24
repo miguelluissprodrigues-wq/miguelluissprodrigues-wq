@@ -9,7 +9,7 @@ const N = { D4: 293.66, Fs4: 369.99, A4: 440, B4: 493.88, D5: 587.33, E5: 659.26
 
 /** A plucked note: partials that die the sooner the higher they are, and a touch of the finger. */
 export function* pluck(b, sr, f, { at = 0, gain = 1, ring = 0.5 }) {
-  for (const [m, g, k] of [[1, 1, 1], [2.003, 0.45, 0.62], [3.01, 0.2, 0.4], [4.03, 0.12, 0.25], [6.1, 0.05, 0.14]]) yield* tone(b, sr, { f: f * m, a: (t) => gain * g * Math.min(1, t / 0.002) * Math.exp(-t * 5 / (ring * k)), from: at });
+  for (const [m, g, k] of [[1, 1, 1], [2.003, 0.45, 0.62], [3.01, 0.2, 0.4], [4.03, 0.12, 0.25], [6.1, 0.05, 0.14]]) yield* tone(b, sr, { f: f * m, a: (t) => gain * g * Math.min(1, t / 0.002) * Math.exp(-t * 5 / (ring * k)), from: at, seconds: 2 * ring * k });     // 87 dB down: over
   return b;
 }
 const notes = (seconds, list, o = {}) => function* (sr, seed) {

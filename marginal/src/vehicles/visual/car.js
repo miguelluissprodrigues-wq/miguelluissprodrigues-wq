@@ -163,7 +163,7 @@ export function* buildCar(b, entry, design, level) {
   yield;
   mirrors(b, shell, design, S, near, hero);
   yield;
-  if (near || design.open) interior(b, shell, entry, design, S, level);
+  if (near || design.open) yield* interior(b, shell, entry, design, S, level);
   yield;
   yield* livery(b, shell, design, S, { side, top, F, R }, near);
 }
@@ -307,6 +307,7 @@ function* bumpers(b, shell, design, S, F, R, near, hero) {
       b.both(() => patch(b, surf, rect(0.3, y - 0.075, 0.345, y + 0.085), tagged(S.chrome, i ? TAG.bumperR : TAG.bumperF), { nu: 2, nv: 3, off: 0.062, bulge: 0.012, round: 0.4, skirt: 0.03 }));
     }
   }
+  yield;
   const fTag = (s) => tagged(s, TAG.bumperF);
   // Openings lie on the bumper, and on its black lower half where it has one (that is 0.02 out).
   const onBumper = (y, i) => (design.bumper && y < design.bumper[i] ? (y < (design.bumperBlack ?? 0) && design.bumperBlack < 1 ? 0.027 : 0.02) + lift : 0.005 + lift);
@@ -316,16 +317,20 @@ function* bumpers(b, shell, design, S, F, R, near, hero) {
   if (g) {
     const s = g.bars === 'slats' ? { ...S.grille, shade: 0 } : g.bars === 'wide' ? { ...S.grille, shade: 128 } : S.grille;
     if (g.chrome) open({ ...g, a: g.a + 0.02, y0: g.y0 - 0.018, y1: g.y1 + 0.018 }, S.chrome, { off: 0.006, skirt: 0.01 });
+    yield;
     if (g.frame) {                                            // a dark surround, and a bright lip below it on the better cars
       open({ ...g, a: g.a + 0.024, y0: g.y0 - 0.02, y1: g.y1 + 0.016 }, S.gloss, near ? { off: 0.0195, skirt: 0.024, edge: S.edge, nu: 8, nv: 2, round: 0.1 } : { off: onBumper(g.y0, 0) - 0.003 });   // one slab, over the step from the body to the bumper
       if (near && design.chromeLine) patch(b, F, rect(-g.a * g.taper, g.y0 - 0.016, g.a * g.taper, g.y0 - 0.006), S.chrome, { nu: 8, nv: 1, off: 0.028, skirt: 0.008 });
     }
+    yield;
     open(g, s, g.chrome ? { off: onBumper(g.y0, 0) + 0.008 } : g.frame && near ? { off: 0.0235, nu: 8, nv: 2 } : { ...laid(onBumper(g.y0, 0)), nu: near ? 6 : 4, nv: near ? 2 : 1 });
   }
+  yield;
   if (design.intake) {
     open(design.intake, fTag(S.grille), { ...laid(onBumper(design.intake.y0, 0)), nu: near ? 6 : 4, nv: near ? 2 : 1 });
     if (design.intake.skid) patch(b, F, rect(-design.intake.a, design.front.botTip + 0.01, design.intake.a, design.intake.y0 - 0.01), fTag(style({ mat: MAT.rim, color: 0x9ea2a5 })), { nu: near ? 8 : 3, nv: 1, off: 0.031 + lift, skirt: 0.014 });
   }
+  yield;
   if (design.sideIntake) {
     const i = design.sideIntake;
     b.both(() => patch(b, F, [[i.a0, i.y0], [i.a1, i.y0], [i.a1 - 0.03, i.y1], [i.a0 + 0.05, i.y1]], fTag(S.grille), { nu: 4, nv: 2, ...laid(0.02 + lift) }));
@@ -342,7 +347,7 @@ function* bumpers(b, shell, design, S, F, R, near, hero) {
       if (r) patch(b, F, rect(x - r, y - r, x + r, y + r), fTag({ ...style({ mat: MAT.lens, lamp: LAMP.fogF, color: lensColor(2 * r) }), shade: 6 }), near ? { nu: hero ? 5 : 3, nv: hero ? 5 : 3, off: onBumper(n?.y0 ?? y, 0) + 0.004, round: 1, bulge: 0.008 } : { nu: 1, nv: 1, off: onBumper(y, 0) + 0.008 });
     });
   }
-  if (design.diffuser) patch(b, R, rect(-0.6, design.rear.botTip + 0.01, 0.6, design.rear.botTip + 0.11), tagged(S.trim, TAG.bumperR), { nu: near ? 10 : 4, nv: 1, off: 0.024 + lift, skirt: 0.01, edge: tagged(S.edge, TAG.bumperR) });
+  if (design.diffuser) patch(b, R, rect(-0.6, design.rear.botTip + 0.01, 0.6, design.rear.botTip + 0.11), tagged(S.trim, TAG.bumperR), { nu: near ? 7 : 4, nv: 1, off: 0.024 + lift, skirt: 0.01, edge: tagged(S.edge, TAG.bumperR) });
   if (design.rearMesh) patch(b, R, rect(-0.72, 0.6, 0.72, 0.71), S.grille, { nu: 8, nv: 1, ...laid(0.006 + lift) });
 }
 
@@ -461,6 +466,7 @@ function* gaps(b, shell, design, S, { side, top, F, R }, near, hero) {
   yield;
   if (design.rearDoors) {
     line(R, [[0, 0.6], [0, 2.1]], 0.01);
+    yield;
     patch(b, R, rect(0.05, 1.0, 0.11, 1.2), S.trim, { nu: 1, nv: 1, off: 0.03, skirt: 0.03 });
     b.both(() => patch(b, R, [[0.1, 1.32], [0.76, 1.32], [0.7, 1.92], [0.1, 1.92]], S.dark, { nu: 4, nv: 4, off: 0.008, round: 0.08 }));
   } else if (design.backlight && !design.deck && !design.bed) {
@@ -551,9 +557,9 @@ function* extras(b, shell, design, S, { side, top, F, R }, near, hero) {
   if (design.skirt && near) {
     const n0 = shell.dims.overhangF + shell.archR + 0.05; const n1 = shell.dims.overhangF + shell.dims.wheelbase - shell.archR - 0.05;
     const y = shell.section((n0 + n1) / 2).yb;
-    b.both(() => patch(b, side, rect(n0, y + 0.004, n1, y + 0.05), S.trim, { nu: 10, nv: 1, off: 0.016, skirt: 0.024, edge: S.edge }));
+    b.both(() => patch(b, side, rect(n0, y + 0.004, n1, y + 0.05), S.trim, { nu: 5, nv: 1, off: 0.016, skirt: 0.024, edge: S.edge }));
     const f = design.front.botTip;
-    patch(b, F, rect(-0.66, f + 0.004, 0.66, f + 0.028), tagged(S.trim, TAG.bumperF), { nu: 14, nv: 1, off: 0.034, skirt: 0.024, edge: tagged(S.edge, TAG.bumperF) });
+    patch(b, F, rect(-0.66, f + 0.004, 0.66, f + 0.028), tagged(S.trim, TAG.bumperF), { nu: 10, nv: 1, off: 0.034, skirt: 0.024, edge: tagged(S.edge, TAG.bumperF) });
   }
   if (design.clad && !design.slide && near) b.both(() => patch(b, side, rect(shell.dims.overhangF + shell.archR + 0.08, design.clad - 0.02, shell.dims.overhangF + shell.dims.wheelbase - shell.archR - 0.08, design.clad + 0.06), S.trim, { nu: 10, nv: 1, off: 0.014, skirt: 0.018, skin: true }));
   if (near && !design.open && !design.bus && !design.engineCover) {   // aerial
@@ -659,7 +665,7 @@ export function carCockpit(shell, entry, design) {
   };
 }
 
-function interior(b, shell, entry, design, S, level) {
+function* interior(b, shell, entry, design, S, level) {
   const near = level === 'near' || level === 'hero';
   const { seats } = entry;
   const d = seats[0];
@@ -696,7 +702,9 @@ function interior(b, shell, entry, design, S, level) {
     }
     for (const x of [-half * 0.86, half * 0.86]) box(b, [x, dashY - 0.06, wheelZ - 0.1], [0.12, 0.06, 0.02], 0, S.gloss);
   }
+  yield;
   steeringWheel(b, [wheel.x, wheel.y, wheel.z], wheel.tilt, level, wheel.radius);
+  yield;
   // Seats: front ones apart, rear bench as one.
   const rows = new Map();
   seats.forEach((s) => { const key = Math.round(s.z * 4); rows.set(key, [...(rows.get(key) ?? []), s]); });
@@ -706,6 +714,7 @@ function interior(b, shell, entry, design, S, level) {
   } else {
     let first = true;
     for (const list of rows.values()) {
+      yield;
       if (first || van) for (const p of list) seat(b, p, van && !first ? 'mid' : level, { color, w: van ? 0.42 : 0.5, base: Math.max(p.y - 0.2 - floorY, 0) });
       else {
         const p = list[0]; const last = list[list.length - 1]; const x = (p.x + last.x) / 2; const w = Math.abs(last.x - p.x) + 0.5;
@@ -715,10 +724,11 @@ function interior(b, shell, entry, design, S, level) {
       first = false;
     }
   }
-  seats.forEach((p, i) => {
+  for (const [i, p] of seats.entries()) {
+    yield;
     const hands = i === 0 ? [[p.x + 0.16, Math.min(dashY, d.y + 0.42) + 0.02, wheelZ + 0.03], [p.x - 0.16, Math.min(dashY, d.y + 0.42) + 0.02, wheelZ + 0.03]] : undefined;
     occupant(b, p, i, near && i === 0 ? 'near' : 'mid', { hands, back: van ? 0.12 : 0.24, legs: near, floor: floorY });
-  });
+  }
 }
 
 // --- liveries ---------------------------------------------------------------------------

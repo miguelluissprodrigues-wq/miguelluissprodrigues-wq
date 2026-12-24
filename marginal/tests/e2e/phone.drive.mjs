@@ -28,6 +28,7 @@ const play = async ({ page, game, touch }) => {
     cmd['traffic.force'](0);
     traffic.reserve({ x: focus.x, z: focus.z, r: 20000 });      // and nobody parks
     cmd['traffic.clear'](focus.x, focus.z, 5000);
+    cmd['freedrive.reset']();                                   // the game begins on foot, this test at the wheel
   });
   await game.step(20);
   await game.settle();
@@ -73,7 +74,7 @@ async function street(phone) {
     await thumbs.stop();
 
     // Look round with a third finger while the car goes; the camera comes back by itself.
-    const yaw = () => game.eval(() => window.__game.ctx.debug.cam.pose.yaw);
+    const yaw = () => game.eval(() => window.__game.cmd['player.state']().yaw);
     await thumbs.hold(['throttle']);
     await game.step(20);
     const before = await yaw();
@@ -93,14 +94,20 @@ async function street(phone) {
 
     // The menu.
     await openPage(session, 'freedrive');
-    await touch.tap('#shell .row[data-id=weather] button[data-value=rain]');
+    await touch.tap('#shell .row[data-id=weather] .go');
+    await touch.tap('#shell .row[data-id=rain] .go');
     assert.equal(await game.eval(() => window.__game.ctx.env.weather.kind), 'rain');
+    await touch.tap('#shell .bar');
     await touch.tap('#shell .row[data-id=vehicle] .go');
     await touch.tap('#shell .row[data-id=van_a] .go');
     await game.step(6);
+    assert.equal(await game.eval(() => window.__game.ctx.time.paused), false);
+    // It is brought to the kerb; his own stays with him until he takes the other.
+    assert.deepEqual(await game.eval(() => { const { freedrive } = window.__game.ctx.systems; return [freedrive.waiting?.type, freedrive.car.type]; }), ['van_a', 'hatch_a']);
+    await game.eval(() => { const { player, freedrive } = window.__game.ctx.systems; player.enter(freedrive.waiting, { now: true }); });
+    await game.step(6);
     s = await thumbs.state();
     assert.equal(s.type, 'van_a');
-    assert.equal(await game.eval(() => window.__game.ctx.time.paused), false);
     const from = await thumbs.state();
     await thumbs.hold(['throttle']);
     await game.step(120);

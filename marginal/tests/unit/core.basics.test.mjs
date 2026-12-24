@@ -69,6 +69,49 @@ test('scheduler: run respects its budget but always makes progress; urgent work 
   assert.ok(steps > 1);
 });
 
+test('scheduler: with a focus, tile jobs go by distance, ahead before behind, a tile before its quadrants', () => {
+  const s = new JobScheduler();
+  const log = [];
+  const tile = (ix, iz) => ({ alive: true, x0: ix * 500, z0: iz * 500, x1: ix * 500 + 500, z1: iz * 500 + 500 });
+  const add = (name, t, q, priority, after) => s.add(function* () { log.push(name); yield; }, { tile: t, q, priority, after });
+  const here = tile(0, 0); const ahead = tile(2, 0); const behind = tile(-2, 0);
+  add('far', tile(9, 0), null, 2);
+  add('behind', behind, 1, 1);
+  add('decal', here, 0, 2);
+  add('later', here, 0, 1, 3000);
+  add('ahead.quad', ahead, 0, 1);
+  add('here.quad', here, 1, 1);
+  add('ahead.tile', ahead, null, 2);
+  add('here.tile', here, null, 2);
+  add('here.collider', here, 1, 0);
+  s.focus(250, 250, 30, 0);
+  s.flush();
+  assert.deepEqual(log, ['here.collider', 'here.tile', 'here.quad', 'decal', 'ahead.tile', 'ahead.quad', 'behind', 'far', 'later']);
+  add('x', ahead, 0, 1);
+  assert.equal(s.waiting(100), 0);
+  assert.ok(s.waiting(800) >= 0 && s.nearest > 350);
+  s.focus(1000, 250);
+  assert.ok(s.nearest <= 0);
+});
+
+test('scheduler: the background gets its share while the world never stops, one system no more than another', (t) => {
+  let ms = 0;                                       // a clock of our own: the machine is shared
+  t.mock.method(performance, 'now', () => ms);
+  const s = new JobScheduler();
+  const spent = { world: 0, a: 0, b: 0, dents: 0 };
+  const work = (k, by) => { ms += by; spent[k] += by; };
+  s.focus(0, 0);
+  s.add(function* () { for (;;) { work('world', 0.2); yield; } }, { priority: 1 });
+  for (let i = 0; i < 60; i++) s.add(function* () { work('a', 0.5); }, { priority: 3, label: 'a.sound' });
+  for (let i = 0; i < 60; i++) s.add(function* () { work('b', 0.5); }, { priority: 3, label: 'b.far' });
+  s.add(function* () { work('dents', 1); }, { priority: 4, label: 'c.nice' });
+  for (let i = 0; i < 40; i++) s.run(5);
+  const share = (spent.a + spent.b) / (spent.world + spent.a + spent.b);
+  assert.ok(share > 0.17 && share < 0.23, JSON.stringify(spent));
+  assert.ok(Math.abs(spent.a - spent.b) <= 0.5, JSON.stringify(spent));
+  assert.equal(spent.dents, 0, 'priority 4 waits for the world');
+});
+
 test('scheduler: jobs of a dead tile are cancelled, with their finally block', async () => {
   const s = new JobScheduler();
   const tile = { alive: true, qlod: [0, 1, 1, 1] };

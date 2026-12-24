@@ -51,7 +51,7 @@ Uses `gfx.tileMask` channel `flora`. Holds the stream (`flora.rebuild`) while it
 
 - **Hand-over of tiles.** The mask bit of a tile goes on in the slice that adds its placed trees and clumps. Clumps give way
   within the LOD0 radius only once the single trees of their quadrant are in; those wait for the LOD1 of the tile.
-- **Meshes** are chosen on the CPU every frame: by true distance from `ctx.camera` and by its frustum. Both radii shrink
+- **Meshes** are chosen on the CPU in every frame in which the camera or the plants have changed, how far they may reach every metre, and a pool is sent to the GPU only when its list is another one. They are chosen by true distance from `ctx.camera` and by its frustum. Both radii shrink
   where all plants around, in any direction, would exceed their triangle budget; the pools are sized by it, so they cannot
   overflow. They grow by 0.4 m (`near`) and 0.2 m (`close`) per frame. The level with twigs is drawn front to back.
 - **Hand-over of levels: no screen-door dither.** Every leaf card has a turn (`aCard.w`) and a point it shrinks to (`aCard.xyz`). In the first
@@ -119,6 +119,9 @@ trees, 1.1 to 1.4 m for shrubs), of footprints, barriers, parking slots, props a
 - Meadow, dry ground: patches of broom and lentisk. Lawn and golf: no shrubs.
 
 ## Tier knobs (`KNOBS` in `index.js`)
+
+The pace keeper can leave the blades of grass out (`flora.grass`, registered here: planting and drawing) and draw full plants less far (`flora.near`, core).
+The leaf, normal and bark pictures have no copy in memory once they are on the GPU. Clumps of the far field, which know no roads, fade away within 80 to 150 m of the camera: they are that near only while a tile is late.
 
 | | low | medium | high | ultra |
 |---|---|---|---|---|

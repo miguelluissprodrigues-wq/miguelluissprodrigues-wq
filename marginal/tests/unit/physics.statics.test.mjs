@@ -5,6 +5,8 @@ import { BARRIERS } from '../../tools/fixture/content.mjs';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { columnsOf } from '../../src/world/data/deckcolumns.js';
 import { mastsOf } from '../../src/world/data/masts.js';
+import { REACH } from '../../src/physics/statics.js';
+import { rectDistance } from '../../src/world/stream.js';
 import { barrierMesh, buildingGroups, buildingPrisms, splitMesh, MAX_TRIANGLES } from '../../src/physics/shapes.js';
 
 const DOWN = { x: 0, y: -1, z: 0 };
@@ -147,7 +149,7 @@ test('party walls stand only above the neighbours', async () => {
 });
 
 test('every solid record of the LOD0 quadrants gets its collider, nothing else does', async () => {
-  const r = await rig({ lod0: 2000, lod1: 2000 });
+  const r = await rig({ lod0: 2000, lod1: 2000, settings: { 'physics.reach': 2000 } });
   await r.go(0, 0);
   const { world, physics } = r;
   const expected = {};
@@ -179,7 +181,7 @@ test('every solid record of the LOD0 quadrants gets its collider, nothing else d
 });
 
 test('colliders stand where the data says', async () => {
-  const r = await rig({ lod0: 2000, lod1: 2000 });
+  const r = await rig({ lod0: 2000, lod1: 2000, settings: { 'physics.reach': 2000 } });
   await r.go(0, 0);
   const { physics, world } = r;
   const { STATIC, KERB } = physics.GROUPS;
@@ -258,17 +260,24 @@ test('a barrier follows a bend in the terrain and is at least 0.2 m thick', () =
   }
 });
 
-test('no collider has more than 3000 triangles', () => {
+test('meshes are cut into pieces of MAX_TRIANGLES, and a terrace is not', async () => {
   const n = 7000;
   const indices = new Uint32Array(3 * n);
   const positions = new Float32Array(3 * (n + 2));
   for (let i = 0; i < n; i++) indices.set([i, i + 1, i + 2], 3 * i);
   for (let i = 0; i < positions.length; i++) positions[i] = i;
   const parts = splitMesh({ positions, indices });
-  assert.deepEqual(parts.map((p) => p.indices.length / 3), [MAX_TRIANGLES, MAX_TRIANGLES, 1000]);
+  assert.deepEqual(parts.map((p) => p.indices.length / 3), [...Array(Math.floor(n / MAX_TRIANGLES)).fill(MAX_TRIANGLES), n % MAX_TRIANGLES]);
   let k = 0;
   for (const p of parts) for (const i of p.indices) assert.equal(p.positions[3 * i], positions[3 * indices[k++]]);
   assert.deepEqual(splitMesh({ positions: new Float32Array(0), indices: new Uint32Array(0) }), []);
+  const r = await rig();
+  const data = await r.world.loadTile(0, 0);
+  for (let q = 0; q < 4; q++) {
+    const where = new Map();
+    buildingGroups(data, q, r.world).forEach((ids, g) => { for (const i of ids) { const m = data.bld.mass[i]; assert.equal(where.get(m) ?? g, g, 'houses that touch are one mesh'); where.set(m, g); } });
+  }
+  r.done();
 });
 
 test('quadrants come and go; ensureAround waits for them', async () => {
@@ -315,5 +324,30 @@ test('quadrants come and go; ensureAround waits for them', async () => {
   await r.go(-160, 160);
   assert.equal(physics.stats().statics, near.statics);
   assert.equal(physics.world.colliders.len(), near.colliders);
+  r.done();
+});
+
+test('beyond the reach nothing is solid but the ground, and it comes and goes with the player', async () => {
+  const r = await rig({ lod0: 2000, lod1: 2000, settings: { 'physics.reach': REACH } });
+  const { physics, ctx } = r;
+  await r.go(0, 0);
+  const some = physics.stats().statics;
+  const far = [...ctx.stream.active.values()].flatMap((tile) => [0, 1, 2, 3].map((q) => ({ tile, q, r: ctx.stream.quadRect(tile, q) })));
+  const d = (e, x, z) => rectDistance(x, z, e.r.x0, e.r.z0, e.r.x1, e.r.z1);
+  for (const e of far) assert.equal(physics.isBuilt(e.tile, e.q), d(e, 0, 0) <= REACH, `${e.tile.key}.${e.q}`);
+  assert.equal(await physics.ensureAround(0, 0, 150), true);
+  assert.equal(await physics.ensureAround(0, 0, 400), false, 'part of that has none');
+  const walk = async (x, z) => { ctx.stream.setFocus(x, z); ctx.stream.update(); for (let i = 0; i < 10; i++) physics.frame(1 / 60); ctx.scheduler.flush(); r.tick(1); };
+  await walk(-400, -400);
+  for (const e of far) if (d(e, -400, -400) <= REACH) assert.ok(physics.isBuilt(e.tile, e.q));
+  assert.ok(far.some((e) => d(e, 0, 0) <= REACH && !physics.isBuilt(e.tile, e.q)), 'taken down behind him');
+  await walk(0, 0);
+  await walk(-400, -400);
+  await walk(0, 0);
+  for (const e of far) if (d(e, 0, 0) <= REACH) assert.ok(physics.isBuilt(e.tile, e.q));
+  let n = 0;
+  physics.world.forEachCollider((c) => { if (physics.tagOf(c).source !== 'terrain') n++; });
+  assert.equal(n, physics.stats().statics);
+  assert.ok(n >= some);
   r.done();
 });

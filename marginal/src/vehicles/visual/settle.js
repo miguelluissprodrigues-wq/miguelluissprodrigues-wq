@@ -22,143 +22,211 @@ const keyOf = (x, y, z) => x * 65536 + y * 256 + z;
 
 /** Lists of triangles by cell. */
 class Grid {
-  constructor() { this.cells = new Map(); this.seen = []; this.search = 0; }
+  /** @param {number} most triangles that may come */
+  constructor(most) { this.cells = new Map(); this.seen = new Int32Array(most); this.search = 0; this.found = []; }
 
-  each(lo, hi, room, fn) {
-    const [x0, y0, z0] = lo.map((v) => cellOf(v - room)); const [x1, y1, z1] = hi.map((v) => cellOf(v + room));
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) fn(keyOf(x, y, z));
+  /** @param {Float64Array} box low and high corners of all triangles, six numbers each */
+  add(t, box) {
+    const b = 6 * t; const x1 = cellOf(box[b + 3]); const y1 = cellOf(box[b + 4]); const z1 = cellOf(box[b + 5]);
+    for (let x = cellOf(box[b]); x <= x1; x++) for (let y = cellOf(box[b + 1]); y <= y1; y++) for (let z = cellOf(box[b + 2]); z <= z1; z++) {
+      const k = keyOf(x, y, z); const l = this.cells.get(k);
+      if (l) l.push(t); else this.cells.set(k, [t]);
+    }
   }
 
-  add(t, lo, hi) {
-    this.seen[t] = 0;
-    this.each(lo, hi, 0, (k) => { const l = this.cells.get(k); if (l) l.push(t); else this.cells.set(k, [t]); });
-  }
-
-  near(lo, hi, room) {
-    const found = []; const s = ++this.search;
-    this.each(lo, hi, room, (k) => { for (const t of this.cells.get(k) ?? []) if (this.seen[t] !== s) { this.seen[t] = s; found.push(t); } });
-    return found;
+  /** The list is used again by the next call. */
+  near(lx, ly, lz, hx, hy, hz, room) {
+    const { found, seen } = this; const s = ++this.search; let n = 0;
+    const x1 = cellOf(hx + room); const y1 = cellOf(hy + room); const z1 = cellOf(hz + room);
+    for (let x = cellOf(lx - room); x <= x1; x++) for (let y = cellOf(ly - room); y <= y1; y++) for (let z = cellOf(lz - room); z <= z1; z++) {
+      const cell = this.cells.get(keyOf(x, y, z));
+      if (cell) for (let i = 0; i < cell.length; i++) { const t = cell[i]; if (seen[t] !== s) { seen[t] = s; found[n++] = t; } }
+    }
+    found.length = n; return found;
   }
 }
 
-/** The part of polygon `poly` left of the line from `a` to `b`. */
-function clip(poly, a, b) {
-  const out = []; const dx = b[0] - a[0]; const dy = b[1] - a[1];
-  const side = (p) => dx * (p[1] - a[1]) - dy * (p[0] - a[0]);
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i]; const q = poly[(i + 1) % poly.length]; const s = side(p); const t = side(q);
-    if (s >= 0) out.push(p);
-    if ((s > 0 && t < 0) || (s < 0 && t > 0)) { const k = s / (s - t); out.push([p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]); }
+/** Cut the polygon of `n` corners (x, y in `from`) along the line from a to b; what lies left of it goes to `to`. @returns {number} its corners */
+function clip(from, n, to, ax, ay, bx, by) {
+  const dx = bx - ax; const dy = by - ay; let out = 0;
+  for (let i = 0; i < n; i++) {
+    const j = i + 1 === n ? 0 : i + 1;
+    const px = from[2 * i]; const py = from[2 * i + 1]; const qx = from[2 * j]; const qy = from[2 * j + 1];
+    const s = dx * (py - ay) - dy * (px - ax); const t = dx * (qy - ay) - dy * (qx - ax);
+    if (s >= 0) { to[2 * out] = px; to[2 * out + 1] = py; out++; }
+    if ((s > 0 && t < 0) || (s < 0 && t > 0)) { const k = s / (s - t); to[2 * out] = px + (qx - px) * k; to[2 * out + 1] = py + (qy - py) * k; out++; }
   }
   return out;
 }
 
-const area = (p) => { let s = 0; for (let i = 0; i < p.length; i++) { const a = p[i]; const b = p[(i + 1) % p.length]; s += a[0] * b[1] - a[1] * b[0]; } return s / 2; };
+/** Twice the area with its sign. */
+function area2(p, n) { let s = 0; for (let i = 0; i < n; i++) { const j = i + 1 === n ? 0 : i + 1; s += p[2 * i] * p[2 * j + 1] - p[2 * i + 1] * p[2 * j]; } return s; }
 
-/** Weights of the second and third corner for `p` in a triangle (2D). */
-function weights(p, a, b, c) {
-  const d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  return [((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / d, ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / d];
+/** Weights of the second and third corner for (x, y) in a triangle whose corners are the first six numbers of `T` from `o` on; left in `W`. */
+const W = new Float64Array(2);
+function weights(x, y, T, o) {
+  const ax = T[o]; const ay = T[o + 1]; const bx = T[o + 2] - ax; const by = T[o + 3] - ay; const cx = T[o + 4] - ax; const cy = T[o + 5] - ay;
+  const d = bx * cy - by * cx;
+  W[0] = ((x - ax) * cy - (y - ay) * cx) / d; W[1] = (bx * (y - ay) - by * (x - ax)) / d;
 }
 
+/** Metres round a dent to which a table for that dent alone reaches (a lift carries on past the dent), and further for what lies below. */
+const ROUND = 0.3;
+const BELOW_IT = 0.3;
+
+/** Whether a box comes within `room` of one of the dents. */
+function touches(zones, room, x0, y0, z0, x1, y1, z1) {
+  for (const { x, y, z, r } of zones) {
+    const dx = Math.max(x0 - x, 0, x - x1); const dy = Math.max(y0 - y, 0, y - y1); const dz = Math.max(z0 - z, 0, z - z1); const l = r + room;
+    if (dx * dx + dy * dy + dz * dz < l * l) return true;
+  }
+  return false;
+}
+
+/** The set of a key, made when there is none. */
+const within = (map, key) => { let s = map.get(key); if (!s) map.set(key, (s = new Set())); return s; };
+
 /**
- * What lies on what, for `settle`. A generator that yields every few hundred triangles.
+ * What lies on what, for `settle`. A generator that yields after small pieces of work.
  * @param {object} m a model: `part` numbers the layers of a vertex from the bottom, 1…`skins` are skin others lie on
- * @returns {{ same: Uint32Array, on: Uint32Array, onW: Float32Array, over: Uint32Array, overW: Float32Array, part: Uint16Array }}
+ * @param {{ x: number, y: number, z: number, r: number }[]} [zones] spheres: only what dents within them need; without them all of it
+ * @returns {{ same: Uint16Array|Uint32Array, on: Uint16Array|Uint32Array, onW: Float32Array, over: Uint16Array|Uint32Array, overW: Float32Array, part: Uint16Array }}
  *   `same`: vertex, the one at its place that stands for it; `on`: vertex and the three of the skin that it follows, `onW` two weights;
  *   `over`: three vertices of a part, three of what lies below, `overW`: two weights each, the direction away from the skin, room;
  *   `part` of the model
  */
-export function* settlingSteps(m) {
+export function* settlingSteps(m, zones = null) {
   const { position: P, mat, part, skins, index } = m;
   // One vertex stands for all of a part at one place.
-  const stand = new Uint32Array(part.length); const known = new Map(); const same = [];
+  const stand = new Uint32Array(part.length); const known = []; const same = []; const first = [];
   for (let i = 0; i < part.length; i++) {
-    if (i % 800 === 799) yield;
+    if (i % 1500 === 1499) yield;
     stand[i] = i;
     if (!part[i] || mat[4 * i + 2] || mat[4 * i + 3]) continue;
-    const k = `${part[i]},${Math.round(P[3 * i] * 1e4)},${Math.round(P[3 * i + 1] * 1e4)},${Math.round(P[3 * i + 2] * 1e4)}`;
-    const first = known.get(k);
-    if (first === undefined) known.set(k, i); else { stand[i] = first; same.push(i, first); }
+    const k = ((Math.round(P[3 * i] * 1e4) + 65536) * 131072 + Math.round(P[3 * i + 1] * 1e4) + 65536) * 131072 + Math.round(P[3 * i + 2] * 1e4) + 65536;   // 51 bits
+    const of = known[part[i]] ??= new Map(); const one = of.get(k);
+    if (one === undefined) { of.set(k, i); first.push(i); } else { stand[i] = one; same.push(i, one); }
   }
   yield;
-  const tris = []; const grid = new Grid();                   // [a, b, c, normal ×3, part, two axes in its plane ×3]
-  const boxes = [];
+  // Triangles: corners, layer; normal and two axes in the plane; box.
+  const most = m.main / 3; const grid = new Grid(most); let count = 0;
+  const C = new Uint32Array(3 * most); const layer = new Uint16Array(most); const F = new Float64Array(9 * most); const box = new Float64Array(6 * most);
+  const work = new Uint8Array(most);                          // 0: only something others lie on
   for (let k = 0; k < m.main; k += 3) {
-    if (k % 600 === 597) yield;
-    const [a, b, c] = [index[k], index[k + 1], index[k + 2]];
+    if (k % 900 === 897) yield;
+    const a = index[k]; const b = index[k + 1]; const c = index[k + 2];
     if (!part[a] || mat[4 * a + 2] || mat[4 * a + 3] || LOOSE.has(mat[4 * a])) continue;
-    const u = [0, 1, 2].map((j) => P[3 * b + j] - P[3 * a + j]); const v = [0, 1, 2].map((j) => P[3 * c + j] - P[3 * a + j]);
-    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    const l = Math.hypot(...n);
+    const t = count; const o = 6 * t;
+    for (let j = 0; j < 3; j++) { const p = P[3 * a + j]; const q = P[3 * b + j]; const r = P[3 * c + j]; box[o + j] = Math.min(p, q, r); box[o + 3 + j] = Math.max(p, q, r); }
+    if (zones && !touches(zones, ROUND + BELOW_IT, box[o], box[o + 1], box[o + 2], box[o + 3], box[o + 4], box[o + 5])) continue;
+    const ux = P[3 * b] - P[3 * a]; const uy = P[3 * b + 1] - P[3 * a + 1]; const uz = P[3 * b + 2] - P[3 * a + 2];
+    const vx = P[3 * c] - P[3 * a]; const vy = P[3 * c + 1] - P[3 * a + 1]; const vz = P[3 * c + 2] - P[3 * a + 2];
+    const nx = uy * vz - uz * vy; const ny = uz * vx - ux * vz; const nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz);
     if (l < 1e-8) continue;
-    const lo = [0, 1, 2].map((j) => Math.min(P[3 * a + j], P[3 * b + j], P[3 * c + j])); const hi = [0, 1, 2].map((j) => Math.max(P[3 * a + j], P[3 * b + j], P[3 * c + j]));
-    grid.add(tris.length, lo, hi);
-    tris.push([stand[a], stand[b], stand[c], n[0] / l, n[1] / l, n[2] / l, part[a], ...axes(n[0] / l, n[1] / l, n[2] / l)]);
-    boxes.push([lo, hi]);
+    axes(nx / l, ny / l, nz / l, F, 9 * t);
+    C[3 * t] = stand[a]; C[3 * t + 1] = stand[b]; C[3 * t + 2] = stand[c]; layer[t] = part[a];
+    work[t] = !zones || touches(zones, ROUND, box[o], box[o + 1], box[o + 2], box[o + 3], box[o + 4], box[o + 5]) ? 1 : 0;
+    grid.add(t, box); count++;
   }
   yield;
+  /** Each triangle in its own plane, once it is asked for: its corners, its height. */
+  const flat = new Float64Array(7 * count); const known2 = new Uint8Array(count);
+  const inPlane = (s) => {
+    if (known2[s]) return;
+    known2[s] = 1; const f = 9 * s;
+    for (let j = 0; j < 3; j++) {
+      const v = 3 * C[3 * s + j]; const x = P[v]; const y = P[v + 1]; const z = P[v + 2];
+      flat[7 * s + 2 * j] = x * F[f + 3] + y * F[f + 4] + z * F[f + 5]; flat[7 * s + 2 * j + 1] = x * F[f + 6] + y * F[f + 7] + z * F[f + 8];
+      if (!j) flat[7 * s + 6] = x * F[f] + y * F[f + 1] + z * F[f + 2];
+    }
+  };
   // The triangle of the skin below (or beside) each vertex of a part.
-  const on = []; const onW = []; const under = new Map();
+  const on = []; const onW = []; const under = new Int32Array(part.length).fill(-1);
   let done = 0;
-  for (const i of known.values()) {
+  for (let n = 0; n < first.length; n++) {
+    const i = first[n];
     if (part[i] < 2 || LOOSE.has(mat[4 * i])) continue;
-    if (++done % 20 === 0) yield;
-    const p = [P[3 * i], P[3 * i + 1], P[3 * i + 2]];
-    let best = ABOVE; let hit = -1; let w = null;
-    for (const t of grid.near(p, p, 0.02)) {
-      const T = tris[t];
-      if (T[6] > skins || T[6] >= part[i]) continue;
-      const [a, b, c, nx, ny, nz] = T;
-      const h = (p[0] - P[3 * a]) * nx + (p[1] - P[3 * a + 1]) * ny + (p[2] - P[3 * a + 2]) * nz;
+    const x = P[3 * i]; const y = P[3 * i + 1]; const z = P[3 * i + 2];
+    if (zones && !touches(zones, ROUND + BELOW_IT, x, y, z, x, y, z)) continue;
+    if (++done % 40 === 0) yield;
+    let best = ABOVE; let hit = -1; let w1 = 0; let w2 = 0;
+    const found = grid.near(x, y, z, x, y, z, 0.02);
+    for (let q = 0; q < found.length; q++) {
+      const t = found[q];
+      if (layer[t] > skins || layer[t] >= part[i]) continue;
+      inPlane(t);
+      const f = 9 * t; const a = 3 * C[3 * t];
+      const h = (x - P[a]) * F[f] + (y - P[a + 1]) * F[f + 1] + (z - P[a + 2]) * F[f + 2];
       if (h < -BELOW || Math.abs(h) >= best) continue;
-      const f = frame(T); const q = weights(f(p[0], p[1], p[2]), at(f, P, a), at(f, P, b), at(f, P, c));
-      if (q[0] < -0.02 || q[1] < -0.02 || q[0] + q[1] > 1.02) continue;
-      best = Math.abs(h); hit = t; w = q;
+      weights(x * F[f + 3] + y * F[f + 4] + z * F[f + 5], x * F[f + 6] + y * F[f + 7] + z * F[f + 8], flat, 7 * t);
+      if (W[0] < -0.02 || W[1] < -0.02 || W[0] + W[1] > 1.02) continue;
+      best = Math.abs(h); hit = t; w1 = W[0]; w2 = W[1];
     }
     if (hit < 0) continue;
-    under.set(i, hit);
-    on.push(i, tris[hit][0], tris[hit][1], tris[hit][2]); onW.push(w[0], w[1]);
+    under[i] = hit;
+    on.push(i, C[3 * hit], C[3 * hit + 1], C[3 * hit + 2]); onW.push(w1, w2);
   }
   yield;
   // Where a triangle of a part lies over another layer: the corners of what they share.
-  const over = []; const overW = []; const points = new Set();
-  for (let t = 0; t < tris.length; t++) {
-    const U = tris[t];
-    if (U[6] < 2) continue;
-    if (t % 4 === 0) yield;
-    const own = under.get(U[0]);
-    if (own !== undefined && own === under.get(U[1]) && own === under.get(U[2])) continue;   // flat on one triangle: it moves with it
-    const shared = [];
-    for (const s of grid.near(boxes[t][0], boxes[t][1], 0.01)) {
-      const L = tris[s];
-      if (L[6] >= U[6] || U[3] * L[3] + U[4] * L[4] + U[5] * L[5] < 0.3) continue;
-      const f = frame(L);
-      const up = [at(f, P, U[0]), at(f, P, U[1]), at(f, P, U[2])]; const low = [at(f, P, L[0]), at(f, P, L[1]), at(f, P, L[2])];
-      const z = low[0][2];
-      if (Math.max(up[0][2], up[1][2], up[2][2]) < z - 0.001 || Math.min(up[0][2], up[1][2], up[2][2]) > z + ABOVE) continue;
-      let poly = clip(up, low[0], low[1]);
-      if (poly.length > 2) poly = clip(poly, low[1], low[2]);
-      if (poly.length > 2) poly = clip(poly, low[2], low[0]);
-      if (poly.length < 3 || area(poly) < 1e-7) continue;
-      const height = (q) => { const [v, w] = weights(q, ...up); return up[0][2] * (1 - v - w) + up[1][2] * v + up[2][2] * w - z; };
-      const c = [0, 1].map((k) => poly.reduce((q, p) => q + p[k], 0) / poly.length);
-      const h = height(c);
-      if (h < -0.0008 || h > ABOVE) continue;
-      shared.push({ s, L, f, up, low, poly, height, h, c });
+  const over = []; const overW = []; const points = new Map();
+  const up = new Float64Array(9); const pa = new Float64Array(24); const pb = new Float64Array(24);
+  let shared = 0; const S = [];                               // what one triangle shares with those below: records that are used again
+  /** Height of the upper triangle of a record over the lower one at a place of its plane; its weights stay in `W`. */
+  const height = (o, x, y) => { weights(x, y, o.up, 0); return o.up[6] * (1 - W[0] - W[1]) + o.up[7] * W[0] + o.up[8] * W[1] - o.z; };
+  for (let t = 0; t < count; t++) {
+    if (t % 8 === 0) yield;
+    if (layer[t] < 2 || !work[t]) continue;
+    const u0 = C[3 * t]; const u1 = C[3 * t + 1]; const u2 = C[3 * t + 2];
+    const own = under[u0];
+    if (own >= 0 && own === under[u1] && own === under[u2]) continue;   // flat on one triangle: it moves with it
+    shared = 0;
+    const b = 6 * t; const nx = F[9 * t]; const ny = F[9 * t + 1]; const nz = F[9 * t + 2];
+    const found = grid.near(box[b], box[b + 1], box[b + 2], box[b + 3], box[b + 4], box[b + 5], 0.01);
+    for (let q = 0; q < found.length; q++) {
+      const s = found[q]; const f = 9 * s;
+      if (layer[s] >= layer[t] || nx * F[f] + ny * F[f + 1] + nz * F[f + 2] < 0.3) continue;
+      inPlane(s);
+      const e = 7 * s; const z = flat[e + 6];
+      for (let j = 0; j < 3; j++) { const v = 3 * C[3 * t + j]; up[6 + j] = P[v] * F[f] + P[v + 1] * F[f + 1] + P[v + 2] * F[f + 2]; }
+      if (Math.max(up[6], up[7], up[8]) < z - 0.001 || Math.min(up[6], up[7], up[8]) > z + ABOVE) continue;
+      for (let j = 0; j < 3; j++) { const v = 3 * C[3 * t + j]; up[2 * j] = P[v] * F[f + 3] + P[v + 1] * F[f + 4] + P[v + 2] * F[f + 5]; up[2 * j + 1] = P[v] * F[f + 6] + P[v + 1] * F[f + 7] + P[v + 2] * F[f + 8]; }
+      const x0 = flat[e]; const y0 = flat[e + 1]; const x1 = flat[e + 2]; const y1 = flat[e + 3]; const x2 = flat[e + 4]; const y2 = flat[e + 5];
+      if (Math.max(up[0], up[2], up[4]) <= Math.min(x0, x1, x2) || Math.min(up[0], up[2], up[4]) >= Math.max(x0, x1, x2) || Math.max(up[1], up[3], up[5]) <= Math.min(y0, y1, y2) || Math.min(up[1], up[3], up[5]) >= Math.max(y0, y1, y2)) continue;
+      let n = clip(up, 3, pa, x0, y0, x1, y1);
+      if (n > 2) n = clip(pa, n, pb, x1, y1, x2, y2); else continue;
+      if (n > 2) n = clip(pb, n, pa, x2, y2, x0, y0); else continue;
+      if (n < 3 || area2(pa, n) < 2e-7) continue;
+      const o = S[shared] ??= { s: 0, z: 0, n: 0, h: 0, x: 0, y: 0, up: new Float64Array(9), poly: new Float64Array(24) };
+      let cx = 0; let cy = 0; for (let j = 0; j < n; j++) { cx += pa[2 * j]; cy += pa[2 * j + 1]; }
+      o.s = s; o.z = z; o.n = n; o.x = cx / n; o.y = cy / n; o.up.set(up); o.poly.set(pa);
+      o.h = height(o, o.x, o.y);
+      if (o.h < -0.0008 || o.h > ABOVE) continue;
+      shared++;
     }
-    for (const o of shared) {
-      const [cx, cy, cz] = back(o.L, o.c, o.low[0][2]);
+    for (let i = 0; i < shared; i++) {
+      if (i % 6 === 5) yield;
+      const o = S[i]; const { s } = o; const f = 9 * s;
+      const px = F[f + 3] * o.x + F[f + 6] * o.y + F[f] * o.z; const py = F[f + 4] * o.x + F[f + 7] * o.y + F[f + 1] * o.z; const pz = F[f + 5] * o.x + F[f + 8] * o.y + F[f + 2] * o.z;
       // Only what lies next below: the rest is kept in order by the layer between.
-      if (shared.some((q) => q.L[6] !== o.L[6] && q.h < o.h - 1e-4 && inside(weights(q.f(cx, cy, cz), ...q.low)))) continue;
-      for (const p of o.poly) {
-        const [x, y, z] = back(o.L, p, o.low[0][2]);
-        const key = `${U[6]},${o.L[6]},${Math.round(x * 2000)},${Math.round(y * 2000)},${Math.round(z * 2000)}`;
-        if (points.has(key)) continue;
-        points.add(key);
-        const a = weights(p, ...o.up); const b = weights(p, ...o.low);
-        over.push(U[0], U[1], U[2], o.L[0], o.L[1], o.L[2]);
-        overW.push(a[0], a[1], b[0], b[1], o.L[3], o.L[4], o.L[5], Math.min(Math.max(o.height(p), LEAST), MOST));
+      let between = false;
+      for (let j = 0; j < shared && !between; j++) {
+        const q = S[j]; const g = 9 * q.s;
+        if (layer[q.s] === layer[s] || !(q.h < o.h - 1e-4)) continue;
+        weights(px * F[g + 3] + py * F[g + 4] + pz * F[g + 5], px * F[g + 6] + py * F[g + 7] + pz * F[g + 8], flat, 7 * q.s);
+        between = W[0] > -1e-6 && W[1] > -1e-6 && W[0] + W[1] < 1 + 1e-6;
+      }
+      if (between) continue;
+      const taken = within(points, layer[t] * 65536 + layer[s]);
+      for (let j = 0; j < o.n; j++) {
+        const x = o.poly[2 * j]; const y = o.poly[2 * j + 1];
+        const key = ((Math.round((F[f + 3] * x + F[f + 6] * y + F[f] * o.z) * 2000) + 65536) * 131072 + Math.round((F[f + 4] * x + F[f + 7] * y + F[f + 1] * o.z) * 2000) + 65536) * 131072 + Math.round((F[f + 5] * x + F[f + 8] * y + F[f + 2] * o.z) * 2000) + 65536;
+        if (taken.has(key)) continue;
+        taken.add(key);
+        const room = Math.min(Math.max(height(o, x, y), LEAST), MOST); const a1 = W[0]; const a2 = W[1];
+        weights(x, y, flat, 7 * s);
+        over.push(u0, u1, u2, C[3 * s], C[3 * s + 1], C[3 * s + 2]);
+        overW.push(a1, a2, W[0], W[1], F[f], F[f + 1], F[f + 2], room);
       }
     }
   }
@@ -166,15 +234,18 @@ export function* settlingSteps(m) {
   // From the bottom upwards: what lies above rests on what is settled already.
   const [lift, liftW] = yield* byPart(over, 6, overW, 8, part);
   const [follow, followW] = yield* byPart(on, 4, onW, 2, part);
-  return { same: new Uint32Array(same), on: follow, onW: followW, over: lift, overW: liftW, part };
+  return { same: indices(same, part.length), on: follow, onW: followW, over: lift, overW: liftW, part };
 }
+
+/** An array for indices, or of them, of `n` vertices: two bytes each where that is enough. */
+const indices = (of, n) => (n > 65535 ? new Uint32Array(of) : new Uint16Array(of));
 
 /** Rows of indices and of numbers, sorted by the part of the first index; the order within a part stays. */
 function* byPart(ids, n, numbers, m, part) {
   const rows = ids.length / n; const start = [];
   for (let r = 0; r < rows; r++) { const p = part[ids[n * r]] + 1; start[p] = (start[p] ?? 0) + 1; }
   for (let p = 0, sum = 0; p < start.length; p++) { sum += start[p] ?? 0; start[p] = sum; }
-  const a = new Uint32Array(ids.length); const b = new Float32Array(numbers.length);
+  const a = indices(ids.length, part.length); const b = new Float32Array(numbers.length);
   for (let r = 0; r < rows; r++) {
     if (r % 4000 === 3999) yield;
     const to = start[part[ids[n * r]]]++;
@@ -184,24 +255,18 @@ function* byPart(ids, n, numbers, m, part) {
   return [a, b];
 }
 
-const inside = ([v, w]) => v > -1e-6 && w > -1e-6 && v + w < 1 + 1e-6;
-
-/** Two axes in the plane with that normal. */
-function axes(nx, ny, nz) {
-  const [ex, ey] = Math.abs(nx) > 0.7 ? [0, 1] : [1, 0];
-  const d = ex * nx + ey * ny;
-  const x = ex - nx * d; const y = ey - ny * d; const z = -nz * d; const l = Math.hypot(x, y, z);
-  const [u, v, w] = [x / l, y / l, z / l];
-  return [u, v, w, ny * w - nz * v, nz * u - nx * w, nx * v - ny * u];
+/** The normal and two axes in the plane with that normal, nine numbers from `o` on. */
+function axes(nx, ny, nz, to, o) {
+  const side = Math.abs(nx) > 0.7; const d = side ? ny : nx;
+  const x = (side ? 0 : 1) - nx * d; const y = (side ? 1 : 0) - ny * d; const z = -nz * d; const l = Math.hypot(x, y, z);
+  const u = x / l; const v = y / l; const w = z / l;
+  to[o] = nx; to[o + 1] = ny; to[o + 2] = nz; to[o + 3] = u; to[o + 4] = v; to[o + 5] = w;
+  to[o + 6] = ny * w - nz * v; to[o + 7] = nz * u - nx * w; to[o + 8] = nx * v - ny * u;
 }
-/** Into the plane of a triangle: [along, across, height]; and back. */
-const frame = (T) => (x, y, z) => [x * T[7] + y * T[8] + z * T[9], x * T[10] + y * T[11] + z * T[12], x * T[3] + y * T[4] + z * T[5]];
-const back = (T, p, h) => [T[7] * p[0] + T[10] * p[1] + T[3] * h, T[8] * p[0] + T[11] * p[1] + T[4] * h, T[9] * p[0] + T[12] * p[1] + T[5] * h];
-const at = (f, P, i) => f(P[3 * i], P[3 * i + 1], P[3 * i + 2]);
 
 /** `settlingSteps` in one go. */
-export function settlingOf(m) {
-  const steps = settlingSteps(m);
+export function settlingOf(m, zones = null) {
+  const steps = settlingSteps(m, zones);
   for (;;) { const r = steps.next(); if (r.done) return r.value; }
 }
 

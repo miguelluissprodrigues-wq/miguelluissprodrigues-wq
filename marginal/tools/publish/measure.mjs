@@ -67,7 +67,7 @@ function watch() {
     if (!t.code && status && status.textContent) t.code = performance.now();
     const ctx = window.__game && window.__game.ctx;
     if (!t.title && ctx && ctx.game.phase === 'title') t.title = performance.now();
-    if (ctx && ctx.game.phase === 'play' && !ctx.time.paused && ctx.systems.freedrive.car) t.drive = performance.now();
+    if (ctx && ctx.game.phase === 'play' && !ctx.time.paused && (ctx.systems.freedrive.car || ctx.systems.freedrive.waiting)) t.drive = performance.now();
     else requestAnimationFrame(look);
   };
   requestAnimationFrame(look);

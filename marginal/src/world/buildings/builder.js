@@ -2,6 +2,7 @@
  * One building record → vertices. `buildRecord` (in parts: `recordSteps`) is the single entry point of the
  * geometry code and runs in Node; the writers are `{ wall, solid, shadow }` (`shadow` may be null).
  */
+import { mulberry32 } from '../../core/hash.js';
 import { rankFronts, readBuilding, wallPanels } from './footprint.js';
 import { dress } from './character.js';
 import { placeShops, shedDoor } from './openings.js';
@@ -73,10 +74,19 @@ export function layoutRecord(site, bld, i) {
   return { b, fronts, panels, shops, shed: b.is.annex ? shedDoor(b, fronts, ground, taken) : null, taken };
 }
 
-/** `buildRecord` as a generator that yields between its parts, for jobs that share a frame. */
+/**
+ * `buildRecord` as a generator that yields between its parts, for jobs that share a frame. `site.memo` (a Map, optional) is asked for
+ * the layout and the roof of the record, and with `site.keep` given them; what is taken from it is gone.
+ */
 export function* recordSteps(out, site, bld, i, d) {
-  const { world } = site;
-  const { b, panels, shops, shed, taken } = layoutRecord(site, bld, i);
+  const { world, memo, keep } = site;
+  const known = memo && memo.get(i);
+  const layout = known ? known.layout : layoutRecord(site, bld, i);
+  if (known) {
+    memo.delete(i);
+    layout.b.rnd = mulberry32(layout.b.seed);       // from the start, as if it had just been read
+  }
+  const { b, panels, shops, shed, taken } = layout;
   if (out.shadow) out.shadow.fine = false;
   const palette = site.palettes[b.palette];
   const forced = site.debug ? site.debug(b, i) : null;
@@ -88,7 +98,8 @@ export function* recordSteps(out, site, bld, i, d) {
   }
 
   yield;
-  const roof = yield* roofSteps(b, { overhang: d.overhang });
+  const roof = known && known.overhang === d.overhang ? known.roof : yield* roofSteps(b, { overhang: d.overhang });
+  if (keep) memo.set(i, { layout, roof, overhang: d.overhang });
   yield;
   const lip = b.is.annex || roof.pitched ? 0 : Math.max(b.roof.parapet, LIP);
   const rise = (e) => (e.party && !(e.other < b.eave - 0.6) ? 0 : lip);

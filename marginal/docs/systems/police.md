@@ -33,7 +33,7 @@ Dress: the preset named in `preset` (`policePatrol policeTraffic policeFoot poli
 |---|---|---|
 | 1 | 1 patrol | orders him to stop. He stands: an officer gets out, walks to his door, a word, €60, over (after a theft or a blow: an arrest). Faster than 25 km/h for 8 s: `failToStop`, level 2 |
 | 2 | 2 patrols, 1 motorcycle | behind, beside and before him; every 7 s another; `skill` 0.57: they use so much of the grip in a pursuit, keep further off and go straight at him only from near, so they lose ground in every bend |
-| 3 | 2 patrols, 1 motorcycle, 1 detective car | the same skill; also push at the corner of his car between 9 and 24 m/s, one try of all of them in 14 s; a road block of patrol cars every 38 s; firearms through `combat` |
+| 3 | 2 patrols, 1 motorcycle, 1 detective car | `skill` 0.76; also push at the corner of his car between 9 and 24 m/s, one try of all of them in 14 s; a road block of patrol cars every 38 s; firearms through `combat` |
 | 4 | 3 patrols, 2 detective cars, 1 motorcycle, 1 van | `skill` 0.9, a push every 8 s; blocks with the van and a spike strip; helicopter |
 | 5 | 4, 2, 2, 2 | full skill, a push every 5 s; two blocks at a time on his way, and the larger streets that lead away from him closed one after the other: 2 on Low, 3 on Medium, 4 above |
 
@@ -87,6 +87,18 @@ Consumed: `game:ready game:teleport heat:change heat:state player:enterVehicle p
 
 Vehicles of a road block come on top (1 to 4 each).
 
+On a phone (`config.phone`, `PHONE_TIERS`) fewer at once, all else as above:
+
+| | low | medium | high | ultra |
+|---|---|---|---|---|
+| vehicles after him at level 1…5 | 2 3 3 4 5 | 2 3 3 5 6 | 2 3 4 5 7 | 2 3 4 6 8 |
+| streets closed at level 5 | 2 | 2 | 3 | 3 |
+| patrols at peace / officers on foot / at a post | 1 / 3 / 1 | 1 / 4 / 1 | 1 / 5 / 2 | 1 / 6 / 2 |
+
+**Pace.** The knob `police.units` (`ctx.gfx.knobs`, two levels) is there for the pace keeper and on the Advanced page: one vehicle fewer from level 3 (two at level 5, never below three), two officers and one closed street fewer. Those who are too many stand down as when the level falls. `tierRow(quality, phone, shed)` is the row in force.
+
+**What keeps it cheap.** An officer who stands on firm ground goes through the character controller three times a second only; one who is wedged in after three tries waits 1.2 s. A road block comes one vehicle, officer or strip a tick (`block.todo`). One way is planned a tick for all units.
+
 ## Debug commands
 
 `police.stats()`, `police.spawn(kind, x?, z?, heading?)`, `police.officer(kind, x, z, heading)`, `police.block(metres?)`, `police.arrest()`, `police.clear()`,
@@ -105,7 +117,7 @@ In all runs: no unit moved more than its speed allows, none turned on the spot, 
 | heaviest of the frames drawn | 55 calls, 163 k triangles, 128 MB | 87 + 41 + 22 calls, 850 k + 105 k triangles, 442 MB |
 
 The longest ticks are those in which a way is planned (one a tick at most). By the streets at any speed they average 40 to 45 km/h in town, bends and traffic included (Node, twelve ways, car and motorcycle).
-Escaping, Node, Low, a scripted driver who runs 220 m or more to a side street and stays there: 3 of 5 at level 2, 1 of 5 at level 3. **No person has played it**: how hard it is for a thumb is not known.
+Escaping, Node, Low, a scripted driver of middling skill (80 km/h at most, brakes for the bends, goes round what stands in the way) who turns from side street to side street, at most 180 s: free in 8 of 10 runs at level 2, in 17 of 30 at level 3 (5 arrested, the others still pursued). **No person has played it**: how hard it is for a thumb is not known.
 
 ## Known limits
 

@@ -4,7 +4,8 @@
  * of the traffic, up behind somebody who waits at a lamp, his driver out, away in his car; pause and resume. In every beat: he stands on the
  * ground or sits in the seat, the camera is not in a wall and sees him, no control overlaps another, no console error.
  *   GAME_PLAY_FROM=second   begins with the second half
- *   GAME_PLAY=desktop,iphone-tall,iphone-wide,android-tall,android-wide,every,sound   some parts only
+ *   GAME_PLAY=desktop,iphone-tall,iphone-wide,android-tall,android-wide,pro-tall,places,every,sound   some parts only
+ * `pro-tall`: the opening and the menu on the reference phone, on High as there. `places`: by the menu to the places on the rocks and slopes; a car comes, he walks away over the ground.
  * `every`: in and out of a motorcycle, a three-wheeler, a van and a bus, brought by the page "Free roam". `sound`: what is heard on the way.
  * Pictures: tests/out/game/play-<part>-<beat>.png. SKIPPED without `data/`.
  */
@@ -146,6 +147,7 @@ const layout = (game) => game.eval(() => {
     const r = e.getBoundingClientRect(); const name = e.dataset.touch || e.dataset.id || e.getAttribute('aria-label') || e.className;
     if (dataset.touch !== undefined && (r.width < 47.5 || r.height < 47.5)) bad.push(`${name}: ${r.width.toFixed(0)} × ${r.height.toFixed(0)}`);
     if (r.left < safe.left - 1 || r.right > app.width - safe.right + 1 || r.top < safe.top - 1 || r.bottom > app.height - safe.bottom + 1) bad.push(`${name} beyond the edge ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);
+    if (e.scrollWidth > e.clientWidth + 1) bad.push(`${name}: its words need ${e.scrollWidth} px of ${e.clientWidth}`);
     boxes.push({ e, r, name });
   }
   for (const e of document.querySelectorAll('#shell .lines div')) if (seen(e) && e.textContent) { const range = document.createRange(); range.selectNodeContents(e); boxes.push({ e, r: range.getBoundingClientRect(), name: 'text ' + e.textContent }); }
@@ -217,7 +219,7 @@ class Play {
     if (s.state === 'vehicle') {
       assert.ok(s.inCar && s.seat < 0.35, `${what}: sits in the seat, ${s.seat} m off`);
       assert.ok(s.wheels >= 2 && s.off < 0.35 && s.owner === 'player', `${what}: the vehicle stands: ${JSON.stringify([s.wheels, s.off, s.owner])}`);
-      assert.equal(s.context, ['pause', 'volumes'].includes(what) ? 'menu' : 'vehicle');
+      assert.equal(s.context, ['pause', 'roam', 'volumes'].includes(what) ? 'menu' : 'vehicle');
     }
     if (this.phone && s.context !== 'menu') {
       const want = s.context === 'vehicle' ? ['brake', 'cameraNext', 'enterExit', 'handbrake', 'horn', 'pause', 'steerL', 'steerR', 'throttle'] : ['attack', 'jump', 'pause'];
@@ -334,7 +336,7 @@ async function menu(p, row, pick, beat) {
 /** Estoril: a car from the rank, the lamp, the driver out. */
 async function second(p) {
   const { game } = p;
-  await menu(p, 'place', 'meet.estoril_gardens');
+  await menu(p, 'place', 'meet.estoril_gardens', 'roam');
   assert.equal((await p.him()).state, 'vehicle', 'the car comes along');
   // The nearest car that is parked; on the way it turns from a picture into a vehicle.
   const parked = () => game.eval(() => {
@@ -435,7 +437,7 @@ const atTheWheel = async ({ game }) => { await game.cmd('freedrive.reset'); awai
 
 const common = { task: 'game.play', page: 'index', world: 'data' };
 const parts = {
-  desktop: ['high', null], 'iphone-tall': ['low', PHONES.iphone.tall], 'iphone-wide': ['low', PHONES.iphone.wide], 'android-tall': ['low', PHONES.android.tall], 'android-wide': ['low', PHONES.android.wide],
+  desktop: ['high', null], 'iphone-tall': ['low', PHONES.iphone.tall], 'iphone-wide': ['low', PHONES.iphone.wide], 'android-tall': ['low', PHONES.android.tall], 'android-wide': ['low', PHONES.android.wide], 'pro-tall': ['high', PHONES.pro.tall],
 };
 const failed = [];
 for (const [name, [quality, phone]] of Object.entries(parts)) {
@@ -445,7 +447,8 @@ for (const [name, [quality, phone]] of Object.entries(parts)) {
     try {
       await p.open();
       if (process.env.GAME_PLAY_FROM === 'second') { await atTheWheel(p); } else await opening(p);
-      await second(p); await ending(p);
+      if (name !== 'pro-tall') await second(p);
+      await ending(p);
     } catch (error) { await p.game.render(); await p.shot(`play-${name}-failed`); throw error; }
   };
   // One that fails does not keep the others from being tried.
@@ -454,6 +457,32 @@ for (const [name, [quality, phone]] of Object.entries(parts)) {
     console.log(`${name}: done`);
   } catch (error) { failed.push(name); console.error(name, error); }
 }
+
+/** Places where the ground rises steeply under him: on foot by the menu, a car waits, and he stays on the ground in every direction. */
+if (!only || only.includes('places')) await run({ ...common, quality: 'low', viewport: DESKTOP }, async (session) => {
+  const p = new Play(session, 'places', null); const { game } = p;
+  await p.open();
+  for (const id of ['meet.view_parede', 'meet.boca', 'meet.malveira_layby', 'meet.view_marina']) {
+    await menu(p, 'place', id);
+    const s = await p.beat(id.split('.')[1], { state: 'foot' });
+    const car = await game.eval(() => { const { waiting } = window.__game.ctx.systems.freedrive; const text = [...document.querySelectorAll('#shell .lines div')].map((e) => e.textContent).filter(Boolean); return { type: waiting?.type ?? null, text }; });
+    assert.equal(car.type, 'hatch_a', `${id}: ${JSON.stringify(car)}`);
+    assert.ok(car.text.some((t) => t.startsWith('Yours: ')), `${id}: he is told of it: ${JSON.stringify(car.text)}`);
+    let worst = 0;
+    for (let k = 0; k < 6; k++) {
+      await game.eval(([x, y, z, h]) => { window.__game.cmd['player.place'](x, z, h, y); window.__game.cmd['player.look'](h, -0.12); }, [s.x, s.y, s.z, (k * Math.PI) / 3]);
+      await p.hands.walk(true);
+      for (let i = 0; i < 36; i++) {
+        const under = await game.eval(() => { let most = 0; for (let n = 0; n < 10; n++) { window.__game.step(1); const { player } = window.__game.ctx.systems; const q = player.position; if (player.phase !== 'swim') most = Math.max(most, window.__game.ctx.world.heightAt(q.x, q.z) - q.y); } return most; });
+        worst = Math.max(worst, under);
+      }
+      await p.hands.walk(false);
+      if (k === 0) { await game.settle(); await game.render(); await p.shot(`play-places-${id.split('.')[1]}-walked`); }
+    }
+    console.log(`${id}: at most ${worst.toFixed(2)} m under the ground; ${car.text.join(' | ')}`);
+    assert.ok(worst < 0.12, `${id}: ${worst} m under the ground`);
+  }
+});
 
 /** In and out of what is no car, each brought by the menu. */
 if (!only || only.includes('every')) await run({ ...common, quality: 'medium', viewport: DESKTOP }, async (session) => {

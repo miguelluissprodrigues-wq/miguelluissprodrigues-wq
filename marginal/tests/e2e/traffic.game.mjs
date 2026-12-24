@@ -24,6 +24,7 @@ const open = (quality, fn) => {
     const { page, game } = session;
     if (session.touch) await session.touch.tap('#card-menu li:first-child button'); else await page.click('#card-menu li:first-child button');
     await page.waitForSelector('#card', { state: 'hidden' });
+    await game.cmd('freedrive.reset');                    // the game begins on foot, these tests at the wheel
     await game.step(30);
     await game.settle();
     await fn(session);

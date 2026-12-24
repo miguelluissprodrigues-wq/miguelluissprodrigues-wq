@@ -85,3 +85,23 @@ test('10 000 random steps respect one-way streets and turn restrictions: real to
   assert.ok(banned > 50, `${banned} approaches with a restriction`);
   while (steps < 10000) steps += walk(t, t.net.lane(starts[Math.floor(t.random() * starts.length)], 0), 200) || 1;
 });
+
+test('a junction worked out in slices is the same as one worked out at once, also when a lane is made anew meanwhile', async () => {
+  const known = (n) => [...n.lanes.values()].filter((l) => l.moves).map((l) => [l.de, l.k, l.moves.map((m) => [m.to.de, m.to.k, m.hold, m.extra, m.sweeps, [...m.conf.values()].filter(Boolean).map((c) => c.map((v) => Math.round(v * 1e4))).sort().join()])]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const [a, b, c] = [(await simRig()).net, (await simRig()).net, (await simRig()).net];
+  let slices = 0; let again = 0;
+  for (const root of new Set(a.cluster)) {
+    a.open(a.clusterOf(root));
+    const cb = b.clusterOf(root);
+    for (const steps = b.openSteps(cb); !steps.next().done; slices++) if (slices % 7 === 3) { b.open(cb); assert.ok(cb.open, 'somebody could not wait'); }
+    assert.ok(cb.open);
+    const cc = c.clusterOf(root); const steps = c.openSteps(cc); steps.next();
+    for (const node of cc.nodes) for (let i = c.armStart[node]; i < c.armStart[node + 1] && again < 40; i++) { c.stale.add(c.arms[i] >> 1); again++; }
+    c.refresh();
+    while (!steps.next().done);
+    assert.ok(cc.open);
+    for (const node of cc.nodes) for (let i = c.armStart[node]; i < c.armStart[node + 1]; i++) for (let k = 0; k < 4; k++) for (const m of c.lanes.get((c.arms[i] ^ 1) * 4 + k)?.moves ?? []) assert.equal(c.lanes.get(m.to.de * 4 + m.to.k), m.to);
+  }
+  assert.ok(slices > 50);
+  assert.deepEqual(known(b), known(a));
+});

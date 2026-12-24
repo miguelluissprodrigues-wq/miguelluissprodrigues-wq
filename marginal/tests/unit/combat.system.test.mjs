@@ -29,6 +29,7 @@ Object.assign(ctx, {
   game: { phase: 'play', start: { x: 0, z: 0, heading: 0 }, setSubject(fn) { this.subject = fn; }, setCameraOwner(id) { this.cameraOwner = id; }, async teleport(x, z, h, y) { await r.go(x, z); ctx.events.emit('game:teleport', { x, y, z, heading: h }); } },
 });
 const get0 = ctx.config.get?.bind(ctx.config); ctx.config.get = (k, d) => (k in settings ? settings[k] : get0 ? get0(k, d) : d);
+ctx.config.set ??= (k, v) => { settings[k] = v; };
 Object.assign(ctx.time, { realDt: H, scale: 1, day: 0 });
 const make = async (id, create) => { const s = create(ctx); await s.init(); ctx.systems[id] = s; return s; };
 const player = await make('player', createPlayer); const heat = await make('heat', createHeat); const police = await make('police', createPolice); const combat = await make('combat', createCombat);
@@ -162,4 +163,17 @@ test('saved and restored; nonsense in a save is left out', async () => {
   const { release } = await scene(); combat.give(player, 'shotgun', 11); combat.give(player, 'baton'); combat.select(player, 'shotgun'); const data = JSON.parse(JSON.stringify(combat.serialize())); assert.equal(data.v, 1); combat.disarm(player, { all: true });
   combat.deserialize(data); assert.deepEqual(combat.owned(player), ['baton', 'shotgun']); assert.deepEqual({ ...combat.armed(player) }, { id: 'shotgun', clip: 6, reserve: 5 });
   combat.deserialize({ v: 1, weapons: { pistol: [999, -4], cannon: [1, 1], smg: 'x' }, now: 'cannon' }); assert.deepEqual(combat.owned(player), ['pistol']); assert.equal(player.armed, null); combat.select(player, 'pistol'); assert.deepEqual({ ...combat.armed(player) }, { id: 'pistol', clip: 12, reserve: 0 }); assert.throws(() => combat.deserialize({ v: 9 }), /version/); release();
+});
+
+test('where he is hit: a leg gives way and he limps, an arm spoils his aim, the head ends it; the events say it all', async () => {
+  const { p, release } = await scene(); const make = (side) => combat.enemies.spawn({ ...ahead(p, 16, side), heading: p.heading, hostile: false, weapon: 'pistol' }); const [leg, arm, head] = [make(-3), make(0), make(3)]; step(0.2); told.length = 0;
+  assert.equal(combat.damage(leg, 27, { source: player, kind: 'shot', zone: 'leg', dir: { x: 0, y: 0, z: -1 } }), false); assert.ok(leg.lame && leg.knee > 1 && !leg.dead); step(0.5); assert.equal(leg.speed, 0, 'on his knee');
+  assert.equal(combat.damage(arm, 27, { source: player, kind: 'shot', zone: 'arm' }), false); assert.ok(arm.maimed && arm.alive);
+  assert.equal(combat.damage(head, 27, { source: player, kind: 'shot', zone: 'head' }), true); assert.ok(head.dead); assert.equal(heard('combat:down').at(-1).stay, true);
+  const h = heard('combat:hit').find((e) => e.target === leg); for (const k of ['point', 'normal', 'dir']) assert.ok(Number.isFinite(h[k].x + h[k].y + h[k].z), k); assert.ok(h.energy > 0 && h.energy <= 1); assert.equal(h.zone, 'leg'); assert.equal(h.kind, 'shot');
+  assert.ok(!combat.stats().fighters.some((f) => f.state === 'gone')); step(20); assert.ok(head.alive, 'the dead lie for a while'); assert.ok(leg.knee <= 0, 'he has got up'); const q = ahead(p, 160); ctx.debug.cmd['player.place'](q.x, q.z, p.heading); step(2); assert.ok(!head.alive, 'far away the town has tidied up'); release();
+});
+
+test('the setting: three levels, stored, nothing else is taken', () => {
+  combat.setGore('reduced'); assert.equal(ctx.config.get('combat.gore'), 'reduced'); assert.equal(combat.gore, 'reduced'); assert.throws(() => combat.setGore('more'), RangeError); combat.setGore('full');
 });

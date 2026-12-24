@@ -76,6 +76,7 @@ await part('context', async () => {
     await runPhone(PHONES.iphone.wide, { ...base, world, quality, init }, async (session) => {
       const { page, game, touch, shot } = session;
       await start(session);
+      await game.cmd('freedrive.reset');                       // it begins on foot
       await game.step(20);
       await game.settle();
       const gas = await touch.down('[data-touch=throttle]');
@@ -120,18 +121,21 @@ await part('context', async () => {
   }
 });
 
-// Lost while the Free drive page is open: the page comes back whole, and with the systems that were built for it.
+// Lost while the page "Free roam" is open: the page comes back whole, and with the systems that were built for it.
 await part('page', () => runPhone(PHONES.pro.wide, { ...base, world, quality: 'low', init }, async (session) => {
   const { page, game, touch } = session;
   await start(session);
   await game.step(2);
   await touch.tap('[data-touch=pause]');
   await game.step(2);
+  const close = '#shell .row[data-id=cameraVehicle] button[data-value=close]';
+  await touch.tap('#shell .core-menu [data-id=player]');
+  await touch.tap(close);
+  await touch.tap('#shell .bar');
   await touch.tap('#shell .core-menu [data-id=freedrive]');
-  await touch.tap('#shell .row[data-id=camera] button[data-value="1"]');
   const rows = () => game.eval(() => [...document.querySelectorAll('#shell .row')].map((r) => r.dataset.id));
   const all = await rows();
-  assert.deepEqual(all, ['vehicle', 'reset', 'time', 'weather', 'camera', 'quality', 'language', 'saver']);
+  assert.deepEqual(all, ['place', 'vehicle', 'time', 'weather']);
   await game.eval(() => {
     window.__lose = window.__game.ctx.renderer.getContext().getExtension('WEBGL_lose_context');
     window.__lose.loseContext();
@@ -143,9 +147,13 @@ await part('page', () => runPhone(PHONES.pro.wide, { ...base, world, quality: 'l
   assert.deepEqual(await rows(), all);
   await touch.tap('#shell .resume');
   assert.equal(await paused(game), true, 'the menu is still open');
-  assert.equal(await page.getAttribute('#shell .row[data-id=camera] button[data-value="1"]', 'aria-pressed'), 'true');
-  await touch.tap('#shell .row[data-id=weather] button[data-value=rain]');
+  await touch.tap('#shell .row[data-id=weather] .go');
+  await touch.tap('#shell .row[data-id=rain] .go');
   assert.equal(await game.eval(() => window.__game.ctx.env.weather.kind), 'rain');
+  await touch.tap('#shell .bar');                              // from the list to the page
+  await touch.tap('#shell .bar');
+  await touch.tap('#shell .core-menu [data-id=player]');
+  assert.equal(await page.getAttribute(close, 'aria-pressed'), 'true', 'the chosen camera stays');
   await touch.tap('#shell .bar');
   await touch.tap('#shell .core-menu [data-id=resume]');
   await game.step(2);

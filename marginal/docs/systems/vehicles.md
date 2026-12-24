@@ -109,6 +109,7 @@ Consumed: `impact` of `physics.events`; `player:enterVehicle`, `player:exitVehic
   catalogue, inertia from `tuning`. A rider of 70–75 kg is added on two wheels.
 - **Suspension**: one `physics.raycast` per wheel; spring, damper on the contact speed, anti-roll, bump stop,
   `0…3 ×` static load. A step in the ground is taken up at 1.2 m/s. One missed ray is bridged.
+  With `vehicle.distant` (set by traffic beyond 28 m) the ray is cast every other tick, and in between the plane of the last contact counts, if it was static.
 - **Tyres**: R10d in implicit form, with the friction curve of `tyres.js`. Grip = surface `mu`/`muWet` × class factor. Gravity
   along the contact plane is part of the implicit solution, so nothing creeps on a slope. A sliding wheel pushes against
   its slip, so a locked axle has little side force. Traction control and ABS are caps on torque.

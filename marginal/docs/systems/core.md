@@ -56,6 +56,9 @@ export default function create(ctx) {
 → lateUpdate → frame → camera matrices → preRender → uniforms and lights → render → scheduler.
 The part from the fixed steps to `lateUpdate` is skipped while paused; `preRender` then gets 0.
 A pause taken during a frame takes effect in the next one.
+**At most three fixed steps a frame** (`MAX_FIXED_STEPS`), on every tier, and `time.dt` never spans more than those three. Below 20 frames a second the
+whole game therefore runs slower than the clock instead of making a late frame later. Behind the title `loop.warm` runs 40 frames of the game and draws them, so
+that the code, uploads and shaders of the first seconds have been through once; systems see an ordinary running game then, with `game.phase` `'title'`.
 
 - `ctx.systems[id]` is set when that system's `init` has resolved. Null-check peers.
 - **`init` and the scheduler.** `init` may await its own `ctx.scheduler.add(…)` jobs: core runs jobs
@@ -157,9 +160,15 @@ Events emitted by core: `game:ready {}`, `game:progress { value, label }`, `game
 
 ### `ctx.scheduler`
 
-`add(generatorFn, { priority = 3, label, tile, q }) → Promise`. Priorities: 0 colliders;
-1 LOD0 visuals, and the LOD1 of a tile within the LOD0 radius; 2 other LOD1 visuals; 3 background. Lower
-first, then first come. Resolves with the return value, or `undefined` when cancelled; when the job throws, the
+`add(generatorFn, { priority = 3, label, tile, q, after = 0 }) → Promise`. Priorities: 0 colliders;
+1 LOD0 visuals, and the LOD1 of a tile within the LOD0 radius; 2 other LOD1 visuals, and of a quadrant's work what can come late (decals); 3 background; 4 only nice to have: never while the world waits.
+**Order.** The *world* (tile jobs, and jobs of priority 0 and 1) goes by rank, in metres: the distance of the tile or quadrant from the player, up to 35 % less
+ahead and more behind at speed. Colliders count 60 m nearer. Of a whole tile half the distance counts, so it comes before its first quadrant, which is hidden
+without it (S5). Priority 2 with `q`: 150 m farther; `after`: that many metres farther (give it to second versions). Jobs of no tile: priority 0 before all, 1 at 60 m. What is begun counts
+40 m nearer. The stream ranks anew every 10 m (`focus(x, z, vx, vz)`). The *background* (all others) goes by priority, one better for every 20 s of waiting, and among equals the
+system that has had the least time is next; it gets 20 % of the time while something within a rank of 350 m waits, 50 % while only farther work does, so that sounds and the far field
+always arrive. Without a focus (tests that set none) the priority decides, then who came first. Do not rely on the order of two jobs: await one in the other.
+Resolves with the return value, or `undefined` when cancelled; when the job throws, the
 error is recorded under the first part of `label` and the promise rejects (ignoring it is fine).
 A plain function counts as a one-slice job. Never poll for an async result inside a job.
 A job with `tile` is cancelled when the tile leaves. A job with `tile` and `q` is also cancelled **whenever
@@ -168,8 +177,9 @@ that quadrant changes LOD**, right after the `quad:lod` handlers have run, so a 
 quadrant's LOD0, never to a part of the tile's LOD1. Cancelling runs `gen.return()`: dispose partial
 results in `finally`. A job that has not started yet is dropped without running anything.
 Also: `quadJobs(tile, q) → jobs` and `cancel(jobs)` (how the stream does it), `pending`, `tileJobs(filter?) → count`, `flush()` (tests), `drain(promise, budgetMs?) → Promise`
-(core: awaits a promise while running jobs where no frame loop does). Budget 4 ms per frame, 12 ms
-while `'loading'` is held.
+(core: awaits a promise while running jobs where no frame loop does), `waiting(radius)`: seconds the oldest tile job within so many metres has waited, `nearest`: lowest rank of
+the world's work, Infinity without any. **Budget** (`jobBudget`): a share of time and not of frames, or a slow phone never finishes the map: 25 % of the usual frame and at most 16 ms while
+something within a rank of 150 m waits, 16 % and 10 ms within 350 m, else 10 % and 8 ms; never less than 4. While `'loading'` is held 28 ms a frame, and only every tenth frame is drawn: the picture stands still.
 
 ### `ctx.config`
 
@@ -238,26 +248,28 @@ has no knobs in its ladder: it is more pixels and little else, and is left befor
 | 2 | `sky.detail:1` | the finest layer of the clouds | H U | 5 | – | – | 2 % |
 | 3 | `flora.taps:1` | plants read one comparison of the shadow | H U | 3 | – | – | 2 % |
 | 4 | `vehicles.near:1` | fine cars to 14 m instead of 27 | H U | – | 11 k | 1 | 1 % |
-| 5 | `traffic.parked:1` | 55 % of the parked cars, to 75 % of the distance | L M H U | – | 60 k | 12 | 2 % |
-| 6 | `shadow.far:1` | two cascades to 160 m instead of three to 260 | M H U | – | 30 k | 12 | 3 % |
-| 7 | `post.ao:1` | no shade in corners | M H U | 22 | – | 3 | 10 % |
-| 8 | `flora.near:1` | plants are meshes to 56 m (Medium 44, Low 38), then pictures | L M H U | – | 25 k | – | 2 % |
-| 9 | `vehicles.shadow:1` | cars cast to 30 m | M H U | – | 20 k | 8 | 1 % |
-| 10 | `flora.fine:1` | no relief and gloss on leaves | H U | 1 | – | – | 0.5 % |
-| 11 | `vehicles.rich:1` | no second sky under the lacquer | H U | 1 | – | – | 0.5 % |
-| 12 | `shadow.size:1` | cascades of 768² texels | M H U | – | – | – | 1 % |
-| 13 | `vehicles.cube:1` | the paint mirrors the made-up street, not the real one | H U | – | 60 k | 15 | 3 % |
-| 14 | `vehicles.hero:1` | your car is the `near` model | H U | – | 27 k | – | 1.5 % |
-| 15 | `traffic.cars:1` | 65 % of the driving cars | L M H U | – | 40 k | 8 | 1 % |
-| 16 | `world.near:1` | LOD0 to 72 % of the distance | M H U | – | 25 k | 4 | 1 % |
-| 17 | `post.bloom:1` | no glow round lights | M H U | 5 | – | 8 | 2 % |
-| 18 | `shadow.soft:2` | one comparison everywhere | M H U | 3 | – | – | 2 % |
-| 19 | `sky.detail:2` | the second one, too | M H U | 1 | – | – | 0.5 % |
-| 20 | `traffic.parked:2` | 30 %, to 60 % | L M H U | – | 30 k | 8 | 1 % |
-| 21 | `vehicles.near:2` | … to 8 m | M H U | – | 11 k | 1 | 1 % |
-| 22 | `shadow.far:2` | two to 90 m | M H U | – | 10 k | 4 | 1 % |
-| 23 | `world.near:2` | … to 50 % | M H U | – | 70 k | 4 | 2 % |
-| 24 | `post.smaa:1` | edges are not smoothed | M H U | 11 | – | 3 | 5 % |
+| 5 | `traffic.bodies:1` | 60 % of the cars with real physics, to 70 % of the distance; script, not drawing: its calls are that script counted in calls | L M H U | – | – | 8 | 0.5 % |
+| 6 | `traffic.parked:1` | 55 % of the parked cars, to 75 % of the distance | L M H U | – | 60 k | 12 | 2 % |
+| 7 | `shadow.far:1` | two cascades to 160 m instead of three to 260 | M H U | – | 30 k | 12 | 3 % |
+| 8 | `post.ao:1` | no shade in corners | M H U | 22 | – | 3 | 10 % |
+| 9 | `flora.near:1` | plants are meshes to 56 m (Medium 44, Low 38), then pictures | L M H U | – | 25 k | – | 2 % |
+| 10 | `vehicles.shadow:1` | cars cast to 30 m | M H U | – | 20 k | 8 | 1 % |
+| 11 | `flora.fine:1` | no relief and gloss on leaves | H U | 1 | – | – | 0.5 % |
+| 12 | `vehicles.rich:1` | no second sky under the lacquer | H U | 1 | – | – | 0.5 % |
+| 13 | `shadow.size:1` | cascades of 768² texels | M H U | – | – | – | 1 % |
+| 14 | `vehicles.cube:1` | the paint mirrors the made-up street, not the real one | H U | – | 60 k | 15 | 3 % |
+| 15 | `vehicles.hero:1` | your car is the `near` model | H U | – | 27 k | – | 1.5 % |
+| 16 | `traffic.cars:1` | 65 % of the driving cars | L M H U | – | 40 k | 8 | 1 % |
+| 17 | `world.far:1` | houses, trees and streets of the outer ring to 75 % of the distance | L M H U | – | 40 k | 6 | 1 % |
+| 18 | `world.near:1` | LOD0 to 72 % of the distance | M H U | – | 25 k | 4 | 1 % |
+| 19 | `post.bloom:1` | no glow round lights | M H U | 5 | – | 8 | 2 % |
+| 20 | `shadow.soft:2` | one comparison everywhere | M H U | 3 | – | – | 2 % |
+| 21 | `sky.detail:2` | the second one, too | M H U | 1 | – | – | 0.5 % |
+| 22 | `traffic.parked:2` | 30 %, to 60 % | L M H U | – | 30 k | 8 | 1 % |
+| 23 | `vehicles.near:2` | … to 8 m | M H U | – | 11 k | 1 | 1 % |
+| 24 | `shadow.far:2` | two to 90 m | M H U | – | 10 k | 4 | 1 % |
+| 25 | `world.near:2` | … to 50 % | M H U | – | 70 k | 4 | 2 % |
+| 26 | `post.smaa:1` | edges are not smoothed | M H U | 11 | – | 3 | 5 % |
 | | `scale:0.85`, `scale:0.80` … | 28 %, 36 % of the pixels | all | | | | 8 %, 9 % |
 
 Tiers: those where the step is one (L M H U; those of Ultra are open to the player only). Reads count where the step acts, on High; triangles and calls are those of a busy view. **`share` is the part of the time of a frame on High
@@ -306,7 +318,7 @@ Tests: `phoneperf.pace`, `phoneperf.ladder`, `phoneperf.steady` (unit: simulated
 what never changes on a phone until it fits one screenshot, and names what is missing; `deviceReport()` has every line.
 
 `wiring.js` holds the knobs of systems that register none, through what they have: `gfx.setShadow` (core trims what `environment` asks for: `trimmedShadow`), `post.toggle`, the command `flora.lod`, the uniforms `uDetail`, `uFloraTaps`, `uFloraFine`,
-the tables `VEHICLE_KNOBS` and `KNOBS` of traffic, which are read every frame, and the ring of the stream. Before systems are built again the tables hold their own numbers (`Knobs.release`), because buffers are sized by them.
+the tables `VEHICLE_KNOBS` and, of traffic, `KNOBS` or on a phone `PHONE_KNOBS`, which are read every frame, and the rings of the stream. Before systems are built again the tables hold their own numbers (`Knobs.release`), because buffers are sized by them.
 Not wired, though it can change in play: `shader` 3 → 2 of buildings (3 to 5 reads a pixel on façades). It is compiled beside the game, but only a change of tier reaches it; it needs a public setter, and belongs near the top of the ladder.
 Named in the systems' documents but **not** wired, since they are fixed when the system is built: `kit`, `REACH` and `near.balconies` of buildings; `rich`, `stones`, `rings`, `relief`, `decals`, `near1024` of terrain; `close`, `grass`, `cover`, `leafy`,
 `casters`, `dress` of flora; `clouds`, `captureEvery`, `cloudShade` of environment; the occlusion's directions and steps; the grid of the ocean; everything of streets.
@@ -381,6 +393,11 @@ Named in the systems' documents but **not** wired, since they are fixed when the
 - **`playable`**, the weaker gate of first play, does not wait for holds. Every tile job of the tiles that
   hold LOD0 quadrants is done, their LOD1 included, and the colliders are in place. It stays true until
   the focus is pinned to another place; unpinning keeps it.
+- **How far tiles come from** (`reach`: `near`, `far`, m; `Reach` in `stream.js`). On foot and in slow traffic: the radii of the tier. From 61 to 90 km/h they shrink to 200 and 700 m, and the
+  circles lie up to two seconds of driving ahead (quadrants within 120 m come from every side). When a job within 200 m has waited for more than 2 s they shrink step by step, to 130 and 500 m
+  after one second, and grow back while nothing near waits longer than 0.7 s. While the game waits for the surroundings: 130 and 500 m at once. **Tiles that are there stay** until the full radius of the tier plus 40 m, so
+  nothing is built twice for a change of speed; only what is not finished, and now lies outside the smaller circles, is given up. Given up: fine detail beyond 200 m, and houses beyond 700, on a motorway. Not in manual mode (tests). `node tests/perf/stream.virtual.mjs` drives the real stream and scheduler on a virtual clock and tells how late tiles are, without a browser and without noise: use it when you change any of this. The pace keeper can shrink the radii of the tier, too (`world.near`, `world.far`).
+- `game.teleport` waits for `playable` and not for `ready` (in manual mode for `settle()` as before): the rest comes while he plays.
 - **LOD0 waits for LOD1 (S5).** The tile mask has one bit per tile, so an LOD0 quadrant may be shown only
   when the LOD1 of its whole tile is in the scene. Queue the LOD1 of such a tile with priority 1. In
   `tile:enter` every quadrant is still at LOD1; tell by the distance, as `debugworld` does:

@@ -296,3 +296,36 @@ test('a box sliding along a terrace does not catch on the party walls', async ()
   assert.ok(b.translation().z > -86, `ended at ${b.translation().z}`);
   r.done();
 });
+
+test("Rapier's own lists agree with its world without the search for soft bodies, whatever comes and goes", async () => {
+  const r = await rig({ lod0: 200, lod1: 500 });
+  const { physics } = r;
+  const { world } = physics;
+  const same = (when) => {
+    const raw = { bodies: [], colliders: [] };
+    world.bodies.raw.forEachRigidBodyHandle((h) => raw.bodies.push(h));
+    world.colliders.raw.forEachColliderHandle((h) => raw.colliders.push(h));
+    for (const [name, handles] of Object.entries(raw)) {
+      assert.deepEqual(world[name].getAll().map((o) => o.handle).sort((a, b) => a - b), handles.sort((a, b) => a - b), `${name} ${when}`);
+    }
+  };
+  let bodies = [];
+  for (const [x, z] of [[-160, 160], [300, -250], [-160, 160], [900, -900], [-160, 160]]) {
+    await r.go(x, z);
+    same('after tiles came');
+    for (let i = 0; i < 12; i++) {
+      bodies.push(physics.createBody({ kind: 'vehicle', x: x + i * 3, y: 40 + i, z, colliders: [physics.RAPIER.ColliderDesc.cuboid(1, 0.4, 2), physics.RAPIER.ColliderDesc.ball(0.4).setTranslation(0, 1, 0)] }));
+    }
+    r.tick(5);
+    same('after bodies came');
+    bodies.forEach((b, i) => { if (i % 3) physics.removeBody(b); });
+    bodies = bodies.filter((b, i) => i % 3 === 0);
+    r.tick(3);
+    same('after bodies went');
+  }
+  for (const b of bodies) physics.removeBody(b);
+  r.tick(2);
+  assert.equal(world.bodies.len(), 0);
+  same('in the end');
+  r.done();
+});

@@ -49,16 +49,22 @@ export function wireKnobs(ctx, gfx, knobs) {
     saves: [none, { calls: 12, triangles: 30000, share: 0.03 }, { calls: 4, triangles: 10000, share: 0.01 }],
   });
   add('shadow.size', { levels: words('full', 'less'), start: FROM_MEDIUM, apply: shadow('size'), saves: [none, { share: 0.01 }] });
-  const rings = [1, 0.72, 0.5];
+  const rings = { near: [1, 0.72, 0.5], far: [1, 0.75], now: { near: 0, far: 0 } };
+  const ring = (which) => (level) => {
+    const { stream, config } = ctx;
+    rings.now[which] = level;
+    const { near, far } = rings.now;
+    stream.knobs = () => {
+      const own = config.knobs;
+      return near || far ? { lod0Radius: Math.round(own.lod0Radius * rings.near[near]), lod1Radius: Math.round(own.lod1Radius * rings.far[far]) } : own;
+    };
+  };
+  add('world.far', {
+    levels: words('full', 'less'), start: EVERYWHERE, ready: () => !!ctx.stream, apply: ring('far'),
+    saves: [none, { calls: 6, triangles: 40000, share: 0.01 }],
+  });
   add('world.near', {
-    levels: words('full', 'less', 'least'), start: FROM_MEDIUM, ready: () => !!ctx.stream,
-    apply(level) {
-      const { stream, config } = ctx;
-      stream.knobs = () => {
-        const own = config.knobs;
-        return level ? { lod0Radius: Math.round(own.lod0Radius * rings[level]), lod1Radius: own.lod1Radius } : own;
-      };
-    },
+    levels: words('full', 'less', 'least'), start: FROM_MEDIUM, ready: () => !!ctx.stream, apply: ring('near'),
     saves: [none, { triangles: 25000, calls: 4, share: 0.01 }, { triangles: 70000, calls: 4, share: 0.02 }],
   });
 
@@ -109,7 +115,7 @@ export function wireKnobs(ctx, gfx, knobs) {
     if (systems.vehicles && !vehicles.rows) {
       import('../../vehicles/visual/library.js').then((m) => { library = m; vehicles.rows = m.VEHICLE_KNOBS; knobs.version++; knobs.apply(); }).catch(failed);
     }
-    if (systems.traffic && !traffic.rows) import('../../ai/traffic/knobs.js').then((m) => { traffic.rows = m.KNOBS; knobs.version++; knobs.apply(); }).catch(failed);
+    if (systems.traffic && !traffic.rows) import('../../ai/traffic/knobs.js').then((m) => { traffic.rows = m.tableOf(ctx.config); knobs.version++; knobs.apply(); }).catch(failed);
   };
   events.on('game:ready', load);
   const inTable = (id, table, change, o) => {
@@ -141,7 +147,9 @@ export function wireKnobs(ctx, gfx, knobs) {
   inTable('traffic.parked', traffic, { parked: fewer(1, 0.55, 0.3), reach: fewer(1, 0.75, 0.6) }, {
     levels: words('full', 'less', 'least'), start: EVERYWHERE, saves: [none, { calls: 12, triangles: 60000, share: 0.02 }, { calls: 8, triangles: 30000, share: 0.01 }],
   });
-  inTable('traffic.cars', traffic, { cars: fewer(1, 0.65), dynamic: fewer(1, 0.7) }, { levels: words('full', 'less'), start: EVERYWHERE, saves: [none, { calls: 8, triangles: 40000, share: 0.01 }] });
+  // Script and not drawing: real vehicles go on rails nearer to the player. Its `calls` are that script, counted in draw calls.
+  inTable('traffic.bodies', traffic, { dynamic: fewer(1, 0.6), real: fewer(1, 0.7) }, { levels: words('full', 'less'), start: EVERYWHERE, saves: [none, { calls: 8, share: 0.005 }] });
+  inTable('traffic.cars', traffic, { cars: fewer(1, 0.65) }, { levels: words('full', 'less'), start: EVERYWHERE, saves: [none, { calls: 8, triangles: 40000, share: 0.01 }] });
 }
 
 /** Words of the Advanced page and of the report. */
@@ -149,21 +157,21 @@ export const KNOB_STRINGS = {
   en: {
     level: { all: 'All', near: 'Near', off: 'Off', on: 'On', full: 'Full', less: 'Less', least: 'Least', soft: 'Soft', hard: 'Hard' },
     name: {
-      'shadow-soft': 'Soft shadows', 'shadow-far': 'Reach of shadows', 'shadow-size': 'Detail of shadows', 'world-near': 'Reach of fine detail',
+      'shadow-soft': 'Soft shadows', 'shadow-far': 'Reach of shadows', 'shadow-size': 'Detail of shadows', 'world-near': 'Reach of fine detail', 'world-far': 'Reach of houses and trees',
       'post-ao': 'Shade in corners', 'post-bloom': 'Glow', 'post-smaa': 'Smooth edges', 'sky-detail': 'Fine clouds',
       'flora-taps': 'Shadows on plants', 'flora-fine': 'Gloss on leaves', 'flora-near': 'Reach of full plants',
       'vehicles-near': 'Reach of fine cars', 'vehicles-shadow': 'Reach of car shadows', 'vehicles-rich': 'Depth of paint', 'vehicles-cube': 'Street in the paint',
-      'vehicles-hero': 'Finest model for your car', 'traffic-parked': 'Parked cars', 'traffic-cars': 'Cars on the road',
+      'vehicles-hero': 'Finest model for your car', 'traffic-parked': 'Parked cars', 'traffic-cars': 'Cars on the road', 'traffic-bodies': 'Cars with real physics',
     },
   },
   pt: {
     level: { all: 'Todas', near: 'Perto', off: 'Não', on: 'Sim', full: 'Tudo', less: 'Menos', least: 'Mínimo', soft: 'Suaves', hard: 'Duras' },
     name: {
-      'shadow-soft': 'Sombras suaves', 'shadow-far': 'Alcance das sombras', 'shadow-size': 'Detalhe das sombras', 'world-near': 'Alcance do detalhe',
+      'shadow-soft': 'Sombras suaves', 'shadow-far': 'Alcance das sombras', 'shadow-size': 'Detalhe das sombras', 'world-near': 'Alcance do detalhe', 'world-far': 'Alcance de casas e árvores',
       'post-ao': 'Sombra nos cantos', 'post-bloom': 'Brilho das luzes', 'post-smaa': 'Contornos suaves', 'sky-detail': 'Nuvens finas',
       'flora-taps': 'Sombras nas plantas', 'flora-fine': 'Brilho das folhas', 'flora-near': 'Alcance das plantas',
       'vehicles-near': 'Alcance dos carros finos', 'vehicles-shadow': 'Sombras dos carros', 'vehicles-rich': 'Fundo da pintura', 'vehicles-cube': 'Rua na pintura',
-      'vehicles-hero': 'Teu carro mais fino', 'traffic-parked': 'Carros parados', 'traffic-cars': 'Carros na estrada',
+      'vehicles-hero': 'Teu carro mais fino', 'traffic-parked': 'Carros parados', 'traffic-cars': 'Carros na estrada', 'traffic-bodies': 'Carros com física real',
     },
   },
 };

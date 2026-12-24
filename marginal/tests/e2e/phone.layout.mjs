@@ -1,7 +1,7 @@
 /**
- * Layout on phone profiles, on the real map when it is there (docs/PHONE.md §2): title, play, pause menu and every page in both
- * orientations with safe areas; nothing overlaps or is cut off, targets and texts are large enough; turning the phone while a
- * car is driven; a change of quality on an open page. Pictures: tests/out/phone/.
+ * Layout on phone profiles, on the real map when it is there (docs/PHONE.md §2): title, play on foot and at the wheel, pause menu and
+ * every page in both orientations with safe areas; nothing overlaps or is cut off, targets and texts are large enough, words fit their
+ * buttons; turning the phone while a car is driven; a change of quality on an open page. Pictures: tests/out/phone/.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -53,6 +53,7 @@ const inspect = (game, insets) => game.eval((inset) => {
     if (!r) continue;
     const drive = /^(throttle|brake|handbrake|steerL|steerR|slider)$/.test(e.dataset.touch || '');
     const min = (drive ? 56 : 48) - 0.5;
+    if (e.scrollWidth > e.clientWidth + 1) bad.push(`${name(e)}: its words need ${e.scrollWidth} px of ${e.clientWidth}`);
     if (r.width < min || r.height < min) bad.push(`${name(e)}: ${r.width.toFixed(0)} × ${r.height.toFixed(0)}`);
     if (!e.classList.contains('resume') && (r.left < safe.left - 0.5 || r.right > safe.right + 0.5 || r.top < safe.top - 0.5 || r.bottom > safe.bottom + 0.5)) {
       bad.push(`${name(e)} leaves the safe area: ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);
@@ -164,11 +165,20 @@ for (const [phone, other, quality, lang] of [
     await game.step(60 * 4);
     assert.equal(await hint(), false);
     await game.render();
+    await checked(session, phone, 'on foot');
+    await picture('foot');
+    const layout = () => game.eval(() => { const { dataset } = document.getElementById('app'); return [dataset.layout, dataset.touch]; });
+    assert.deepEqual(await layout(), [tall ? 'tall' : 'wide', '']);
+    // The game begins on foot; from here on at the wheel, on the nearest street.
+    await game.cmd('freedrive.reset');
+    await game.step(60);
+    await game.settle();
+    await game.step(30);
+    await game.render();
     await checked(session, phone, 'play');
     await drivable(session, phone);
     await picture('play');
-    const layout = await game.eval(() => { const { dataset } = document.getElementById('app'); return [dataset.layout, dataset.touch]; });
-    assert.deepEqual(layout, [tall ? 'tall' : 'wide', '']);
+    assert.deepEqual(await layout(), [tall ? 'tall' : 'wide', '']);
 
     // Turn the phone while a thumb holds the accelerator: the thumb holds nothing any more, and everything works again.
     const gas = await touch.down('[data-touch=throttle]');
@@ -204,13 +214,18 @@ for (const [phone, other, quality, lang] of [
     await game.render();
     await checked(session, phone, 'pause');
     await picture('pause');
-    for (const id of ['freedrive', 'core.controls', 'core.picture']) {
+    for (const id of ['freedrive', 'player', 'audio', 'radio', 'core.controls', 'core.picture']) {
       await touch.tap(`#shell .core-menu [data-id="${id}"]`);
       await checked(session, phone, id);
       if (id === 'freedrive') await picture('freedrive');
       const last = await game.eval(() => [...document.querySelectorAll('#shell .row')].pop().dataset.id);
       await touch.reach(`#shell .row[data-id=${last}]`);
       await checked(session, phone, id + ', the end of it');
+      for (const list of id === 'freedrive' ? ['place', 'vehicle', 'weather'] : []) {
+        await touch.tap(`#shell .row[data-id=${list}] .go`);
+        await checked(session, phone, `${id}, ${list}`);
+        await touch.tap('#shell .bar');
+      }
       await touch.tap('#shell .bar');
     }
     await touch.tap('#shell .core-menu [data-id=report]');
@@ -236,7 +251,8 @@ for (const [phone, other, quality, lang] of [
   console.log(phone.name + ' ok');
 }
 
-// Another quality, across the Low boundary, on the open Free drive page: every system is built again under it, and every row stays.
+// Another quality, across the Low boundary: every system is built again under the open page. By thumb on the page that has the row; then
+// under "Free roam", whose rows belong to a system, as when the game itself changes the tier. The rows stay, and are those of the new systems.
 await runPhone(PHONES.pro.wide, { ...options, quality: 'medium', lang: 'pt' }, async (session) => {
   const { page, game, touch, shot } = session;
   await touch.tap('#card-menu li:first-child button');
@@ -244,27 +260,47 @@ await runPhone(PHONES.pro.wide, { ...options, quality: 'medium', lang: 'pt' }, a
   await game.step(2);
   await touch.tap('[data-touch=pause]');
   await game.step(2);
-  await touch.tap('#shell .core-menu [data-id=freedrive]');
   const rows = () => game.eval(() => [...document.querySelectorAll('#shell .row')].map((r) => r.dataset.id));
-  const all = await rows();
-  assert.deepEqual(all, ['vehicle', 'reset', 'time', 'weather', 'camera', 'quality', 'language', 'saver']);
-  await touch.tap('#shell .row[data-id=camera] button[data-value="1"]');
-  for (const tier of ['low', 'high']) {
-    const old = await game.eval(() => { window.__old = window.__game.ctx.systems.environment; return !!window.__old; });
-    assert.ok(old);
-    await touch.tap(`#shell .row[data-id=quality] button[data-value=${tier}]`);
-    await page.waitForFunction((t) => {
+  const open = (id) => touch.tap(`#shell .core-menu [data-id="${id}"]`);
+  const back = () => touch.tap('#shell .bar');
+  /** `change` makes the tier `t`; resolves when all systems are up again. */
+  const rebuilt = async (t, change) => {
+    assert.ok(await game.eval(() => { window.__old = window.__game.ctx.systems.environment; return !!window.__old; }));
+    await change(t);
+    await page.waitForFunction((tier) => {
       const { ctx } = window.__game;
-      return ctx.config.quality === t && ctx.systems.environment && ctx.systems.environment !== window.__old && !ctx.game.isPausedFor('loading');
-    }, tier);
-    assert.deepEqual(await rows(), all, 'on ' + tier);
+      return ctx.config.quality === tier && ctx.systems.environment && ctx.systems.environment !== window.__old && !ctx.game.isPausedFor('loading');
+    }, t);
+  };
+  const close = '#shell .row[data-id=cameraVehicle] button[data-value=close]';
+  await open('player');
+  await touch.tap(close);
+  await back();
+  for (const tier of ['low', 'high']) {
+    await open('core.picture');
+    const picture = await rows();
+    await rebuilt(tier, (t) => touch.tap(`#shell .row[data-id=quality] button[data-value=${t}]`));
+    assert.deepEqual(await rows(), picture, 'on ' + tier);
     assert.equal(await page.getAttribute(`#shell .row[data-id=quality] button[data-value=${tier}]`, 'aria-pressed'), 'true');
-    assert.equal(await page.getAttribute('#shell .row[data-id=camera] button[data-value="1"]', 'aria-pressed'), 'true', 'the chosen camera stays');
     await checked(session, PHONES.pro.wide, 'after ' + tier);
-    // The rows are those of the new systems.
-    await touch.tap('#shell .row[data-id=weather] button[data-value=fog]');
-    assert.equal(await game.eval(() => window.__game.ctx.env.weather.kind), 'fog');
-    await touch.tap('#shell .row[data-id=weather] button[data-value=clear]');
+    await back();
+    await open('player');
+    assert.equal(await page.getAttribute(close, 'aria-pressed'), 'true', 'the chosen camera stays');
+    await back();
+  }
+  const roam = ['place', 'vehicle', 'time', 'weather'];
+  await open('freedrive');
+  assert.deepEqual(await rows(), roam);
+  for (const tier of ['low', 'high']) {
+    await rebuilt(tier, (t) => game.setQuality(t));
+    assert.deepEqual(await rows(), roam, 'on ' + tier);
+    await checked(session, PHONES.pro.wide, 'free roam after ' + tier);
+    for (const kind of ['fog', 'clear']) {
+      await touch.tap('#shell .row[data-id=weather] .go');
+      await touch.tap(`#shell .row[data-id=${kind}] .go`);
+      assert.equal(await game.eval(() => window.__game.ctx.env.weather.kind), kind);
+      await back();
+    }
   }
   await shot('pro-wide-requality');
 });

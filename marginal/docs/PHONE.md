@@ -39,10 +39,13 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   player chose by hand it is 0.65. With steady headroom the same steps come back one by one,
   slowly; one that did not hold twice stays down for the session. In the first three seconds
   of play the right rung is measured and jumped to; the rung that held is kept on the phone and
-  used at the next start. The ladder with what each rung saves: `systems/core.md`, "Pace".
+  used at the next start of the same build. A tier that was lost is tried once more after two
+  minutes with room, and three days after the loss in any case. When the game's own script fills
+  the frame the pixels stay: what costs calls goes, then the tier. The ladder with what each rung saves: `systems/core.md`, "Pace".
   Web views on iPhone draw at 60 Hz at most. A steady 33 ms is treated as a possible cap by the
   system (low power mode), not as a slow GPU: the scale drops to 0.65 for one second to find
-  out, and a cap sheds nothing; neither do single hitches.
+  out, and a cap sheds nothing; neither do single hitches. Long frames that come steadily (more
+  than one in twenty) are no hitches: the game is slow then, and nothing is raised.
 - **The player's say.** On the Picture page: *Smooth* (60 frames first, the default on a phone)
   or *Sharp* (the pixels stay, knobs go only above 25 ms), the tier, a small frame-rate
   counter, and Advanced with every knob, automatic or fixed. What is set by hand stays.

@@ -98,8 +98,16 @@ for (const quality of ['medium', 'high']) {
     await game.step(2);
     await game.render();
     await shot('sea-wading-' + quality);
-    // Its wheels below the surface are there: they vanish when the body is drawn after the water.
-    const below = await differs('() => {}, () => { const b = S.visual.object3D.children[0]; const o = b.renderOrder; const m = b.material; b.renderOrder = ctx.gfx.layers.TRANSPARENT; m.transparent = true; b.onAfterRender = () => { b.renderOrder = o; m.transparent = false; }; }', [0.2, 0.5, 0.8, 0.72], 12);
+    // The body is drawn before the water: what of it is below the surface shines through, and vanishes when it is drawn after. Its paint
+    // is replaced by a glowing white for both pictures, so that the answer does not hang on how clear the water of the day is.
+    const below = await game.eval(async () => {
+      const { MeshBasicMaterial, DoubleSide } = await import('three');
+      const S = window.__game.ctx.systems.fx; const [body] = S.visual.object3D.children;
+      S.body = body; S.own = [body.material, body.renderOrder, S.visual._glass.visible];
+      body.material = new MeshBasicMaterial({ color: 0xffffff, side: DoubleSide, toneMapped: false, fog: false }); body.material.color.setScalar(40);
+      S.visual._glass.visible = false;
+    }).then(() => differs('() => { S.body.renderOrder = S.own[1]; S.body.material.transparent = false; }, () => { S.body.renderOrder = ctx.gfx.layers.TRANSPARENT; S.body.material.transparent = true; }', [0.2, 0.5, 0.8, 0.72], 12));
+    await game.eval(() => { const S = window.__game.ctx.systems.fx; S.body.material.dispose(); [S.body.material, S.body.renderOrder, S.visual._glass.visible] = S.own; });
 
     // A road marking reaches under the car and its contact shadow.
     await game.eval((p) => {
@@ -116,7 +124,7 @@ for (const quality of ['medium', 'high']) {
     console.log(`${quality}: sea in the windows ${single.toFixed(2)}, batched ${batched.toFixed(2)}; car below the surface ${below.toFixed(4)}; marking under the car ${marking.toFixed(2)}`);
     assert.ok(single > 0.5, `the sea shows in ${single} of the window area`);
     assert.ok(batched > 0.5, `the sea shows in ${batched} of the window area of a batched vehicle`);
-    assert.ok(below > 0.002, `the car below the surface shows in ${below} of the picture`);
+    assert.ok(below > 0.004, `the car below the surface shows in ${below} of the picture`);
     assert.ok(marking > 0.25, `the marking shows in ${marking} of the ground under the car`);
   });
 }

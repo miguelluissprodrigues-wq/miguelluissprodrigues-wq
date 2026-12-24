@@ -17,19 +17,19 @@ The logic is three-free and runs in Node. Not saved: 0 after loading (DESIGN 4.1
 |---|---|
 | `level` 0…5, `state` `'clear' \| 'seen' \| 'search'`, `bar` 1…0, `zone` `{ x, z, r } \| null`, `last` `{ x, z }`, `mayhem` | read only |
 | `arrestable` | a stop now ends in an arrest, not in a word (above level 1, or after a theft or a blow) |
-| `add(kind, { x?, z?, seen? })` → level | a crime the police know of. Default: where the player is, reported and not seen. Unknown kind: `RangeError` |
+| `add(kind, { x?, z?, seen? })` → level | a crime the police know of. Default: where the player is, reported and not seen. Unknown kind, or a place that is not finite: `RangeError` |
 | `sight(seen, x, z)` | for `police`, every tick |
 | `clear(reason)` | over at once, down to the floor of a mission. `'arrest'` and `'down'` end floor and lock, too |
 | `setFloor(level)` | not below this until `setFloor(0)`; then what is left runs out by the search |
 | `lock(level \| null)` | exactly this, whatever happens |
 | `respray()` → boolean | new paint: over if nobody sees him and the level is 2 or less. The police do not know the car any more |
 | `hide(on)` | in a safehouse: unseen up to level 2 it is over at once, above that the search ends three times as fast |
-| `charge(amount, reason)` | `economy.spend(amount, { reason, force: true })`; without a wallet it adds to `owed` (€) |
-| `glow(strength, side)` | for `police`: blue light at the lower edge of the picture, from sirens the camera does not show |
+| `charge(amount, reason)` | `economy.spend(amount, { reason, force: true })`; without a wallet it adds to `owed` (€). Not finite or below 0: `RangeError` |
+| `glow(strength, side)` | for `police`: blue light from sirens the camera does not show: at the lower edge of the picture, in the tall layout along both sides, clear of the station card and the hint strip |
 | `say(speakerKey \| null, key, seconds)` | one line: `ui.subtitle`, else under the alert row |
-| `paper({ kind: 'arrest' \| 'hospital', zone, level, amount, weapons }, then)` → Promise | the slip of GAME_DESIGN 7.11, waits for `confirm` or a tap, does `then()` behind a covered picture |
+| `paper({ kind: 'arrest' \| 'hospital', zone, level, amount, weapons }, then)` → Promise | the slip of GAME_DESIGN 7.11, waits for `confirm` or a tap, does `then()` behind a covered picture. **One at a time**: a second waits until the first is over, so never await one inside `then`. Resolves at once, without `then`, when the game goes |
 
-**For missions.** `heat.setFloor(2)` while papers are carried, `setFloor(0)` when delivered; `lock(4)` for the finale. `police.suspend()` keeps everybody away.
+**For missions.** `heat.setFloor(2)` while papers are carried, `setFloor(0)` when delivered; `lock(4)` for the finale. `police.suspend()` keeps everybody away until each caller has released his own.
 
 ## Crimes (`CRIMES`)
 
@@ -43,7 +43,7 @@ Every kind has the `level` it raises to by itself, `points` for the mayhem, a `c
 | 4, 5 | by mayhem: some twelve shots, or three officers down |
 
 - **Who knows.** The police see him: at once. Something done to them: at once. Otherwise somebody has to phone: `peds` does that itself (its `crime` comes again with `witnessed: true`); drivers within 48 m and, without `peds`,
-  people within 35 m do it here after 3 to 8 s. The call comes to nothing when he is further away than 45 to 260 m by then, by kind. Nobody about: nobody knows. The driver of a car he took or hit always phones.
+  people within 35 m do it here after 3 to 8 s. The call comes to nothing when he is further away than 45 to 260 m by then, by kind (`gone`), whoever makes it: a `crime` with `witnessed: true` counts only within that distance, unless the police see him. Nobody about: nobody knows. The driver of a car he took or hit always phones.
 - **`crime` events of others**: `kind` as in the table or in `ALIASES` (`shot`, `melee`, `personDown`, …); an unknown one goes by its `severity` 1…3. Ignored when `by`, `source` or `actor` is an officer, or `npc` is true:
   **who fires a shot for somebody else than the player says so.**
 - **Collisions** (`vehicle:impact` of his vehicle): whose speed closed the gap decides whose fault it is. Hit an occupied car and be 45 m off within 25 s without having stood for 2.5 s: `hitAndRun`.
@@ -51,7 +51,7 @@ Every kind has the `level` it raises to by itself, `points` for the mayhem, a `c
 
 ## Seen and search
 
-Seen while any officer has sight of him; 1.4 s without: search. The zone is a circle round where they saw him last, 90 to 300 m by level, and shrinks to 35 % while the bar drains: 14, 24, 36, 50, 70 s, × 0.75 inside the zone, × 1.5 outside. Empty: 0 (or the floor). Seen again: the bar is full.
+Seen while any officer has sight of him; 1 s without: search. The zone is a circle round where they saw him last, 90 to 300 m by level, and shrinks to 35 % while the bar drains: 14, 20, 26, 42, 60 s, × 0.75 inside the zone, × 1.5 outside. Empty: 0 (or the floor). Seen again: the bar is full.
 
 ## Events
 
@@ -60,7 +60,7 @@ Emitted: `heat:change { level, prev, reason }` (reason: a kind, `escaped respray
 
 Consumed: `crime`, `vehicle:impact`, `vehicle:wrecked`, `player:down`, `game:ready`, `game:teleport`.
 
-**Knocked out**, while there is no `combat` and nobody has set `player.autoRespawn` false: alert over, €200, the discharge slip, `respawn.hospital`. With `combat` that is its part: `heat.paper({ kind: 'hospital', … }, then)` is there for it.
+**Knocked out**, while there is no `combat` and nobody has set `player.autoRespawn` false: alert over, €200, the discharge slip, `respawn.hospital`. With `combat` that is its part: `heat.paper({ kind: 'hospital', … }, then)` is there for it. **While `police.arresting` is true a `player:down` is nobody's business** but that of the police: `heat` ignores it, `combat` has to, too; he wakes before the station.
 
 ## What it calls in others
 

@@ -59,7 +59,7 @@ export default function create(ctx) {
     const near = Math.hypot(p.x - o.x, p.z - o.z) < 50;
     if (c.police || (near && police?.sees)) return void commit(kind, o, Boolean(police?.sees) || c.police === true);
     if (c.patrol) return;
-    if (known) return void commit(kind, o, false);
+    if (known) { if (Math.hypot(p.x - o.x, p.z - o.z) <= c.gone) commit(kind, o, false); return; }      // who is gone by then has got away with it
     const drivers = systems.traffic?.carsNear?.(o.x, o.z, EARS) ?? [];
     const others = systems.peds ? 0 : (systems.characters?.list ?? []).filter((w) => w.object3D && w !== systems.player?.character && Math.hypot(w.object3D.position.x - o.x, w.object3D.position.z - o.z) < 35).length;
     if ((sure || drivers.length || others) && reports.add({ kind, x: o.x, z: o.z }) && !machine.level) heat.say(null, 'heat.report', 3);
@@ -146,6 +146,7 @@ export default function create(ctx) {
   // ---- knocked out ----------------------------------------------------------------------------
 
   async function onDown() {
+    if (systems.police?.arresting) return;                                       // they have him already: `arrest` sees to him, whatever happens meanwhile
     const { level } = machine;
     machine.clear('down');
     const { player, combat } = systems;
@@ -158,6 +159,34 @@ export default function create(ctx) {
       await heat.paper({ kind: 'hospital', zone, amount: HEAT.hospital }, () => player.respawn('respawn.hospital'));
     } catch (error) { ctx.debug.error('heat', error, 'hospital'); } finally { player.autoRespawn = true; }
   }
+
+  /** See `paper`. */
+  async function slip(o, then) {
+    const { ui, player } = systems;
+    number = (number * 37 + 417) % 9973;
+    if (ui?.slip) {
+      const lift = await ui.slip({ kind: o.kind, place: o.zone ?? undefined, number, ...(o.kind === 'arrest' ? { heat: o.level, fine: o.amount, weapons: Boolean(o.weapons) } : { bill: o.amount }) });
+      try { if (started) await then(); } finally { lift?.(); }
+      return;
+    }
+    if (hud) {
+      const { t } = ctx; const euro = (n) => t('heat.slip.euro', { n: ctx.i18n.number?.(n, 0) ?? n });
+      const release = player?.lock?.('slip'); const pop = ctx.input.push('dialog');
+      const { style } = ctx.canvas;
+      style.transition = 'filter .8s'; style.filter = 'grayscale(1)';
+      const { scale } = ctx.time; ctx.time.scale = 0.25;
+      try {
+        await hud.slip({
+          title: t(o.kind === 'arrest' ? 'heat.slip.arrest' : 'heat.slip.down'), number: t('heat.slip.number', { n: String(number).padStart(4, '0') }),
+          rows: [[t('heat.slip.place'), o.zone ?? t('heat.slip.nowhere')], ...(o.kind === 'arrest' ? [[t('heat.slip.offence'), t('heat.level', { level: o.level })], [t('heat.slip.fine'), euro(o.amount)], [t('heat.slip.weapons'), t(o.weapons ? 'heat.slip.yes' : 'heat.slip.no')]] : [[t('heat.slip.bill'), euro(o.amount)]])],
+          go: t('heat.slip.go'),
+        });
+        if (started) { hud.fade(true); fading = 0.4; await new Promise((resolve) => { faded = resolve; }); }
+      } finally { pop(); release?.(); ctx.time.scale = scale; style.filter = ''; style.transition = ''; }
+    }
+    try { if (started) await then(); } finally { hud?.fade(false); }
+  }
+  let desk = Promise.resolve();              // the slip before this one
 
   const heat = {
     id: 'heat',
@@ -179,13 +208,14 @@ export default function create(ctx) {
 
     /**
      * A crime that the police know of from now on.
-     * @param {string} kind of `CRIMES` in src/content/police.js; unknown: `RangeError`
+     * @param {string} kind of `CRIMES` in src/content/police.js; unknown, or a place that is not finite: `RangeError`
      * @param {{ x?: number, z?: number, seen?: boolean }} [o] default: where the player is, reported and not seen
      * @returns {number} level
      */
     add(kind, o = {}) {
       if (!CRIMES[kind]) throw new RangeError('heat.add: ' + kind);
       const p = where(); const place = { x: o.x ?? p.x, z: o.z ?? p.z };
+      if (!Number.isFinite(place.x) || !Number.isFinite(place.z)) throw new RangeError(`heat.add: ${kind} at ${place.x}, ${place.z}`);
       if (CRIMES[kind].police) { attack(kind, place); return machine.level; }
       return commit(kind, place, Boolean(o.seen));
     },
@@ -201,8 +231,9 @@ export default function create(ctx) {
     respray() { const ok = machine.respray(); if (ok) systems.police?.forget?.(); return ok; },
     /** He is in a safehouse (true) or has come out. Unseen, up to level 2 it is over at once; above, the search ends three times as fast. */
     hide(on) { machine.hidden = Boolean(on); if (on && machine.state === 'search' && machine.level <= HEAT.respray) machine.clear('safehouse'); },
-    /** Take money: from the wallet when there is one. @returns {number} € */
+    /** Take money: from the wallet when there is one. Not finite or below 0: `RangeError`. @returns {number} € */
     charge(amount, reason) {
+      if (!Number.isFinite(amount) || amount < 0) throw new RangeError('heat.charge: ' + amount);
       const { economy } = systems;
       if (economy?.spend) economy.spend(amount, { reason, force: true }); else heat.owed += amount;
       return amount;
@@ -218,36 +249,16 @@ export default function create(ctx) {
     },
 
     /**
-     * A paper slip that waits for the player's yes, then something done behind a covered picture.
+     * A paper slip that waits for the player's yes, then something done behind a covered picture. One at a time: a second waits until the first is over
+     * (never ask for one inside `then` and wait for it).
      * @param {{ kind: 'arrest'|'hospital', zone?: string|null, level?: number, amount: number, weapons?: boolean }} o
      * @param {() => Promise<void>} then where he goes meanwhile
      * @returns {Promise<void>} when he can see again
      */
-    async paper(o, then) {
-      const { ui, player } = systems;
-      number = (number * 37 + 417) % 9973;
-      if (ui?.slip) {
-        const lift = await ui.slip({ kind: o.kind, place: o.zone ?? undefined, number, ...(o.kind === 'arrest' ? { heat: o.level, fine: o.amount, weapons: Boolean(o.weapons) } : { bill: o.amount }) });
-        try { if (started) await then(); } finally { lift?.(); }
-        return;
-      }
-      if (hud) {
-        const { t } = ctx; const euro = (n) => t('heat.slip.euro', { n: ctx.i18n.number?.(n, 0) ?? n });
-        const release = player?.lock?.('slip'); const pop = ctx.input.push('dialog');
-        const { style } = ctx.canvas;
-        style.transition = 'filter .8s'; style.filter = 'grayscale(1)';
-        const { scale } = ctx.time; ctx.time.scale = 0.25;
-        try {
-          await hud.slip({
-            title: t(o.kind === 'arrest' ? 'heat.slip.arrest' : 'heat.slip.down'), number: t('heat.slip.number', { n: String(number).padStart(4, '0') }),
-            rows: [[t('heat.slip.place'), o.zone ?? t('heat.slip.nowhere')], ...(o.kind === 'arrest' ? [[t('heat.slip.offence'), t('heat.level', { level: o.level })], [t('heat.slip.fine'), euro(o.amount)], [t('heat.slip.weapons'), t(o.weapons ? 'heat.slip.yes' : 'heat.slip.no')]] : [[t('heat.slip.bill'), euro(o.amount)]])],
-            go: t('heat.slip.go'),
-          });
-          hud.fade(true); fading = 0.4;
-          await new Promise((resolve) => { faded = resolve; });
-        } finally { pop(); release?.(); ctx.time.scale = scale; style.filter = ''; style.transition = ''; }
-      }
-      try { if (started) await then(); } finally { hud?.fade(false); }
+    paper(o, then) {
+      const mine = desk.then(() => (started ? slip(o, then) : undefined));
+      desk = mine.catch(() => {});
+      return mine;
     },
 
     init() {

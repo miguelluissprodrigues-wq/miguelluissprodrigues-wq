@@ -216,8 +216,8 @@ full render scale steps up (never to ultra), at most three windows. That is the 
 - **Something missing** (a limit of `probe.js`, or WebAssembly): boot ends with a card that names it.
 - **Device report.** `ctx.game.deviceReport() → string[]`, `'Name: value'` in the language of the game; `ctx.game.showDeviceReport()` shows them as a page over the
   pause menu, with a Close button; it goes by itself on `game:resume`. While it is open it counts callbacks for a second and asks for a WebGPU adapter; it is
-  written anew when the phone is turned. It tells the median frame rate and the worst hundredth of the last 3,600 frames, hitches a minute with their three commonest labels, script time a frame, the level of every knob, and the
-  last five steps of the pace keeper with the time, the reason and the frame time that led to them. Frames of a second and more are counted by themselves, with the longest, beside minute 1, minute 10 and the time played.
+  written anew when the phone is turned. It tells the median frame rate and the worst hundredth of the last 3,600 frames, hitches a minute with their three commonest labels, script time a frame, the level of every knob, and
+  what the pace keeper did, in the order of time, with the reason and the frame time that led to it: the jump at the start and the changes of tier (first two, last three), and the last three rows of steps, each row counted. Frames of a second and more are counted by themselves, with the longest, beside minute 1, minute 10 and the time played.
   Limits of memory per tier: `PHONE_BUDGETS` in `src/core/config.js`.
   `config.reason`: `'fixed' | 'player' | 'start' | 'held' | 'raised' | 'lowered' | 'device' | 'crash'`.
 - With `flags.test` or an explicit `quality` in the address none of this changes tier, pixels or scale.
@@ -263,19 +263,28 @@ has no knobs in its ladder: it is more pixels and little else, and is left befor
 Tiers: those where the step is one (L M H U; those of Ultra are open to the player only). Reads count where the step acts, on High; triangles and calls are those of a busy view. **`share` is the part of the time of a frame on High
 that the step is estimated to save. Nobody has measured it**: there is no GPU here, and the phone has no timer for one. It only decides how far the quick start jumps; whether a rung holds is always measured.
 
-- **Judgement.** Windows of 2 s; the mean of the frames without hitches, and only when both halves of the window agree. Smooth: long above 18 ms, calm below 17.1. Sharp: 25 and 20. Two long windows: one step a
+- **Judgement.** Windows of 2 s; the mean of the frames without hitches, and only when both halves of the window agree. Hitches are left out only while they are rare: at most 5 % of the frames of the window (or two). With more of them the
+  game is slow, and the plain mean counts. Smooth: long above 18 ms, calm below 17.1. Sharp: 25 and 20. No window whose mean with everything in it is above the goal gives a step back or raises the tier. Two long windows: one step a
   window; more than 1.35 times too long: windows of 1 s.
-- **Quick start.** For 3 s after Play, and after a tier the player chose: windows of 1 s, and a jump over as many steps as the estimates ask for.
+- **Frames over 250 ms** are loading when they come alone: no window's mean has them. Four or more in a window, for 2 s and longer than all its other frames together, are the pace of the game (`SWAMP`): the second time in a row
+  the tier goes down at once, or, where it may not, every step that is left. Frames of a second and more are freezes and do not count towards the four.
+- **Quick start.** For 3 s after Play, and after a tier the player chose or one that is tried again: windows of 1 s, and a jump over as many steps as the estimates ask for.
 - **The tier** goes down at the end of the ladder (High above 18 ms, Medium only above 28; Sharp 28 and 34), or at once when High would have to shrink to under 55 % of itself (`BARE`): whole Medium looks better than bare High.
-  Two windows must say so in the quick start, four later. Knobs shed on the way stay shed; the scale is full again. It is not tried again by itself for three days on this phone.
+  In the quick start scale and knobs go first, down to those 55 %, and two more windows must confirm it, about 4 s after Play: the first seconds are uploads. Later four windows. Knobs shed on the way stay shed; the scale is full again.
+- **A lost tier** is tried once more. After 120 s with room and nothing shed the scale goes to that which draws the pixels of the tier above (`TIER_PIXELS`; Medium 1.24) for one second. Does that hold the goal, the tier comes back, measured
+  as at the start; else, or when it is lost a second time, it is left alone (`pacer.losses`).
 - **Up again.** After four calm windows the last step comes back; one that makes a long window within four windows is taken again at once, within 40 s counts as failed, too, and doubles the wait (64 windows at most). Failed twice:
   it stays down for the session (`pacer.left`). With nothing shed for 8 calm windows: the tier above.
-- **Our own script.** When it takes more than 80 % of the frame the GPU is not what is slow: only steps with four calls or more go then, not the scale and not the tier. The report shows the script's ms a frame.
+- **Our own script.** It counts in whole beats of the display: 18 ms of script make a frame of 33 ms, however fast the GPU is. When that explains more than 60 % of the time by which frames are too long, only steps with four calls or more go
+  (three a window when frames are far too long), not the scale. When they are used up and frames stay above 28 ms (Sharp 34) for four windows, the tier goes down: it has fewer cars and people and shorter rings. If that saved less than a
+  tenth of the script, it does not go down again for it. Script is the time from `gfx.beginFrame` to `Pace.frame`: simulation, streaming, jobs and the calls to WebGL; not the browser's own work.
 - **30 Hz of the system** (low power mode). On the title nothing is drawn: a steady 33 ms there is the display's own beat, and the cap is known. In play the scale goes to 0.65 for one second; frames that stay at 33 ms mean a cap
   (`pacer.capped`), and nothing is shed. Steady means: three quarters of the frames last 33 ms, next to none are shorter or last 50 ms. Under a cap, and with the battery saver, half of a frame's time is judged and the tier does not go up.
-- **Memory.** A rung that held for four windows is stored (`marginal.pace`: tier, goal, steps, tier that was lost) and used at the next start, for three days; `config.reason` is then `'held'`.
+- **Memory.** A rung that held for four windows is stored (`marginal.pace`: tier, goal, steps, `lost`, `losses: { tier, n, t }`) and used at the next start, for three days; `config.reason` is then `'held'`. Three days after a tier was **lost**
+  (`losses.t`, which later sessions leave as it is) everything is measured afresh, however often one plays. The memory belongs to one build: `buildOf()`, which is `data-build` of `<html>` if the page has it, else the lines where the core stands in `src/app.js` and, where the browser tells it, the size of that file; another build is
+  measured afresh from the first frame. A build that moves no line above the core is not told apart in a sandboxed frame. Another map (`manifest.build`), which is known only at Play, forgets what was lost: the tier then climbs after 16 s. Served from the sources there is no build to tell apart.
 - **Hitches** (`gfx.pace.hitches`: `list`, `count`, `commonest(n)`). A single frame of more than 40 ms and 2.4 times the median of the last 31. Its label is that of the longest slice of the scheduler when that explains a third of
-  it, else `shaders` (more programs than before), `uploads` (more textures or geometries), `script` (our own code outside jobs), or `other` (browser, system, driver). They shed nothing.
+  it, else `shaders` (more programs than before), `uploads` (more textures or geometries), `script` (our own code outside jobs), or `other` (browser, system, driver). They shed nothing while they are rare.
 - **Hand.** Setting `gfx.knob.<id>` (a level) keeps a knob where it is; the ladder does without it. `gfx.counter`: the frame-rate counter at the top of the view, the median of a second.
 
 **`ctx.gfx.knobs`**, for systems:
@@ -293,9 +302,13 @@ const remove = ctx.gfx.knobs.register({
 Register in `init`, remove in `dispose`. An id of the table takes the wired one over; a new id goes to the end of the ladder until `ORDER` in `knobs.js` names it. `apply` runs on `game:ready`, after `quality:change`, and when the level changes.
 Also: `list(tier?)`, `level(id)`, `hand(id)`, `setHand(id, level | null)`, `choices(id)`, `steps(tier?)`.
 
+Tests: `phoneperf.pace`, `phoneperf.ladder`, `phoneperf.steady` (unit: simulated GPUs, hitches, caps; steady patterns, script, memory); `phoneperf.pages.mjs` (the pages, counter and report by touch); `phoneperf.knobs.mjs` (every step on the real map and back). On a small view the report leaves out
+what never changes on a phone until it fits one screenshot, and names what is missing; `deviceReport()` has every line.
+
 `wiring.js` holds the knobs of systems that register none, through what they have: `gfx.setShadow` (core trims what `environment` asks for: `trimmedShadow`), `post.toggle`, the command `flora.lod`, the uniforms `uDetail`, `uFloraTaps`, `uFloraFine`,
 the tables `VEHICLE_KNOBS` and `KNOBS` of traffic, which are read every frame, and the ring of the stream. Before systems are built again the tables hold their own numbers (`Knobs.release`), because buffers are sized by them.
-Named in the systems' documents but **not** wired, since they are fixed when the system is built: `shader`, `kit`, `REACH` and `near.balconies` of buildings; `rich`, `stones`, `rings`, `relief`, `decals`, `near1024` of terrain; `close`, `grass`, `cover`, `leafy`,
+Not wired, though it can change in play: `shader` 3 → 2 of buildings (3 to 5 reads a pixel on façades). It is compiled beside the game, but only a change of tier reaches it; it needs a public setter, and belongs near the top of the ladder.
+Named in the systems' documents but **not** wired, since they are fixed when the system is built: `kit`, `REACH` and `near.balconies` of buildings; `rich`, `stones`, `rings`, `relief`, `decals`, `near1024` of terrain; `close`, `grass`, `cover`, `leafy`,
 `casters`, `dress` of flora; `clouds`, `captureEvery`, `cloudShade` of environment; the occlusion's directions and steps; the grid of the ocean; everything of streets.
 
 ### `ctx.input`
@@ -454,7 +467,8 @@ new ShaderMaterial({
   declared after the preprocessor, used or not, and never too little. Tables go into 16-bit floats, two to a number (`packHalves` in `terrain/looks.js`),
   or into a texture; a uniform that a tier does not use stands inside an `#ifdef`. A plain lit material takes 19 rows on low, 53 on medium and 66 on high
   before a system adds its own. Fragment + vertex vectors on 24 December, the largest variant of each. Not listed: the captured sky (57 + 21), `landmarks` (40 + 24 on low, 87 + 27 on
-  high; not in the manifest yet, counted in the harness), and programs below 30 (fragment) and 60 (vertex):
+  high; not in the manifest yet, counted in the harness), and programs below 30 (fragment) and 60 (vertex).
+  A program without a name is called after the mesh it is on or its nearest named parent; `(shadow)` marks the one that draws the mesh into the shadow maps:
 
   | program | low | medium | high | ultra |
   |---|---|---|---|---|
@@ -486,12 +500,15 @@ new ShaderMaterial({
   | `terrain.decals` | 19 + 24 | 53 + 27 | 66 + 27 | 66 + 27 |
   | `buildings.near.bars` | 19 + 24 | 53 + 27 | 66 + 27 | 66 + 27 |
   | `buildings.far.2_2` | 19 + 24 | 53 + 26 | 66 + 26 | 66 + 26 |
+  | `traffic.train` | 19 + 24 | 53 + 26 | 66 + 26 | 66 + 26 |
   | `flora.grass` |  | 53 + 39 | 66 + 39 | 66 + 39 |
   | `buildings.kit.shutter` |  |  | 66 + 26 |  |
   | `buildings.kit.roller` |  |  |  | 66 + 26 |
   | `buildings.kit.surround` | 19 + 24 | 53 + 26 |  |  |
   | `ocean.sea` | 34 + 39 | 34 + 39 | 34 + 39 | 34 + 39 |
   | `flora.blobs` | 19 + 110 |  |  |  |
+  | `flora.leafy.umbrellaPine0 (shadow)` |  | 6 + 64 | 6 + 64 | 6 + 64 |
+  | `flora.casters (shadow)` |  | 6 + 104 | 6 + 104 | 6 + 104 |
 - `tileMask.set('terrain' | 'buildings' | 'flora', ix, iz, on)`, `get(channel, ix, iz) → boolean` (false
   outside the world), `texture`. Unknown channels throw.
 - `stats() → { calls, triangles, programs, textures, geometries, gpuMB, canvasMB, extensions }` of the last drawn frame; `calls`

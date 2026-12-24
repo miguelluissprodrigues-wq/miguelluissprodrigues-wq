@@ -4,9 +4,10 @@
  * InstancedMesh per type and level around the camera.
  */
 import { Frustum, Matrix4, Object3D, Quaternion, Sphere, Vector3 } from 'three';
-import { STRIDE, packPair, packSteer } from './material.js';
+import { STRIDE, packPair, packSteer, packThree } from './material.js';
 import { modelName } from './models.js';
-import { Motion, VEHICLE_KNOBS, chooseLevel, groundOf, hasOverlay, instanceBuffer, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
+import { entryOf } from './models.js';
+import { Motion, VEHICLE_KNOBS, beamOf, chooseLevel, groundOf, hasOverlay, instanceBuffer, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
 
 const UP = new Vector3(0, 1, 0);
 const ONE = new Vector3(1, 1, 1);
@@ -44,6 +45,8 @@ export class VehicleBatch {
     this._all = [];                                           // the same pools in one list
     this._order = [];
     this._next = 1;
+    /** Ground below a vehicle: the terrain, or level with a vehicle that stands on a deck. */
+    this._below = (x, z, y) => { const h = this.ctx.world.heightAt(x, z); return y - h < 0.5 ? h : y; };
   }
 
   /** Vehicles in the batch. */
@@ -60,7 +63,7 @@ export class VehicleBatch {
    */
   add(o) {
     checkPose(o);
-    const item = { id: this._next++, type: modelName(o.type, o.livery), matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, head: 0, motion: new Motion() };
+    const item = { id: this._next++, type: modelName(o.type, o.livery), matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, head: 0, fog: 0, lightFrame: -1, lightSlot: 0, dims: entryOf(o.type).dims, motion: new Motion() };
     this._writeLook(item.data, 0, o.type, o);
     this._items.set(item.id, item);
     this.setPose(item.id, o);
@@ -86,12 +89,12 @@ export class VehicleBatch {
     item.motion.spin = spin;
   }
 
-  /** Lamps, values 0..1; all fields are set: `{ head, brake, reverse, indL, indR, siren, beacon }`. */
-  setLights(id, { head = 0, brake = 0, reverse = 0, indL = 0, indR = 0, siren = 0, beacon = 0 }) {
+  /** Lamps, values 0..1; all fields are set: `{ head, brake, reverse, indL, indR, fog, siren, beacon }`. */
+  setLights(id, { head = 0, brake = 0, reverse = 0, indL = 0, indR = 0, fog = 0, siren = 0, beacon = 0 }) {
     const item = this._items.get(id);
     if (!item) return;
     const a = item.data;
-    a[5] = item.head = +head; a[6] = +brake; a[7] = +reverse;
+    a[5] = item.head = +head; item.fog = +fog; a[6] = +brake; a[7] = +reverse;
     a[8] = packPair(+indL, +indR); a[10] = packPair(+siren, +beacon);
   }
 
@@ -145,11 +148,12 @@ export class VehicleBatch {
     const k = VEHICLE_KNOBS[this.ctx.config.quality];
     const lib = this._libraryOf(this.ctx);
     lib.handover(k);
+    lib.road.begin();
     const eye = camera.position;
     const { now } = this.ctx.time;
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-    for (const pool of this._all) { pool.count = 0; pool.casters = 0; pool.want = 0; pool.lit = false; }
+    for (const pool of this._all) { pool.count = 0; pool.casters = 0; pool.want = 0; }
     const order = this._order;
     order.length = 0;
     for (const item of this._items.values()) {
@@ -157,6 +161,10 @@ export class VehicleBatch {
       const d = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z);
       item.distance = d;
       if (d >= k.box) continue;
+      if (item.head > 0 || item.fog > 0) {                    // before it is culled: its light may be seen when it is not
+        const beam = beamOf(this.ctx, k, d);
+        if (beam > 0) lib.road.add(item, e, item.dims, item.head * beam, item.head * beam, item.fog * beam, this._below);
+      }
       const level = item.level = chooseLevel(k, d, item.level, lib.low);
       if (d > k.shadow + 10) {                                // nearer ones may throw a shadow into view
         sphere.center.set(e[12], e[13] + 1, e[14]);
@@ -164,8 +172,8 @@ export class VehicleBatch {
         if (!frustum.intersectsSphere(sphere)) continue;
       }
       item.motion.update(now);
-      item.data[4] = packPair(item.head, item.motion.day);
-      item.data[22] = groundOf(this.ctx, k, level, d, 1, item.motion.blur, item.head);
+      item.data[4] = packThree(item.head, item.motion.day, item.fog);
+      item.data[22] = groundOf(this.ctx, k, level, d, 1, item.motion.blur);
       order.push(item);
     }
     for (const item of order) this._want(item);
@@ -178,7 +186,6 @@ export class VehicleBatch {
         pool.data.buffer.array.set(item.data, pool.count * STRIDE);
         pool.count++;
         if (casts) pool.casters++;
-        if (item.data[22] >= 65536) pool.lit = true;
       }
     }
     for (const pool of this._all) {
@@ -186,7 +193,6 @@ export class VehicleBatch {
       mesh.count = glass.count = count;
       mesh.visible = count > 0;
       const { userData } = mesh.geometry;
-      userData.lit = pool.lit;
       glass.visible = count > 0 && hasOverlay(userData);
       if (!count) continue;
       upload(mesh.instanceMatrix, pool.ranges[0], count * 16);

@@ -2,7 +2,7 @@
  * police — patrols, pursuit, road blocks, officers on foot, arrest (GAME_DESIGN 5, 7.11; exact API in docs/systems/police.md).
  *
  * Public: `sees`, `units`, `officers`, `blocks`, `unitOf`, `isOfficer`, `spawnUnit`, `arrest`, `forget`, `suspend`, `stats`.
- * Emits `police:spawn { unit }`, `police:gone { unit }`, `police:order { by }`, `police:block { x, z, level }`, `police:arrest { level, fine }`; tells `heat` who
+ * Emits `police:spawn { unit }`, `police:gone { unit }`, `police:order { by }`, `police:block { x, z, level, exit }`, `police:arrest { level, fine }`; tells `heat` who
  * sees the player and of `failToStop`, `officerPunch`, `officerDown`.
  * Consumes `game:ready`, `game:teleport`, `heat:change`, `player:enterVehicle`, `player:attack`, `player:respawn`, `vehicle:despawn`, `combat:hit`, `contact:start` of physics.
  * Needs `physics vehicles traffic player heat`; null-checked: `characters combat environment audio ui map`. Tier knobs: `TIERS` in src/content/police.js.
@@ -14,16 +14,18 @@ import { Group, Vector3 } from 'three';
 import { HEAT, KINDS, POLICE, POSTS, RESPONSE, TIERS } from '../../content/police.js';
 import { Block } from './block.js';
 import { Heli } from './heli.js';
+import { hyp } from './helm.js';
 import { Kit } from './kit.js';
 import { Officer } from './officer.js';
 import { Trail, arrestMeter, givePlaces, grabMeter } from './pursuit.js';
-import { blockSpot, entries, pointOn, predict } from './roads.js';
+import { blockSpot, entries, exits, pointOn, predict } from './roads.js';
 import { STRINGS } from './strings.js';
 import { Unit } from './unit.js';
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const WALKER = { x: 0, z: 0, heading: 0, vx: 0, vz: 0, hl: 0.9, hw: 0.9, vehicle: null };
+const PEEP = [[0.5, 0], [1.6, 0], [1, 2], [1, -2]];     // up, sideways: points of a vehicle that a look from the camera could meet
 const EVERY = 0.5;                       // s between two decisions about who is needed
 const at = { x: 0, y: 0, z: 0 }; const vel = { x: 0, y: 0, z: 0 }; const eye = { x: 0, y: 0, z: 0 }; const dir = { x: 0, y: 0, z: 0 };
 const view = new Vector3(); const door = {}; const quat = { x: 0, y: 0, z: 0, w: 1 }; const STILL = { x: 0, y: 0, z: 0 };
@@ -37,7 +39,8 @@ export default function create(ctx) {
   let kit = null; let liveries = null; let heli = null; let random = () => 0.5;
   let started = false; let since = 0; let ticks = 0; let plans = 0; let ms = 0; let slow = 0;
   let sees = false; let known = null;                    // what they know him by: a vehicle, or 'foot'
-  let wait = 0; let blockWait = 0; let meter = 0; let busy = false; let quiet = null;
+  let wait = 0; let blockWait = 0; let exitWait = 0; let exitAt = 0; let meter = 0; let busy = false;
+  const quiet = new Set();                               // who keeps them away: one token for each `suspend`
   let order = null;                                      // level 1: `{ unit, t, run, talk, officer, still }`
   let hands = 0; let lineAt = -9; let missed = 0; let show = null; let look = 0;
   let way = [];                                          // where he will probably drive
@@ -49,15 +52,18 @@ export default function create(ctx) {
 
   // ---- what stands and drives about -----------------------------------------------------------
 
-  const boxes = []; const pool = []; const rails = []; let boxAt = -1; let railAt = -99;
+  const boxes = []; const pool = []; const rails = []; const railPool = []; const cars = []; let boxAt = -1; let railAt = -99;
   const list = [];
   /** Boxes of all vehicles, once a tick and only when somebody asks. */
   function gather() {
     if (boxAt === ticks) return; boxAt = ticks;
     let n = 0;
-    for (const v of vehicles.list) {
+    const all = vehicles.list;
+    for (let i = 0; i < all.length; i++) {
+      const v = all[i];
       if (!v.body || !physics.isAlive(v.body)) continue;
-      const p = v.body.translation(at); const q = v.body.rotation(quat); const { dims } = v.spec; const mid = dims.wheelbase / 2 + dims.overhangF - dims.length / 2;
+      const p = v.body.translation(at); if (Math.abs(p.x - him.x) > 360 || Math.abs(p.z - him.z) > 360) continue;
+      const q = v.body.rotation(quat); const { dims } = v.spec; const mid = dims.wheelbase / 2 + dims.overhangF - dims.length / 2;
       const o = pool[n] ?? (pool[n] = {}); n++;
       const h = Math.atan2(-2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));
       o.x = p.x + Math.sin(h) * mid; o.z = p.z - Math.cos(h) * mid; o.heading = h; o.hl = dims.length / 2; o.hw = dims.width / 2; o.vehicle = v;
@@ -66,20 +72,28 @@ export default function create(ctx) {
     boxes.length = 0; for (let i = 0; i < n; i++) boxes.push(pool[i]);
     if (ticks - railAt >= 12) {                          // those on rails are far away and keep their line
       railAt = ticks; rails.length = 0;
-      for (const c of traffic?.carsNear?.(him.x, him.z, 340) ?? []) if (!c.vehicle) rails.push({ x: c.x, z: c.z, heading: c.heading, vx: Math.sin(c.heading) * c.speed, vz: -Math.cos(c.heading) * c.speed, hl: c.length / 2, hw: c.width / 2, vehicle: null });
-    } else for (const o of rails) { o.x += o.vx / 60; o.z += o.vz / 60; }
-    for (const o of rails) boxes.push(o);
+      for (const c of traffic.carsNear(him.x, him.z, 340, cars)) {
+        if (c.vehicle) continue;
+        const o = railPool[rails.length] ?? (railPool[rails.length] = { vehicle: null }); rails.push(o);
+        o.x = c.x; o.z = c.z; o.heading = c.heading; o.vx = Math.sin(c.heading) * c.speed; o.vz = -Math.cos(c.heading) * c.speed; o.hl = c.length / 2; o.hw = c.width / 2;
+      }
+    } else for (let i = 0; i < rails.length; i++) { const o = rails[i]; o.x += o.vx / 60; o.z += o.vz / 60; }
+    for (let i = 0; i < rails.length; i++) boxes.push(rails[i]);
   }
 
   // ---- seeing ---------------------------------------------------------------------------------
 
   const solid = (collider) => { const { source } = physics.tagOf(collider); return source !== 'prop' && source !== 'tree' && source !== 'kerb'; };
-  const cast = { filter: solid, out: {} };
+  const cast = { filter: solid, out: {} }; const plain = { out: {} };
   function free(x, y, z, tx, ty, tz) {
     eye.x = x; eye.y = y; eye.z = z; dir.x = tx - x; dir.y = ty - y; dir.z = tz - z;
-    const l = Math.hypot(dir.x, dir.y, dir.z);
+    const l = hyp(dir.x, dir.y, dir.z);
     if (l < 0.8) return true;
-    return !physics.raycast(eye, dir, l - 0.4, physics.GROUPS.TERRAIN | physics.GROUPS.STATIC, cast);
+    // A filter is asked of every collider along the ray: only when a post or a tree is the first thing in the way.
+    const { TERRAIN, STATIC } = physics.GROUPS; const hit = physics.raycast(eye, dir, l - 0.4, TERRAIN | STATIC, plain);
+    if (!hit) return true;
+    if (solid(hit.collider)) return false;
+    return !physics.raycast(eye, dir, l - 0.4, TERRAIN | STATIC, cast);
   }
 
   /** How well is he known in what he drives or wears now? */
@@ -87,7 +101,7 @@ export default function create(ctx) {
 
   /** @param {{ x, y, z, heading }} who @param {{ sight, back }} def @param {number} up height of the eyes */
   function canSee(who, def, up, wide = 1.25) {
-    const dx = him.x - who.x; const dz = him.z - who.z; const d = Math.hypot(dx, dz);
+    const dx = him.x - who.x; const dz = him.z - who.z; const d = hyp(dx, dz);
     const ahead = Math.abs(wrap(Math.atan2(dx, -dz) - who.heading)) < wide;
     const range = (ahead ? def.sight : def.back) * night() * (heat.level && d > 12 ? familiar() : 1) * (him.foot && player.crouching ? POLICE.crouch : 1);
     if (d > range || player.state === 'down') return false;
@@ -96,24 +110,26 @@ export default function create(ctx) {
 
   function lookOut() {
     let any = false;
-    units.forEach((u, i) => {
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
       if ((ticks + i) % POLICE.look === 0 && u.vehicle.alive) {
-        u.d = Math.hypot(him.x - u.x, him.z - u.z);
+        u.d = hyp(him.x - u.x, him.z - u.z);
         const awake = u.vehicle.driver || u.mode === 'block';
         u.clear = u.d < 110 && free(u.x, u.y + 1.25, u.z, him.x, him.y + 1.1, him.z);
         u.open = u.clear && u.d < 42 && free(u.x, u.y + 0.55, u.z, him.x, him.y + 0.6, him.z);
         u.sees = Boolean(awake) && u.clear && u.mode !== 'lost' && canSee(u, u.def, 1.3);
       }
       any ||= u.sees && u.vehicle.alive;
-    });
-    officers.forEach((o, i) => {
+    }
+    for (let i = 0; i < officers.length; i++) {
+      const o = officers[i];
       if ((ticks + i * 2 + 3) % POLICE.look === 0) {
-        o.d = Math.hypot(him.x - o.x, him.z - o.z);
+        o.d = hyp(him.x - o.x, him.z - o.z);
         o.clear = o.d < 60 && free(o.x, o.y + 1.5, o.z, him.x, him.y + (him.foot ? 1.2 : 0.9), him.z);
         o.sees = o.clear && !o.down && canSee(o, o.def, 1.6, 1.4);
       }
       any ||= o.sees && !o.down;
-    });
+    }
     if (heli?.sees) any = true;
     sees = any && !busy;
   }
@@ -122,7 +138,7 @@ export default function create(ctx) {
   function hidden(x, y, z, far = tier().appear) {
     const c = ctx.camera;
     if (!c?.position) return true;
-    const dx = x - c.position.x; const dy = y + 0.8 - c.position.y; const dz = z - c.position.z; const d = Math.hypot(dx, dy, dz);
+    const dx = x - c.position.x; const dy = y + 0.8 - c.position.y; const dz = z - c.position.z; const d = hyp(dx, dy, dz);
     if (d > far) return true;
     if (d > 14 && c.getWorldDirection) {
       c.getWorldDirection(view);
@@ -130,7 +146,7 @@ export default function create(ctx) {
       if ((dx * view.x + dy * view.y + dz * view.z) / d < Math.cos(Math.min(half, 2.6))) return true;
     }
     if (d < 45) return false;
-    for (const [up, s] of [[0.5, 0], [1.6, 0], [1, 2], [1, -2]]) {
+    for (const [up, s] of PEEP) {
       if (free(c.position.x, c.position.y, c.position.z, x - (dz / d) * s, y + up, z + (dx / d) * s)) return false;
     }
     return true;
@@ -158,7 +174,7 @@ export default function create(ctx) {
     if (driver) { d = traffic.spawnScripted(type, place); vehicle = d.vehicle; if (speed && vehicle.mode !== 'rails') vehicle.setSpeed(speed); } else { vehicle = vehicles.spawn(type, { ...place, parked: true }); vehicle.owner = 'police'; }
     vehicle.locked = false;
     const unit = new Unit(sys, kind, vehicle, d);
-    unit.d = Math.hypot(him.x - unit.x, him.z - unit.z);
+    unit.d = hyp(him.x - unit.x, him.z - unit.z);
     if (dressed && vehicle.visual?.setLivery) vehicle.visual.setLivery(def.livery); else kit?.dress(unit, vehicles.specOf(type).service === 'police');
     units.push(unit);
     events.emit('police:spawn', { unit });
@@ -181,7 +197,7 @@ export default function create(ctx) {
     const def = KINDS[kind]; const p = heat.level && !sees ? heat.last : him;
     const c = { x: p.x, z: p.z, heading: him.heading };
     for (const q of entries(world, c, near, far, random, { main: def.mainRoads, tries: 8 })) {
-      const mine = Math.hypot(q.x - him.x, q.z - him.z);
+      const mine = hyp(q.x - him.x, q.z - him.z);
       if (mine < near * 0.8) continue;
       const ahead = Math.abs(wrap(Math.atan2(q.x - him.x, him.z - q.z) - him.heading));
       if (him.speed > 4 && ahead < POLICE.spawn.ahead && mine < 160) continue;                       // never before his bumper
@@ -195,7 +211,7 @@ export default function create(ctx) {
   function officer(kind, o) {
     if (officers.length >= tier().officers) return null;
     const one = new Officer(sys, kind, { ...o, seed: 1 + Math.floor(random() * 24) });
-    one.d = Math.hypot(him.x - one.x, him.z - one.z);
+    one.d = hyp(him.x - one.x, him.z - one.z);
     officers.push(one);
     return one;
   }
@@ -210,7 +226,7 @@ export default function create(ctx) {
     const solo = seat < 0 && unit.def.crew === 1 && unit.vehicle.driver && Math.abs(unit.v) < 0.4;       // the rider of a motorcycle gets off
     if (solo) seat = 0; else if (seat < 0 || unit.out.filter((o) => o.alive).length >= unit.def.out) return null;
     unit.door(seat, door);
-    if (physics.raycast({ x: unit.x, y: unit.y + 1, z: unit.z }, { x: door.x - unit.x, y: 0, z: door.z - unit.z }, Math.hypot(door.x - unit.x, door.z - unit.z) + 0.3, physics.GROUPS.STATIC, cast)) return null;
+    if (physics.raycast({ x: unit.x, y: unit.y + 1, z: unit.z }, { x: door.x - unit.x, y: 0, z: door.z - unit.z }, hyp(door.x - unit.x, door.z - unit.z) + 0.3, physics.GROUPS.STATIC, cast)) return null;
     const one = officer(unit.kind, { x: door.x, y: physics.groundAt(door.x, door.z, unit.y + 1.4), z: door.z, heading: door.heading, unit });
     if (!one) return null;
     unit.vehicle.setOccupant(seat, null);
@@ -227,7 +243,7 @@ export default function create(ctx) {
     const { unit } = one;
     if (!unit?.fit || unit.vehicle.driver === null && one.seat !== 0 || unit.vehicle.seats[one.seat].occupant) { one.unit = null; return false; }
     unit.door(one.seat, door);
-    const d = Math.hypot(door.x - one.x, door.z - one.z);
+    const d = hyp(door.x - one.x, door.z - one.z);
     if (d > 40 || Math.abs(unit.v) > 5) { one.unit = null; return false; }
     if (d < 1) { unit.vehicle.setOccupant(one.seat, 'dummy'); unit.out = unit.out.filter((o) => o !== one); dismiss(one, 0); return true; }
     one.go(door.x, door.z, POLICE.officer.run * 0.8, 0.5);
@@ -252,7 +268,7 @@ export default function create(ctx) {
       const bored = level === 0 || (!o.sees && o.d > POLICE.officer.forget);
       if ((bored && o.d > 35 && hidden(o.x, o.y, o.z, 70)) || o.d > 130 || (o.down && o.lies === Infinity && o.age > 12 && o.d > 18)) dismiss(o);
     }
-    if (busy || quiet) return;
+    if (busy || quiet.size) return;
     // ---- the town at peace: a patrol or two, and somebody on foot at a public place
     if (!level) {
       for (const u of moving) if (u.mode !== 'patrol' && u.mode !== 'leave') standDown(u);
@@ -263,18 +279,18 @@ export default function create(ctx) {
     posts();
     // ---- an alert: who is near comes first, then others are sent
     const cap = t.units[Math.min(level, 5)];
+    let active = moving.filter((u) => u.mode !== 'leave' && u.mode !== 'patrol').length;
     for (const [kind, most] of Object.entries(r.units)) {
       let have = moving.filter((u) => u.kind === kind && u.mode !== 'leave' && u.mode !== 'patrol').length;
-      for (const u of [...moving].sort((a, b) => a.d - b.d)) if (have < most && u.kind === kind && (u.mode === 'patrol' || u.mode === 'leave') && u.d < 320) { call(u); have++; }
+      for (const u of [...moving].sort((a, b) => a.d - b.d)) if (have < most && active < cap && u.kind === kind && (u.mode === 'patrol' || u.mode === 'leave') && u.d < 320) { call(u); have++; active++; }
     }
     wait -= EVERY;
-    const active = moving.filter((u) => u.mode !== 'leave' && u.mode !== 'patrol').length;
     if (wait <= 0 && active < cap) {
       const need = Object.entries(r.units).map(([kind, most]) => ({ kind, lack: most - moving.filter((u) => u.kind === kind && u.mode !== 'leave' && u.mode !== 'patrol').length })).filter((n) => n.lack > 0);
       if (need.length) {
         need.sort((a, b) => b.lack / r.units[b.kind] - a.lack / r.units[a.kind]);
         const u = enter(need[0].kind, POLICE.spawn.near, Math.min(POLICE.spawn.far, (ctx.config.knobs?.lod0Radius ?? 300) * 0.97));
-        if (u) { call(u); wait = r.every * (0.8 + 0.4 * random()); } else wait = 0.5;
+        if (u) { call(u); active++; wait = r.every * (0.8 + 0.4 * random()); } else wait = 0.5;
       }
     }
     // ---- left behind, or too many for the level
@@ -283,7 +299,9 @@ export default function create(ctx) {
     for (const u of [...moving].sort((a, b) => b.d - a.d)) if (over > 0 && u.mode !== 'patrol' && u.mode !== 'leave' && u.d > 60) { standDown(u); over--; }
     // ---- road blocks
     blockWait -= EVERY;
-    if (r.block && blocks.length < r.block && blockWait <= 0 && him.vehicle && him.speed > 8 && heat.state === 'seen') { if (setBlock(r)) blockWait = r.blockEvery; else blockWait = 1.5; }
+    if (r.block && blocks.reduce((n, b) => n + (b.exit ? 0 : 1), 0) < r.block && blockWait <= 0 && him.vehicle && him.speed > 8 && heat.state === 'seen') { if (setBlock(r)) blockWait = r.blockEvery; else blockWait = 0; }      // else look again in half a second: on Low only some twenty metres of a straight road are both solid and out of sight
+    exitWait -= EVERY;
+    if (r.close && him.vehicle && exitWait <= 0) closeExits(r, t.closed);
   }
 
   function call(u) { u.mode = 'chase'; u.siren = true; u.arrived = false; }
@@ -291,23 +309,70 @@ export default function create(ctx) {
   function standDown(u) { u.mode = 'leave'; u.siren = false; u.to = null; u.goal = null; }
 
   function setBlock(r) {
-    const spot = blockSpot(world, way, POLICE.block, (q) => hidden(q.x, world.heightAt(q.x, q.z), q.z) && vehicles.solidAt(q.x, q.z) && !vehicles.nearest(q.x, q.z, 11) && !(traffic.carsNear(q.x, q.z, 12).length) && !blocks.some((b) => Math.hypot(b.x - q.x, b.z - q.z) < 150));
+    const spot = blockSpot(world, way, POLICE.block, (q) => vacant(q, 150));
     if (!spot) return false;
-    const b = new Block(sys, spot, r, { make, officer, kit, traffic, random });
-    blocks.push(b);
-    events.emit('police:block', { x: spot.x, z: spot.z, level: heat.level });
+    place(spot, r);
     return true;
+  }
+
+  function place(spot, r, exit = false) {
+    const b = new Block(sys, spot, r, { make, officer, kit, traffic, random, exit });
+    blocks.push(b);
+    events.emit('police:block', { x: spot.x, z: spot.z, level: heat.level, exit });
+    return b;
+  }
+
+  /** May a block stand here: ground to stand on, nobody there, no other block near, out of sight over all its width, and a way through the gap? */
+  function vacant(q, apart) {
+    const r = q.width / 2 + 4;
+    if (!vehicles.solidAt(q.x, q.z) || vehicles.nearest(q.x, q.z, r + 3) || traffic.carsNear(q.x, q.z, r + 3, cars).length || blocks.some((b) => hyp(b.x - q.x, b.z - q.z) < apart)) return false;
+    const c = Math.cos(q.heading); const n = Math.sin(q.heading); const y = physics.groundAt(q.x, q.z);
+    for (const s of [0, -1, 1]) { const k = s * (q.width / 2 - 1.5); if (!hidden(q.x + c * k, y, q.z + n * k)) return false; }
+    q.side = opening(q);
+    return q.side !== 0;
+  }
+
+  /** At which edge is there nothing solid in the gap? −1, 1, or 0 for neither. */
+  function opening(q) {
+    const { gap } = POLICE.block; const c = Math.cos(q.heading); const n = Math.sin(q.heading); const first = random() < 0.5 ? -1 : 1;
+    for (const side of [first, -first]) {
+      let clear = true;
+      for (const e of [-1, 0, 1]) {
+        const k = side * (q.width / 2 + 0.2 - gap / 2) + e; const x = q.x + c * k; const z = q.z + n * k;
+        const ax = x - n * 14; const az = z + c * 14; const bx = x + n * 14; const bz = z - c * 14; const ay = physics.groundAt(ax, az) + 0.7;
+        dir.x = bx - ax; dir.y = physics.groundAt(bx, bz) + 0.7 - ay; dir.z = bz - az; eye.x = ax; eye.y = ay; eye.z = az;
+        if (physics.raycast(eye, dir, hyp(dir.x, dir.y, dir.z), physics.GROUPS.STATIC)) { clear = false; break; }
+      }
+      if (clear) return side;
+    }
+    return 0;
+  }
+
+  /** Level 5: the streets that lead away from him are closed one after the other; a few are looked at at a time. */
+  function closeExits(r, most) {
+    exitWait = 1;
+    if (blocks.reduce((n, b) => n + (b.exit ? 1 : 0), 0) >= most) return;
+    const [near, far] = POLICE.block.ahead; const list = exits(world, him.x, him.z, near, far);
+    if (exitAt >= list.length) exitAt = 0;
+    for (let k = 0; k < 5 && exitAt < list.length; k++) {
+      const p = list[exitAt++];
+      if (blocks.some((b) => b.edges.includes(p.edge))) continue;
+      const spot = blockSpot(world, [p], POLICE.block, (q) => vacant(q, 80));
+      if (!spot) continue;
+      place(spot, r, true); exitAt = 0;
+      return;
+    }
   }
 
   /** Officers who stand about at public places. */
   function posts(open = false) {
     const t = tier();
-    for (const o of [...officers]) if (o.post && Math.hypot(o.post.x - him.x, o.post.z - him.z) > 140 && hidden(o.x, o.y, o.z, 90)) dismiss(o, 0);
+    for (const o of [...officers]) if (o.post && hyp(o.post.x - him.x, o.post.z - him.z) > 140 && hidden(o.x, o.y, o.z, 90)) dismiss(o, 0);
     if (officers.filter((o) => o.post).length >= t.posts) return;
     for (const id of POSTS) {
       const a = world.anchor(id);
       if (!a || officers.some((o) => o.post && o.post.id !== id)) continue;
-      const d = Math.hypot(a.x - him.x, a.z - him.z);
+      const d = hyp(a.x - him.x, a.z - him.z);
       if (d > 105) continue;
       const first = officers.filter((o) => o.post).length;
       for (let k = 0, i = first; k < 14 && i < t.posts; k++) {
@@ -316,8 +381,8 @@ export default function create(ctx) {
         const x = a.x + Math.sin(h) * r; const z = a.z - Math.cos(h) * r;
         const y = physics.groundAt(x, z, a.y + 1.6);
         if (Math.abs(y - a.y) > 1 || !vehicles.solidAt(x, z) || !free(a.x, a.y + 0.9, a.z, x, y + 0.9, z) || road(x, z)) continue;
-        const mine = Math.hypot(x - him.x, z - him.z);
-        if (mine < 7 || officers.some((o) => Math.hypot(o.x - x, o.z - z) < 1.5) || (!open && !hidden(x, y, z, 75))) continue;
+        const mine = hyp(x - him.x, z - him.z);
+        if (mine < 7 || officers.some((o) => hyp(o.x - x, o.z - z) < 1.5) || (!open && !hidden(x, y, z, 75))) continue;
         const o = officer('foot', { x, y, z, heading: a.heading + i });
         if (!o) return;
         o.post = { id, x, z, y, cx: a.x, cz: a.z, t: 4 + random() * 6 }; i++;
@@ -340,16 +405,16 @@ export default function create(ctx) {
 
   function drivers(h) {
     const { level, state } = heat;
-    const chasers = units.filter((u) => u.fit && (u.mode === 'chase' || u.mode === 'search'));
-    if (state === 'seen' && him.vehicle) {
-      const near = chasers.filter((u) => u.d < 60);
-      if (near.length && ticks % 20 === 0) {
+    if (state === 'seen' && him.vehicle && ticks % 20 === 0) {
+      const near = units.filter((u) => u.fit && (u.mode === 'chase' || u.mode === 'search') && u.d < 60);
+      if (near.length) {
         const fx = Math.sin(him.heading); const fz = -Math.cos(him.heading);
         const places = givePlaces(near.map((u) => ({ along: (u.x - him.x) * fx + (u.z - him.z) * fz, side: -(u.x - him.x) * fz + (u.z - him.z) * fx, role: u.def.role })), Boolean(rules().box) && him.speed < 24);
         near.forEach((u, i) => { u.place = places[i]; });
       }
     }
-    for (const u of units) {
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
       u.tick(h);
       if (!u.driver || u.mode === 'free') continue;                               // a road block, or somebody else gives the orders
       if (u.vehicle.driver === null && u.mode !== 'lost') { if (u.driver.order !== 'idle') u.stop(); continue; }           // the rider is on foot
@@ -382,16 +447,16 @@ export default function create(ctx) {
     const { zone, last } = heat;
     u.mode = 'search';
     const i = trail.near(u.x, u.z, POLICE.crumbs.reach);
-    if (missed < 4 && i >= 0 && u.vehicle.mode !== 'rails' && (trail.pts.length - i) * trail.step > 8 && trail.pts[i].wheels) {      // the way he took is still warm
+    if (missed < POLICE.warm.follow && i >= 0 && u.vehicle.mode !== 'rails' && (trail.pts.length - i) * trail.step > 8 && trail.pts[i].wheels) {      // the way he took is still warm
       const e = trail.pts[trail.pts.length - 1];
       him2.x = e.x; him2.z = e.z; him2.y = e.y; him2.speed = 14; him2.vehicle = him.vehicle ?? NOBODY; him2.heading = him.heading;
       const { open } = u; u.open = false; u.pursue(1 / 60, him2, RESPONSE[0]); u.open = open;
       if (u.how === 'trail') return;
     }
     const g = u.goal;
-    if (!g || Math.hypot(g.x - u.x, g.z - u.z) < 14 || u.arrived || u.driver.arrived || u.age - g.t > 14) {
+    if (!g || hyp(g.x - u.x, g.z - u.z) < 14 || u.arrived || u.driver.arrived || u.age - g.t > 14) {
       const z = zone ?? { x: last.x, z: last.z, r: 60 };
-      const first = !g && Math.hypot(last.x - u.x, last.z - u.z) > 25;
+      const first = !g && hyp(last.x - u.x, last.z - u.z) > 25;
       const a = random() * 6.283; const r = first ? 0 : z.r * (0.3 + 0.6 * random());
       const e = world.roads.nearestEdge(z.x + Math.sin(a) * r, z.z - Math.cos(a) * r, { connected: true, maxDist: 160 });
       u.goal = { x: e?.x ?? z.x, z: e?.z ?? z.z, t: u.age }; u.arrived = false;
@@ -407,8 +472,8 @@ export default function create(ctx) {
     if (level !== 1 || busy) { order = null; return; }
     if (!order) {
       if (state !== 'seen') return;
-      const u = units.filter((q) => q.fit && q.sees && q.d < 45 && q.mode !== 'leave').sort((a, b) => a.d - b.d)[0];
-      const o = u ? null : officers.filter((q) => q.sees && !q.down && q.d < 25).sort((a, b) => a.d - b.d)[0];
+      let u = null; for (const q of units) if (q.fit && q.sees && q.d < (u?.d ?? 45) && q.mode !== 'leave') u = q;
+      let o = null; if (!u) for (const q of officers) if (q.sees && !q.down && q.d < (o?.d ?? 25)) o = q;
       if (!u && !o) return;
       if (u) call(u);
       order = { unit: u ?? null, officer: o ?? null, by: (u ?? o).kind, t: 0, run: 0, still: 0, talk: 0 };
@@ -426,12 +491,12 @@ export default function create(ctx) {
     if (order.run > resisting.seconds) { const { by } = order; order = null; heat.add('failToStop', { seen: true }); say(by, 'chase', 3, true); return; }
     // ---- he does
     const { stop } = POLICE;
-    const waiting = him.speed < stop.still && Math.hypot(who.x - him.x, who.z - him.z) < stop.near;
+    const waiting = him.speed < stop.still && hyp(who.x - him.x, who.z - him.z) < stop.near;
     order.still = waiting ? order.still + h : Math.max(0, order.still - 2 * h);
     if (order.unit && order.still > 1.1 && !order.officer && Math.abs(order.unit.v) < 1.5) order.officer = getOut(order.unit);
     const o = order.officer; let there = false;
     if (o && !o.down) {
-      const p = beside(o); there = Math.hypot(p.x - o.x, p.z - o.z) < 1.1 && him.speed < stop.still;
+      const p = beside(o); there = hyp(p.x - o.x, p.z - o.z) < 1.1 && him.speed < stop.still;
       if (order.still > 0.3 || !him.vehicle) { if (there) { o.stand(Math.atan2(him.x - o.x, o.z - him.z)); o.watch(him); } else o.go(p.x, p.z, order.unit ? 2.6 : him.speed > 2 ? 4 : 2.6, 0.7); }
     }
     if (there || (order.still > 8)) {                                             // nobody can get to him: through the loudspeaker
@@ -457,12 +522,12 @@ export default function create(ctx) {
   /** Where to stand to talk to him, or to get at him: at his door, or in front of him. */
   function beside(o) {
     const v = him.vehicle;
-    if (!v) { const d = Math.hypot(him.x - o.x, him.z - o.z) || 1; spot.x = him.x - ((him.x - o.x) / d) * 1.15; spot.z = him.z - ((him.z - o.z) / d) * 1.15; return spot; }
+    if (!v) { const d = hyp(him.x - o.x, him.z - o.z) || 1; spot.x = him.x - ((him.x - o.x) / d) * 1.15; spot.z = him.z - ((him.z - o.z) / d) * 1.15; return spot; }
     const s = v.seats[0]; const w = v.spec.dims.width / 2 + 0.55; const c = Math.cos(him.heading); const n = Math.sin(him.heading);
     const sides = v.spec.wheels === 2 ? [-1, 1] : [s.door === 'R' ? 1 : -1];
     let best = Infinity;
     for (const k of sides) {
-      const x = him.x + c * w * k - n * s.z; const z = him.z + n * w * k + c * s.z; const d = Math.hypot(x - o.x, z - o.z);
+      const x = him.x + c * w * k - n * s.z; const z = him.z + n * w * k + c * s.z; const d = hyp(x - o.x, z - o.z);
       if (d < best) { best = d; spot.x = x; spot.z = z; }
     }
     // Round the vehicle, not through it: by the nearer end first when he stands on the other side.
@@ -485,7 +550,9 @@ export default function create(ctx) {
     if (level > 1 && !busy && ticks % 12 === 0 && seen) {
       for (const u of units) if (u.fit && u.mode === 'chase' && Math.abs(u.v) < 1.5 && ((!him.vehicle && u.d < 24) || (him.vehicle && him.speed < 1.5 && u.d < 14))) getOut(u);
     }
-    for (const o of [...officers]) {
+    const calm = harmless();
+    for (let i = officers.length - 1; i >= 0; i--) {                              // backwards: who leaves takes himself out of the list
+      const o = officers[i];
       o.tick(h);
       if (!physics.isAlive(o.body)) { dismiss(o, 0); continue; }
       if (o.down || o === order?.officer) continue;
@@ -496,11 +563,12 @@ export default function create(ctx) {
       if (away || (!seen && o.unit && missed > 5)) { if (o.unit) { getIn(o); continue; } }
       if (seen && o.d < 65) {
         const p = him.vehicle ? beside(o) : him;
-        const close = Math.hypot(p.x - o.x, p.z - o.z);
+        const close = hyp(p.x - o.x, p.z - o.z);
         const surrender = hands > 0 && !him.vehicle;
-        if (r.arms && !surrender && systems.combat?.fire && o.clear && o.d > POLICE.fire.from && o.d < POLICE.fire.to && !(him.vehicle && him.speed < 1.5)) { shoot(o); continue; }
+        if (r.arms && !calm && o.shot <= 0 && systems.combat?.fire && o.clear && o.d > POLICE.fire.from && o.d < POLICE.fire.to) shoot(o);
+        if (o.aim > 0) continue;                                                  // between two shots he comes nearer
         if (close < (him.vehicle ? 0.8 : 1.15)) o.stand(Math.atan2(him.x - o.x, o.z - him.z));
-        else if (o.clear || him.vehicle) o.go(p.x, p.z, surrender ? 3 : him.vehicle ? 4.6 : O.run, him.vehicle ? 0.6 : 0.9);
+        else if (o.clear || him.vehicle) o.go(p.x, p.z, surrender && o.d < 9 ? 3 : him.vehicle ? 4.6 : O.run, him.vehicle ? 0.6 : 0.9);
         else follow(o);
         o.watch(o.d < 20 ? him : null);
       } else if (missed < 8 && o.d < 60) follow(o); else if (o.unit) getIn(o); else rest(o, h);
@@ -527,9 +595,11 @@ export default function create(ctx) {
     if (!road(x, z) && Math.abs(physics.groundAt(x, z, o.y + 1.5) - o.y) < 0.5) o.go(x, z, POLICE.officer.walk, 0.8);
   }
 
+  /** Nobody fires at him: he stands or lies there with empty hands, or sits in a vehicle that stands. Wherever they are, and whether or not he is in reach. */
+  const harmless = () => (him.vehicle ? him.speed < 1.5 : player.state === 'down' || player.state === 'swim' || (him.speed < POLICE.surrender.calm && !player.armed));
+
   function shoot(o) {
-    o.stand(Math.atan2(him.x - o.x, o.z - him.z));
-    if (o.shot > 0) return;
+    o.stand(Math.atan2(him.x - o.x, o.z - him.z)); o.aim = POLICE.fire.stance;
     o.shot = POLICE.fire.every * (0.7 + 0.6 * random());
     try {
       if (!o.armed) { o.armed = true; systems.combat.give?.(o, 'pistol', 60); }
@@ -542,29 +612,32 @@ export default function create(ctx) {
   function holding(h) {
     if (busy || heat.level < 1) { meter = 0; hands = 0; return; }
     const { grab, baton, arrest: A, surrender } = POLICE; const { level } = heat;
-    const fit = officers.filter((o) => !o.down && o.d < 40);
+    let first = null; for (const o of officers) if (!o.down && o.d < (first?.d ?? 60)) first = o;
     if (him.vehicle) {
       hands = 0;
       if (level < 2) { meter = 0; return; }
-      const atDoor = fit.filter((o) => distanceToBody(o) < 1.7).length;
-      const round = units.filter((u) => u.fit && u.mode !== 'block' && distanceBetween(u) < A.unit - 5).length;
-      meter = arrestMeter(meter, { speed: him.speed, units: round, officers: atDoor, seen: heat.state === 'seen' }, A, h);
-      if (atDoor && meter > 0.3 && !doorSaid) { doorSaid = true; say(fit[0].kind, null, 2, true, 'police.door'); }
+      let atDoor = 0; for (const o of officers) if (!o.down && o.d < 40 && distanceToBody(o) < 1.7) atDoor++;
+      let round = 0; for (const u of units) if (u.d < 30 && u.fit && u.mode !== 'block' && distanceBetween(u) < A.unit - 5) round++;
+      held.speed = him.speed; held.units = round; held.officers = atDoor; held.seen = heat.state === 'seen';
+      meter = arrestMeter(meter, held, A, h);
+      if (atDoor && meter > 0.3 && !doorSaid) { doorSaid = true; say(first.kind, null, 2, true, 'police.door'); }
       if (meter === 0) doorSaid = false;
-      if (meter >= 1) void arrest(fit[0]?.kind ?? 'patrol');
+      if (meter >= 1) void arrest(first?.kind ?? 'patrol');
       return;
     }
     // ---- he stands still with empty hands: he gives up
-    const still = him.speed < surrender.still && !player.armed && player.state === 'foot' && fit.some((o) => o.d < surrender.near && o.clear);
+    const still = him.speed < surrender.still && !player.armed && player.state === 'foot' && heat.state === 'seen';
     const was = hands;
     hands = still ? hands + h : 0;
-    if (level > 1 && was < surrender.seconds && hands >= surrender.seconds) { player.character?.play('handsUp', { layer: 'upper', fade: 0.3 }); say(fit.sort((a, b) => a.d - b.d)[0].kind, 'up', 2.5, true); }
+    if (level > 1 && was < surrender.seconds && hands >= surrender.seconds) { player.character?.play('handsUp', { layer: 'upper', fade: 0.3 }); say(first?.kind ?? nearest()?.kind ?? 'patrol', 'up', 2.5, true); }
     if (was >= surrender.seconds && hands === 0) player.character?.stop?.({ layer: 'upper', fade: 0.2 });
     if (level < 2) return;
-    for (const o of fit) {
-      const d = Math.hypot(o.x - him.x, o.z - him.z); const near = d < grab.reach && Math.abs(o.y - him.y) < 1.4;
+    for (const o of officers) {
+      if (o.down || o.d > 40) continue;
+      const d = hyp(o.x - him.x, o.z - him.z); const near = d < grab.reach && Math.abs(o.y - him.y) < 1.4;
       if (player.state === 'down' && player.health > 0 && d < 2.2) { void arrest(o.kind); return; }
-      o.hold = grabMeter(o.hold, { near, speed: him.speed }, grab, h);
+      reach.near = near; reach.speed = him.speed;
+      o.hold = grabMeter(o.hold, reach, grab, h);
       if (o.hold >= 1 && player.state === 'foot') { void arrest(o.kind); return; }
       if (near && him.speed > 1.5 && o.swing <= 0 && hands === 0) {
         o.swing = baton.every;
@@ -577,21 +650,22 @@ export default function create(ctx) {
       }
     }
   }
-  let doorSaid = false;
+  let pushed = 0; let doorSaid = false; const held = { speed: 0, units: 0, officers: 0, seen: false }; const reach = { near: false, speed: 0 };
 
   /** From an officer to the outside of his vehicle. */
   function distanceToBody(o) {
     const { dims } = him.vehicle.spec; const c = Math.cos(him.heading); const n = Math.sin(him.heading);
     const dx = o.x - him.x; const dz = o.z - him.z; const x = dx * c + dz * n; const z = -dx * n + dz * c; const nose = -(dims.wheelbase / 2 + dims.overhangF);
-    return Math.hypot(Math.max(Math.abs(x) - dims.width / 2, 0), Math.max(nose - z, z - nose - dims.length, 0));
+    return hyp(Math.max(Math.abs(x) - dims.width / 2, 0), Math.max(nose - z, z - nose - dims.length, 0));
   }
   /** Between two vehicles, bumper to bumper at the best. */
-  const distanceBetween = (u) => Math.max(0, Math.hypot(u.x - him.x, u.z - him.z) - u.vehicle.spec.dims.length / 2 - him.vehicle.spec.dims.length / 2);
+  const distanceBetween = (u) => Math.max(0, hyp(u.x - him.x, u.z - him.z) - u.vehicle.spec.dims.length / 2 - him.vehicle.spec.dims.length / 2);
 
   /** It is over: hands up, the slip, the station. @param {string} [by] kind that did it @returns {Promise<void>} */
   async function arrest(by = 'patrol') {
-    if (busy || !started) return;
+    if (busy || !started || player.health <= 0) return;
     busy = true;
+    const safe = shelter();
     const level = Math.max(1, heat.level); const fine = HEAT.fines[level];
     const release = player.lock('arrest');
     try {
@@ -613,7 +687,31 @@ export default function create(ctx) {
         if (left?.alive && left.owner === 'player') left.owner = null;             // kept as evidence
         systems.environment?.skip?.(POLICE.hoursLater);
       });
-    } catch (error) { ctx.debug.error('police', error, 'arrest'); } finally { release(); busy = false; meter = 0; hands = 0; }
+    } catch (error) { ctx.debug.error('police', error, 'arrest'); } finally { safe(); release(); busy = false; meter = 0; hands = 0; }
+  }
+
+  /**
+   * Whoever is in their hands comes to no more harm until he stands before the station: nobody can hurt him or knock him down, vehicles stop short of him (`halt`), and should he
+   * fall all the same nobody takes him to the hospital. @returns {() => void} release
+   */
+  function shelter() {
+    const { hurt, knockDown, autoRespawn } = player;
+    player.hurt = () => player.health; player.knockDown = () => false; player.autoRespawn = false;
+    return () => { player.hurt = hurt; player.knockDown = knockDown; if (autoRespawn) player.autoRespawn = true; };
+  }
+
+  /** Whatever drives at him while he is held brakes hard enough. */
+  function halt() {
+    for (const v of vehicles.list) {
+      if (!v.body || v === him.vehicle || !physics.isAlive(v.body)) continue;
+      const p = v.body.translation(at); const dx = him.x - p.x; const dz = him.z - p.z; const d = hyp(dx, dz);
+      if (d > 45) continue;
+      const u = v.body.linvel(vel); const speed = hyp(u.x, u.z);
+      if (speed < 1.2 || u.x * dx + u.z * dz < speed * d * 0.3) continue;
+      const free = d - v.spec.dims.length * 0.7 - (him.vehicle ? him.vehicle.spec.dims.length / 2 : 0.5) - 1;
+      const most = free > 0 ? 1 + Math.sqrt(2 * 13 * free) : 1;
+      if (speed > most) { u.x *= most / speed; u.z *= most / speed; v.body.setLinvel(u, true); }
+    }
   }
 
   /** Everybody gone, at once: only behind a covered picture. */
@@ -633,7 +731,12 @@ export default function create(ctx) {
     heat.say('police.name.' + kind, key, seconds);
   }
 
-  const nearest = () => [...units.filter((u) => u.fit), ...officers.filter((o) => !o.down)].sort((a, b) => a.d - b.d)[0];
+  function nearest() {
+    let n = null;
+    for (const u of units) if (u.fit && u.d < (n?.d ?? Infinity)) n = u;
+    for (const o of officers) if (!o.down && o.d < (n?.d ?? Infinity)) n = o;
+    return n;
+  }
 
   // ---- the system ------------------------------------------------------------------------------
 
@@ -643,9 +746,11 @@ export default function create(ctx) {
     /** Grip of the road today. */
     get grip() { return 1 - 0.3 * (ctx.env?.weather?.wetness ?? 0); },
     solidAt: (x, z) => vehicles.solidAt(x, z),
+    /** One of them at a time pushes him, and not again for so many seconds. */
+    mayPush(seconds) { if (ctx.time.now - pushed < seconds) return false; pushed = ctx.time.now; return true; },
     /** One plan of a way a tick for all of them. */
     mayPlan() { if (plans > 0) return false; plans++; return true; },
-    things(self, target) { gather(); list.length = 0; for (const b of boxes) if (!b.vehicle || (b.vehicle !== self && b.vehicle !== target)) list.push(b); if (him.foot) { WALKER.x = him.x; WALKER.z = him.z; WALKER.vx = him.vx; WALKER.vz = him.vz; list.push(WALKER); } return list; },
+    things(self, target) { gather(); list.length = 0; for (let i = 0; i < boxes.length; i++) { const b = boxes[i]; if (!b.vehicle || (b.vehicle !== self && b.vehicle !== target)) list.push(b); } if (him.foot) { WALKER.x = him.x; WALKER.z = him.z; WALKER.vx = him.vx; WALKER.vz = him.vz; list.push(WALKER); } return list; },
   };
 
   const police = {
@@ -676,14 +781,14 @@ export default function create(ctx) {
     arrest: (by) => arrest(by),
     /** They do not know any more what he drives. */
     forget() { known = null; known = NEVER; },
-    /** Nobody new comes, those who are there leave, until `release()`: for a mission. */
-    suspend(reason = 'mission') { quiet = reason; for (const u of units) if (u.driver) standDown(u); return () => { if (quiet === reason) quiet = null; }; },
+    /** Nobody new comes, those who are there leave, until everybody who asked for it has called his `release()`. */
+    suspend(reason = 'mission') { const token = { reason }; quiet.add(token); for (const u of units) if (u.driver) standDown(u); return () => { quiet.delete(token); }; },
 
     stats() {
       return {
-        units: units.map((u) => ({ id: u.id, kind: u.kind, mode: u.mode, how: u.how, place: u.place, x: u.x, z: u.z, v: u.v, d: Math.hypot(him.x - u.x, him.z - u.z), sees: u.sees, rails: u.vehicle.mode === 'rails', wrecked: u.vehicle.state.wrecked })),
-        officers: officers.map((o) => ({ kind: o.kind, state: o.state, x: o.x, z: o.z, d: Math.hypot(him.x - o.x, him.z - o.z), sees: o.sees, post: Boolean(o.post) })),
-        blocks: blocks.map((b) => ({ x: b.x, z: b.z, heading: b.heading, gap: b.gap, spikes: Boolean(b.strip), vehicles: b.units.length })), helicopter: Boolean(heli?.active), sees, meter, hands, tickMs: ms, longest: slow,
+        units: units.map((u) => ({ id: u.id, kind: u.kind, mode: u.mode, how: u.how, place: u.place, x: u.x, z: u.z, v: u.v, d: hyp(him.x - u.x, him.z - u.z), sees: u.sees, rails: u.vehicle.mode === 'rails', wrecked: u.vehicle.state.wrecked })),
+        officers: officers.map((o) => ({ kind: o.kind, state: o.state, x: o.x, z: o.z, d: hyp(him.x - o.x, him.z - o.z), sees: o.sees, post: Boolean(o.post) })),
+        blocks: blocks.map((b) => ({ x: b.x, z: b.z, heading: b.heading, gap: b.gap, width: b.width, exit: b.exit, spikes: Boolean(b.strip), vehicles: b.units.length })), helicopter: Boolean(heli?.active), suspended: [...quiet].map((t) => t.reason), sees, meter, hands, tickMs: ms, longest: slow,
       };
     },
 
@@ -703,7 +808,7 @@ export default function create(ctx) {
       heli = new Heli(sys, kit, root);
       events.on('game:ready', () => { started = true; track(1 / 60); posts(true); });
       events.on('game:teleport', ({ x, z }) => {
-        if (!started || Math.hypot(x - him.x, z - him.z) < 60) return;
+        if (!started || hyp(x - him.x, z - him.z) < 60) return;
         if (!heat.level) { clean(); track(1 / 60); posts(true); } else trail.clear();
       });
       events.on('heat:change', ({ level, prev, reason }) => {
@@ -726,7 +831,7 @@ export default function create(ctx) {
       events.on('player:attack', ({ armed, x, z, heading }) => {
         if (armed) return;
         for (const o of officers) {
-          const d = Math.hypot(o.x - x, o.z - z);
+          const d = hyp(o.x - x, o.z - z);
           if (o.down || d > 1.7 || Math.abs(wrap(Math.atan2(o.x - x, z - o.z) - heading)) > 0.9) continue;
           heat.add('officerPunch', { x: o.x, z: o.z });
           o.hurt(34, { x: (o.x - x) / (d || 1), z: (o.z - z) / (d || 1) });
@@ -739,8 +844,8 @@ export default function create(ctx) {
         const o = a.entity instanceof Officer ? a.entity : b.entity instanceof Officer ? b.entity : null;
         const v = (o === a.entity ? b : a).entity;
         if (!o || o.down || !v?.body || !v.spec) return;
-        const u = v.body.linvel(vel); const speed = Math.hypot(u.x, u.z);
-        const closing = (u.x * (o.x - v.body.translation(at).x) + u.z * (o.z - at.z)) / (Math.hypot(o.x - at.x, o.z - at.z) || 1);
+        const u = v.body.linvel(vel); const speed = hyp(u.x, u.z);
+        const closing = (u.x * (o.x - v.body.translation(at).x) + u.z * (o.z - at.z)) / (hyp(o.x - at.x, o.z - at.z) || 1);
         if (closing < 2.5) return;
         o.hurt(closing * 9, { x: u.x / speed, z: u.z / speed }, Math.min(speed * 0.8, 11) + 3);
         events.emit('vehicle:impact', { vehicle: v, other: { kind: 'character', entity: o }, impulse: 75 * closing, point: { x: o.x, y: o.y + 0.7, z: o.z }, normal: { x: u.x / speed, y: 0, z: u.z / speed } });
@@ -763,8 +868,9 @@ export default function create(ctx) {
       orders(h);
       drivers(h);
       walkers(h);
-      for (const b of [...blocks]) if (!b.tick(h, him, heat.level)) { b.end(); blocks.splice(blocks.indexOf(b), 1); }
-      heli.tick(h, him, Boolean(rules().heli) && !busy && !quiet, heat, free);
+      for (let i = blocks.length - 1; i >= 0; i--) if (!blocks[i].tick(h, him, heat.level)) blocks.splice(i, 1)[0].end();
+      if (busy) halt();
+      heli.tick(h, him, Boolean(rules().heli) && !busy && !quiet.size, heat, free);
       holding(h);
       if (heat.state === 'seen' && ctx.time.now - lineAt > 22) { const n = nearest(); if (n && n.d < 50) say(n.kind, him.vehicle ? 'chase' : 'foot'); }
       const took = performance.now() - t0; ms += (took - ms) * 0.05; slow = Math.max(slow * 0.999, took);
@@ -795,9 +901,9 @@ export default function create(ctx) {
   function track(h) {
     const v = player.vehicle; const p = player.position;
     him.vehicle = v; him.foot = !v;
-    if (v?.body) { const u = v.body.linvel(vel); him.vx = u.x; him.vz = u.z; } else { const l = Math.max(h, 1e-3); const ax = (p.x - him.x) / l; const az = (p.z - him.z) / l; const jump = Math.hypot(ax, az) > 40; him.vx = jump ? 0 : him.vx * 0.8 + ax * 0.2; him.vz = jump ? 0 : him.vz * 0.8 + az * 0.2; }
-    him.x = p.x; him.y = p.y; him.z = p.z; him.speed = Math.hypot(him.vx, him.vz); him.heading = player.heading;
-    if (heat.level && (heat.state === 'seen' || missed < 1.5)) trail.add(p.x, p.y, p.z, Boolean(v)); else if (!heat.level) trail.clear();
+    if (v?.body) { const u = v.body.linvel(vel); him.vx = u.x; him.vz = u.z; } else { const l = Math.max(h, 1e-3); const ax = (p.x - him.x) / l; const az = (p.z - him.z) / l; const jump = hyp(ax, az) > 40; him.vx = jump ? 0 : him.vx * 0.8 + ax * 0.2; him.vz = jump ? 0 : him.vz * 0.8 + az * 0.2; }
+    him.x = p.x; him.y = p.y; him.z = p.z; him.speed = hyp(him.vx, him.vz); him.heading = player.heading;
+    if (heat.level && (heat.state === 'seen' || missed < POLICE.warm.known)) trail.add(p.x, p.y, p.z, Boolean(v)); else if (!heat.level) trail.clear();
     mind.x = heat.last.x; mind.z = heat.last.z;
     look += h;
   }
@@ -825,9 +931,9 @@ export default function create(ctx) {
       c.getWorldDirection(view); const h = Math.atan2(view.x, -view.z);
       for (const u of units) {
         if (!u.siren || !u.vehicle.alive || u.vehicle.state.wrecked) continue;
-        const dx = u.x - c.position.x; const dz = u.z - c.position.z; const d = Math.hypot(dx, dz); const off = wrap(Math.atan2(dx, -dz) - h);
+        const dx = u.x - c.position.x; const dz = u.z - c.position.z; const d = hyp(dx, dz); const off = wrap(Math.atan2(dx, -dz) - h);
         if (d > 45 || Math.abs(off) < 0.75) continue;
-        const s = (1 - d / 45) * clamp((Math.abs(off) - 0.75) / 0.6, 0, 1) * (0.6 + 0.15 * (ctx.env?.night ?? 0));
+        const s = Math.sqrt(1 - d / 45) * clamp((Math.abs(off) - 0.75) / 0.6, 0, 1) * (0.95 - 0.2 * (ctx.env?.night ?? 0));      // by day it has the sun against it
         if (s > strength) { strength = s; side = Math.sin(off); }
       }
     }
@@ -843,10 +949,10 @@ export default function create(ctx) {
     debug.register('police.clear', () => clean());
     debug.register('police.block', (metres) => {
       way = predict(world, him.x, him.z, him.heading, 500, him.y);
-      const spotted = blockSpot(world, way, { ...POLICE.block, ahead: [metres ?? 60, 420] }, (q) => vehicles.solidAt(q.x, q.z));
+      const spotted = blockSpot(world, way, { ...POLICE.block, ahead: [metres ?? 60, 420] }, (q) => vehicles.solidAt(q.x, q.z) && (q.side = opening(q)) !== 0);
       if (!spotted) return null;
-      blocks.push(new Block(sys, spotted, RESPONSE[Math.max(3, heat.level)], { make, officer, kit, traffic, random }));
-      return { x: spotted.x, z: spotted.z, metres: spotted.metres };
+      const b = place(spotted, RESPONSE[Math.max(3, heat.level)]);
+      return { x: b.x, z: b.z, metres: spotted.metres, width: b.width, gap: b.gap, side: b.gapSide };
     });
     debug.register('police.show', async (on = !show) => {
       if (on && !show && ctx.gfx) { const { Overlay } = await import('./overlay.js'); show = new Overlay(root, physics); } else if (!on && show) { show.dispose(); show = null; }

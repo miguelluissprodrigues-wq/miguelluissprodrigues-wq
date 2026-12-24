@@ -1,6 +1,6 @@
 /**
  * Every part of the display, shown through its debug feed: against the rectangles of GAME_DESIGN 7.2 at 1280 × 720 and 1920 × 1080, both
- * languages, the cost of a frame, and the tile map while driving. Parts: `node tests/e2e/ui.hud.mjs [rects|drive]`.
+ * languages, the cost of a frame, and the tile map while driving. Parts: `node tests/e2e/ui.hud.mjs [rects|papers|drive]`.
  * Pictures: tests/out/ui/.
  */
 import assert from 'node:assert/strict';
@@ -140,6 +140,109 @@ if (wanted('rects')) {
     await page.click('#hud .slip .ask');
     await game.step(60);
     assert.deepEqual(await game.eval(() => window.__game.ctx.i18n.missing()), []);
+  });
+}
+
+if (wanted('papers')) {
+  await run({ task: 'ui.hud', sys: 'physics,terrain,vehicles,characters,player,ui', at: 'spawn.default', world: 'data', quality: 'low', lang: 'en', time: 13, viewport: { width: 1280, height: 720 } }, async ({ page, game, shot }) => {
+    await game.step(20);
+    await game.settle();
+    await enter(game);
+    await game.step(10);
+    const state = () => game.eval(() => { const { ctx } = window.__game; return { scale: ctx.time.scale, slips: document.querySelectorAll('#hud .slip').length, cards: document.querySelectorAll('#hud .postal:not(.out)').length, context: ctx.input.context, told: window.told, grey: ctx.canvas.style.filter }; });
+    /** `ui.slip` or `ui.postcard`, its answer kept with its name. */
+    const give = (name, what, o) => game.eval(([n, w, opt]) => { window.told ||= []; window.__game.ctx.systems.ui[w](opt).then((a) => { window.told.push([n, typeof a === 'function' ? 'lift' : a]); if (typeof a === 'function') a(); }); }, [name, what, o]);
+    // `step` runs its frames in one go; who waits for a promise acts between two of them.
+    const enterKey = async (n = 60) => { await page.keyboard.press('Enter'); await game.step(n); await game.step(40); };
+    const fresh = async () => { await game.eval(() => { window.told = []; }); await game.step(30); };
+    const arrest = { kind: 'arrest', heat: 3, fine: 150, weapons: true, number: 417 };
+    const failed = { title: 'ui.demo.title', failed: true, reason: 'ui.demo.reason' };
+    const good = { title: 'ui.demo.title', picture: 'tico', money: 400, lines: ['ui.demo.unlock'] };
+
+    // Arrested and knocked out at once: one after the other, and time goes on afterwards.
+    await fresh();
+    await give('arrest', 'slip', arrest); await give('hospital', 'slip', { kind: 'hospital', bill: 200 });
+    await game.step(40);
+    assert.deepEqual(await state(), { scale: 0.25, slips: 1, cards: 0, context: 'dialog', told: [], grey: 'grayscale(1)' });
+    await enterKey();
+    assert.match(await page.textContent('#hud .slip'), /Hospital discharge/);
+    assert.deepEqual((await state()).told, [['arrest', 'lift']]);
+    await enterKey();
+    assert.deepEqual(await state(), { scale: 1, slips: 0, cards: 0, context: 'vehicle', told: [['arrest', 'lift'], ['hospital', 'lift']], grey: '' });
+
+    // A mission lost by an arrest, told in either order: first the slip, then the card.
+    for (const order of [['slip', 'post'], ['post', 'slip']]) {
+      await fresh();
+      for (const w of order) await (w === 'slip' ? give('slip', 'slip', arrest) : give('post', 'postcard', failed));
+      await game.step(40);
+      assert.deepEqual([(await state()).slips, (await state()).cards], [1, 0], order.join());
+      await enterKey();
+      const s = await state();
+      assert.deepEqual([s.slips, s.cards, s.told, s.scale], [0, 1, [['slip', 'lift']], 1], order.join());
+      await enterKey(5);
+      const e = await state();
+      assert.deepEqual([e.slips, e.cards, e.told, e.context, e.scale], [0, 0, [['slip', 'lift'], ['post', 'retry']], 'vehicle', 1], order.join());
+    }
+
+    // The menu over a card: its six seconds wait, and the key that closes the menu does not answer the card.
+    await fresh();
+    await give('good', 'postcard', good);
+    await game.step(5);
+    await game.cmd('ui.open'); await game.step(400);
+    assert.deepEqual((await state()).told, []);
+    await game.eval(() => window.__game.ctx.systems.ui.closePause()); await game.step(60);
+    assert.deepEqual([(await state()).told, (await state()).cards], [[], 1]);
+    await game.step(6 * 60);
+    assert.deepEqual((await state()).told, [['good', 'done']]);
+    await give('lost', 'postcard', failed);
+    await game.step(5);
+    await game.cmd('ui.open'); await game.step(5);
+    await enterKey(5);                                                     // Resume
+    assert.equal((await game.cmd('ui.state')).open, false);
+    assert.deepEqual([(await state()).told.length, (await state()).cards], [1, 1], 'the card still asks');
+    await page.keyboard.press('Escape'); await game.step(5);
+    assert.deepEqual((await state()).told[1], ['lost', 'leave']);
+
+    // The station closes for a paper.
+    await fresh();
+    await game.cmd('ui.station'); await game.step(5);
+    assert.equal(await page.isVisible('#hud .station.on'), true);
+    await give('good', 'postcard', good); await game.step(2);
+    assert.equal(await page.locator('#hud .station.on').count(), 0);
+    await enterKey(5);
+
+    // Notes: they follow the language; a loss is not green; none is refused at the call.
+    await game.cmd('ui.notify', 'info');
+    await game.eval(() => window.__game.ctx.systems.ui.notify({ text: 'ui.demo.repair', kind: 'money', amount: -1234567 }));
+    await game.step(5);
+    await game.eval(() => window.__game.ctx.i18n.setLanguage('pt'));
+    const notes = await page.locator('#hud .note').allTextContents();
+    assert.deepEqual(notes.map((t) => t.replace(/\u00a0/g, ' ')), ['\u22121 234 567 € gastos na oficina', 'Corridas de rua desbloqueadas']);
+    assert.equal(await page.$eval('#hud .note b', (e) => getComputedStyle(e).color), 'rgb(162, 67, 31)');
+    assert.equal(await game.eval(() => { try { window.__game.ctx.systems.ui.notify(null); return ''; } catch (e) { return e.name; } }), 'TypeError');
+    await game.cmd('ui.off');
+
+    // Everything at both sizes in both languages.
+    const snap = async (name) => { await game.settle(); await game.step(2); await game.render(); await page.waitForTimeout(450); await shot(name); };
+    for (const [w, h] of [[1280, 720], [1920, 1080]]) for (const lang of ['en', 'pt']) {
+      await page.setViewportSize({ width: w, height: h });
+      await game.eval((l) => window.__game.ctx.i18n.setLanguage(l), lang);
+      await page.waitForTimeout(100); await game.step(30);
+      const id = `${w}-${lang}`;
+      await game.cmd('ui.all'); await game.cmd('ui.weapon'); await game.step(60);
+      await snap('all-' + id);
+      await game.cmd('ui.off'); await game.step(20);
+      for (const [name, what, o] of [['arrest', 'slip', arrest], ['hospital', 'slip', { kind: 'hospital', bill: 200, number: 417 }], ['postal', 'postcard', good], ['failed', 'postcard', failed]]) {
+        await give(name, what, o); await game.step(40);
+        if (what === 'slip') assert.ok(await page.$eval('#hud .slip header', (e) => e.scrollWidth <= e.clientWidth), 'the head of the slip fits: ' + name + id);
+        await snap(`${name}-${id}`);
+        await enterKey();
+        assert.deepEqual([(await state()).slips, (await state()).cards, (await state()).scale], [0, 0, 1]);
+      }
+      await game.cmd('ui.open'); await game.step(5); await snap('pause-' + id);
+      await game.cmd('ui.open', 'settings'); await game.step(5); await snap('settings-' + id);
+      await game.eval(() => window.__game.ctx.systems.ui.closePause()); await game.step(5);
+    }
   });
 }
 

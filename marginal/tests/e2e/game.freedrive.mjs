@@ -73,7 +73,7 @@ const driveTo = (game, x, z, speed, seconds = 420) => game.eval(async ([tx, tz, 
     last = s;
   }
   const s = g.cmd['freedrive.state']();
-  return { ...out, left: Math.hypot(s.x - tx, s.z - tz), health: s.health, speed: s.speed };
+  return { ...out, x: Math.round(s.x), z: Math.round(s.z), left: Math.hypot(s.x - tx, s.z - tz), health: s.health, speed: s.speed };
 }, [x, z, speed, seconds]);
 
 await part('lap', () => run({ ...page_, quality: 'medium', viewport: SMALL }, async (session) => {

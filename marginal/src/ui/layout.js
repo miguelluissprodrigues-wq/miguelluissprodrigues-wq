@@ -54,7 +54,7 @@ export function rectOf(id, w, h, inset = { top: 0, right: 0, bottom: 0, left: 0 
 }
 
 /** Height of the column under the tile map, CSS px: its plates cannot shrink below readable text. */
-const eastBottom = (em, top) => top + 2.4 * em + 21.6 * em + 0.4 * em + Math.max(2.2 * em, 15) + 0.2 * em + Math.max(2 * em, 15) + 0.4 * em + Math.max(2.2 * em, 18);
+export const eastBottom = (em, top) => top + 2.4 * em + 21.6 * em + 0.4 * em + Math.max(2.2 * em, 15) + 0.2 * em + Math.max(2 * em, 15) + 0.4 * em + Math.max(2.2 * em, 18);
 
 /** Height of the prompt with a subtitle of two lines under it, CSS px. */
 export const southHeight = (em) => 1.28 * 2 * Math.max(1.8 * em, 14) + 0.5 * Math.max(1.8 * em, 14) + 1.2 * em + Math.max(2.8 * em, 24);
@@ -67,18 +67,18 @@ const STATION = { w: 262, h: 48 };
  * Everything that depends on the size of the view, the insets and the touch controls.
  * @param {object} o `w`, `h` of the view (without the deck), `inset`, `touch`, `context` 'foot' | 'vehicle', and the settings of the
  *   touch controls as `controlRects` takes them: `scheme size left off`
- * @returns {{ mode: 'desk'|'wide'|'tall', em: number, vars: Record<string, string>, cluster: { right: number, bottom: number, k: number } | null,
+ * @returns {{ mode: 'desk'|'wide'|'tall', em: number, chart: number, vars: Record<string, string>, cluster: { right: number, bottom: number, k: number } | null,
  *   notes: { top?: number, bottom: number, card: number, gap: number } | null }}
- *   `desk`: no touch controls over the view; `wide`: they lie over it; `tall`. `vars`: CSS variables, px. `notes`: from where to where they may
+ *   `desk`: no touch controls over the view; `wide`: they lie over it; `tall`. `chart`: size of the tile map, 1 or a little less. `vars`: CSS variables. `notes`: from where to where they may
  *   stand (`tall`: they begin under the bars, wherever that is) and the greatest height of one; null: three fit.
  */
 export function arrange({ w, h, inset, touch, context, scheme, size, left, off }) {
   const em = emOf(w, h);
   if (layoutOf(w, h) === 'tall') {
     const south = h - inset.bottom - (context === 'vehicle' ? 13.6 : 2.4) * em - southHeight(em);
-    return { mode: 'tall', em, vars: {}, cluster: null, notes: { bottom: south - 8, ...noteSize(em) } };
+    return { mode: 'tall', em, chart: 1, vars: {}, cluster: null, notes: { bottom: south - 8, ...noteSize(em) } };
   }
-  if (!touch) return { mode: 'desk', em, vars: {}, cluster: null, notes: null };
+  if (!touch) return { mode: 'desk', em, chart: 1, vars: {}, cluster: null, notes: null };
   const px = (n) => Math.round(n) + 'px';
   // Pause and map stand left of the tile map; the others in a second row under them.
   const map = Math.ceil(24 * em + 8);
@@ -92,6 +92,11 @@ export function arrange({ w, h, inset, touch, context, scheme, size, left, off }
   const rightEdge = Math.min(w - inset.right, ...onRight.map((r) => r.x));
   const leftEdge = Math.max(inset.left, ...onLeft.map((r) => r.x + r.w));
   const vehicle = context === 'vehicle';
+  // Large controls on a short view reach the column of the tile map: the map gives way, by 20 px at most.
+  const over = Math.min(h, ...onRight.filter((r) => r.x + r.w > w - inset.right - 24 * em - 2).map((r) => r.y));
+  const less = Math.max(0, eastBottom(em, inset.top) + 3 - over);
+  const chart = 1 - less / (21.6 * em);
+  vars['--chart-k'] = chart.toFixed(4);
 
   let cluster = null;
   let beside = false;
@@ -128,6 +133,7 @@ export function arrange({ w, h, inset, touch, context, scheme, size, left, off }
     const y = Math.min(horn ? horn.y + 4 + STATION.h + 8 : h, south, ...tops) - 8 - STATION.h;
     const next = onRight.filter((r) => r.y < y + STATION.h && y < r.y + r.h).map((r) => r.x);
     if (cluster && h - cluster.bottom - 10 * em * cluster.k < y + STATION.h) next.push(w - cluster.right - 16 * em * cluster.k);
+    if (eastBottom(em, inset.top) - less > y) next.push(w - inset.right - 24 * em);
     vars['--radio-left'] = px(x);
     vars['--radio-top'] = px(y);
     vars['--radio-w'] = px(Math.max(Math.min(...next, w - inset.right) - 8 - x, STATION.w));
@@ -142,5 +148,5 @@ export function arrange({ w, h, inset, touch, context, scheme, size, left, off }
   const end = Math.min(...under.filter((r) => r.x < x + width && x < r.x + r.w).map((r) => r.y)) - 8;
   Object.assign(vars, { '--notes-left': px(x), '--notes-top': px(top), '--notes-w': px(Math.max(width, 100)) });
   // Too narrow for words (a fourth small button on the smallest phones): they wait.
-  return { mode: 'wide', em, vars, cluster, notes: { top, bottom: width < 100 ? top : end, ...noteSize(em) } };
+  return { mode: 'wide', em, chart, vars, cluster, notes: { top, bottom: width < 100 ? top : end, ...noteSize(em) } };
 }

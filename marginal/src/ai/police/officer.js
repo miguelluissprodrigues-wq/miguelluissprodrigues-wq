@@ -4,6 +4,7 @@
  * for them.
  */
 import { KINDS, POLICE } from '../../content/police.js';
+import { hyp } from './helm.js';
 
 const FEEL = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.1, -2.1];   // rad beside the wanted way
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -26,7 +27,7 @@ export class Officer {
     this.goal = null; this.pace = 0; this.near = 0.4; this.face = null;
     this.fall = 0; this.out = { x: 0, y: 0, z: 0, grounded: true };
     this.bias = 0; this.feel = 0; this.stuck = 0; this.age = 0; this.idle = 0;
-    this.sees = false; this.clear = false; this.swing = 0; this.hold = 0; this.shot = 1.5; this.hits = 0;
+    this.sees = false; this.clear = false; this.swing = 0; this.hold = 0; this.shot = 1.5; this.aim = 0; this.hits = 0;
     this.who = person(ctx, this.def, seed);
     const height = this.who?.height ?? POLICE.officer.height;
     this.body = physics.createCharacterBody(height, { x, y: y + 0.03, z, heading, entity: this });
@@ -50,7 +51,7 @@ export class Officer {
   stand(face = null) { if (this.state === 'down') return; this.state = 'stand'; this.face = face; }
 
   /** Look at somebody. */
-  watch(p) { if (!this.who) return; if (!p) { this.who.lookAt(null); return; } Object.assign(this.lookedAt, { x: p.x, y: p.y + 1.55, z: p.z }); this.who.lookAt(this.lookedAt); }
+  watch(p) { if (!this.who) return; if (!p) { this.who.lookAt(null); return; } const l = this.lookedAt; l.x = p.x; l.y = p.y + 1.55; l.z = p.z; this.who.lookAt(this.lookedAt); }
 
   play(clip, o) { this.who?.play(clip, o); }
 
@@ -74,7 +75,7 @@ export class Officer {
     if (!physics.isAlive(this.body)) return;
     const p = this.body.translation(at);
     this.x = this.position.x = p.x; this.y = this.position.y = p.y; this.z = this.position.z = p.z;
-    this.age += h; this.swing = Math.max(0, this.swing - h); this.shot = Math.max(0, this.shot - h);
+    this.age += h; this.swing = Math.max(0, this.swing - h); this.shot = Math.max(0, this.shot - h); this.aim = Math.max(0, this.aim - h);
     let dx = 0; let dz = 0; let turn = 0;
     if (this.state === 'down') {
       const k = Math.exp(-3.5 * h); this.slide.x *= k; this.slide.z *= k; dx = this.slide.x * h; dz = this.slide.z * h;
@@ -83,7 +84,7 @@ export class Officer {
     } else {
       let want = 0; let to = this.face ?? this.heading;
       if (this.state === 'go') {
-        const gx = this.goal.x - this.x; const gz = this.goal.z - this.z; const l = Math.hypot(gx, gz);
+        const gx = this.goal.x - this.x; const gz = this.goal.z - this.z; const l = hyp(gx, gz);
         if (l < this.near) { this.state = 'stand'; this.face = null; } else {
           to = Math.atan2(gx, -gz);
           this._feel(h, to, l);
@@ -105,7 +106,7 @@ export class Officer {
     if (this.out.grounded) this.fall = 0;
     this.body.setNextKinematicRotation(physics.headingQuat(this.heading));
     // Against something that no ray has met.
-    const went = Math.hypot(this.out.x, this.out.z);
+    const went = hyp(this.out.x, this.out.z);
     this.stuck = this.state === 'go' && this.speed > 1 && went < this.speed * h * 0.3 ? this.stuck + h : Math.max(0, this.stuck - 2 * h);
     if (this.stuck > 0.35) { this.stuck = 0; this.bias = (this.bias > 0 ? 1 : -1) * 1.5; this.feel = 0.7; }
   }
@@ -116,7 +117,7 @@ export class Officer {
     if (this.feel > 0) return;
     this.feel = 0.2;
     const { physics } = this.sys; const { STATIC, VEHICLE } = physics.GROUPS;
-    const o = { x: this.x, y: this.y + 0.55, z: this.z };
+    const o = FROM; o.x = this.x; o.y = this.y + 0.55; o.z = this.z;
     const reach = Math.min(l, 1.2 + this.speed * 0.45);
     let best = 0; let most = -1;
     for (const a of FEEL) {
@@ -140,7 +141,7 @@ export class Officer {
     if (seconds > 0) who.fadeOut(seconds).then(() => { if (who.alive) who.dispose(); }); else who.dispose();
   }
 }
-const D = { x: 0, y: 0, z: 0 }; const DELTA = { x: 0, y: 0, z: 0 };
+const FROM = { x: 0, y: 0, z: 0 }; const D = { x: 0, y: 0, z: 0 }; const DELTA = { x: 0, y: 0, z: 0 };
 
 /** Somebody in the clothes of the kind: a preset of the people system when it has one, else our own list. */
 function person(ctx, def, seed) {

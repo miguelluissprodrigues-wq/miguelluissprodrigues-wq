@@ -2,6 +2,8 @@
  * Where a police vehicle steers in a pursuit, and how fast: along the track the fugitive left, into a place round him, or at the
  * corner of his car. Pure functions and one ring of points; three-free.
  */
+import { hyp } from './helm.js';
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 /** The way he came, a point every few metres. */
@@ -14,7 +16,7 @@ export class Trail {
   add(x, y, z, wheels) {
     const l = this.pts[this.pts.length - 1];
     if (l) {
-      const d = Math.hypot(x - l.x, z - l.z);
+      const d = hyp(x - l.x, z - l.z);
       if (d < this.step) return;
       if (d > 30) this.clear();                          // put somewhere else
     }
@@ -25,7 +27,7 @@ export class Trail {
   /** Index of the point nearest to a place, the later of equals; −1 when none is within `reach`. */
   near(x, z, reach) {
     let best = -1; let least = reach;
-    for (let i = this.pts.length - 1; i >= 0; i--) { const d = Math.hypot(this.pts[i].x - x, this.pts[i].z - z); if (d < least - 0.5) { least = d; best = i; } }
+    for (let i = this.pts.length - 1; i >= 0; i--) { const d = hyp(this.pts[i].x - x, this.pts[i].z - z); if (d < least - 0.5) { least = d; best = i; } }
     return best;
   }
 
@@ -44,7 +46,7 @@ export class Trail {
       const ux = b.x - a.x; const uz = b.z - a.z; const wx = c.x - b.x; const wz = c.z - b.z;
       const turn = Math.abs(Math.atan2(ux * wz - uz * wx, ux * wx + uz * wz));
       if (turn < 0.04) continue;
-      const r = (Math.hypot(ux, uz) + Math.hypot(wx, wz)) / 2 / turn;
+      const r = (hyp(ux, uz) + hyp(wx, wz)) / 2 / turn;
       most = Math.min(most, Math.sqrt(grip * r + 2 * brake * Math.max(0, (k - i) * step - 3 - v * 0.25)));
     }
     return Math.max(3.5, most);
@@ -62,7 +64,7 @@ export const PLACES = {
  * @returns {string[]} a key of `PLACES` for each unit
  */
 export function givePlaces(units, box) {
-  const order = units.map((u, i) => i).sort((a, b) => Math.hypot(units[a].along + 6, units[a].side) - Math.hypot(units[b].along + 6, units[b].side));
+  const order = units.map((u, i) => i).sort((a, b) => hyp(units[a].along + 6, units[a].side) - hyp(units[b].along + 6, units[b].side));
   const out = new Array(units.length);
   const free = box ? ['behind', 'left', 'right', 'front', 'tail', 'second'] : ['behind', 'tail', 'second'];
   for (const i of order) {
@@ -95,9 +97,10 @@ const MET = [];                                             // reused: per thing
 export function avoid(me, aim, things, out) {
   const { pts } = me; const reach = Math.min(9 + me.v * 1.5, 52);
   let fx = 0; let fz = 0;
-  if (!pts) { const dx = aim.x - me.x; const dz = aim.z - me.z; const l = Math.hypot(dx, dz) || 1; fx = dx / l; fz = dz / l; }
+  if (!pts) { const dx = aim.x - me.x; const dz = aim.z - me.z; const l = hyp(dx, dz) || 1; fx = dx / l; fz = dz / l; }
   let n = 0;
-  for (const o of things) {
+  for (let t = 0; t < things.length; t++) {
+    const o = things[t];
     const rx = o.x - me.x; const rz = o.z - me.z;
     if (Math.abs(rx) > reach + 9 || Math.abs(rz) > reach + 9) continue;
     let a; let s; let vo;
@@ -105,7 +108,7 @@ export function avoid(me, aim, things, out) {
       let best = 100; let k = -1; const last = Math.min(pts.length - 1, me.i + Math.ceil((reach + 6) / me.step));
       for (let j = me.i; j < last; j++) { const d = (pts[j].x - o.x) ** 2 + (pts[j].z - o.z) ** 2; if (d < best) { best = d; k = j; } }
       if (k < 0) continue;
-      const q = pts[k + 1]; const w = Math.hypot(q.x - pts[k].x, q.z - pts[k].z) || 1; fx = (q.x - pts[k].x) / w; fz = (q.z - pts[k].z) / w;
+      const q = pts[k + 1]; const w = hyp(q.x - pts[k].x, q.z - pts[k].z) || 1; fx = (q.x - pts[k].x) / w; fz = (q.z - pts[k].z) / w;
       a = (k - me.i) * me.step + (o.x - pts[k].x) * fx + (o.z - pts[k].z) * fz; s = (o.z - pts[k].z) * fx - (o.x - pts[k].x) * fz;
     } else { a = rx * fx + rz * fz; s = rz * fx - rx * fz; }
     vo = o.vx * fx + o.vz * fz;
@@ -113,13 +116,14 @@ export function avoid(me, aim, things, out) {
     if (a < 1 || a - long > reach) continue;
     const closing = me.v - vo;
     if (a - long > 7 && closing < 0.5) continue;
-    const t = clamp(a / Math.max(closing, 3), 0, 1.6);
+    const soon = clamp(a / Math.max(closing, 3), 0, 1.6);
     const m = MET[n] ?? (MET[n] = {}); n++;
-    m.a = Math.max(0, a - long - 2.4); m.s = s + clamp((o.vz * fx - o.vx * fz) * t, -4, 4); m.half = o.hw + (o.hl - o.hw) * turn + me.hw + 0.35; m.v = vo;
+    m.a = Math.max(0, a - long - 2.4); m.s = s + clamp((o.vz * fx - o.vx * fz) * soon, -4, 4); m.half = o.hw + (o.hl - o.hw) * turn + me.hw + 0.35; m.v = vo;
   }
   out.side = 0; out.slow = Infinity; out.at = Infinity;
   let best = -Infinity;
-  for (const side of SIDES) {
+  for (let t = 0; t < SIDES.length; t++) {
+    const side = SIDES[t];
     let near = Infinity; let v = 0;
     for (let i = 0; i < n; i++) { const m = MET[i]; if (Math.abs(m.s - side) < m.half && m.a < near) { near = m.a; v = m.v; } }
     if (side === 0) out.at = near;

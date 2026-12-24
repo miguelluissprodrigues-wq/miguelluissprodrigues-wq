@@ -34,8 +34,10 @@ const CSS = `
 #heat-slip h4 small{font:400 .82em ui-monospace,monospace;letter-spacing:0}
 #heat-slip div.r{display:flex;justify-content:space-between;gap:1em}#heat-slip div.r span{opacity:.68}#heat-slip div.r b{text-align:right}
 #heat-slip button{display:block;margin:.5em -.4em -.4em auto;min-height:48px;padding:0 1em;border:0;background:#1F4E8C;color:#fff;font:600 1.12em "Barlow Condensed","Arial Narrow",system-ui,sans-serif;letter-spacing:.03em;cursor:pointer}
-#heat-glow{position:absolute;bottom:0;left:50%;width:62%;height:max(15em,24%);transform:translateX(-50%);opacity:0;mix-blend-mode:screen;background:radial-gradient(50% 100% at 50% 100%,rgba(70,135,255,.95),rgba(40,95,255,.4) 45%,rgba(30,80,255,0) 100%)}
-#heat-glow i{position:absolute;inset:0;background:inherit;animation:heat-flash .42s steps(1) infinite}
+#heat-glow{position:absolute;inset:0;opacity:0;mix-blend-mode:screen}
+[data-layout=tall] #heat-glow{mix-blend-mode:normal}
+#heat-glow i{position:absolute;bottom:0;left:var(--at,50%);width:62%;height:max(15em,24%);transform:translateX(-50%);background:radial-gradient(50% 100% at 50% 100%,rgba(70,135,255,.95),rgba(40,95,255,.4) 45%,rgba(30,80,255,0) 100%);animation:heat-flash .42s steps(1) infinite}
+[data-layout=tall] #heat-glow i{left:0;bottom:0;width:100%;height:66%;transform:none;background:radial-gradient(26% 62% at 0% 62%,rgba(45,110,255,calc(var(--l,1)*.95)),rgba(35,95,255,calc(var(--l,1)*.5)) 45%,rgba(30,80,255,0) 100%),radial-gradient(26% 62% at 100% 62%,rgba(45,110,255,calc(var(--r,1)*.95)),rgba(35,95,255,calc(var(--r,1)*.5)) 45%,rgba(30,80,255,0) 100%)}
 @keyframes heat-flash{0%{opacity:1}22%{opacity:.1}38%{opacity:.8}58%{opacity:0}}
 #heat-fade{position:absolute;inset:-1px;background:#F3EBD2;opacity:0;transition:opacity .4s;pointer-events:none}
 #heat-fade.on{opacity:1}
@@ -80,12 +82,16 @@ export class HeatHud {
     this.left = seconds;
   }
 
-  /** Blue light from behind, where the picture does not show it. @param {number} strength 0…1 @param {number} side −1 left … 1 right */
+  /**
+   * Blue light from behind, where the picture does not show it: at the lower edge, or, upright, where cards and hints lie there, along both sides.
+   * @param {number} strength 0…1 @param {number} side −1 left … 1 right
+   */
   glow(strength, side) {
     const key = `${Math.round(strength * 20)}|${Math.round(side * 12)}`;
     if (key === this.lit) return;
     this.lit = key;
-    this.blue.style.opacity = (Math.round(strength * 20) / 20).toFixed(2); this.blue.style.left = `${50 + 38 * side}%`;
+    this.blue.style.opacity = (Math.round(strength * 20) / 20).toFixed(2); this.blue.style.setProperty('--at', `${50 + 38 * side}%`);
+    this.blue.style.setProperty('--l', (side > 0.25 ? 1 - side * 0.75 : 1).toFixed(2)); this.blue.style.setProperty('--r', (side < -0.25 ? 1 + side * 0.75 : 1).toFixed(2));
     this.blue.firstChild.style.display = strength > 0.02 ? '' : 'none';
   }
 
@@ -96,6 +102,7 @@ export class HeatHud {
    * @returns {Promise<void>} when he has
    */
   slip({ title, number, rows, go }) {
+    this.confirm?.();                                      // whoever waits for the one before gets his yes
     const el = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; parent.append(e); return e; };
     this.paper.textContent = '';
     const p = el('div', '', this.paper, 'paper');

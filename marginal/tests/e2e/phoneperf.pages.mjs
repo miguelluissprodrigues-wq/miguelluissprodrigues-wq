@@ -113,12 +113,15 @@ for (const [phone, other, lang] of [[PHONES.pro.tall, PHONES.pro.wide, 'en'], [P
       pace.pacer.start();
       let i = 0;
       const play = async (seconds, ms) => { for (let t = 0; t < seconds; t += ms / 1000, i++) { if (i % 400 === 200) work[n[i % 800 < 400 ? 'shaders' : 'uploads']]++; pace.frame((i % 400 === 201 ? 90 : ms) / 1000, false); if (ctx.game._changing) await ctx.game._changing; } };
-      await play(3, 23);
+      await play(5, 50);
+      window.__sized = [ctx.config.quality, pace.pacer.scale, ctx.config.renderScale, pace.pacer.scale < 1];
       await play(60, 17.5);
       await play(60, 16.6);
       await play(20, 19);
       ctx.gfx.work = real;
     });
+    const [tier, wanted, drawn, smaller] = await game.eval(() => window.__sized);
+    assert.deepEqual([tier, drawn, smaller], ['medium', wanted, true], 'after a drop of the tier the size is the one the keeper asks for');
     await game.step(2);
     await touch.tap('[data-touch=pause]');
     await game.step(2);
@@ -129,7 +132,7 @@ for (const [phone, other, lang] of [[PHONES.pro.tall, PHONES.pro.wide, 'en'], [P
     const said = lines.join('\n');
     assert.match(said, lang === 'en' ? /Frame rate: \d+\/s, worst 1 %: \d+\/s/ : /Fluidez: \d+\/s, pior 1 %: \d+\/s/);
     assert.match(said, lang === 'en' ? /shaders × \d+/ : /programas de cor × \d+/);
-    assert.match(said, lang === 'en' ? /Steps: \d+:\d\d .+ms/ : /Passos: \d+:\d\d .+ms/);
+    assert.match(said, lang === 'en' ? /Steps: 0:0\d .+at the start, too slow, 50\.0 ms; 0:0\d Medium.+too slow, 50\.0 ms; / : /Passos: 0:0\d .+lento no arranque, 50\.0 ms; 0:0\d Média.+lento, 50\.0 ms; /);
     for (const p of [phone, other]) {
       if (p !== phone) await session.rotate(p);
       await game.eval(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));

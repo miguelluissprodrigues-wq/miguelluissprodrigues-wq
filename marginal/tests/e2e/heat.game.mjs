@@ -2,11 +2,13 @@
  * Alert and police in the game itself (`index.html`, the real map), each beat with its outcome:
  *   stop     too fast before a patrol, then he stops: an officer comes to the door, a word and a small fine, over
  *   flee     the same, and he does not stop: level 2, others are sent, they keep up with him
- *   hide     out of sight and away from the zone: the bar runs out, nobody is after him any more
+ *   hide     put far away with the police kept off: the search by itself, bar, zone, over
+ *   escape   level 2, the police at work all the time: he turns into side streets until they lose him, and the search runs out
  *   arrest   boxed in: the slip, the fine, the pavement before the station, hours later
+ *   killed   harm while the slip is open, and even a knock-out: one slip, then everything is given back, and they come again
  *   foot     a chase on foot; he stands still with empty hands and is taken without harm
  *   respray  a stand-in for the paint shop: refused in sight, level 2 over out of sight, level 3 not
- *   block    level 3: a road block on the way he takes, set out of his sight, with a gap a car fits through
+ *   block    level 3: a road block on the way he takes, over both directions, set out of his sight; he passes the gap with a patrol behind him
  *   phone    row and slip on four phone profiles, signed by thumb
  *   HEAT_GAME=stop,flee   some parts only. Pictures: tests/out/heat/*.png. SKIPPED without `data/`.
  */
@@ -50,11 +52,11 @@ function tools() {
   T.state = () => ({ ...g.cmd['heat.state'](), player: g.cmd['player.state'](), police: g.cmd['police.stats'](), told: T.told });
   /** Him in a car on a lane, nobody else about, `units` behind him. */
   T.stage = async ({ x, z, heading, speed = 0, type = 'hatch_a', units = [], cars = 0 }) => {
-    T.quiet = true; S.police.suspend('stage')(); g.cmd['heat.set'](0); g.cmd['police.clear']();
+    T.quiet = true; T.held?.(); T.held = null; g.cmd['heat.set'](0); g.cmd['police.clear']();
     await g.teleport(x, z, heading); await g.settle();
     g.cmd['traffic.force'](cars); if (!cars) S.traffic.clearArea(x, z, 400);
     const e = roads.nearestEdge(x, z, { connected: true, heading, headingTol: 1.2 }); const de = 2 * e.edge + e.dir; const p = roads.lanePoint(de, roads.laneCount(de) - 1, e.s);
-    S.freedrive.drive(type, { x: p[0], z: p[1], heading: p[2] }); g.step(5);
+    S.player.heal(100); S.freedrive.drive(type, { x: p[0], z: p[1], heading: p[2] }); g.step(5);
     const car = S.player.vehicle; if (speed) car.setSpeed(speed);
     for (const [kind, back, side = 0] of units) {
       const u = S.police.spawnUnit(kind, { x: p[0] - Math.sin(p[2]) * back + Math.cos(p[2]) * side, z: p[1] + Math.cos(p[2]) * back + Math.sin(p[2]) * side, heading: p[2] });
@@ -65,6 +67,8 @@ function tools() {
   };
   /** Until an arrest has put him before the station. */
   T.free = async () => { for (let i = 0; i < 200 && S.police.arresting; i++) { await new Promise((r) => setTimeout(r, 30)); g.step(3); await g.settle(); } };
+  /** Nobody of them comes, until the next stage at the latest. */
+  T.hold = () => { const release = S.police.suspend('test'); T.held = release; return release; };
   T.driveTo = (id, x, z, speed) => g.cmd['vehicles.driveTo'](id, x, z, { speed, analogue: true });
   T.halt = (id) => g.cmd['vehicles.drive'](id, { throttle: 0, brake: 1 }, 1);
 }
@@ -81,7 +85,7 @@ const beat = async (name, fn) => { try { await fn(); } catch (error) { failed.pu
 const STRAIGHT = { x: 1660, z: -394, heading: 1.55 };          // the Marginal, 400 m without a bend
 const FAR = [2560, -185];
 
-if (['stop', 'flee', 'hide', 'arrest', 'foot', 'respray', 'block'].some(part)) await run({ task: 'heat.game', page: 'index', world: 'data', quality: process.env.HEAT_TIER ?? 'low', manifest, viewport: { width: 960, height: 540 } }, async (session) => {
+if (['stop', 'flee', 'hide', 'escape', 'arrest', 'killed', 'foot', 'respray', 'block'].some(part)) await run({ task: 'heat.game', page: 'index', world: 'data', quality: process.env.HEAT_TIER ?? 'low', manifest, viewport: { width: 960, height: 540 } }, async (session) => {
   const { page, game, shot } = session;
   await open(session);
   await game.setTime(17);
@@ -120,7 +124,7 @@ if (['stop', 'flee', 'hide', 'arrest', 'foot', 'respray', 'block'].some(part)) a
     // Gone: their sight broken by putting him far away, where nobody is.
     const gone = await game.eval(async () => {
       const g = window.__game; const T = window.__t; const { player } = g.ctx.systems; T.quiet = true;
-      const release = g.ctx.systems.police.suspend('test');
+      const release = T.hold();
       player.vehicle.setPose(1911, undefined, -475, 1.5); await g.teleport(975, -484, 2.8); await g.settle(); T.quiet = false;
       g.step(120); const searching = { ...T.state() };
       const over = await T.go(40, () => g.ctx.systems.heat.level === 0); release();
@@ -130,6 +134,33 @@ if (['stop', 'flee', 'hide', 'arrest', 'foot', 'respray', 'block'].some(part)) a
     assert.ok(gone.over, 'the search ends at 0');
     s = await game.eval(() => window.__t.state()); assert.ok(s.told.some((t) => t[2] === 'escaped'));
     console.log('hide: ok');
+  });
+
+  if (part('escape')) await beat('escape', async () => {
+    const tries = [];
+    for (let k = 0; k < 4 && !tries.some((t) => t.over); k++) {
+      const { id } = await game.eval((o) => window.__t.stage(o), { ...STRAIGHT, speed: 20, units: [['patrol', 26]] });
+      tries.push(await game.eval(async ([car, turn]) => {
+        const T = window.__t; const g = window.__game; const { ctx } = g; const { heat, police, player, traffic } = ctx.systems; const { roads } = ctx.world; const { edges } = roads; const rank = (e) => ctx.world.classes.roadClass[edges.cls[e]].rank;
+        g.cmd['heat.set'](2, true); void car;
+        const driver = traffic.spawnScripted(player.vehicle, { driver: player.vehicle.driver }); let going = false; let legs = 0; let seen = 0; let near = 0; let n = 0; let units = 0; let calm = true;
+        const over = await T.go(150, () => {
+          n++; if (heat.state === 'seen') seen++; near = Math.max(near, police.units.filter((u) => u.mode === 'chase' && u.d < 60).length); units = Math.max(units, police.units.filter((u) => u.mode === 'chase' || u.mode === 'search').length);
+          if (police.stats().suspended.length) calm = false;
+          if (player.vehicle?.state.health < 0.6) player.vehicle.repair();
+          if (!going && heat.level) {                         // the next side street, 120 to 300 m on
+            going = true; const p = player.position; const a0 = turn * 1.3 + legs++ * 0.9;
+            for (let i = 0; i < 40; i++) { const a = a0 + i * 2.4; const d = 120 + (i * 37) % 180; const e = roads.nearestEdge(p.x + Math.sin(a) * d, p.z - Math.cos(a) * d, { connected: true, maxDist: 30 }); if (!e || (rank(e.edge) < 5 && i < 30)) continue; driver.driveTo({ x: e.x, z: e.z }, { speed: 95, lawful: false }).then(() => { going = false; }); break; }
+          }
+          return heat.level === 0 || police.arresting;
+        });
+        const out = { over: over && T.told.some((t) => t[2] === 'escaped'), taken: police.arresting, level: heat.level, seconds: n / 10, seen: seen / n, near, units, legs, calm }; driver.release();
+        return out;
+      }, [id, k]));
+      if (tries.at(-1).taken) { await game.step(80); await page.keyboard.press('Enter'); await game.step(40); await game.eval(() => window.__t.free()); }
+    }
+    console.log('escape:', JSON.stringify(tries));
+    assert.ok(tries.some((t) => t.over && t.seen > 0.05 && t.near > 0 && t.calm), 'he gets away from those who are after him');
   });
 
   if (part('arrest')) await beat('arrest', async () => {
@@ -151,6 +182,23 @@ if (['stop', 'flee', 'hide', 'arrest', 'foot', 'respray', 'block'].some(part)) a
     assert.equal(after.owed, before.owed + 150); assert.ok(Math.abs(((after.clock - before.clock + 24) % 24) - 4) < 0.4, `${before.clock} → ${after.clock}`);
     await page.waitForTimeout(600); await game.render(); await shot('arrest-after');
     console.log('arrest: ok');
+  });
+
+  if (part('killed')) await beat('killed', async () => {
+    const state = () => game.eval(() => { const g = window.__game; const { player, heat, police } = g.ctx.systems; return { level: heat.level, arresting: police.arresting, state: player.state, health: player.health, scale: g.ctx.time.scale, locked: player.locked, slips: document.querySelectorAll('#heat-slip.on .paper, [data-hud=slip]').length, text: document.querySelector('#heat-slip.on .paper, [data-hud=slip]')?.textContent ?? '', filter: g.ctx.canvas.style.filter }; });
+    await game.eval(async (o) => { const T = window.__t; const g = window.__game; await T.stage(o); const { player, police } = g.ctx.systems; player.leave(); g.step(90); g.cmd['heat.set'](2, true); T.hurt = player.hurt; void police.arrest(); }, { ...STRAIGHT, units: [['patrol', 24]] });
+    await game.step(70); let s = await state(); assert.equal(s.slips, 1); assert.equal(s.arresting, true);
+    await game.eval(() => { window.__game.ctx.systems.player.hurt(500); }); await game.step(5); s = await state(); assert.equal(s.health, 100, 'nothing harms him now');
+    await game.eval(() => { window.__t.hurt(500); }); await game.step(400); s = await state();          // past the guard, as a fall or a train would
+    assert.equal(s.health, 0); assert.equal(s.slips, 1); assert.match(s.text, /Offence notice/i); assert.equal(s.arresting, true);
+    await page.keyboard.press('Enter'); await game.step(40); await game.eval(async () => { await window.__t.free(); window.__game.step(60); });
+    s = await state(); assert.deepEqual([s.level, s.arresting, s.state, s.scale, s.locked, s.slips, s.filter], [0, false, 'foot', 1, false, 0, ''], JSON.stringify(s)); assert.ok(s.health >= 60);
+    const walked = await game.eval(() => { const { x, z } = window.__game.ctx.systems.player.position; return [x, z]; });
+    await page.keyboard.down('KeyW'); await game.step(60); await page.keyboard.up('KeyW');
+    const p = await game.eval(() => { const { x, z } = window.__game.ctx.systems.player.position; return [x, z]; }); assert.ok(Math.hypot(p[0] - walked[0], p[1] - walked[1]) > 0.8, 'he walks');
+    const come = await game.eval(async () => { const g = window.__game; g.cmd['heat.set'](2, true); return window.__t.go(20, () => g.ctx.systems.police.units.some((u) => u.mode === 'chase' || u.mode === 'search')); });
+    assert.ok(come, 'they come again'); await game.eval(() => { window.__game.cmd['heat.set'](0); });
+    console.log('killed: ok');
   });
 
   if (part('foot')) await beat('foot', async () => {
@@ -180,7 +228,7 @@ if (['stop', 'flee', 'hide', 'arrest', 'foot', 'respray', 'block'].some(part)) a
 
   if (part('respray')) await beat('respray', async () => {
     const r = await game.eval(async (o) => {
-      const T = window.__t; const g = window.__game; const { heat } = g.ctx.systems; await T.stage(o); const release = g.ctx.systems.police.suspend('test');
+      const T = window.__t; const g = window.__game; const { heat } = g.ctx.systems; await T.stage(o); const release = T.hold();
       const out = {}; g.cmd['heat.set'](2, true); out.seen = heat.respray(); g.step(150); out.state = heat.state; out.unseen = heat.respray(); out.level = heat.level;
       g.cmd['heat.set'](3); out.three = heat.respray(); out.left = heat.level; g.cmd['heat.set'](0); release(); return out;
     }, STRAIGHT);
@@ -192,29 +240,30 @@ if (['stop', 'flee', 'hide', 'arrest', 'foot', 'respray', 'block'].some(part)) a
     await game.setTime(17);
     const { id } = await game.eval((o) => window.__t.stage(o), { ...STRAIGHT, speed: 20, units: [['patrol', 20]] });
     const b = await game.eval(async ([car, x, z]) => {
-      const T = window.__t; const g = window.__game; const { ctx } = g; const { police } = ctx.systems; g.cmd['heat.set'](3, true); T.driveTo(car, x, z, 60);
-      // The one behind him stays back, or he would be pushed off the road before he gets there; they see him all the same.
-      const u = police.units[0]; u.mode = 'free'; u.stop();
-      await T.go(40, () => { const p = ctx.systems.player.position; ctx.systems.heat.sight(true, p.x, p.z); return police.blocks.length > 0; });
-      window.__free = police.suspend('test'); const q = police.blocks[0]; if (!q) return { state: T.state() };
-      const me = ctx.systems.player.position; const out = { x: q.x, z: q.z, heading: q.heading, side: q.gapSide, width: q.width, metres: Math.hypot(q.x - me.x, q.z - me.z), vehicles: q.units.length };
-      // Is there a gap a car fits through? Move its box along the edge where the gap is.
-      const { physics } = ctx.systems; const c = Math.cos(q.heading); const s = Math.sin(q.heading); const y = physics.groundAt(q.x, q.z) + 0.8; let free = 0;
-      g.step(3); physics.sync();
-      for (let k = -q.width / 2 - 0.4; k <= q.width / 2 + 0.4; k += 0.1) { const hit = physics.raycast({ x: q.x + c * k - s * 12, y, z: q.z + s * k + c * 12 }, { x: s, y: 0, z: -c }, 26, physics.GROUPS.VEHICLE | physics.GROUPS.STATIC); if (!hit) { free += 0.1; out.middle = (out.middle ?? 0) + k; out.n = (out.n ?? 0) + 1; } }
-      out.free = free; out.middle /= out.n; return out;
+      const T = window.__t; const g = window.__game; const { ctx } = g; const { police, physics, player } = ctx.systems; const { world } = ctx; g.cmd['heat.set'](3, true); T.driveTo(car, x, z, 60);
+      await T.go(40, () => police.blocks.length > 0);
+      const q = police.blocks[0]; if (!q) return { state: T.state() };
+      const me = player.position; const out = { x: q.x, z: q.z, heading: q.heading, side: q.gapSide, width: q.width, streets: q.edges.length, metres: Math.hypot(q.x - me.x, q.z - me.z), vehicles: q.units.length };
+      // All the asphalt there is beside each other, and what of it a car could still drive through.
+      const c = Math.cos(q.heading); const s = Math.sin(q.heading); const { asphalt, cobble } = world.ids.surface; const road = (k) => { const u = world.surfaceAt(q.x + c * k, q.z + s * k); return u === asphalt || u === cobble; };
+      let from = -q.width / 2 + 1; let to = q.width / 2 - 1; while (from > -30 && road(from - 0.2)) from -= 0.2; while (to < 30 && road(to + 0.2)) to += 0.2;
+      g.step(3); physics.sync(); const y = physics.groundAt(q.x, q.z) + 0.8; const holes = []; let run = 0;
+      for (let k = from; k <= to + 0.1; k += 0.1) {
+        const hit = physics.raycast({ x: q.x + c * k - s * 5, y, z: q.z + s * k + c * 5 }, { x: s, y: 0, z: -c }, 10, physics.GROUPS.VEHICLE | physics.GROUPS.STATIC);
+        if (!hit) run += 0.1; if ((hit || k > to) && run > 0) { holes.push([run, k - run / 2]); run = 0; }
+      }
+      holes.sort((l, r) => r[0] - l[0]); out.asphalt = to - from; out.free = holes[0]?.[0] ?? 0; out.middle = holes[0]?.[1] ?? 0; out.other = holes[1]?.[0] ?? 0; return out;
     }, [id, ...FAR]);
-    assert.ok(b.metres > 100, JSON.stringify(b)); assert.ok(b.free > 2.4, `gap ${b.free} m`);
+    assert.ok(b.metres > 100, JSON.stringify(b)); assert.ok(b.free > 2.4 && b.free < 4.8, `gap ${b.free} m`); assert.ok(b.other < 1.7, `another hole: ${JSON.stringify(b)}`);
     await game.eval(() => window.__t.go(20, () => { const { police, player } = window.__game.ctx.systems; const q = police.blocks[0]; return !q || Math.hypot(q.x - player.position.x, q.z - player.position.z) < 42; }));
     await game.render(); await shot('level-3-block');
     const through = await game.eval(async ([car, q]) => {
-      const g = window.__game; const T = window.__t; const { player } = g.ctx.systems; const c = Math.cos(q.heading); const s = Math.sin(q.heading); const at = (a) => [q.x + c * q.middle + s * a, q.z + s * q.middle - c * a, 38];
-      const v = player.vehicle; const hp = v.state.health; g.cmd['vehicles.follow'](car, [at(-26), at(-12), at(0), at(12), at(30)], { analogue: true });
-      const ok = await T.go(16, () => (player.position.x - q.x) * s - (player.position.z - q.z) * c > 14);
-      return { ok, lost: hp - v.state.health };
+      const g = window.__game; const T = window.__t; const { player, police } = g.ctx.systems; const c = Math.cos(q.heading); const s = Math.sin(q.heading); const at = (a) => [q.x + c * q.middle + s * a, q.z + s * q.middle - c * a, 34];
+      const v = player.vehicle; const hp = v.state.health; g.cmd['vehicles.follow'](car, [at(-24), at(-12), at(0), at(12), at(30)], { analogue: true });
+      let behind = 0; const ok = await T.go(20, () => { if (police.units.some((u) => u.mode === 'chase' && u.d < 45)) behind++; return (player.position.x - q.x) * s - (player.position.z - q.z) * c > 14; });
+      return { ok, lost: hp - v.state.health, behind: behind / 10, suspended: police.stats().suspended, units: police.units.map((u) => [u.kind, u.mode, u.how, Math.round(u.d)].join(' ')) };
     }, [id, b]);
-    await game.eval(() => window.__free());
-    assert.ok(through.ok && through.lost < 0.25, JSON.stringify([through, b]));
+    assert.ok(through.ok && through.lost < 0.35 && through.behind > 0.5 && !through.suspended.length, JSON.stringify([through, b]));
     console.log('block: ok', JSON.stringify(b), JSON.stringify(through));
   });
   const book = await game.eval(() => ({ jumps: window.__t.jumps, popped: window.__t.popped }));
@@ -233,7 +282,13 @@ if (part('phone')) {
         return r && { inside: r.left >= view.left && r.right <= view.right && r.top >= view.top && r.bottom <= view.bottom, pip: pip?.width, others };
       }, { ...STRAIGHT, units: [['patrol', 16], ['patrol', 26, -3]] });
       assert.ok(row?.inside && row.others.length === 0, JSON.stringify(row)); assert.ok(row.pip >= 7, `${row.pip} px`);
-      await game.render(); await shot(`phone-${name}-row`);
+      // The light of the sirens behind him, held at its brightest for the picture: clear of the station card and of the strip with the hint.
+      const glow = await game.eval(async () => {
+        const e = document.createElement('style'); e.id = 'still'; e.textContent = '#heat-glow i{animation:none!important}'; document.head.append(e); window.__game.step(6);
+        const g = document.querySelector('#heat-glow'); return { strength: Number(getComputedStyle(g).opacity), layout: document.querySelector('[data-layout]').dataset.layout };
+      });
+      assert.ok(glow.strength > 0.6, JSON.stringify(glow)); assert.equal(glow.layout, name.endsWith('tall') ? 'tall' : 'wide');
+      await game.render(); await shot(`phone-${name}-row`); await game.eval(() => document.querySelector('#still').remove());
       const got = await game.eval(() => window.__t.go(25, () => window.__t.told.some((t) => t[0] === 'police:arrest')));
       assert.ok(got, 'arrested');
       await game.step(70); await game.render(); await session.page.waitForTimeout(500); await shot(`phone-${name}-slip`);

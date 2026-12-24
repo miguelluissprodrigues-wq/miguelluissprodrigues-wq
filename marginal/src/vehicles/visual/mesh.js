@@ -11,9 +11,9 @@
  *   wheel centre for moving parts)
  *
  * The index is sorted in groups. Coarse levels: solid parts, lettering and panel gaps, opaque glass, and at the end what is
- * drawn on its own after the sea: the light on the road (`beam` indices) and see-through glass (`glass`). Levels with
+ * drawn on its own after the sea: see-through glass (`glass`). Levels with
  * `builder.layered` (`near`, `hero`): first everything solid, opaque glass included, then from `split` on all that is blended:
- * contact shadow, lettering, panel gaps, discs of fast wheels, light on the road, see-through glass.
+ * contact shadow, lettering, panel gaps, discs of fast wheels, see-through glass.
  */
 
 import { Skin, drapeChunk } from './drape.js';
@@ -21,14 +21,14 @@ import { Skin, drapeChunk } from './drape.js';
 /** Material ids: rows of the table in the shader. */
 export const MAT = {
   paint: 0, fixed: 1, trim: 2, glass: 3, chrome: 4, rubber: 5, rim: 6, interior: 7, lens: 8, text: 9, grille: 10,
-  under: 11, cloth: 12, blob: 13, seam: 14, plate: 15, blur: 16, beam: 17,
+  under: 11, cloth: 12, blob: 13, seam: 14, plate: 15, blur: 16,
 };
 
 /** Glass with a shade (0..255) above this is see-through; the shader fades it in from there. */
 export const CLEAR = 76;
 
 /** Lamp ids. `none` never lights up. */
-export const LAMP = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, indR: 6, sirenL: 7, sirenR: 8, sign: 9, drl: 10, dash: 11 };
+export const LAMP = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, indR: 6, sirenL: 7, sirenR: 8, sign: 9, drl: 10, dash: 11, fogF: 12, fogR: 13 };
 
 /**
  * Moving parts: 1…4 are the wheels in the wheel order of the catalogue; `steer` turns with the
@@ -128,7 +128,7 @@ export class Builder {
     this.flip = !this.flip;
   }
 
-  /** @returns {object} typed arrays, `index`, `tags` per vertex, `bounds` [min, max] */
+  /** @returns {object} typed arrays, `index`, `tags` and `part` (layer) per vertex, `skins` how many of the layers are skin, `bounds` [min, max] */
   finish() {
     const steps = this.finishSteps();
     for (;;) { const r = steps.next(); if (r.done) return r.value; }
@@ -136,10 +136,13 @@ export class Builder {
 
   /** `finish` as a generator that yields between chunks. */
   * finishSteps() {
-    const out = { position: [], normal: [], mat: [], col: [], extra: [], index: [], tags: [] };
-    const groups = [[], [], [], [], [], []];                 // solid, contact shadow, lettering, opaque glass, beam, clear glass
+    const out = { position: [], normal: [], mat: [], col: [], extra: [], index: [], tags: [], part: [] };
+    const groups = [[], [], [], [], []];                     // solid, contact shadow, lettering, opaque glass, clear glass
     const draped = this.chunks.filter((c) => c.drape);
     const skin = draped.length ? new Skin(out) : null;
+    // Layers from the bottom: the skin, then the parts in the order in which they were made (`settle.js`).
+    const skins = this.chunks.filter((c) => c.skin);
+    [...skins, ...this.chunks.filter((c) => !c.skin)].forEach((c, i) => { c.part = i + 1; });
     for (const c of this.chunks) {
       if (c.drape) continue;
       const from = groups.map((g) => g.length);
@@ -152,26 +155,26 @@ export class Builder {
         if (++n % 600 === 0) yield;
       }
     }
-    for (const c of draped) { yield* drapeChunk(c, skin, writer(out), (s) => groups[groupOf(s)]); yield; }
-    for (const k of this.layered ? [0, 3, 1, 2, 4, 5] : [1, 0, 2, 3, 4, 5]) for (const i of groups[k]) out.index.push(i);
-    const [solid, , , pane, beam, clear] = groups.map((g) => g.length);
+    for (const c of draped) { yield* drapeChunk(c, skin, writer(out, c.part), (s) => groups[groupOf(s)]); yield; }
+    for (const k of this.layered ? [0, 3, 1, 2, 4] : [1, 0, 2, 3, 4]) for (const i of groups[k]) out.index.push(i);
+    const [solid, , , pane, clear] = groups.map((g) => g.length);
     const n = out.position.length / 3;
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < n * 3; i++) {
       const m = out.mat[4 * ((i / 3) | 0)];
-      if (m === MAT.blob || m === MAT.beam) continue;
+      if (m === MAT.blob) continue;
       const a = i % 3;
       if (out.position[i] < min[a]) min[a] = out.position[i];
       if (out.position[i] > max[a]) max[a] = out.position[i];
     }
     const packed = {};
-    for (const [key, Type] of [['position', Float32Array], ['normal', Int16Array], ['mat', Uint8Array], ['col', Uint8Array], ['extra', Float32Array], ['tags', Uint8Array]]) {
+    for (const [key, Type] of [['position', Float32Array], ['normal', Int16Array], ['mat', Uint8Array], ['col', Uint8Array], ['extra', Float32Array], ['tags', Uint8Array], ['part', Uint16Array]]) {
       yield;
       packed[key] = new Type(out[key]);
     }
     return {
-      ...packed, index: n > 65535 ? new Uint32Array(out.index) : new Uint16Array(out.index), beam, glass: clear, split: this.layered ? solid + pane : out.index.length - beam - clear, bounds: [min, max],
+      ...packed, index: n > 65535 ? new Uint32Array(out.index) : new Uint16Array(out.index), glass: clear, split: this.layered ? solid + pane : out.index.length - clear, bounds: [min, max], skins: skins.length,
     };
   }
 }
@@ -200,11 +203,11 @@ export function weld(pos, eps = 1e-4) {
   return { id, count };
 }
 
-/** Index group of a style: solid, contact shadow, lettering, opaque glass, beam, clear glass. */
-const groupOf = (s) => (s.mat === MAT.glass ? (s.shade > CLEAR ? 5 : 3) : s.mat === MAT.beam ? 4 : s.mat === MAT.text || s.mat === MAT.seam || s.mat === MAT.blur ? 2 : s.mat === MAT.blob ? 1 : 0);
+/** Index group of a style: solid, contact shadow, lettering, opaque glass, clear glass. */
+const groupOf = (s) => (s.mat === MAT.glass ? (s.shade > CLEAR ? 4 : 3) : s.mat === MAT.text || s.mat === MAT.seam || s.mat === MAT.blur ? 2 : s.mat === MAT.blob ? 1 : 0);
 
 /** Adds vertices [position ×3, normal ×3, uv ×3] to `out`, each once per style. */
-function writer(out) {
+function writer(out, part) {
   const known = new Map();
   let last = null; let prefix = '';
   return (s, v) => {
@@ -220,6 +223,7 @@ function writer(out) {
     out.col.push(s.rgb[0], s.rgb[1], s.rgb[2], s.shade);
     out.extra.push(v[6], v[7], v[8]);
     out.tags.push(s.tag);
+    out.part.push(part);
     return i;
   };
 }
@@ -309,6 +313,7 @@ function* finishChunk(c, out, groups) {
         out.col.push(s.rgb[0], s.rgb[1], s.rgb[2], s.shade);
         out.extra.push(u, v, e);
         out.tags.push(s.tag);
+        out.part.push(c.part);
       }
       target.push(made[m + 8]);
     }

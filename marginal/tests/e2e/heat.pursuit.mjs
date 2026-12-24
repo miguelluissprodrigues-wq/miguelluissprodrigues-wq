@@ -1,5 +1,5 @@
 /**
- * Five minutes of pursuit through Cascais and Estoril in the game itself, on the real map with its traffic: two and a half at level 3, the rest at level 4. The
+ * Five minutes of pursuit through Cascais and Estoril in the game itself, on the real map with its traffic: two at level 3, then level 4, then level 5. The
  * player's car is driven by a scripted driver who runs from place to place. All the while: nobody is put anywhere, nobody turns on the spot, nobody
  * comes into being in view, nobody stands useless for long. Prints what it costs: calls, triangles, tick, time of `police`.
  *   HEAT_TIER=low|high, HEAT_SECONDS=300. Pictures: tests/out/heat/pursuit-*.png. SKIPPED without `data/`.
@@ -60,12 +60,13 @@ await run({ task: 'heat.pursuit', page: 'index', world: 'data', quality, manifes
     await g.teleport(1500, -478, 1); T.quiet = true; await T.begin(1500, -478);
   }, [PLACES]);
   let worst = null;
-  const pictures = quality === 'low' ? 4 : 6;
+  const pictures = 6; const levels = (process.env.HEAT_LEVELS ?? '3,3,4,4,5,5').split(',').map(Number);
   for (let i = 0; i < pictures; i++) {
-    const level = i < pictures / 2 ? 3 : 4;
+    const level = levels[i % levels.length];
     await game.eval(async ([s, l]) => { await window.__p.go(s, l); }, [SECONDS / pictures, level]);
     await game.render(); await game.render();
     const s = await game.stats(); const calls = Object.values(s.calls).reduce((a, b) => a + b, 0);
+    const cost = `${level}: ${calls} calls, ${Math.round(Object.values(s.triangles).reduce((a, b) => a + b, 0) / 1000)} k, police ${(await game.eval(() => window.__game.cmd['police.stats']().tickMs)).toFixed(2)} ms`; console.log(cost);
     if (!worst || calls > worst.all) worst = { all: calls, level, calls: s.calls, triangles: s.triangles, gpuMB: s.gpuMB, police: s.ms.police, heat: s.ms.heat };
     await shot(`pursuit-${quality}-${i + 1}-level-${level}`);
   }

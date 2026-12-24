@@ -31,10 +31,11 @@ A *text* is an i18n key (then it follows a change of language) or plain words; `
 | `setMoney(sum \| null)` | null: `economy.money`, else 0. Any change counts and flashes by itself, no event needed |
 | `setStation({ station, artist?, title? }, seconds = 3)` | not needed with `radio`; `station: null`: "Radio off". Only shown in a vehicle |
 | `setPrompt({ action, key, vars? } \| null \| undefined)` | instead of `player.prompt`; undefined gives it back |
-| `subtitle(speaker, text, seconds = 4, vars?)` | one line at a time; `text` null ends it |
-| `notify({ text, vars?, kind, amount?, seconds? })` | as the event `ui:notify`. `kind`: `info mission money warning`; `amount` in euros is printed before the text |
-| `postcard({ title, picture?, place?, day?, money?, lines?: text[], failed?, reason?, vars? })` → Promise | `'done'` after 6 s, Enter or a tap; with `failed` it takes the `dialog` context and answers `'retry'` or `'leave'`. `picture`: a card id of `brand`, else a view of the bay. At most 3 lines, the money included |
+| `subtitle(speaker, text, seconds = 4, vars?)` | one line at a time; `text` null ends it. What is longer than two lines is cut into pages, shown one after the other within `seconds`, each for its share of the letters: give a second for every 15 letters. On the narrowest phone view a page holds about 40 letters beside the name of the speaker, on a desktop over 100; the pages are tested with lines of 125 |
+| `notify({ text, vars?, kind, amount?, seconds? })` | as the event `ui:notify`. `kind`: `info mission money warning`; `amount` in euros is printed before the text, a loss in terracotta. Throws a `TypeError` without a text or an amount. The words follow the language. At most 3 at once, fewer where a phone has no room; the rest wait (12 at most), and nobody's time runs while the display is off |
+| `postcard({ title, picture?, place?, day?, money?, lines?: text[], failed?, reason?, vars? })` → Promise | `'done'` after 6 s, Enter or a tap; with `failed` it takes the `dialog` context and answers `'retry'` or `'leave'`, whatever comes after it. The six seconds stand still while the menu or `hide()` covers it: do not wait for a card while you hold `hide()`. `picture`: a card id of `brand`, else a view of the bay. At most 3 lines, the money included |
 | `slip({ kind: 'arrest' \| 'hospital', place?, heat?, fine?, weapons?, bill?, number? })` → Promise of `lift()` | greys the picture, `time.scale` 0.25, waits for `confirm`, fades to cream and gives scale and colour back. Resolves while the screen is covered: move the player, then call `lift()` (8 s later it lifts by itself) |
+| | **Papers queue**: one is open at a time, slips before postcards; the next opens when the last one is answered and lifted. A slip takes the place of an open card: a success is over (`'done'`), a failure asks again after the slip. A new card ends an open success (`'done'`) and waits behind anything else. The station plate closes while one is open. When the system goes, a failure answers `'leave'` |
 | `setMarker(id, { kind, x, z, active?, tape?, distance? } \| null)` | kinds `mission waypoint home activity`. All but `activity` stand on the tape too, unless `tape: false`. The distance under the tape is that of the `active` one, else mission, waypoint, home; `distance` (m) replaces the straight line, for a route. `markers()` lists them |
 | `setRoute(line \| null)` | x, z pairs in metres, as `world.roads.routeLine` gives them |
 | `addPage(id, { title, rows, place = 'menu' })` → `{ refresh, remove }`, `addEntry(id, { title, run, when?, close? })` → `{ remove }` | pause menu; rows as core's `shell.page`; `place: 'settings'` puts it there. An entry: the menu closes before `run` unless `close: false` |
@@ -61,9 +62,9 @@ North up over the whole canvas; `halfX`, `halfZ` metres from the centre to the e
 
 ## The display
 
-- **Layouts** (`#hud[data-mode]`). `desk`: the rectangles of 7.2, to 2 px (tested at 1280 × 720 and 1920 × 1080). `wide`, touch controls over the view: health, weapon and notes under the objective at the left; pause and map
+- **Layouts** (`#hud[data-mode]`). `desk`: the rectangles of 7.2, to 2 px (tested at 1280 × 720 and 1920 × 1080). `wide`, touch controls over the view: health and weapon under the objective at the left; notes in a column of their own between the objective and the small buttons, under tape and heat; pause and map
   left of the tile map, get in or out, camera, radio and use in a second row under them (`--touch-map-right`, `--touch-pause-right` and rules for `#touch [data-touch=…]` in `style.js`); the cluster above the pedals, or beside them where the plates leave no room;
-  the station with its arrows beside the horn; subtitles between the thumbs. `tall`: 7.17, the station at the lower left of the view. `arrange()` asks core's `controlRects`, so size, scheme and hand of the controls are followed.
+  the station with its arrows beside the horn, or between the thumbs in a left-handed view; subtitles between the thumbs, or between a thumb and the cluster, or over the cluster where that is under 200 px. Where large controls reach the column of the tile map, the map gets smaller (by 20 px at most). `tall`: 7.17, the station at the lower left of the view. `arrange()` asks core's `controlRects`, so size, scheme and hand of the controls are followed. In both phone layouts it also says how far down notes may reach; when that shrinks, the oldest go back to the queue with the rest of their time.
 - **Shown only with something to say**; without a weapon, heat, an objective or a prompt their places are empty. No `economy`: €0. No `player`: full health, zone and street looked up here.
 - **Prompt on touch**: the words without a key, since core shows the button; a tap on the words does the same.
 - **Radio**: takes the plate from `radio` (`showPlate(false)`): 5 s for a new piece, 3 s for a station. On touch a button with a note opens it with an arrow at each side.
@@ -98,6 +99,7 @@ to 0.07 on average, 95 % under 0.1, one frame of 12 (budget 0.8). Not in it: the
 - 7.12: Missions, Stats and Photo mode have no entry until something answers it (`addEntry`); Controls, Music and the pages of systems are new. Render scale and shadows follow the quality tier and have no rows. A dark column lies under the entries, so that they read over a bright view.
 - 7.7: a dark half disc at 50 % behind the speed, for white houses at noon.
 - 7.5: the mission pennant stands on a white disc on the tile map; bare, it cannot be told from the terracotta houses. Pips have a dark ground, for bright skies.
+- 7.9: on a wide touch view notes stand at the right of the objective and drop in from above: under the tile map lie the plates and the pedals.
 - 7.6: health and weapon of a wide touch view stand directly under the objective, and rise to its place when there is none.
 - 7.17: on a wide touch view the cluster is placed by the pedals, not by 168 px, which would cover them.
 - 7.2: the table lets the weapon chip (y 660) and the subtitles (to y 664) share 4 px of height; they do not meet in x unless a line is over 600 px long.
@@ -105,15 +107,19 @@ to 0.07 on average, 95 % under 0.1, one frame of 12 (budget 0.8). Not in it: the
 ## Needs from others
 
 - core: a public `shell.pages()` (read here from `shell._pages`), `shell._lines`, `_restoring`, `_continue`; CSS variables for the second row of small touch buttons; rectangles of moved buttons in `touch.js` (a tap in a gap can still hit where pause and map stood).
+- `player`: a setting for its `SteerAssist` (always on for the keyboard), read from `ctx.config`, proposed `drive.assist`, default true. **The steering assist asked for among the settings is missing** until then: there is no row for it, since it would do nothing.
 - `heat`, `police`, `combat`, `missions`, `nav`, `economy`: call the setters above. `map`: `open()`.
 
 ## Known limits
 
 - Fonts come from Google Fonts; without them the fallback is wider and long street names are cut with an ellipsis.
 - The success postcard cannot be dismissed by gamepad: A is a gameplay button then. It goes after 6 s.
+- Seven digits of money fit on the smallest phone (smaller numerals from 100 000 on); ten do not.
+- On a wide view under 700 px, while the fourth small button (`interact`, shown only with its prompt) is there at the wheel, there is no room for notes: they wait until it goes.
+- An open slip or postcard keeps its language after a switch.
 - The list of keys shows the first key of an action only.
 - Behind the menu a first-person view may show the driver's seat without him.
 
 ## Tests
 
-`tests/unit/ui.{layout,words,map,menu}.test.mjs`; `tests/e2e/ui.hud.mjs` (rectangles, languages, papers, a drive), `ui.flow.mjs` (`index.html` by keyboard, by gamepad, a change of tier under the open menu), `ui.phone.mjs` (by touch, six sizes). Pictures: `tests/out/ui/`.
+`tests/unit/ui.{layout,words,map,menu}.test.mjs`; `tests/e2e/ui.hud.mjs` (rectangles, languages, papers and their queue, a drive), `ui.flow.mjs` (`index.html` by keyboard, by gamepad, a change of tier under the open menu), `ui.phone.mjs` (by touch; every size, hand and control size with notes, words and station at once; the menu in both languages). Pictures: `tests/out/ui/`.

@@ -1,7 +1,7 @@
 /** Where the parts of the display stand: GAME_DESIGN 7.2 and 7.17, docs/PHONE.md §2. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RECTS, arrange, designSize, emOf, rectOf, southHeight } from '../../src/ui/layout.js';
+import { RECTS, arrange, designSize, eastBottom, emOf, rectOf, southHeight } from '../../src/ui/layout.js';
 import { controlRects } from '../../src/core/input/layout.js';
 
 const none = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -88,8 +88,9 @@ test('touch in a wide view: notes, words, station, cluster and controls keep apa
     const south = southHeight(em);
     const boxes = {
       west: { x: inset.left + 2.4 * em, y: inset.top + 2.4 * em, w: 32 * em, h: 4.7 * em + 48 + em + 27 + em + 24 },
+      east: { x: w - inset.right - 24 * em, y: inset.top + 2.4 * em, w: 21.6 * em, h: eastBottom(em, inset.top) - 21.6 * em * (1 - a.chart) - inset.top - 2.4 * em },
       tape: { x: w / 2 - 17 * em - v('--tape-shift'), y: inset.top + 2 * em, w: 34 * em, h: 6 * em },
-      buttons: { x: w - map - 56 - (context === 'vehicle' ? 128 : 64), y: inset.top + 76, w: 400, h: 56 },
+      buttons: { x: w - map - 56 - (context === 'vehicle' ? 128 : 64), y: inset.top + 76, w: 56 + (context === 'vehicle' ? 128 : 64), h: 56 },
       notes: { x: v('--notes-left'), y: top, w: v('--notes-w'), h: most * (card + gap) - gap },
       south: { x: v('--south-x') - v('--south-w') / 2, y: h - v('--south-b') - south, w: v('--south-w'), h: south },
     };
@@ -102,6 +103,7 @@ test('touch in a wide view: notes, words, station, cluster and controls keep apa
     const ids = Object.keys(boxes);
     const shrink = (r) => ({ x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 });
     ids.forEach((p, i) => ids.slice(i + 1).forEach((q) => assert.ok(!meet(shrink(boxes[p]), shrink(boxes[q])), `${what}: ${p} on ${q} ${JSON.stringify([boxes[p], boxes[q]])}`)));
+    assert.ok(21.6 * em * (1 - a.chart) <= 20, what + ': the map keeps its place');
     assert.ok(inside(boxes.notes, w, h) && inside(boxes.south, w, h), what);
   }
 });

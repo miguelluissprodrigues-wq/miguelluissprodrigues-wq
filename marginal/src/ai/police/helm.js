@@ -3,6 +3,8 @@
  * the real vehicle. Three-free.
  */
 const G = 9.81;
+/** Length. `Math.hypot` makes an object of every result, sixty times a second for all of them. */
+export const hyp = (x, y, z = 0) => Math.sqrt(x * x + y * y + z * z);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -31,7 +33,7 @@ export function pedals(vehicle, want, out) {
 /** Steer at a point. @param {{ x, z, heading, v }} me @returns {number} rad between where he looks and the point */
 export function aimAt(vehicle, me, x, z, want, out) {
   const off = wrap(Math.atan2(x - me.x, me.z - z) - me.heading);
-  const v = Math.max(0, me.v); const l = Math.max(4, Math.hypot(x - me.x, z - me.z));
+  const v = Math.max(0, me.v); const l = Math.max(4, hyp(x - me.x, z - me.z));
   // The arc that leads through the point (pure pursuit), a little more than that because the car understeers.
   const angle = Math.abs(off) > 1.4 ? Math.sign(off) : Math.atan((2 * vehicle.spec.dims.wheelbase * Math.sin(off)) / l) * 1.25;
   out.steer = wheel(vehicle, angle, v);
@@ -49,12 +51,12 @@ export function keepTo(vehicle, me, pts, i, side, want, out) {
   let best = Infinity; let k = Math.max(0, Math.min(i, pts.length - 2)); let miss = 0;
   for (let j = Math.max(0, i - 3); j < Math.min(pts.length - 1, i + 6); j++) {
     const a = pts[j]; const b = pts[j + 1]; const dx = b.x - a.x; const dz = b.z - a.z; const l2 = dx * dx + dz * dz || 1e-6;
-    const t = clamp(((ax - a.x) * dx + (az - a.z) * dz) / l2, 0, 1); const qx = ax - a.x - dx * t; const qz = az - a.z - dz * t; const d = Math.hypot(qx, qz);
+    const t = clamp(((ax - a.x) * dx + (az - a.z) * dz) / l2, 0, 1); const qx = ax - a.x - dx * t; const qz = az - a.z - dz * t; const d = hyp(qx, qz);
     if (d < best) { best = d; k = j; miss = (qz * dx - qx * dz) / Math.sqrt(l2); }           // + right of the line
   }
   // Direction of the line a little ahead of the axle.
   let ahead = 0.8 + v * 0.18; let j = k;
-  while (j < pts.length - 2 && ahead > 0) { ahead -= Math.hypot(pts[j + 1].x - pts[j].x, pts[j + 1].z - pts[j].z); if (ahead > 0) j++; }
+  while (j < pts.length - 2 && ahead > 0) { ahead -= hyp(pts[j + 1].x - pts[j].x, pts[j + 1].z - pts[j].z); if (ahead > 0) j++; }
   const j0 = Math.max(0, j - 1); const j1 = Math.min(pts.length - 1, j + 2);
   const along = Math.atan2(pts[j1].x - pts[j0].x, pts[j0].z - pts[j1].z);
   const angle = wrap(along - me.heading) - Math.atan2(1.5 * (miss - side), 1.4 + v);

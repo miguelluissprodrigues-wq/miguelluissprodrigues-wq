@@ -14,6 +14,9 @@ import { DOOR_OF, GROUND, OtherCars, OwnCar, engineRuns } from './cars.js';
 import { ENGINE_OF, layerSpeeds } from './bank/engines.js';
 import { HORN_OF, STARTER_OF } from './bank/road.js';
 import { Graph } from './graph.js';
+import { Meter, Panel, STRINGS as WORDS, chime, report } from './diagnose.js';
+import { CHOICES, Route } from './route.js';
+import { EVENTS, Unlock } from './unlock.js';
 import { Steps } from './steps.js';
 import { STRINGS } from './strings.js';
 import { Town } from './town.js';
@@ -50,7 +53,8 @@ export function impactSound(dv, kind, landing = false) {
 
 // The context and the sounds outlive a change of tier across Low, which builds all systems again: a new context would have to
 // wait for another tap.
-const shared = { context: null, bank: null, denied: false };
+// `machine` starts the context and `route` leads the sound out of the page: unlock.js, route.js.
+const shared = { machine: null, route: null, bank: null, get context() { return this.machine?.context || null; } };
 
 const point = (o) => {
   const p = o.position; if (!p) return o;
@@ -67,7 +71,7 @@ const INERT = Object.freeze({ name: '', alive: false, set() { return INERT; }, s
 
 export default function create(ctx) {
   const { events, config, world } = ctx; const random = Math.random;
-  const Context = globalThis.AudioContext; const able = Boolean(Context) && typeof AudioBuffer === 'function' && !shared.denied;
+  const Context = globalThis.AudioContext || globalThis.webkitAudioContext; const able = Boolean(Context) && typeof AudioBuffer === 'function';
   let tier = TIERS[config.quality] || TIERS.medium;
   let graph = null; let voices = null; let own = null; let others = null; let beds = null; let moments = null; let steps = null; let town = null; let bank = null;
   const listener = new Listener(); const place = new Place(world, null); const mix = {}; const sky = { hour: 12, wind: 0, rain: 0, cloud: 0, fog: 0, wetness: 0, inside: 0 };
@@ -76,43 +80,33 @@ export default function create(ctx) {
   const ran = new WeakMap();                         // vehicle → `clock` when its engine was last seen running under somebody else
   const hits = new Map(); const later = []; const off = []; const unknown = new Set();
   let attached = null; let attachedAt = false; let interior = null; let inside = 0; let ducked = { amount: 0, until: 0 }; let blurred = false; let page = null;
-  let looked = 0; let clock = 0; let stuck = 0; let lastTime = -1; let tries = 0; let cold = true; let hourBefore = NaN; let meter = null; let spent = 0; let frames = 0; let highest = 0; let place0 = false; let odd = false; let half = 0;
+  let looked = 0; let clock = 0; let checked = 0; let broken = null; let telling = 0; let cold = true; let hourBefore = NaN; let meter = null; let spent = 0; let frames = 0; let highest = 0; let place0 = false; let odd = false; let half = 0;
   const groups = world.classes ? world.classes.surface.map((s) => GROUND[s.name] || 'soft') : []; const groupOf = (id) => groups[id] || 'soft';
   const walker = { key: null, x: NaN, y: 0, z: 0, speed: 0, character: null };
 
   // ---- the context -------------------------------------------------------------------------------------------------
 
-  /** Have the page treated like a player of music: without it the ring switch of an iPhone silences WebAudio. Safari 16.4 and later. */
-  function askForPlayback() { try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch { /* refused: the switch rules */ } }
-
-  function open() {
-    try { shared.context = new Context({ latencyHint: ctx.flags.mobile ? 'balanced' : 'interactive' }); } catch { shared.denied = true; page?.refresh(); return false; }
-    shared.context.addEventListener?.('statechange', onState); return true;
+  const follow = () => config.get('audio.follow', false) === true; const choice = () => { const c = config.get('audio.route', 'auto'); return CHOICES.includes(c) ? c : 'auto'; };
+  const framed = (() => { try { return window.self !== window.top; } catch { return true; } })();
+  if (!shared.machine) {
+    const route = shared.route = new Route({ navigator, make: () => document.createElement('audio'), title: 'Cascais City', fail: (where, e) => shared.machine.fail(where, e) });
+    shared.machine = new Unlock({ Context: able ? Context : undefined, route, visible: () => document.visibilityState !== 'hidden', active: () => navigator.userActivation?.isActive });
   }
-
-  function onState() {
-    const c = shared.context; if (!c || !system.wanted || document.visibilityState !== 'visible') return;
-    // A call or an alarm ended, or the system took the sound away for a moment. Core stops it itself only when the page is hidden.
-    if (c.state === 'interrupted' || c.state === 'suspended') c.resume?.().catch(() => {});
-  }
+  const { machine, route } = shared; Object.assign(route, { choice, follow });
+  const level = new Meter(); const panel = new Panel(() => report({ machine, route, peak: level.peak, on: config.get('audio.on', true), master: Number(config.get('audio.master', SETTINGS['audio.master'])), framed }, ctx.t), () => ctx.t('audio.panel'));
 
   /** Inside a tap, click or key: make the context, or wake it. */
-  function unlock() {
-    if (!able || shared.denied || document.visibilityState !== 'visible') return;
-    askForPlayback(); system.wanted = true; blurred = false;
-    if (stuck > 1.5) {                                  // says that it runs, and does not
-      stuck = 0; lastTime = -1;
-      if (++tries % 2) { const c = shared.context; c.suspend().then(() => c.resume()).catch(() => {}); return; }
-      const old = shared.context; tearDown(); shared.context = null; old.removeEventListener?.('statechange', onState); old.close().catch(() => {});
-    }
-    const made = !shared.context; if (made && !open()) return;
-    const c = shared.context; if (c.state === 'closed') { tearDown(); shared.context = null; unlock(); return; }
-    if (!graph) buildUp();
-    if (c.state !== 'running') c.resume().catch(() => {});
+  function unlock(type) { blurred = false; machine.gesture(type); }
+
+  /** There is a context: build what plays in it. A mixing desk that this browser cannot have must not cost more than itself: the test sound is still heard, and says so. */
+  function begin(context) {
+    if (graph || broken === context) return;
+    for (const room of [tier.room, false]) { try { buildUp(room); return; } catch (e) { machine.fail('desk', e); try { tearDown(); } catch { /* half of it was there */ } graph = null; } }
+    broken = context;
   }
 
-  function buildUp() {
-    graph = new Graph(shared.context, { room: tier.room }); volumes(0); runtime();
+  function buildUp(room = tier.room) {
+    graph = new Graph(shared.context, { room }); route.take(graph.clip); volumes(0); runtime();
     events.emit('audio:start', { context: shared.context });
   }
 
@@ -249,7 +243,7 @@ export default function create(ctx) {
   const system = {
     id: 'audio',
     /** True once the player has made a gesture that may start the sound. */
-    wanted: false,
+    get wanted() { return machine.wanted; },
     /** The one `AudioContext`; null until the first gesture. */
     get context() { return shared.context; },
     /** Seconds of the context; 0 without one. */
@@ -262,7 +256,7 @@ export default function create(ctx) {
     get room() { return graph?.room?.input || null; },
     names: Object.keys(SOUNDS),
     /** Start or wake the sound. Call inside a click, tap or key handler. */
-    start: unlock,
+    start: () => unlock('call'),
 
     /**
      * Play a sound once.
@@ -302,35 +296,37 @@ export default function create(ctx) {
     bus(name) { if (!graph) return null; const b = name === 'master' ? graph.master : graph.buses[name]; if (!b) throw new RangeError('unknown bus: ' + name); return b; },
 
     stats() {
-      return { state: !able ? 'none' : shared.denied ? 'refused' : shared.context?.state || 'waiting', sources: sources(), limit: tier.voices, highest, nodes: graph?.nodes.live || 0, made: graph?.nodes.made || 0, loops: held.size, started: voices?.started || 0, stolen: voices?.stolen || 0,
+      return { state: machine.state, unlocked: machine.unlocked, stuck: machine.stuck, way: route.way, session: route.session, by: machine.by?.type || null, error: machine.error, sources: sources(), limit: tier.voices, highest, nodes: graph?.nodes.live || 0, made: graph?.nodes.made || 0, loops: held.size, started: voices?.started || 0, stolen: voices?.stolen || 0,
         missed: voices?.missed || 0, sounds: bank?.count || 0, pending: bank?.pending || 0, megabytes: Math.round((bank?.bytes || 0) / 1e5) / 10, ms: frames ? spent / frames : 0, unknown: [...unknown] };
     },
 
     init() {
-      ctx.i18n.register('audio', STRINGS);
+      ctx.i18n.register('audio', { en: { ...STRINGS.en, ...WORDS.en }, pt: { ...STRINGS.pt, ...WORDS.pt } });
       bank = shared.bank; const run = (fn, priority, label) => ctx.scheduler.add(fn, { priority, label });
       if (able) {
         if (bank) bank.use(run); else bank = shared.bank = new Bank(run);
         for (const n of [...FIRST, ...NEXT]) bank.want(n, 0, 3);
-        const wake = () => unlock(); for (const type of ['pointerup', 'touchend', 'click', 'keydown']) { window.addEventListener(type, wake, { capture: true, passive: true }); off.push(() => window.removeEventListener(type, wake, { capture: true })); }
+        machine.ready = begin; machine.lost = tearDown; const wake = (e) => unlock(e.type); for (const type of EVENTS) { window.addEventListener(type, wake, { capture: true, passive: true }); off.push(() => window.removeEventListener(type, wake, { capture: true })); }
         const listen = (target, type, fn, o) => { target.addEventListener(type, fn, o); off.push(() => target.removeEventListener(type, fn, o)); };
-        listen(document, 'visibilitychange', () => { if (document.visibilityState === 'visible') { lastTime = -1; stuck = 0; } });
+        listen(document, 'visibilitychange', () => machine.look());
         if (!ctx.flags.mobile) { listen(window, 'blur', () => { if (config.get('audio.muteUnfocused', true) && !ctx.flags.test) { blurred = true; volumes(); } }); listen(window, 'focus', () => { blurred = false; volumes(); }); }
         // Until `ui` exists the menus are core's: give their buttons a voice.
         const app = document.getElementById('app') || document;
         const say = (name) => { if (ctx.systems.ui || !ctx.debug) return; if (system.running) voices.play(name); else if (shared.context) shared.context.resume().then(() => voices?.play(name)).catch(() => {}); };
         listen(app, 'click', (e) => { const b = e.target?.closest?.('button'); if (b && !b.closest('#touch')) say(/back|bar|close/.test(b.className) ? 'ui.back' : 'ui.confirm'); });
         listen(app, 'focusin', (e) => { if (ctx.time.paused && e.target?.closest?.('button,[role=slider]')) say('ui.move'); });
-        if (shared.context && shared.context.state !== 'closed') { system.wanted = true; buildUp(); shared.context.addEventListener?.('statechange', onState); }
+        if (shared.context && shared.context.state !== 'closed') begin(shared.context);
       }
       page = ctx.game.shell?.page('audio', { title: 'audio.title', rows: () => {
         const slider = (key) => ({ type: 'range', key: 'audio.' + key, min: 0, max: 1, step: 0.05, big: 0.1, get: () => Number(config.get('audio.' + key, SETTINGS['audio.' + key])), set: (v) => config.set('audio.' + key, v), format: (v) => Math.round(v * 100) + ' %' });
         const rows = [{ type: 'toggle', key: 'audio.on', get: () => config.get('audio.on', true), set: (v) => config.set('audio.on', v) }, slider('master'), slider('effects'), slider('music')]; if (!ctx.flags.mobile) rows.push({ type: 'toggle', key: 'audio.unfocused', get: () => config.get('audio.muteUnfocused', true), set: (v) => config.set('audio.muteUnfocused', v) });
-        if (!able || shared.denied) rows.unshift({ type: 'action', key: 'audio.none', run() {} }); return rows;
+        if (route.matters) rows.push({ type: 'toggle', key: 'audio.follow', get: follow, set: (v) => { config.set('audio.follow', v); if (machine.context) route.again(); } });
+        rows.push({ type: 'action', key: 'audio.test', id: 'soundtest', run: testSound }, { type: 'action', key: 'audio.other', id: 'soundother', run: otherWay });
+        if (!able || machine.denied) rows.unshift({ type: 'action', key: 'audio.none', run() {} }); queueMicrotask(tell); return rows;
       } }) || null;
 
       events.on('config:change', ({ key }) => { if (key?.startsWith('audio.') && graph) volumes(); });
-      events.on('core:play', unlock);
+      events.on('core:play', () => unlock('play'));
       events.on('quality:change', () => { const next = TIERS[config.quality] || TIERS.medium; if (next === tier) return; tier = next; if (graph) { stopRuntime(); if (tier.room && !graph.room) graph.addRoom(); runtime(); cold = false; } });
       events.on('game:ready', () => { place0 = true; }); events.on('game:teleport', () => { place0 = true; cold = false; });
       events.on('vehicle:impact', onImpact);
@@ -351,22 +347,49 @@ export default function create(ctx) {
       cmd('level', () => { if (!graph) return null; if (!meter) { meter = graph.nodes._count(shared.context.createAnalyser()); meter.fftSize = 2048; graph.clip.connect(meter); } const b = new Float32Array(2048); meter.getFloatTimeDomainData(b); let peak = 0; let sum = 0; for (const v of b) { peak = Math.max(peak, Math.abs(v)); sum += v * v; } return { peak, rms: Math.sqrt(sum / b.length) }; });
     },
 
-    frame(rdt) {
-      hourBefore = ctx.time.clock; clock += rdt; if (able) warm(); if (!graph) return; const c = shared.context; if (c.state !== 'running') return;
-      const t0 = performance.now(); const now = c.currentTime;
-      if (now === lastTime) { stuck += rdt; if (stuck > 1.5) return; } else { stuck = 0; tries = 0; } lastTime = now;
-      const paused = ctx.time.paused || (ctx.game.phase && ctx.game.phase !== 'play'); const { glide } = graph; glide.game.to(paused ? 0 : 1, now);
-      const down = clock < ducked.until ? 1 - ducked.amount : 1; glide.duck.to(down, now, down < 1 ? 0.06 : 0.3); glide.musicDuck.to(down, now, down < 1 ? 0.06 : 0.3);
-      for (const h of held) if (!h.inner) h.inner = voices.loop(h.name, h.o);
-      if (!paused) play(ctx.time.dt || rdt, now);
-      voices.update(); const n = sources(); if (n > highest) highest = n;
-      spent += performance.now() - t0; frames++;
-    },
+    /** What goes wrong is told on the Sound page, too: core switches a system off after three times. */
+    frame(rdt) { try { if ((checked += rdt) >= 0.2) { checked = 0; machine.check(); } work(rdt); } catch (e) { machine.fail('frame', e); throw e; } },
 
     dispose() {
-      for (const f of off) f(); off.length = 0; page?.remove(); page = null; if (shared.context) shared.context.removeEventListener?.('statechange', onState);
+      for (const f of off) f(); off.length = 0; page?.remove(); page = null; hush(); machine.ready = machine.lost = () => {};
       tearDown(); held.clear(); alarms.clear(); later.length = 0; hits.clear();
     },
   };
+
+  /**
+   * The Sound page is being opened: keep its lines true while it stands. By a timer, not by frames: a system that core has switched off, and a game whose
+   * frames stand still, have to tell their state as well.
+   */
+  function tell() {
+    clearInterval(telling); let n = 0; panel.remove(); panel.place();
+    telling = setInterval(() => {
+      if (!panel.el?.isConnected) { if (panel.el || ++n > 10) { hush(); return; } if (!panel.place()) return; }
+      level.on(shared.context, route.input); level.look(); if (n++ % 3 === 0) { machine.check(); panel.write(); }
+    }, 100);
+  }
+  function hush() { clearInterval(telling); telling = 0; panel.remove(); level.off(); }
+
+  /** The button of the Sound page: past volumes and mixing desk, so that it tells whether anything at all gets out. */
+  function testSound() {
+    unlock('click'); try { if (machine.context && route.input) chime(machine.context, route.input, route.busy ? 0.4 : 0.12); } catch (e) { machine.fail('test', e); } panel.write();
+  }
+
+  /** The next way out that is not the present one, kept for the next time, and the test sound over it. */
+  function otherWay() {
+    const now = choice(); const next = now === 'auto' ? (route.way === 'beside' ? 'through' : 'beside') : CHOICES[(CHOICES.indexOf(now) + 1) % CHOICES.length];
+    config.set('audio.route', next); unlock('click'); if (machine.context) route.again(); testSound();
+  }
+
+  function work(rdt) {
+    hourBefore = ctx.time.clock; clock += rdt; if (able) warm(); if (!graph) return; const c = shared.context; if (c.state !== 'running' || machine.stuck) return;
+    const t0 = performance.now(); const now = c.currentTime;
+    const paused = ctx.time.paused || (ctx.game.phase && ctx.game.phase !== 'play'); const { glide } = graph; glide.game.to(paused ? 0 : 1, now);
+    const down = clock < ducked.until ? 1 - ducked.amount : 1; glide.duck.to(down, now, down < 1 ? 0.06 : 0.3); glide.musicDuck.to(down, now, down < 1 ? 0.06 : 0.3);
+    for (const h of held) if (!h.inner) h.inner = voices.loop(h.name, h.o);
+    if (!paused) play(ctx.time.dt || rdt, now);
+    voices.update(); const n = sources(); if (n > highest) highest = n;
+    spent += performance.now() - t0; frames++;
+  }
+
   return system;
 }

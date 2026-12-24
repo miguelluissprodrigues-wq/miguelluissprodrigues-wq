@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { POLICE } from '../../src/content/police.js';
 import { Trail, arrestMeter, avoid, givePlaces, grabMeter, holdSpeed, pitAim } from '../../src/ai/police/pursuit.js';
-import { blockSpot, closeRoad, entries, pointOn, predict } from '../../src/ai/police/roads.js';
+import { blockSpot, closeRoad, entries, exits, howMany, pointOn, predict } from '../../src/ai/police/roads.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
-const H = 1 / 60;
+const H = 1 / 60; const DATA = new URL('../../data/', import.meta.url).pathname;
 const seconds = (step, need = 1) => { let m = 0; let t = 0; while (m < need && t < 60) { m = step(m); t += H; } return t; };
 
 test('arrest: standing with them round him for a few seconds, not for passing by', () => {
@@ -58,18 +58,57 @@ test('round what is in the way: past a standing car, slower behind one with no r
   avoid({ ...me, pts, i: 0, step: 2 }, aim, [car(0, -32)], out); assert.equal(out.side, 0, 'straight on, where he does not go');
 });
 
-test('a closed road leaves the gap and reaches the other edge', () => {
-  const patrol = { length: 4.06, width: 1.76 };
-  for (const width of [5.5, 7, 9.5, 13]) for (const side of [-1, 1]) {
-    const n = Math.ceil((width + 0.8 - POLICE.block.gap) / 3.6); const list = closeRoad(width, Array(n).fill(patrol), POLICE.block.gap, side);
-    const span = list.map((p) => { const half = (patrol.length * Math.abs(Math.sin(p.turn)) + patrol.width * Math.cos(p.turn)) / 2; return [p.s - half, p.s + half]; });
-    const free = side > 0 ? width / 2 + 0.4 - Math.max(...span.map((s) => s[1])) : width / 2 + 0.4 + Math.min(...span.map((s) => s[0]));
-    assert.ok(free > 2.5 && free < 5.2, `width ${width} side ${side}: ${free.toFixed(2)} m free`);
+const SIZES = { van: { length: 5.25, width: 1.98 }, patrol: { length: 4.06, width: 1.76 } };
+/** What each vehicle of a block covers across the road, metres right of the middle. */
+const spans = (width, side, van = false) => {
+  const all = [van ? SIZES.van : SIZES.patrol, SIZES.patrol, SIZES.patrol, SIZES.patrol]; const n = howMany(width, all, POLICE.block.gap); assert.ok(n <= 4, `${width} m: ${n}`);
+  return closeRoad(width, all.slice(0, n), POLICE.block.gap, side).map((p) => { const d = all[p.unit]; const half = (d.length * Math.abs(Math.sin(p.turn)) + d.width * Math.cos(p.turn)) / 2; return [p.s - half, p.s + half]; }).sort((a, b) => a[0] - b[0]);
+};
+/** Free stretches between `from` and `to`. */
+const holes = (list, from, to) => { const out = []; let at = from; for (const [a, b] of list) { if (a > at) out.push(a - at); at = Math.max(at, b); } if (to > at) out.push(to - at); return out.sort((a, b) => b - a); };
+
+test('a closed road leaves the gap and nothing else, from a lane to four of them', () => {
+  for (let width = 5; width <= POLICE.block.most; width += 0.5) for (const side of [-1, 1]) for (const van of [false, true]) {
+    const free = holes(spans(width, side, van), -width / 2 - 0.4, width / 2 + 0.4);
+    assert.ok(free[0] > 2.5 && free[0] < 4.6 && (free[1] ?? 0) < 1, `width ${width} side ${side}: ${free.map((f) => f.toFixed(2))} m free`);
   }
+  assert.equal(howMany(40, [SIZES.patrol], 3.6), Infinity);
+});
+
+test('on the real streets a block closes all the asphalt there is beside each other, both directions, but for the gap', async () => {
+  let world; try { world = await loadFromDisk(DATA); } catch { return; }
+  const { roads } = world; const { edges } = roads; const rank = (e) => world.classes.roadClass[edges.cls[e]].rank; const { asphalt, cobble } = world.ids.surface;
+  const list = []; for (let e = 0; e < edges.count; e++) { const p = roads.pointAlong(e, edges.length[e] / 2); if (p[0] > -1500 && p[0] < 4500 && p[1] > -1800 && p[1] < 900 && rank(e) <= 4 && edges.length[e] > 40 && roads.isConnected(e)) list.push(e); }
+  let s = 7; const random = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  let n = 0; let none = 0; let two = 0;
+  for (let k = 0; k < 160; k++) {
+    const e = list[Math.floor(random() * list.length)]; const back = roads.isPermitted(2 * e + 1) && random() < 0.5 ? Math.PI : 0; const p = roads.pointAlong(e, edges.length[e] / 2);
+    for (const x of [-400, 0, 400]) for (const z of [-400, 0, 400]) { const t = world.tileAt(p[0] + x, p[1] + z); await world.loadTile(t.ix, t.iz); }
+    const b = blockSpot(world, predict(world, p[0], p[1], p[2] + back, 420), POLICE.block, () => true); if (!b) { none++; continue; }
+    n++; assert.ok(b.edges.includes(b.edge)); if (b.edges.length > 1) two++;
+    const c = Math.cos(b.heading); const m = Math.sin(b.heading); const road = (q) => { const u = world.surfaceAt(b.x + c * q, b.z + m * q); return u === asphalt || u === cobble; };
+    let from = -b.width / 2 + 1; let to = b.width / 2 - 1; while (road(from - 0.25) && from > -30) from -= 0.25; while (road(to + 0.25) && to < 30) to += 0.25;
+    for (const side of [-1, 1]) { const free = holes(spans(b.width, side), Math.min(from, -b.width / 2), Math.max(to, b.width / 2)); assert.ok(free[0] < 4.6 && free[0] > 2.2 && (free[1] ?? 0) < 1.5, `${b.x.toFixed(0)}, ${b.z.toFixed(0)}: ${b.width} m wide, free ${free.map((f) => f.toFixed(2))}`); }
+  }
+  assert.ok(n > none * 2, `${n} places, ${none} ways without one`); assert.ok(two > 15, `${two} with both directions`);
+});
+
+test('the streets that lead away from him: reached by the lanes, leading out, larger ones first', async () => {
+  let world; try { world = await loadFromDisk(DATA); } catch { return; }
+  const { roads } = world; const rank = (e) => world.classes.roadClass[roads.edges.cls[e]].rank;
+  let all = 0;
+  for (const [x, z] of [[1560, -430], [900, -250], [140, -45]]) {
+    const list = exits(world, x, z, 130, 330); all += list.length; assert.ok(list.length >= 2, `${x}, ${z}: ${list.length}`); assert.equal(new Set(list.map((p) => p.de)).size, list.length);
+    let last = 0; for (const p of list) {
+      assert.ok(p.from <= 330 && p.from + Math.abs(p.s1 - p.s0) >= 130); assert.ok(rank(p.edge) >= last); last = rank(p.edge);
+      const a = roads.pointAlong(p.edge, p.s0).slice(); const b = roads.pointAlong(p.edge, p.s1).slice(); assert.ok(Math.hypot(b[0] - x, b[1] - z) > Math.hypot(a[0] - x, a[1] - z));
+    }
+  }
+  assert.ok(all > 10, `${all}`);
 });
 
 test('the way he takes, and a place for a block on it: on both maps', async () => {
-  const roots = [undefined, new URL('../../data/', import.meta.url).pathname];
+  const roots = [undefined, DATA];
   for (const root of roots) {
     let world; try { world = await loadFromDisk(root); } catch { continue; }
     const at = root ? [[1560, -430], [900, -250], [140, -45], [-2000, -2690]] : [[0, 0], [100, -100]];

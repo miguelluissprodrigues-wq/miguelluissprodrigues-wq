@@ -18,11 +18,11 @@ Metres, seconds, m/s, radians (compass bearings). An invented force: white, navy
 
 | kind | vehicle | sees ahead / behind | dress | does |
 |---|---|---|---|---|
-| `patrol` | `police_a`, `police_b`, two in it | 85 / 45 m | cream shirt, navy trousers, peaked cap | drives about at peace; stops, pursues, pushes from level 3 |
+| `patrol` | `police_a`, `police_b`, two in it | 75 / 36 m | cream shirt, navy trousers, peaked cap | drives about at peace; stops, pursues, pushes from level 3 |
 | `traffic` | `moto_a` in the livery `police` | 90 / 40 | white helmet, hi-vis waistcoat, tall boots | from level 2; enters on large streets, stays 12 m behind, never pushes; the rider gets off to grab |
 | `foot` | – | 50 / 14 | polo, cap | stands and strolls at public places (`POSTS`, 11 anchors); runs, calls it in |
 | `detective` | `sedan_a` `unmarked`, two | 80 / 45 | plain clothes, waistcoat, sun glasses, badge on a cord | from level 3; siren only within 70 m, takes the place beside him |
-| `intervention` | `van_a` in the livery `police`, three | 75 / 45 | dark overall, vest, helmet | from level 4; van in road blocks, spike strips |
+| `intervention` | `van_a` in the livery `police`, three | 75 / 45 | light grey overall, navy vest with reflecting bands, bands at the ankles, coral helmet | from level 4; van in road blocks, spike strips |
 
 Dress: the preset named in `preset` (`policePatrol policeTraffic policeFoot policeDetective policeIntervention`) as soon as `characters` has it, until then the preset `police` with the parts of `outfit`. Vehicle: `visual.setLivery` where the vehicle models have it
 (`LIVERIES`), else lamps and a band of `kit.js`; a type of `prefer` (`police_moto_a police_plain_a police_van_a`) as soon as the catalogue has it.
@@ -32,10 +32,10 @@ Dress: the preset named in `preset` (`policePatrol policeTraffic policeFoot poli
 | level | sent, at most | how |
 |---|---|---|
 | 1 | 1 patrol | orders him to stop. He stands: an officer gets out, walks to his door, a word, €60, over (after a theft or a blow: an arrest). Faster than 25 km/h for 8 s: `failToStop`, level 2 |
-| 2 | 2 patrols, 1 motorcycle | behind, beside and before him |
-| 3 | 3 patrols, 1 motorcycle, 1 detective car | also push at the corner of his car between 9 and 24 m/s, one try in 7 s; a road block of patrol cars every 38 s; firearms through `combat` |
-| 4 | 3, 2 detective cars, 1 motorcycle, 1 van | blocks with the van and a spike strip; helicopter |
-| 5 | 4, 2, 2, 2 | two blocks at a time |
+| 2 | 2 patrols, 1 motorcycle | behind, beside and before him; every 7 s another; `skill` 0.57: they use so much of the grip in a pursuit, keep further off and go straight at him only from near, so they lose ground in every bend |
+| 3 | 2 patrols, 1 motorcycle, 1 detective car | the same skill; also push at the corner of his car between 9 and 24 m/s, one try of all of them in 14 s; a road block of patrol cars every 38 s; firearms through `combat` |
+| 4 | 3 patrols, 2 detective cars, 1 motorcycle, 1 van | `skill` 0.9, a push every 8 s; blocks with the van and a spike strip; helicopter |
+| 5 | 4, 2, 2, 2 | full skill, a push every 5 s; two blocks at a time on his way, and the larger streets that lead away from him closed one after the other: 2 on Low, 3 on Medium, 4 above |
 
 - **Coming and going.** From a lane 85 to 260 m away (inside the ring of solid ground), hidden from the camera by its angle or by something solid, never within 160 m before his bumper. Who falls 250 m behind while others are close goes off duty and somebody else is sent.
   Given up, they drive away by the rules and go when nobody can see it. Nothing is ever moved or made faster: they use the vehicles of the catalogue.
@@ -43,9 +43,11 @@ Dress: the preset named in `preset` (`policePatrol policeTraffic policeFoot poli
   sideways, less in the wet. Seven offsets are tried round what stands or drives in the way. Against something for 1.3 s: back, other wheel.
 - **On foot** he is chased on foot and by car: cars pass him and stop before him, somebody gets out. Officers run 5.7 m/s, he 6.4.
 - **Sight.** A ray through terrain and buildings, posts and trees do not count; ten looks a second and unit. × 0.72 at night, × 0.65 when he crouches, **× 0.45 when he sits in something they have not seen him get into**, or is on foot after they knew him in a car, or has new paint; within 12 m he is always known.
-- **Road block** (`Block`): on the way he will probably take, 130 to 330 m ahead, on a straight piece away from junctions, a gap of 3 to 3.4 m at one side, cones towards it. The strip lies before the vehicles, not in the gap. Punctured tyres: 62 % of the grip until `vehicle.repair()`.
-- **Arrest in a vehicle**: he stands and is seen, two vehicles within 5 m of his or an officer at the door: 3.6 s; one vehicle: 5 s. **On foot**: a hand within 1.35 m for 0.9 s while he goes slower than 4.6 m/s, or lying before an officer. Standing still with empty hands for 1.4 s with an officer within 16 m is giving up: hands
-  raised, nobody strikes or fires. Who runs within reach is struck with the baton (6 to 11 health, never below 12). Then: controls away, weapons (`combat.disarm(player, { all: true })`), the slip with the fine (60, 150, 300, 600, 1000), `respawn.police`, four hours later, his car gone.
+- **Road block** (`Block`): on the way he will probably take, 130 to 330 m ahead (on Low solid ground ends at 150 to 190 m), on a straight piece away from junctions. It closes **all that can be driven on beside each other, both directions**, with one to four vehicles, up to
+  18.5 m; a gap of 3.9 m (some 3 m between the bumper and the edge) at the side where nothing solid stands in it, cones towards it. Refused: wider roads, and places where another street runs on within 6 m behind an island. Every street in it is reserved with `traffic`. The strip lies before the vehicles, not in the gap. Punctured tyres: 62 % of the grip until `vehicle.repair()`.
+  At level 5 further ones (`block.exit`), vehicles only, close streets of the classes up to `unclassified` that lead away from him, 130 to 330 m by the lanes; they stay until he is 390 m off or the level falls. Residential streets are not closed.
+- **Arrest in a vehicle**: he stands and is seen, two vehicles within 5 m of his or an officer at the door: 5 s; one vehicle: 7.5 s. **On foot**: a hand within 1.35 m for 0.9 s while he goes slower than 4.6 m/s, or lying before an officer. Standing still with empty hands for 1.4 s while any of them has him in sight, at whatever distance, is giving up: hands
+  raised, they walk up and take him. **Nobody fires at one who stands (below 1 m/s) with empty hands, lies, swims, or sits in a standing vehicle.** At others they fire from 6 to 38 m, one shot in some 1.6 s, standing for it 0.55 s, and come nearer in between. Who runs within reach is struck with the baton (6 to 11 health, never below 12). **From the hand on his shoulder until he stands before the station he comes to no harm**: `player.hurt` and `knockDown` do nothing, vehicles that drive at him are braked short of him, and a knock-out all the same (a fall, a train) ends in the same slip and the same station. Then: controls away, weapons (`combat.disarm(player, { all: true })`), the slip with the fine (60, 150, 300, 600, 1000), `respawn.police`, four hours later, his car gone.
 
 ## API — `ctx.systems.police`
 
@@ -56,8 +58,8 @@ Dress: the preset named in `preset` (`policePatrol policeTraffic policeFoot poli
 | `holding`, `arresting` | 0…1 towards an arrest; true from then until he stands before the station |
 | `unitOf(vehicle)` → Unit \| null, `isOfficer(o)` | |
 | `spawnUnit(kind = 'patrol', { x, z, y?, heading? }?)` → Unit \| null | without a place: out of sight. Takes part at once. For a scene of your own set `unit.mode = 'free'` and call `unit.road(x, z, kmh)`, `unit.steer(x, z, mps)`, `unit.stop()` every tick |
-| `arrest(kind?)` → Promise | now |
-| `suspend(reason)` → release() | nobody comes, those who are there leave |
+| `arrest(kind?)` → Promise | now; nothing while he lies there with health 0 |
+| `suspend(reason)` → release() | nobody comes, those who are there leave, until **every** caller has released his own; `stats().suspended` lists the reasons |
 | `forget()` | they do not know what he drives |
 | `stats()` | |
 
@@ -65,23 +67,25 @@ Dress: the preset named in `preset` (`policePatrol policeTraffic policeFoot poli
 
 ## Events
 
-Emitted: `police:spawn { unit }`, `police:gone { unit }`, `police:order { by }`, `police:block { x, z, level }`, `police:arrest { level, fine }`; `vehicle:impact` with an `other` of kind `character` when a vehicle strikes an officer.
+Emitted: `police:spawn { unit }`, `police:gone { unit }`, `police:order { by }`, `police:block { x, z, level, exit }` (`exit`: one of the closed streets of level 5), `police:arrest { level, fine }`; `vehicle:impact` with an `other` of kind `character` when a vehicle strikes an officer.
 Consumed: `game:ready game:teleport heat:change heat:state player:enterVehicle player:attack combat:hit vehicle:despawn`, `contact:start` of physics.
 
 ## Needs from others
 
 - `combat.give(officer, 'pistol', 60)` once, `combat.fire(officer, player | his vehicle)`; until then they close in, use the baton and arrest. A shot of an officer must carry `by: officer` in its `crime`.
+- `combat` ignores `player:down` while `police.arresting`, and `combat.disarm(player, { all: true })` leaves `player.armed` null.
 - `ui.setPolice`, `map.setPolice` get `[{ x, z, heading, sees, kind }]` five times a second. A siren is `vehicle.input.lights.siren`, as for `traffic` and `audio`.
 
 ## Tier knobs (`TIERS`)
 
 | | low | medium | high, ultra |
 |---|---|---|---|
-| vehicles after him at level 1…5 | 2 3 4 5 6 | 2 3 5 6 8 | 2 3 5 7 9 |
+| vehicles after him at level 1…5 | 2 3 3 5 6 | 2 3 4 6 8 | 2 3 4 7 9 |
+| streets closed at level 5 | 2 | 3 | 4 |
 | patrols at peace / officers on foot / at a post | 1 / 4 / 1 | 1 / 6 / 2 | 2 / 7 / 2 |
 | m from the camera beyond which they come and go in the open | 175 | 240 | 280, 350 |
 
-Vehicles of a road block come on top (1 to 3).
+Vehicles of a road block come on top (1 to 4 each).
 
 ## Debug commands
 
@@ -111,7 +115,7 @@ Escaping, Node, Low, a scripted driver who runs 220 m or more to a side street a
 - The people in the vehicles are the plain figures of the vehicle models, not in uniform; doors do not open.
 - An officer shows a talk, a run, a blow; there is no clip for handcuffs or for pulling somebody out, and the baton is not drawn.
 - The helicopter has no body, casts no shadow, and is one draw call each for hull, rotors and lamps (5, and 2 for the light).
-- At level 5 streets are closed by two blocks at a time, not all round.
+- At level 5 the larger streets round him are closed, not every one: residential streets and those wider than 18.5 m stay open. A road block does not close pavements, lawns or a carriageway behind an island.
 - Officers do nothing about crimes of others.
 
 ## Tests

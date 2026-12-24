@@ -177,8 +177,10 @@ test('drive: at the wheel at once, another vehicle in place of this one', async 
   const r = await roam({ at: [0, -240] });
   const { system, player } = r;
   assert.equal(r.cmd['freedrive.state'](), null);
+  const unused = system.waiting;
   r.cmd['freedrive.reset']();
   r.frames(3);
+  assert.deepEqual([unused.alive, system.waiting], [false, null], 'the one that waited does not stay behind');
   const first = system.car;
   const s = r.cmd['freedrive.state']();
   assert.equal(first.type, 'hatch_a');

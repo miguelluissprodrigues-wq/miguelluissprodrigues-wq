@@ -27,7 +27,7 @@ import { CSS } from './style.js';
 let kept = null;
 
 /** What `arrange` sets: on `#ui` for the controls of core, else on the display. */
-const VARS = ['--touch-map-right', '--touch-pause-right', '--tape-shift', '--south-x', '--south-w', '--south-b', '--radio-left', '--radio-top', '--radio-w', '--notes-left', '--notes-top', '--notes-w'];
+const VARS = ['--touch-map-right', '--touch-pause-right', '--tape-shift', '--chart-k', '--south-x', '--south-w', '--south-b', '--radio-left', '--radio-top', '--radio-w', '--notes-left', '--notes-top', '--notes-w'];
 
 /** Markers that also stand on the heading tape. */
 const ON_TAPE = ['mission', 'waypoint', 'home'];
@@ -54,6 +54,7 @@ export default function create(ctx) {
   let mode = ''; let laid = ''; let writers = {}; let dirty = true; let radioTold = null;
   /** The display was off in the last frame: what closed a menu does not answer a paper, too. */
   let unseen = true;
+  let using = false;                                // the button for `interact` is on the screen
   let started = false; let steady = 0; let last = '';
 
   const markers = new Map();
@@ -145,7 +146,7 @@ export default function create(ctx) {
     if (!w || !h) { dirty = true; return; }
     const touch = input.device === 'touch';
     const context = input.base;
-    const off = ['map', 'interact', 'enterExit'].filter((a) => input.offered && !input.offered(a));
+    const off = ['map', 'interact', 'enterExit'].filter((a) => (input.offered && !input.offered(a)) || (a === 'interact' && !using));       // core shows it only while prompted
     const inset = view ? { ...view.inset, bottom: view.deck > 0 ? 0 : view.inset.bottom } : { top: 0, right: 0, bottom: 0, left: 0 };
     const o = {
       w, h, inset, touch, context, scheme: config.get('touch.scheme') === 'stick' ? 'stick' : 'buttons', size: [0.86, 1, 1.16][config.get('touch.size', 1)] || 1,
@@ -175,7 +176,7 @@ export default function create(ctx) {
     }
     notes.room = a.notes;
     talk.relabel();                                 // another width: other pages
-    map.resize(a.em);
+    map.resize(a.em * a.chart);
   }
 
   // --- markers -----------------------------------------------------------------------------
@@ -293,6 +294,7 @@ export default function create(ctx) {
       writers.off(off);
       unseen = off;
       if (!inPlay) return;
+      if (using !== input.prompted('interact')) { using = !using; dirty = true; }
       if (dirty) lay();
       if (!started) start();
       const p = playerOf();
@@ -413,7 +415,7 @@ export default function create(ctx) {
       purse.lang = '';
     }
     if (purse.flash > 0 && (purse.flash -= dt) <= 0) east.parts.sum.classList.remove('up', 'down');
-    if (purse.lang !== i18n.lang) { purse.lang = i18n.lang; const words = money(i18n, purse.shown); east.parts.money(words); east.parts.long(words.length > 8); }
+    if (purse.lang !== i18n.lang) { purse.lang = i18n.lang; const words = money(i18n, purse.shown); east.parts.money(words); east.parts.long(Math.abs(purse.shown) >= 1e5); }
   }
 
   /** The prompt of the player, or one that somebody set. */

@@ -1,6 +1,6 @@
 /**
  * The book of hitches: single long frames, when they came, how long they were and what ran. They are loading, compiling and
- * uploads, not a slow GPU, and nothing is shed for them (`pace.js`).
+ * uploads, not a slow GPU, and nothing is shed for them while they are rare (`pace.js`).
  */
 
 const RECENT = 31;                                 // frames that say what is usual
@@ -54,7 +54,9 @@ export class Hitches {
     const usual = this._usual;
     this._times[n % RECENT] = ms;
     if (n % 8 === 7) this._usual = this._median();
-    const [older, before, w] = [this._work[(n + 1) % 3], this._work[(n + 2) % 3], this._work[n % 3]];
+    const older = this._work[(n + 1) % 3];
+    const before = this._work[(n + 2) % 3];
+    const w = this._work[n % 3];
     let hitch = null;
     if (n >= RECENT && ms > hitchOver(usual)) {
       const over = ms - usual;

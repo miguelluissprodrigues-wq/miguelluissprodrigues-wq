@@ -11,6 +11,9 @@ const YELLOW = 0xe9d21c;
 const RED_LENS = 0x8e1414;
 const AMBER = 0xd98324;
 
+/** The colour of a lens that has a bowl behind it tells the shader its height (red, in units of half a metre): the rest it knows. */
+const lensColor = (height) => (Math.round(Math.min(height / 0.5, 1) * 255) << 16) | 0xe4e8;
+
 /** Styles that depend on the level of detail: glass is see-through near by only. */
 function styles(level, design) {
   const clear = (level === 'near' || level === 'hero') && design.livery !== 'none';
@@ -33,7 +36,7 @@ function styles(level, design) {
     chrome: style({ mat: MAT.chrome, color: 0xd5d8da }),
     grille: style({ mat: MAT.grille, color: 0x141517 }),
     plate: style({ mat: MAT.plate, color: 0xf2f2ee }),
-    head: signed({ mat: MAT.lens, lamp: LAMP.head, color: 0xdde4e8 }, design.headSign),
+    head: signed({ mat: MAT.lens, lamp: LAMP.head, color: lensColor(design.head[2][1] - design.head[1][1]) }, design.headSign),
     tail: signed({ mat: MAT.lens, lamp: LAMP.tail, color: RED_LENS }, design.tailSign),
     brake: style({ mat: MAT.lens, lamp: LAMP.brake, color: 0x6e1010 }),
     reverse: style({ mat: MAT.lens, lamp: LAMP.reverse, color: 0xd8d8d6 }),
@@ -331,14 +334,16 @@ function* bumpers(b, shell, design, S, F, R, near, hero) {
   const plate = (surf, y, i, tag, w = 0.26) => patch(b, surf, rect(-w, y - 0.056, w, y + 0.056), tagged(S.plate, tag), { nu: near ? 6 : 2, nv: 1, off: onBumper(y, i) + (design.chromeBumpers ? 0.03 : i === 0 && g?.frame && y > g.y0 ? 0.018 : 0.012), skirt: near ? 0.012 : 0, edge: tagged(style({ mat: MAT.fixed, color: 0x86888a }), tag) });
   plate(F, design.plateF, 0, TAG.bumperF);
   plate(R, design.plateR, 1, design.bumper && design.plateR < design.bumper[1] ? TAG.bumperR : 0);
-  if (design.diffuser) patch(b, R, rect(-0.6, design.rear.botTip + 0.01, 0.6, design.rear.botTip + 0.11), tagged(S.trim, TAG.bumperR), { nu: near ? 10 : 4, nv: 1, off: 0.024 + lift, skirt: 0.01, edge: tagged(S.edge, TAG.bumperR) });
-  if (design.rearMesh) patch(b, R, rect(-0.72, 0.6, 0.72, 0.71), S.grille, { nu: 8, nv: 1, ...laid(0.006 + lift) });
-  if (near && design.bumper) {
-    b.both(() => {                                            // rear reflectors, fog lamps
-      patch(b, R, rect(0.6, design.rear.botTip + 0.12, 0.72, design.rear.botTip + 0.145), tagged(style({ mat: MAT.lens, color: RED_LENS }), TAG.bumperR), { nu: 2, nv: 1, off: 0.022 });
-      if (design.intake && !design.sideIntake && !design.bus) patch(b, F, rect(design.intake.a + 0.07, design.intake.y0 + 0.01, design.intake.a + 0.15, design.intake.y0 + 0.09), fTag(style({ mat: MAT.lens, color: 0xc9cfd2 })), { nu: 4, nv: 4, off: onBumper(design.intake.y0, 0), round: 1, bulge: 0.008 });
+  if (design.bumper) {                                        // fog lamps: round ones low in front, a red strip at each end of the rear bumper
+    const i = design.sideIntake; const n = design.intake;
+    const [x, y, r] = design.fog ?? (i ? [(i.a0 + i.a1) / 2 + 0.01, i.y0 + (i.y1 - i.y0) * 0.42, Math.min(0.036, (i.y1 - i.y0) * 0.3)] : n ? [n.a + 0.11, n.y0 + 0.05, 0.04] : []);
+    b.both(() => {
+      patch(b, R, rect(0.6, design.rear.botTip + 0.12, 0.72, design.rear.botTip + 0.145), tagged(style({ mat: MAT.lens, lamp: LAMP.fogR, color: RED_LENS }), TAG.bumperR), { nu: near ? 2 : 1, nv: 1, off: near ? 0.022 : 0.034 });
+      if (r) patch(b, F, rect(x - r, y - r, x + r, y + r), fTag({ ...style({ mat: MAT.lens, lamp: LAMP.fogF, color: lensColor(2 * r) }), shade: 6 }), near ? { nu: hero ? 5 : 3, nv: hero ? 5 : 3, off: onBumper(n?.y0 ?? y, 0) + 0.004, round: 1, bulge: 0.008 } : { nu: 1, nv: 1, off: onBumper(y, 0) + 0.008 });
     });
   }
+  if (design.diffuser) patch(b, R, rect(-0.6, design.rear.botTip + 0.01, 0.6, design.rear.botTip + 0.11), tagged(S.trim, TAG.bumperR), { nu: near ? 10 : 4, nv: 1, off: 0.024 + lift, skirt: 0.01, edge: tagged(S.edge, TAG.bumperR) });
+  if (design.rearMesh) patch(b, R, rect(-0.72, 0.6, 0.72, 0.71), S.grille, { nu: 8, nv: 1, ...laid(0.006 + lift) });
 }
 
 /** Lips round the wheel openings: they give the edge of the arch its thickness. */
@@ -480,12 +485,12 @@ function* extras(b, shell, design, S, { side, top, F, R }, near, hero) {
     const { n0, n1, h } = design.rails;
     b.both(() => {
       const pts = [];
-      const m = near ? 8 : 3;
+      const m = hero ? 8 : near ? 5 : 3;
       for (let i = 0; i <= m; i++) {
         const n = n0 + ((n1 - n0) * i) / m; const s = shell.section(n);
         pts.push([s.xr - 0.05, shell.topY(s.xr - 0.05, n) + (i === 0 || i === m ? 0.004 : h), n + shell.z0]);
       }
-      tube(b, pts, 0.014, hero ? 6 : near ? 5 : 3, S.trim);
+      tube(b, pts, 0.014, hero ? 6 : near ? 4 : 3, S.trim);
     });
   }
   if (design.spoiler) {
@@ -494,7 +499,7 @@ function* extras(b, shell, design, S, { side, top, F, R }, near, hero) {
     // It carries on the line of the roof and bends with it.
     const z = n + len / 2 - 0.03; const slope = Math.atan2(y - shell.topY(0, n - 0.12), 0.12);
     const tilt = tiltX(-slope - 0.02);
-    const parts = near ? 10 : 2;
+    const parts = hero ? 10 : near ? 8 : 2;
     const k = b.chunk(50);
     const rows = [[-len / 2, 0.004], [len * 0.3, 0.004], [len / 2, -0.004], [len / 2, -0.02], [len * 0.2, -0.036], [-len / 2, -0.03]].map(([dz, dy]) => Array.from({ length: parts + 1 }, (_, i) => {
       const x = w * ((i / parts) * 2 - 1); const p = tilt([x * (1 - 0.06 * (dz > 0 ? 1 : 0)), dy, dz]);
@@ -571,7 +576,7 @@ function* extras(b, shell, design, S, { side, top, F, R }, near, hero) {
 function* bus(b, shell, design, S, { side, F, R }, near) {
   for (const [n0, n1] of design.busDoors) {
     yield;
-    patch(b, side, rect(n0, 0.4, n1, 2.42), S.gloss, { nu: 4, nv: near ? 8 : 3, off: 0.012, skirt: 0.014 });
+    patch(b, side, rect(n0, 0.4, n1, 2.42), S.gloss, { nu: near ? 4 : 2, nv: near ? 8 : 2, off: 0.012, skirt: 0.014 });
     const m = (n0 + n1) / 2;
     for (const [p, q] of [[n0 + 0.05, m - 0.03], [m + 0.03, n1 - 0.05]]) patch(b, side, rect(p, 0.5, q, 2.34), S.dark, { nu: 2, nv: near ? 8 : 3, off: 0.018 });
   }

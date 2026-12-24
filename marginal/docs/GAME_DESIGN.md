@@ -883,3 +883,29 @@ that a car would break (signs, bins, bollards, café furniture, fences, small tr
 knocked loose and becomes a body; lamp posts and walls do not move. People struck by a
 vehicle are thrown and fall with their weight. On foot nothing jitters on steps, kerbs
 or slopes.
+
+### C9. Random events and people to meet (added 24 December)
+The town is not a backdrop. Two things make it answer the player between missions.
+
+**Happenings.** Near the player, a few times in ten minutes and never the same twice
+running, something begins that can be noticed from a distance (a shout, a horn, smoke,
+blue light, a crowd), can be joined or ignored, and ends with a consequence: money, a
+favour owed, a new acquaintance, or a higher alert. They use the people, vehicles and
+police that already exist, at most six actors each, and they end cleanly when the player
+leaves. The first set: a bag-snatcher running from a shop front; two drivers arguing
+over a bump, one of whom needs a lift to the yard; a visitor who wants to be driven to
+the lighthouse before sunset; crates fallen off a van on the Marginal; a challenge at a
+red light from one of Íris's crew; a fisherman whose trailer is stuck on the slip; a
+breakdown that needs a push; somebody else's police chase coming through; a wedding
+party without a driver; a busker and, in his crowd, a pickpocket; a film crew that has
+closed a street; market morning in the old town; fireworks over the bay.
+
+**Acquaintances.** About twenty invented locals stand, work or sit at their own public
+places, each with a look, a voice in two lines, and a thread of two or three small
+favours that make use of what the player can do (drive, carry, follow, find, be on
+time). Talking is one button and a card with at most two answers. Knowing someone pays:
+a cheaper respray, a garage for the night, word of where the patrols are, a boat across
+the bay, a table at the Casino. They remember what the player did to them.
+
+Rules: everyone is invented; nothing rewards hurting bystanders; an active alert
+changes or cancels a happening; everything is seeded and can be saved.

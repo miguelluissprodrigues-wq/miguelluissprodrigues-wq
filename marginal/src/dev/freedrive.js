@@ -284,6 +284,7 @@ export default function create(ctx) {
   }
 
   function board(type, pose, looks) {
+    drop();
     const y = standHeight(physics, ctx.world, pose.x, pose.z, pose.y);
     const v = put(type, { x: pose.x, y, z: pose.z, heading: pose.heading }, { ...looks, parked: false });
     gift = null;

@@ -9,6 +9,9 @@ Units: metres, seconds, m/s, Hz; `gain` is a factor (1 = as made), `pitch` a fac
 | file | what |
 |---|---|
 | `index.js` | the system: context, settings, events, frame; `TIERS`, `SETTINGS`, `volume`, `impactSound` |
+| `unlock.js` | the machine that starts the context and wakes it again; `EVENTS`, `Unlock` |
+| `route.js` | how the sound leaves the page: `Route`, `CHOICES`, `silence` |
+| `diagnose.js` | test sound, level meter and the lines of the Sound page: `chime`, `Meter`, `report`, `Panel` |
 | `graph.js` | the mixing desk (buses, compressor, last stage) |
 | `voices.js` | voices with a place: strips, stealing, distance, side, Doppler; `Listener` |
 | `cars.js` | `OwnCar` (full model), `OtherCars` (cheap ones), horns and sirens |
@@ -22,16 +25,77 @@ Units: metres, seconds, m/s, Hz; `gain` is a factor (1 = as made), `pitch` a fac
 - **The context is made in the first gesture** (`pointerup`, `touchend`, `click` or `keydown` anywhere), so in practice in the tap on Play or before it. Until then
   `audio.context` is null. `audio:start { context }` is sent when it exists. Sounds and context outlive a change of tier across Low; the
   sound goes on without another tap.
-- **Ring/silent switch of an iPhone.** WebAudio belongs by default to the *ambient* session, which the switch mutes. The gesture sets
-  `navigator.audioSession.type = 'playback'` where that exists (reported for Safari from 16.4, which is also the oldest iOS of PHONE.md §1). Side effect, given by the
-  system: music of another app stops while the game plays. **Older versions**: the known way round is a silent looping `<audio>` element started in the tap, which moves
-  the page to the playback session. It is *not* used: iOS before 16.4 is outside our list, the element needs a `data:` or `blob:` medium that a strict host
-  refuses, and it puts the game on the lock screen as a player. There the switch mutes the game. Not verified on a phone.
-- **Interruptions** (call, alarm, app switch). Core suspends the context when the page is hidden and resumes it in the tap on Resume; every later gesture wakes it, too. When the context
-  leaves `running` in a visible page (`statechange`, `interrupted` on iOS) the system asks for `resume()` at once and again in the next gesture. A context that says `running` while its clock
-  stands (seen on iOS after calls) is noticed after 1.5 s; the next tap suspends and resumes it, the one after that makes a new one, with `audio:start` again.
+- Starting, waking, the ring/silent switch and interruptions are the work of `unlock.js` and `route.js`: section **iPhone**.
 - Any sample rate: buffers have rates of their own and the browser converts.
 - Paused, in the title and while loading, everything but `ui` and `music` fades to nothing (70 ms) and does no work.
+
+## iPhone
+
+The owner heard nothing on an iPhone 15 Pro Max, in the web view of an app that shows the game in a sandboxed frame of another origin. Nobody who wrote this could hear or see an
+iPhone. What follows is read from WebKit's source and from reports; **"tested" below means: in Chromium, or against stand-ins.**
+
+### What WebKit does
+
+1. **The likeliest cause.** WebAudio alone gives a page the *ambient* session, which the ring/silent switch mutes; an audible `<audio>` or `<video>` anywhere in the page gives it *playback*,
+   which the switch does not touch (`MediaSessionManagerCocoa::updateSessionState` [1]; bug 237322 [2]). `navigator.audioSession.type = 'playback'` overrides that (Safari 16.4 by the
+   compatibility data [3], iOS 17 by the comment that closed the bug [2]). **But in a frame that has no `microphone` permissions policy the setter returns without doing anything
+   and without an error, and the getter says `auto`** (`DOMAudioSession::setType` [4], in the branches of iOS 16.4, 17, 18 and 26 and on the main branch; commit 841d41b [5]). By default that
+   policy is given to the page's own origin only, so a frame of another origin has it only from `allow="microphone"` on the `<iframe>`, which this game cannot set. The build that the owner played
+   set the type and never read it back.
+2. **Gestures.** `resume()` and `play()` need the transient activation of the document of the frame (`shouldDocumentAllowWebAudioToAutoPlay` [6], `Document::processingUserGestureForMedia` [7]). A tap in the frame gives it; `touchend`,
+   `pointerup`, `click` and `keydown` count, `touchstart` and `pointerdown` do not (reported, [8]). A context that may not run yet keeps the promise of `resume()` open for ever: nothing may wait for it.
+3. **Interruptions.** A call, an alarm or a change of app gives the state `interrupted`, and a context in a web view may not wake by itself (bug 240646 [9], open when read).
+4. **Media.** A `data:` or `blob:` file needs `media-src` in the host's content policy; `srcObject` loads nothing and is not subject to it. The simulated host allows both kinds of file (tested); the real policy was not seen.
+
+[1] github.com/WebKit/WebKit `Source/WebCore/platform/audio/cocoa/MediaSessionManagerCocoa.mm`, branches `safari-7616`, `-7624` and `main`. [2] bugs.webkit.org 237322, through reports that quote it. [3] github.com/mdn/browser-compat-data `api/AudioSession.json`.
+[4] `Source/WebCore/Modules/audiosession/DOMAudioSession.cpp`, branches `safari-7615`, `-7616`, `-7618`, `-7621`, `-7624`, `main`; the policy: `html/FeaturePolicy.cpp`. [5] github.com/WebKit/WebKit/commit/841d41b575bcfd5c59e96ca4d6417ee1a5ea6f7f, "Limit DOMAudioSession to third-party iframes having microphone access"; the same met
+in practice: github.com/Hemocione/hemocione-app/pull/90. [6] `Modules/webaudio/AudioContext.cpp`. [7] `dom/Document.cpp`. [8] github.com/SirBastion2/Shattered/pull/14. [9] bugs.webkit.org 240646. The silent looping element as a way round, and its marks on the lock screen: github.com/swevans/unmute.
+
+### What the game does
+
+**`Unlock`** (`unlock.js`). In the call stack of every event above, while the page is visible: ask for the session, make the context (with options, then without), start a buffer of one sample, `resume()`, start the way out, build the mixing desk. `unlocked` is true
+only when the context's **clock was seen to move**. When everything runs a gesture costs a comparison. A context that does not run 1.5 s after it was asked is asked again in the next gesture, in the one after switched off and on, then replaced; one that says `running`
+while its clock stands is switched off and on, then replaced. `interrupted` or `suspended` in a visible page: `resume()` at once, and in the next gesture. Errors never leave it; the last one is on the Sound page. A mixing desk that cannot be built is tried without reverb, and
+without any the test sound still plays.
+
+**`Route`** (`route.js`), the first that works:
+
+| way | when | what | cost |
+|---|---|---|---|
+| `session` | the type was set **and reads back** as `playback` | straight to the destination | music of other apps stops |
+| `beside` | an iPhone or iPad without that | straight to the destination, and beside it a silent `<audio>` in a loop, made here (4 s, 64 KB; `data:`, if refused `blob:`) | as above; the lock screen may show a player; no latency |
+| `through` | the files are refused or stand still | the sound itself through `createMediaStreamDestination()` into an `<audio>` | as above; some latency (not measured on a phone), clicks when the phone is overloaded |
+| `direct` | all refused, not an iPhone, or the player follows the switch | straight to the destination | the switch mutes the game |
+
+An element counts only when its clock was seen to move; one that stands for 3 s is dropped for the next kind. Until the stream is known to play the sound goes straight out as well, and again as soon as it is paused. The element stands while the page is hidden. `beside` comes before
+`through`, although `through` needs no file, because its failure costs only the switch, not the sound; and it is the one with years of use.
+
+### The Sound page (Pause, Settings, Sound; Pause, Sound while there is no `ui`)
+
+**Test sound**: two notes, C5 and G5, in the tap, past all volumes and the mixing desk. **I hear nothing: try another way**: the next way out (`beside`, `through`, `direct`, `auto`), kept for the next visit, with the test sound over it. **Follow the silent switch** (iPhone and iPad).
+Under the test button, four times a second: sound engine (state, sample rate, number of contexts if more than one), clock, silent switch (the session), way out and what failed, the event that started it (the first in which the browser says that the player acts), level of the last second behind all volumes, volume, last error, system and version.
+
+**Which cause was it?** Let the owner play with the ring switch as it was, open the page, tap **Test sound**, photograph the page, and say whether the two notes were heard.
+
+| cause | what the game does now | what the page shows |
+|---|---|---|
+| 1. The silent switch: the session could not be switched | `beside`, else `through` | `Silent switch: session refused, it stays "auto"` (or `not available`), `Way out: straight, silent player beside it`, clock moves, level shows bars. **Notes heard: it was this.** Not heard: tap *try another way* once (`through a media player`); heard then: the silent player did not move the session |
+| 2. The context never runs | asks again in every gesture, off and on, then a new context | `Sound engine: suspended` or `interrupted`, `Clock: not running` or `STANDS STILL`, `Started by: nothing yet`; `#2` and more after several taps |
+| 3. It runs, and its output goes nowhere | the game cannot notice it. *Try another way* leads the sound through a media player, which has an output of its own | engine `running`, clock moves, level shows bars, no error, and **no notes with the ring switch on "ring" and the volume up**. Heard after *try another way*: it was this |
+| 4. Something throws in the start | caught at each step; the test sound needs only a context | `Last error: ` with the step: `context`, `desk`, `resume`, `way out`, `start`, `frame`, `player data` and so on. Test notes heard but no game: `desk` or `frame` |
+
+A session line `session "playback": the switch does not matter` with notes heard means that the frame has the policy after all and the switch was not the cause, unless something else changed. `Volume: … sound is switched off` is the fifth, trivial cause.
+
+### WebAudio calls checked against Safari
+
+By reading, against Safari 16.4 and later (PHONE.md 1). No method on the start path is missing there. Not in Safari: `cancelAndHoldAtTime` (tested for in `synth/notes.js`, `cancelScheduledValues` instead); `audioSession` before 16.4. Handled although Safari has them, each with a unit test that takes it away: options of the constructor,
+the prefix `webkit`, `createStereoPanner` (all in the middle), `createConvolver` (no reverb), `createMediaStreamDestination`, `getFloatTimeDomainData` (bytes), events of the context, `userActivation`, media elements. Without `createWaveShaper` or `createDynamicsCompressor` there is no mixing desk, only the test sound and the error. The buffer of the reverb has the
+sample rate of the context, as WebKit demands (another rate throws); all other buffers have 16 to 32 kHz, which it takes. `AudioBuffer` as a constructor is needed (Safari 14.1).
+
+### Not verified
+
+Everything that only an iPhone can tell: that `beside` and `through` are heard with the switch on silent inside this app; that `data:` media pass the real host's policy; what the lock screen shows; how the context comes back after a call; latency of `through`. The surest cure is outside the game: `allow="microphone; autoplay"` on the host's frame makes `session` work (it gives the
+policy, not the microphone).
 
 ## API — `ctx.systems.audio`
 
@@ -46,10 +110,10 @@ Units: metres, seconds, m/s, Hz; `gain` is a factor (1 = as made), `pitch` a fac
 | `bus(name)` | `GainNode` of `player vehicles world ambience ui music`, and `master`; null before the start; unknown: `RangeError` |
 | `context`, `now()`, `running`, `start()` | the `AudioContext` or null; its clock; is anything heard; start or wake (inside a gesture) |
 | `nodes`, `room` | counted node factory of this context; input of the street reverb (null on Low) |
-| `names`, `stats()` | all names; `{ state: 'none' \| 'refused' \| 'waiting' \| the context's, sources, limit, highest, nodes, made, loops, started, stolen, missed, sounds, pending, megabytes, ms, unknown }` |
+| `names`, `stats()` | all names; `{ state: 'none' \| 'refused' \| 'waiting' \| the context's, unlocked, stuck, way, session, by, error, sources, limit, highest, nodes, made, loops, started, stolen, missed, sounds, pending, megabytes, ms, unknown }` |
 
 **Settings** (`ctx.config`, saved): `audio.master` 0.9, `audio.effects` 0.9, `audio.music` 0.75 (0…1; gain = v^1.7), `audio.on` true (the mute: false silences everything and leaves the volumes as they are), `audio.muteUnfocused` true (computers only: silent while the window has
-no focus). They are on the page "Sound" of core's pause menu (`shell.page('audio')`); `ui` has to offer the same five keys.
+no focus), `audio.follow` false (true: the silent switch of an iPhone silences the game), `audio.route` `'auto'` (or `'beside'`, `'through'`, `'direct'`: the way out that the player chose). They are on the page "Sound" of core's pause menu (`shell.page('audio')`); `ui` takes the page over as it is.
 
 **Events.** Emitted: `audio:start { context }`. Consumed, so **do not play these yourself**: `vehicle:impact` (blow by change of speed and kind, once per pair; `other.kind` `'character'` a thud;
 downward normal a landing), `vehicle:wrecked`, `player:enterVehicle` (door shut, starter unless somebody else drove it within the last 20 s), `player:exitVehicle` (door open, shut 0.95 s later), `player:land { speed, water }` (landing with a step on that ground, or a splash), `player:alarm { vehicle }` (13 s, or until the vehicle despawns or its hazard lamps, once on, stay dark for 0.5 s; `play('alarm', { vehicle })` beside it is the same alarm), `traffic:horn`, `time:hour` (bells, only when the clock came to the hour by itself: not after `setTime` or `skip`),
@@ -331,6 +395,6 @@ feedback, dispose }`; `noiseChannels(seconds, sampleRate, { color, seed, channel
 
 ## Tests
 
-`tests/unit/audio.{sounds,voices}.test.mjs` (the second brings its own stand-in for WebAudio); `tests/e2e/audio.render.mjs` (offline renders, `tests/out/audio/renders.json` and `.wav`), `audio.game.mjs` (phone: tap, pedal, horn, pause, settings, tier change, sound
+`tests/unit/audio.{sounds,voices,unlock}.test.mjs` (the second brings its own stand-in for WebAudio); `tests/e2e/audio.render.mjs` (offline renders, `tests/out/audio/renders.json` and `.wav`), `audio.unlock.mjs` (start, ways out, Sound page, on a phone and as hosted), `audio.game.mjs` (phone: tap, pedal, horn, pause, settings, tier change, sound
 refused), `audio.drive.mjs` (three simulated minutes at the pace of the sound; `--high` for High), `audio.town.mjs` (on foot with `player`, `traffic`, `peds`: level where the game begins, steps, landings, water, doors, starter, alarm, bells, siren, thunder).
 **Pace.** Frames stepped faster than the audio clock pile sounds up in the strips; `stolen` and `missed` mean something only when `now()` keeps up with the frames.

@@ -45,8 +45,8 @@ export const HEAT = {
   /** Mayhem at which a level is reached, and what it falls by in a second. */
   mayhem: [0, 0, 20, 90, 200, 380], cool: 0.35,
   /** s without sight until the search begins; then how long it lasts by level; radius of the zone at its start. */
-  lost: 1.4,
-  search: [0, 14, 24, 36, 50, 70],
+  lost: 1,
+  search: [0, 14, 20, 26, 42, 60],
   zone: [0, 90, 130, 180, 240, 300], shrink: 0.35,
   /** The bar falls slower inside the zone, faster outside; and in a safehouse. */
   inside: 0.75, outside: 1.5, hidden: 3,
@@ -72,10 +72,10 @@ export const DRIVING = {
  * people system has a preset of the name in `preset`; `livery`: clothes of the vehicle models for an ordinary type.
  */
 // White, navy and coral, as on the vehicles.
-const SHIRT = 0xE9E4D6; const NAVY = 0x1B2F5C; const CORAL = 0xE8603C; const DARK = 0x16181B;
+const SHIRT = 0xE9E4D6; const NAVY = 0x1B2F5C; const CORAL = 0xE8603C; const DARK = 0x16181B; const GREY = 0x7C8791;
 export const KINDS = {
   patrol: {
-    vehicle: ['police_a', 'police_b'], prefer: [], crew: 2, out: 1, sight: 85, back: 45, speed: 165, role: 'chase', health: 100,
+    vehicle: ['police_a', 'police_b'], prefer: [], crew: 2, out: 1, sight: 75, back: 36, speed: 165, role: 'chase', health: 100,
     preset: 'policePatrol',
     outfit: { top: { kind: 'shirt', color: SHIRT, sleeve: 0.42, tuck: true, badge: true }, bottom: { kind: 'trousers', color: NAVY, cut: 'regular' }, shoes: { kind: 'boot', color: DARK }, hat: { kind: 'police', color: NAVY, trim: CORAL }, items: ['dutybelt', 'radio'] },
   },
@@ -97,33 +97,33 @@ export const KINDS = {
   intervention: {
     vehicle: ['van_a'], prefer: ['police_van_a'], crew: 3, out: 2, sight: 75, back: 45, speed: 145, role: 'chase', health: 160, color: 0x1D2940, livery: 'police',
     preset: 'policeIntervention',
-    outfit: { top: { kind: 'knit', color: 0x20262A }, over: { kind: 'gilet', color: 0x15191B, trim: CORAL }, bottom: { kind: 'trousers', color: 0x20262A, cut: 'wide' }, shoes: { kind: 'boot', color: DARK, tall: true }, hat: { kind: 'helmet', color: 0x1B2022, trim: CORAL }, items: ['dutybelt', 'gloves', 'radio'] },
+    outfit: { top: { kind: 'knit', color: GREY }, over: { kind: 'hivis', color: 0x14264D }, bottom: { kind: 'trousers', color: GREY, cut: 'wide', bands: true }, shoes: { kind: 'boot', color: DARK, tall: true }, hat: { kind: 'helmet', color: CORAL, trim: 0xF1EEE4 }, items: ['dutybelt', 'gloves', 'radio'] },
   },
 };
 
 /**
- * What comes at each level. `units`: most of a kind at once, in the order in which they are sent; `every`: s between two; `ram`,
- * `pit`: may push the player's vehicle; `box`: try to enclose it; `block`: road blocks at once, `blockEvery` s, `heavy` with the van, `spikes`;
- * `arms`: officers may fire; `heli`.
+ * What comes at each level. `units`: most of a kind at once, in the order in which they are sent; `every`: s between two;
+ * `skill`: of their drivers in a pursuit, a part of the grip they dare to use and of how hard they catch up; `pit`: may push the player's vehicle, one try of all of them in so many s; `box`: try to enclose it; `block`: road blocks at once on his way, `blockEvery` s, `heavy` with the van, `spikes`;
+ * `close`: the streets that lead away from him are closed too (`TIERS.closed` of them); `arms`: officers may fire; `heli`.
  */
 export const RESPONSE = [
   { units: {}, every: 0 },
-  { units: { patrol: 1 }, every: 0 },
-  { units: { patrol: 2, traffic: 1 }, every: 5, box: true },
-  { units: { patrol: 3, traffic: 1, detective: 1 }, every: 6, box: true, ram: true, pit: true, block: 1, blockEvery: 38, arms: true },
-  { units: { patrol: 3, detective: 2, traffic: 1, intervention: 1 }, every: 6, box: true, ram: true, pit: true, block: 1, blockEvery: 30, heavy: true, spikes: true, arms: true, heli: true },
-  { units: { patrol: 4, intervention: 2, detective: 2, traffic: 2 }, every: 4, box: true, ram: true, pit: true, block: 2, blockEvery: 20, heavy: true, spikes: true, arms: true, heli: true, close: true },
+  { units: { patrol: 1 }, every: 0, skill: 0.9 },
+  { units: { patrol: 2, traffic: 1 }, every: 7, skill: 0.57, box: true },
+  { units: { patrol: 2, traffic: 1, detective: 1 }, every: 9, skill: 0.57, box: true, pit: 14, block: 1, blockEvery: 38, arms: true },
+  { units: { patrol: 3, detective: 2, traffic: 1, intervention: 1 }, every: 6, skill: 0.9, box: true, pit: 8, block: 1, blockEvery: 30, heavy: true, spikes: true, arms: true, heli: true },
+  { units: { patrol: 4, intervention: 2, detective: 2, traffic: 2 }, every: 4, skill: 1, box: true, pit: 5, block: 2, blockEvery: 20, heavy: true, spikes: true, arms: true, heli: true, close: true },
 ];
 
 /**
- * Per tier: `units` with a vehicle at most by level, `patrols` that drive the town, `officers` on foot at most, `appear` m from
+ * Per tier: `units` with a vehicle at most by level, `closed` streets at level 5, `patrols` that drive the town, `officers` on foot at most, `appear` m from
  * the camera beyond which a unit may come and go in plain view.
  */
 export const TIERS = {
-  low: { units: [1, 2, 3, 4, 5, 6], patrols: 1, officers: 4, posts: 1, appear: 175 },
-  medium: { units: [1, 2, 3, 5, 6, 8], patrols: 1, officers: 6, posts: 2, appear: 240 },
-  high: { units: [2, 2, 3, 5, 7, 9], patrols: 2, officers: 7, posts: 2, appear: 280 },
-  ultra: { units: [2, 2, 3, 5, 7, 9], patrols: 2, officers: 7, posts: 2, appear: 350 },
+  low: { units: [1, 2, 3, 3, 5, 6], closed: 2, patrols: 1, officers: 4, posts: 1, appear: 175 },
+  medium: { units: [1, 2, 3, 4, 6, 8], closed: 3, patrols: 1, officers: 6, posts: 2, appear: 240 },
+  high: { units: [2, 2, 3, 4, 7, 9], closed: 4, patrols: 2, officers: 7, posts: 2, appear: 280 },
+  ultra: { units: [2, 2, 3, 4, 7, 9], closed: 4, patrols: 2, officers: 7, posts: 2, appear: 350 },
 };
 
 export const POLICE = {
@@ -131,15 +131,16 @@ export const POLICE = {
   leave: 90,                                                  // m: units that give up go when nobody sees them and they are this far
   lostAt: 420,                                                // m: too far behind to be of use
   stop: { near: 22, still: 1.2, talk: 3.2 },                  // the warning at level 1: m, m/s, s
-  arrest: { still: 1.3, unit: 10, officer: 3.4, seconds: 3.6, alone: 5, ease: 0.6 },
+  arrest: { still: 1.3, unit: 10, officer: 3.4, seconds: 5, alone: 7.5, ease: 0.6 },
   grab: { reach: 1.35, seconds: 0.9, loose: 4.6 },            // on foot: m, s, m/s of the player at which he tears himself away
-  surrender: { still: 0.5, seconds: 1.4, near: 16 },
+  surrender: { still: 0.5, seconds: 1.4, calm: 1 },           // m/s, s until his hands go up, m/s below which nobody fires at one with empty hands
   baton: { reach: 1.5, every: 1.5, harm: [0, 0, 6, 9, 11, 11], leaves: 12 },
-  fire: { from: 6, to: 38, every: 1.6 },
+  fire: { from: 6, to: 38, every: 1.6, stance: 0.55 },        // m, m, s, s that he stands for a shot
   officer: { walk: 1.5, run: 5.7, height: 1.78, back: 14, forget: 70 },
-  pit: { from: 9, to: 24, every: 7 },                         // m/s
-  block: { ahead: [130, 330], gap: 3.4, room: 14, keep: 130, life: 55 },
+  pit: { from: 9, to: 24 },                                   // m/s
+  block: { ahead: [130, 330], gap: 3.9, room: 14, most: 18.5, keep: 130, life: 55 },   // m; `most`: widest road they can close
   spikes: { grip: 0.62, top: 0.6 },
+  warm: { follow: 2.5, known: 0.7 },                          // s after they lost him: so long they follow the way he took, and so long they still know it
   crumbs: { step: 2.5, count: 160, reach: 13 },
   look: 6,                                                    // ticks between two looks of one unit
   hoursLater: 4, night: 0.72, unknown: 0.45, crouch: 0.65,

@@ -184,7 +184,8 @@ Knobs that can be shed one by one (`KNOBS` in `index.js`; reads per pixel where 
 classes. They now travel packed: `uTerClass` as 16-bit floats, two to a number (`looks.js`: `packHalves`; the shader takes them apart with
 `unpackHalf2x16`), 52 rows instead of 104; `uTerMean` 7 instead of 26; `uTerFlat`, the colours of `terrain.showClasses`, as 0xRRGGBB, 7 instead of 26.
 A value keeps 11 bits: the picture stays within one step of 255 on Low and, without the smoothing of edges, within two on High but for single
-pixels. The size of a tile is held in whole centimetres (at most 20.48 m), because it must be exact: it is multiplied with
+pixels. With the smoothing on, a few pixels on hard edges cross its threshold and differ by more (review of 24 December, 2233 × 1030 on High, station: 16 of 2.3 million
+by more than 8 of 255, at most 67; mean 0.011), which nobody sees. The size of a tile is held in whole centimetres (at most 20.48 m), because it must be exact: it is multiplied with
 places kilometres away. Far ground and backdrop paint no classes and no longer carry the tables (`common` in `shader.js`, beside `library`), and `uTime` and `uRain` are
 declared only where rings of drops are drawn. Fragment vectors, before → now, counted at the six budget
 places with traffic about (a variant that is compiled for weather or shadow switches can take one more):

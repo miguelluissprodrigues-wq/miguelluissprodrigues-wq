@@ -43,13 +43,13 @@ export default function create(ctx, id = 'vehiclevisual') {
 
       /**
        * vehicles: [{ type, x, z, heading, distance (fixes the level), color, plate, seed, dirt, lights, damage, dents:
-       * [[point, dir, amount]], occupants, steer, spin, livery }]; camera: { from: [x, y, z], to: [x, y, z], fov };
+       * [[point, dir, amount]], occupants, steer, spin, livery, ground }]; camera: { from: [x, y, z], to: [x, y, z], fov };
        * parked: [{ type, x, z, heading, color, plate, seed }], drawn by one VehicleBatch
        */
       ctx.debug.register('vehiclevisual.show', ({ vehicles, camera, parked }) => {
         clear();
         for (const s of vehicles) {
-          const v = createVehicleVisual(ctx, s.type, s);
+          const v = createVehicleVisual(ctx, s.type, { ...s, ground: s.ground ?? (() => Y) });
           v.object3D.position.set(s.x, Y, s.z);
           v.object3D.rotation.y = -(s.heading ?? 0);
           root.add(v.object3D);

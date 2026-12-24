@@ -50,31 +50,73 @@ export function pointOn(world, way, metres) {
 }
 
 /**
- * How a road is closed: vehicles across it, nose to one side, and a gap.
- * @param {number} width carriageway, m @param {{ length: number, width: number }[]} dims of the vehicles that are there
+ * How a road is closed: vehicles across it, nose to one side, and a gap. Each covers the same part of its length.
+ * @param {number} width of all that can be driven on, m @param {{ length: number, width: number }[]} dims of the vehicles that are there
  * @param {number} gap m left free @param {number} side −1, 1: at which edge the gap lies
  * @returns {{ s: number, a: number, turn: number, unit: number }[]} s m right of the middle, a m along the road, turn rad to the road
  */
 export function closeRoad(width, dims, gap, side) {
-  const out = [];
-  let left = width + 0.8 - gap;                          // to be covered, from the edge that is not the gap's
+  const cover = width + 0.8 - gap;                       // from the edge that is not the gap's
+  const all = dims.reduce((n, d) => n + d.length, 0);
   let at = -side * (width / 2 + 0.4);
-  dims.forEach((d, unit) => {
-    if (left < 0.9) { out.push({ s: -side * (width / 2 + d.width * 0.75), a: 5 + unit * 3, turn: 0.15 * side, unit }); return; }   // no room left: it waits at the edge
-    const reach = Math.min(left, d.length);
-    const turn = Math.asin(Math.min(1, Math.max(0.35, (reach - d.width * 0.25) / d.length)));
-    const across = Math.min(left, d.length * Math.sin(turn) + d.width * Math.cos(turn) * 0.5);
-    out.push({ s: at + (side * across) / 2, a: unit * 0.8, turn: turn * (unit % 2 ? -1 : 1), unit });
-    at += side * across; left -= across;
+  return dims.map((d, unit) => {
+    const across = (cover * d.length) / all;
+    const turn = Math.asin(Math.min(1, Math.max(0.35, (across - d.width * 0.25) / d.length)));
+    const s = at + (side * across) / 2; at += side * across;
+    return { s, a: (unit % 2) * 0.8, turn: turn * (unit % 2 ? -1 : 1), unit };
   });
-  return out;
 }
 
+/** How many of these vehicles, in this order, it takes to leave only the gap; Infinity when there are too few. */
+export function howMany(width, dims, gap) {
+  let left = width + 0.8 - gap;
+  for (let n = 0; n < dims.length; n++) { left -= dims[n].length * 0.97; if (left <= 0) return n + 1; }
+  return Infinity;
+}
+
+const DRIVEN = ['asphalt', 'cobble', 'track', 'parking', 'concrete'];
+const FINE = 0.25;                                       // m between two looks across a road
+
 /**
- * Where a block can stand on the way he takes: a straight piece, away from junctions, wide enough for the gap.
- * @param {(p: { x, z, heading, edge }) => boolean} ok seen, taken, not loaded …
+ * All that can be driven on beside each other at a place: this carriageway and whatever lies next to it without a kerb, the other direction first of all.
+ * @param {{ x, z, heading }} q in the road @param {number} width of its own carriageway, m @param {number} most m
+ * @returns {{ x, z, width, edges: number[] } | null} middle and width, edges: the streets that lie in it. Null: wider than `most`, or another carriageway goes on behind an island
  */
-export function blockSpot(world, way, { ahead: [near, far], room }, ok) {
+export function across(world, q, width, most) {
+  const { surface } = world.ids; const { roads } = world; const c = Math.cos(q.heading); const n = Math.sin(q.heading);
+  const driven = (s) => { const u = world.surfaceAt(q.x + c * s, q.z + n * s); return DRIVEN.some((k) => surface[k] === u); };
+  const end = (k) => {
+    let s = Math.max(0, width / 2 - 1);
+    while (s <= most && (driven(k * (s + FINE)) || s + FINE <= width / 2)) s += FINE;
+    return s;
+  };
+  const left = end(-1); const right = end(1);
+  if (left + right > most) return null;
+  const mid = (right - left) / 2; const half = (left + right) / 2;
+  const x = q.x + c * mid; const z = q.z + n * mid;
+  const edges = [];
+  for (const e of roads.edgesNear(x, z, half + ISLAND)) {
+    const l = roads.edges.length[e];
+    for (let s = 0; s <= l; s += 3) {                    // the point of it that lies beside the place
+      const p = roads.pointAlong(e, s); const dx = p[0] - x; const dz = p[1] - z;
+      if (Math.abs(dx * n - dz * c) > 1.6 || Math.abs(Math.sin(p[2] - q.heading)) > 0.4) continue;
+      const beside = Math.abs(dx * c + dz * n);
+      if (beside > half + ISLAND) continue;
+      if (beside > half) return null;                    // a carriageway of its own behind a strip that a car crosses easily
+      edges.push(e); break;
+    }
+  }
+  return { x, z, width: 2 * half, edges };
+}
+const BESIDE = 22;                                       // m from him to a street he could be on in a moment
+const ISLAND = 6;                                        // m from the edge of the asphalt to the middle of another street beside it
+
+/**
+ * Where a block can stand on the way he takes: a straight piece, away from junctions, that can be closed over all its width.
+ * @param {(p: { x, z, heading, edge, width, edges }) => boolean} ok seen, taken, not loaded …
+ * @returns {{ x, z, heading, edge, width, edges, metres } | null} x, z, width: of all that is driven on there, both directions; `edges`: the streets in it
+ */
+export function blockSpot(world, way, { ahead: [near, far], room, most }, ok) {
   const { roads } = world; const { edges } = roads;
   const no = roads.flagMask('roundabout', 'tunnel', 'bridge', 'private', 'circuit', 'link');
   for (const p of way) {
@@ -82,13 +124,48 @@ export function blockSpot(world, way, { ahead: [near, far], room }, ok) {
     if (p.from + l < near) continue;
     if (p.from > far) break;
     if (edges.flags[p.edge] & no || edges.length[p.edge] < room * 2.4 || edges.width[p.edge] < 4.4) continue;
-    for (let d = Math.max(near - p.from, p.from ? room : 0); d < l - room && p.from + d < far; d += 12) {
+    for (let d = Math.max(near - p.from, p.from ? room : 0); d < l - room && p.from + d < far; d += 8) {
       const q = pointOn(world, way, p.from + d + 0.01); const b = pointOn(world, way, p.from + Math.min(l - 0.1, d + 9));
       if (!q || !b || Math.abs(wrap(b.heading - q.heading)) > 0.12) continue;
-      if (ok(q)) return { ...q, width: edges.width[p.edge], metres: p.from + d };
+      const all = across(world, q, edges.width[p.edge], most);
+      if (!all) continue;
+      const spot = { ...q, ...all, metres: p.from + d };
+      if (ok(spot)) return spot;
     }
   }
   return null;
+}
+
+/**
+ * The streets that lead away from him, each as a way of one piece for `blockSpot`: what a car reaches between `near` and `far` metres by the lanes, larger ones first.
+ * @returns {{ de: number, edge: number, from: number, s0: number, s1: number }[]}
+ */
+export function exits(world, x, z, near, far, least = 5) {
+  const { roads } = world; const { edges, nodes } = roads;
+  const bar = roads.flagMask('circuit', 'private', 'garage', 'deadEnd'); const rank = (e) => world.classes.roadClass[edges.cls[e]].rank;
+  const at = new Map(); const open = [];                 // directed street → metres to its start
+  const put = (de, from) => { if (from < (at.get(de) ?? far)) { at.set(de, from); open.push(de); } };
+  const on = (de, end) => { const n = roads.endNode(de); for (let p = nodes.adjStart[n]; p < nodes.adjStart[n + 1]; p++) { const next = nodes.adj[p]; if (next >> 1 !== de >> 1 && roads.turnAllowed(de, next) && !(edges.flags[next >> 1] & bar)) put(next, end); } };
+  for (const e of roads.edgesNear(x, z, BESIDE)) {        // from the street he is on, and from the other direction of it: he can turn round
+    if (edges.flags[e] & bar) continue;
+    let s = 0; let best = Infinity;
+    for (let k = 0; k <= edges.length[e]; k += 4) { const p = roads.pointAlong(e, k); const d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < best) { best = d; s = k; } }
+    on(2 * e, edges.length[e] - s); if (roads.isPermitted(2 * e + 1)) on(2 * e + 1, s);
+  }
+  while (open.length) {
+    let k = 0; for (let i = 1; i < open.length; i++) if (at.get(open[i]) < at.get(open[k])) k = i;
+    const de = open[k]; open[k] = open[open.length - 1]; open.pop();
+    on(de, at.get(de) + edges.length[de >> 1]);
+  }
+  const out = [];
+  for (const [de, from] of at) {
+    const e = de >> 1; const l = edges.length[e];
+    if (from + l < near || rank(e) > least) continue;
+    const a = roads.pointAlong(e, de & 1 ? l : 0); const ax = a[0]; const az = a[1]; const b = roads.pointAlong(e, de & 1 ? 0 : l);
+    if (Math.hypot(b[0] - x, b[1] - z) < Math.hypot(ax - x, az - z) + l * 0.4) continue;                          // it does not lead away
+    out.push({ de, edge: e, from, s0: de & 1 ? l : 0, s1: de & 1 ? 0 : l });
+  }
+  return out.sort((p, q) => rank(p.edge) - rank(q.edge) || p.from - q.from);
 }
 
 /**

@@ -7,8 +7,8 @@
  * Works on Lambert (Low) and, from medium up, on Physical with a clear coat. Three variants:
  *   `solid`   near models, without blending and without `discard`, so that a phone's GPU skips what is hidden
  *   `body`    coarse models in one draw call: blended, lettering and glass come last, all other fragments have alpha 1
- *   `glass`   the same program without writing depth: what lies on a near model (contact shadow, lettering, panel gaps, light
- *             on the road), and see-through glass
+ *   `glass`   the same program without writing depth: what lies on a near model (contact shadow, lettering, panel gaps),
+ *             and see-through glass
  * The fragment shader is in `surfaces.js`.
  */
 import { DoubleSide, ShaderChunk, Vector3 } from 'three';
@@ -20,11 +20,11 @@ import { FRAGMENT_COLOR, FRAGMENT_HEAD, FRAGMENT_LOW, OPAQUE, PHYSICAL, reflecti
 export const STRIDE = 24;
 export const SLOT = {
   iPaint: 0,    // linear colour, finish and dirt (packPaint)
-  iLampA: 4,    // head and daytime lamps (packPair), tail, brake, reverse
+  iLampA: 4,    // head, daytime and fog lamps (packThree), tail, brake, reverse
   iLampB: 8,    // indicators (packPair), seats taken (bit mask), siren and steady beacons (packPair), damage
   iPose: 12,    // steer of the front wheels (packSteer), spin of wheels 1…3
   iTravel: 16,  // suspension of wheels 1…4
-  iMisc: 20,    // plate, seed, contact shadow + wheel blur + light on the road (packThree), spin of wheel 4
+  iMisc: 20,    // plate, seed, contact shadow + wheel blur (packPair), spin of wheel 4
 };
 
 const STEER_UNIT = 1 / 1700;                                  // radians; 0.2 mm at the tread of a car
@@ -51,6 +51,7 @@ varying vec3 vVehUv;
 varying vec3 vVehCol;
 varying vec4 vVehSky;
 uniform samplerCube uEnvMap;
+uniform float uVehRows;                                       // pixels of the picture from top to bottom
 flat varying vec4 vVehMat;
 flat varying vec4 vVehPaint;
 flat varying vec4 vVehInfo;
@@ -124,11 +125,10 @@ const vertexTransform = /* glsl */`
     float lampLevel = 0.0;
     int lamp = int(aMat.y + 0.5);
     float head = mod(iLampA.x, 256.0) / 255.0;
-    float day = floor(iLampA.x / 256.0) / 255.0;
-    if (aMat.x > 16.5) lampLevel = floor(iMisc.z / 65536.0) / 255.0;
-    else if (aMat.x > 15.5) lampLevel = mod(floor(iMisc.z / 256.0), 256.0) / 255.0;
+    float day = mod(floor(iLampA.x / 256.0), 256.0) / 255.0;
+    if (aMat.x > 15.5) lampLevel = floor(iMisc.z / 256.0) / 255.0;
     else if (aMat.x > 14.5) lampLevel = iLampA.y;
-    else if (aMat.x > 4.5 && aMat.x < 5.5) lampLevel = mod(floor(iMisc.z / 256.0), 256.0) / 255.0;
+    else if (aMat.x > 4.5 && aMat.x < 5.5) lampLevel = floor(iMisc.z / 256.0) / 255.0;
     else if (lamp == 1 || lamp == 10) lampLevel = min(head, 0.99) + floor(max(day, head) * 20.0 + 0.5);   // two in one: whole part and fraction
     else if (lamp == 2) lampLevel = min(iLampA.y, 0.99) + floor(iLampA.z * 20.0 + 0.5);
     else if (lamp == 3) lampLevel = floor(iLampA.z * 20.0 + 0.5);
@@ -137,12 +137,24 @@ const vertexTransform = /* glsl */`
     else if (lamp == 6) lampLevel = floor(iLampB.x / 256.0) / 255.0;
     else if (lamp == 7 || lamp == 8) lampLevel = mod(iLampB.z, 256.0) > 0.5 ? 1.0 + mod(iLampB.z, 256.0) / 255.0 : floor(iLampB.z / 256.0) / 255.0;
     else if (lamp == 11) lampLevel = max(day * 0.6, head);
+    else if (lamp == 12 || lamp == 13) lampLevel = floor(iLampA.x / 65536.0) / 255.0;
     vVehMat = vec4(aMat.x, aMat.y, aCol.a, lampLevel);
   }
   vVehPaint = iPaint;
   vVehInfo = vec4(iMisc.xy, mod(iMisc.z, 256.0) / 255.0, iLampB.w);
+  if (aMat.x > 13.5 && aMat.x < 14.5) {                       // a panel gap: its band is never narrower than 2.5 pixels, its line fades instead
+    mat4 view = modelViewMatrix;
+    #ifdef USE_INSTANCING
+      view = view * instanceMatrix;
+    #endif
+    vec3 across = normalize(aCol.rgb * 2.0 - 1.0); vec3 seen = (view * vec4(transformed, 1.0)).xyz; float far = max(length(seen), 0.1);
+    float wide = aExtra.z * length(cross(mat3(view) * across, seen / far)) / far * projectionMatrix[1][1] * 0.5 * uVehRows;
+    float grow = clamp(2.5 / max(wide, 0.01), 1.0, 6.0);
+    transformed += across * ((aExtra.y - 0.5) * aExtra.z * (grow - 1.0)) + normal * (0.0012 * (grow - 1.0));
+    vVehUv.z *= grow; vVehCol = vec3(0.0036);
+  }
   transformed = vehPlace(transformed);
-  if (aMat.x > 15.5 && vVehMat.w < 0.01) transformed = vec3(0.0, 0.5, 0.0);   // wheels that do not blur, lamps that are off
+  if (aMat.x > 15.5 && vVehMat.w < 0.01) transformed = vec3(0.0, 0.5, 0.0);   // wheels that do not blur
 `;
 
 /**
@@ -160,15 +172,17 @@ export function createMaterial(ctx, atlas, variant = 'body', cube = null) {
   material.name = 'vehicles.' + variant;
   const define = (variant === 'solid' ? '#define VEH_SOLID\n' : '') + (low ? '' : '#define VEH_CUBE\n');
   const vehNear = { value: 1e6 };                             // `Library.handover`
+  const vehRows = { value: 720 };                             // `Library.handover`
+  material.userData.vehRows = vehRows;
   const vehRich = { value: 1 };                               // `Library.handover`, too
   material.userData.vehNear = vehNear;
   material.userData.vehRich = vehRich;
-  const street = low ? null : cube ?? { uVehCube: u.uEnvMap, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: Array.from({ length: 6 }, () => new Vector3()) } };
+  const street = low ? null : cube ?? { uVehCube: u.uEnvMap, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: Array.from({ length: 6 }, () => new Vector3()) }, uVehCubeFar: { value: new Array(6).fill(14) } };
   material.forceSinglePass = true;                            // both sides in one draw call
   gfx.extendMaterial(material, {
     key: 'vehicles' + (variant === 'solid' ? '.solid' : ''),
     uniforms: {
-      uVehAtlas: { value: atlas }, uVehNear: vehNear, uVehRich: vehRich, uEnvMap: u.uEnvMap, uTime: u.uTime, uNight: u.uNight, uWetness: u.uWetness, uRain: u.uRain,
+      uVehAtlas: { value: atlas }, uVehNear: vehNear, uVehRich: vehRich, uVehRows: vehRows, uEnvMap: u.uEnvMap, uTime: u.uTime, uNight: u.uNight, uWetness: u.uWetness, uRain: u.uRain,
       uSunDir: u.uSunDir, uSunColor: u.uSunColor, uSunIntensity: u.uSunIntensity, ...street,
     },
     vertexHead, vertexTransform, fragmentHead: define + FRAGMENT_HEAD, fragmentColor: FRAGMENT_COLOR + (low ? FRAGMENT_LOW : ''),

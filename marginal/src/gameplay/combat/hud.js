@@ -1,0 +1,154 @@
+/**
+ * What combat draws over the view: the sight (four corners of a tile and a dot), a short red edge when he is hit, with a wedge towards where it came from,
+ * and the touch buttons that core does not have: aim, weapon, reload on foot, fire and weapon in a vehicle. Ammunition, health and the row of weapons are `ui`'s.
+ */
+import { SIZES, controlRects } from '../../core/input/layout.js';
+import { clamp } from './rules.js';
+
+const ICONS = {
+  aim: '<path d="M4 4h6v2.4H6.4V10H4zm10 0h6v6h-2.4V6.4H14zM4 14h2.4v3.6H10V20H4zm13.6 0H20v6h-6v-2.4h3.6zM12 10a2 2 0 110 4 2 2 0 010-4z"/>',
+  weapon: '<path d="M3 7h16v3h2v2h-9l-1 3H8.6L7.4 20H3.6L5 12H3zm13 8l4 3-4 3v-2h-4v-2h4z"/>',
+  reload: '<path d="M12 4a8 8 0 017.7 5.8l1.8-.6-2 5-4.4-3 1.9-.6A5.5 5.5 0 007 9.7L4.9 8.3A8 8 0 0112 4zM4.5 9.8l4.4 3-1.9.6A5.5 5.5 0 0017 14.3l2.1 1.4A8 8 0 014.3 14.2l-1.8.6zM10.8 9.5h2.4v5h-2.4z"/>',
+  fire: '<path d="M3 8h13v2h5v3h-9l-1 2.5H8.4L7.2 20H3.6L5 12H3zM18 3l1 3.4L16.5 7zm4 2l-1.8 2.8L19.4 5z"/>',
+};
+const CSS = `
+#combat{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#combat .sight{position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity .12s;color:#fff;will-change:transform}
+#combat .sight.on{opacity:1}
+#combat .sight.threat{color:#F08A5D}
+#combat .sight i{position:absolute;width:7px;height:7px;box-sizing:border-box;border:0 solid currentColor;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 1px rgba(0,0,0,.7))}
+#combat .sight i:nth-child(1){border-width:2px 0 0 2px;right:var(--g);bottom:var(--g)}
+#combat .sight i:nth-child(2){border-width:2px 2px 0 0;left:var(--g);bottom:var(--g)}
+#combat .sight i:nth-child(3){border-width:0 0 2px 2px;right:var(--g);top:var(--g)}
+#combat .sight i:nth-child(4){border-width:0 2px 2px 0;left:var(--g);top:var(--g)}
+#combat .sight b{position:absolute;left:-1.5px;top:-1.5px;width:3px;height:3px;background:currentColor;box-shadow:0 0 2px #000}
+#combat .sight.held i{width:11px;height:11px}
+#combat .sight.met::after{content:"";position:absolute;left:-9px;top:-9px;width:18px;height:18px;background:linear-gradient(45deg,transparent 46%,#fff 46% 54%,transparent 54%),linear-gradient(-45deg,transparent 46%,#fff 46% 54%,transparent 54%);clip-path:polygon(0 0,35% 0,35% 35%,65% 35%,65% 0,100% 0,100% 100%,65% 100%,65% 65%,35% 65%,35% 100%,0 100%)}
+#combat .sight.fell::after{filter:sepia(1) saturate(6) hue-rotate(-20deg)}
+#combat .hurt{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at center,transparent 52%,rgba(178,44,24,.62) 100%)}
+#combat .from{position:absolute;left:50%;top:50%;width:0;height:0;opacity:0}
+#combat .from::after{content:"";position:absolute;left:-34px;top:calc(-1*min(30cqh,30cqw));width:68px;height:12px;background:#D2492A;clip-path:polygon(0 100%,12% 30%,50% 0,88% 30%,100% 100%,50% 45%)}
+#touch button[data-arm][hidden]{display:none}
+#touch button[data-arm=fire]{background:rgba(196,104,63,.55)}
+#app[data-layout=tall] #touch button[data-arm=fire]{background:#A8542F}
+#touch button[data-arm].set{background:#F3EBD2;border-color:#F3EBD2}#touch button[data-arm].set svg{fill:#1F4E8C}
+#app.armed-ride[data-layout=wide] #hud .station{margin-left:var(--arms-w,0px)}
+`;
+
+/**
+ * Where the buttons go. @param {Record<string, { x, y, w, h }>} r rectangles of core's controls
+ * @param {{ tall: boolean, context: 'foot'|'vehicle', left: boolean, w: number }} o @returns {Record<string, { x, y, w, h }>}
+ */
+export function armRects(r, { tall, context, left, w }) {
+  const out = {}; const GAP = 8; const side = left ? 1 : -1;
+  if (context === 'foot') {
+    const { jump, attack } = r;
+    if (!jump) return out;
+    const top = Math.min(jump.y, attack.y);
+    out.aim = { x: jump.x + jump.w / 2 - 28, y: top - GAP - 56, w: 56, h: 56 };
+    out.weapon = { x: out.aim.x + side * (GAP + 52) + (left ? 4 : 0), y: top - GAP - 52, w: 52, h: 52 };
+    out.reload = { x: out.weapon.x + side * (GAP + 48) + (left ? 4 : 0), y: top - GAP - 48, w: 48, h: 48 };
+    return out;
+  }
+  if (!tall && r.horn) {
+    const at = r.horn;
+    out.fire = { x: at.x - side * (at.w + GAP), y: at.y - 2, w: 60, h: 60 };
+    if (left) out.fire.x = at.x - GAP - 60;
+    out.weapon = { x: left ? out.fire.x - GAP - 48 : out.fire.x + 60 + GAP, y: at.y + 4, w: 48, h: 48 };
+    return out;
+  }
+  // The deck: over the steering when there is room, else at the lower edge of the view, clear of the button for the radio.
+  const steer = r.steerL ? { x: Math.min(r.steerL.x, r.steerR.x), y: r.steerL.y } : r.slider;
+  if (!steer) return out;
+  const row = r.pause ? r.pause.y + r.pause.h : 66;
+  const room = steer.y - row - 2 * GAP;
+  if (room >= 52) { const s = clamp(room, 52, 60); out.fire = { x: steer.x, y: steer.y - GAP - s, w: s, h: s }; out.weapon = { x: steer.x + s + GAP, y: steer.y - GAP - 48, w: 48, h: 48 }; } else {
+    const x = left ? w - 14 - 60 : 14; out.fire = { x, y: -140, w: 60, h: 60 }; out.weapon = { x: left ? x - GAP - 48 : x + 60 + GAP, y: -134, w: 48, h: 48 };
+  }
+  return out;
+}
+
+export class CombatHud {
+  /** @param {object} on what the buttons do: `aim(down)`, `weapon()`, `holster()`, `reload()`, `fire(down)`, `drag(dx, dy, now)`, `lift()` */
+  constructor(ctx, on) {
+    this.ctx = ctx; this.on = on; this.off = []; this.buttons = {}; this.seen = ''; this.hurt = 0; this.met = 0; this.rects = {};
+    const make = (tag, name, parent) => { const e = document.createElement(tag); if (name) e.className = name; parent.append(e); return e; };
+    this.el = make('div', '', ctx.uiRoot); this.el.id = 'combat';
+    make('style', '', this.el).textContent = CSS;
+    this.red = make('div', 'hurt', this.el); this.from = make('div', 'from', this.el);
+    this.sight = make('div', 'sight', this.el); for (const t of ['i', 'i', 'i', 'i', 'b']) make(t, '', this.sight);
+    this.pad = ctx.uiRoot.querySelector('#touch'); this.area = this.pad?.querySelector('.area') ?? null;
+    if (this.area) this._touch(make);
+  }
+
+  _listen(target, type, fn, o) { target.addEventListener(type, fn, o); this.off.push(() => target.removeEventListener(type, fn, o)); }
+
+  _touch(make) {
+    for (const id of Object.keys(ICONS)) {
+      const b = make('button', '', this.area); b.type = 'button'; b.tabIndex = -1; b.dataset.arm = id; b.hidden = true; b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>`;
+      this.buttons[id] = b; let finger = null; let held = 0;
+      this._listen(b, 'pointerdown', (e) => {
+        e.stopPropagation(); if (e.cancelable) e.preventDefault();
+        if (finger !== null) return;
+        finger = e.pointerId; try { b.setPointerCapture(finger); } catch { /* it is gone already */ }
+        b.classList.add('on'); held = 0;
+        if (id === 'aim') this.on.aim(); else if (id === 'reload') this.on.reload(); else if (id === 'fire') this.on.fire(true); else held = setTimeout(() => { held = 0; this.on.holster(); }, 450);
+      });
+      const up = (e) => {
+        e.stopPropagation(); if (e.pointerId !== finger) return;
+        finger = null; b.classList.remove('on');
+        if (id === 'fire') this.on.fire(false);
+        if (held) { clearTimeout(held); held = 0; if (e.type === 'pointerup') this.on.weapon(); }
+      };
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) this._listen(b, type, up);
+      this._listen(b, 'pointermove', (e) => e.stopPropagation());
+    }
+    // The thumb on core's button for a blow: it fires, and by moving it aims.
+    let thumb = null;
+    this._listen(this.pad, 'pointerdown', (e) => { if (thumb === null && e.target.closest?.('[data-touch=attack]')) thumb = { id: e.pointerId, x: e.clientX, y: e.clientY }; }, true);
+    this._listen(this.pad, 'pointermove', (e) => { if (thumb?.id !== e.pointerId) return; this.on.drag(e.clientX - thumb.x, e.clientY - thumb.y, e.timeStamp / 1000); thumb.x = e.clientX; thumb.y = e.clientY; });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) this._listen(this.pad, type, (e) => { if (thumb?.id === e.pointerId) { thumb = null; this.on.lift(); } });
+    this._label(); this.offWords = this.ctx.events.on('i18n:change', () => this._label());
+  }
+
+  _label() { for (const [id, b] of Object.entries(this.buttons)) b.setAttribute('aria-label', this.ctx.t('combat.button.' + id)); }
+
+  /** @param {{ context: string, show: string[], set: string[] }} o which buttons are there, and which are switched on */
+  arrange({ context, show, set }) {
+    if (!this.area) return;
+    const { input, config } = this.ctx; const { view } = input;
+    const on = input.device === 'touch' && view && (context === 'foot' || context === 'vehicle') ? show : [];
+    const key = [on.join(), set.join(), context, view?.version, input.offerVersion, config.get('touch.size', 1), config.get('touch.left', false), config.get('touch.scheme')].join('|');
+    if (key === this.seen) return;
+    this.seen = key;
+    const tall = view?.deck > 0; const left = config.get('touch.left', false) === true;
+    const rects = this.rects = on.length ? armRects(controlRects({ w: view.w, h: tall ? view.deck : view.h, inset: view.inset, tall, context, scheme: config.get('touch.scheme') === 'stick' ? 'stick' : 'buttons', size: SIZES[config.get('touch.size', 1)] || 1, left }), { tall, context, left, w: view.w }) : {};
+    for (const [id, b] of Object.entries(this.buttons)) {
+      const r = on.includes(id) ? rects[id] : null; b.hidden = !r; b.classList.toggle('set', set.includes(id));
+      if (r) b.style.cssText = `left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px;width:${r.w}px;height:${r.h}px`;
+    }
+    const app = document.getElementById('app');
+    app?.classList.toggle('armed-ride', context === 'vehicle' && on.length > 0); app?.style.setProperty('--arms-w', left ? '0px' : '124px');
+  }
+
+  /** @param {{ x: number, y: number, gap: number, threat: boolean, held: boolean } | null} o px in the view */
+  aimAt(o) {
+    const { sight } = this;
+    sight.classList.toggle('on', Boolean(o)); if (!o) return;
+    sight.style.transform = `translate(${o.x.toFixed(1)}px,${o.y.toFixed(1)}px)`; sight.style.setProperty('--g', o.gap.toFixed(1) + 'px');
+    sight.classList.toggle('threat', o.threat); sight.classList.toggle('held', o.held);
+  }
+
+  /** A round of his has met somebody. */
+  mark(fell) { this.met = fell ? 0.3 : 0.14; this.sight.classList.add('met'); this.sight.classList.toggle('fell', fell); }
+
+  /** @param {number} amount health lost @param {number|null} angle where it came from, from the middle of the picture, + right */
+  wound(amount, angle) { this.hurt = Math.min(1, Math.max(this.hurt, 0.35 + amount / 45)); this.angle = angle; this.from.style.transform = `rotate(${angle ?? 0}rad)`; }
+
+  frame(dt) {
+    if (this.met > 0 && (this.met -= dt) <= 0) this.sight.classList.remove('met', 'fell');
+    if (this.hurt > 0 || this.shown) { this.hurt = Math.max(0, this.hurt - dt * 1.9); this.shown = this.hurt > 0; this.red.style.opacity = this.hurt.toFixed(3); this.from.style.opacity = this.angle === null ? '0' : Math.min(1, this.hurt * 1.6).toFixed(3); }
+  }
+
+  dispose() { for (const f of this.off.splice(0)) f(); this.offWords?.(); for (const b of Object.values(this.buttons)) b.remove(); this.el.remove(); document.getElementById('app')?.classList.remove('armed-ride'); }
+}

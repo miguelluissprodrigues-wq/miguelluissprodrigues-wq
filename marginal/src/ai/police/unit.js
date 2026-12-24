@@ -5,7 +5,7 @@
  */
 import { KINDS, POLICE } from '../../content/police.js';
 import { routeTrack } from '../traffic/driver.js';
-import { aimAt, keepTo, pedals } from './helm.js';
+import { aimAt, hyp, keepTo, pedals } from './helm.js';
 import { PLACES, Trail, avoid, holdSpeed, pitAim } from './pursuit.js';
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -13,7 +13,8 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const DIRECT = 34;                       // m within which he drives at what he sees
 const GRIP = 6.4;                        // m/s² he takes a bend with
 const P = { x: 0, y: 0, z: 0 }; const Q = { x: 0, y: 0, z: 0, w: 1 }; const V = { x: 0, y: 0, z: 0 };
-const WAY = { side: 0, slow: Infinity, at: Infinity }; const ME = {}; const AIM = { x: 0, z: 0 }; const ANY = { maxDist: 90, connected: true }; const BACK = {};
+const WAY = { side: 0, slow: Infinity, at: Infinity }; const ME = {}; const AIM = { x: 0, z: 0 }; const ANY = { maxDist: 90, connected: true }; const BACK = {}; const ANYHOW = {};
+const goalOf = (x, z, y) => (Number.isFinite(y) ? { x, z, y } : { x, z });
 
 export class Unit {
   /** @param {object} sys see index.js @param {string} kind of `KINDS` @param {object} vehicle @param {object|null} driver a scripted driver of `traffic` */
@@ -28,8 +29,8 @@ export class Unit {
     this.sees = false; this.clear = false; this.open = false;
     this.input = { throttle: 0, brake: 0, steer: 0, handbrake: 0, off: 0, turn: 0 };
     this.firm = true; this.beside = 0; this.jam = 0; this.back = 0; this.backSteer = 0; this.lane = null;
-    this.aim = { x: 0, z: 0 };
-    this.to = null; this.since = 9; this.pit = 0; this.pitWait = 3 + (this.id % 3); this.age = 0; this.how = '';
+    this.aim = { x: 0, z: 0 }; this.why = { want: 0, side: 0, at: 0, off: 0 };
+    this.to = null; this.since = 9; this.pit = 0; this.age = 0; this.how = '';
     this.still = 0; this.out = [];
     vehicle.police = this;
     for (let i = 1; i < Math.min(this.def.crew, vehicle.seats.length); i++) vehicle.setOccupant(i, 'dummy');
@@ -64,11 +65,10 @@ export class Unit {
    * By the streets. A real vehicle follows the lanes of its way as fast as the bends allow; where there is nothing solid to drive on yet,
    * and for a quiet drive by the rules, the scripted driver does it by himself. @param {number} speed km/h
    */
-  road(x, z, speed, { lawful = false, y } = {}) {
+  road(x, z, speed, { lawful = false, y } = ANYHOW) {
     this.how = 'road';
-    const goal = { x, z, ...(Number.isFinite(y) ? { y } : {}) };
     const { to } = this;
-    const moved = to ? Math.hypot(to.x - x, to.z - z) : Infinity;
+    const moved = to ? hyp(to.x - x, to.z - z) : Infinity;
     if (lawful || this.vehicle.mode === 'rails' || !this.firm) {
       this.lane = null;
       const running = this.driver.order === 'drive';
@@ -76,13 +76,13 @@ export class Unit {
       if (!running && this.since < 0.7) return;
       if (!this.sys.mayPlan()) return;
       this.since = 0; this.to = { x, z };
-      this.driver.driveTo(goal, { speed, lawful });
+      this.driver.driveTo(goalOf(x, z, y), { speed, lawful });
       return;
     }
     let i = this.lane ? this.lane.near(this.x, this.z, 9) : -1;
     if (((i < 0 || moved > 10 + this.d * 0.12) && this.since > (i < 0 ? 0.5 : 1.4)) && this.sys.mayPlan()) {
       this.since = 0;
-      const { world } = this.sys.ctx; const from = { x: this.x, z: this.z, y: this.y };
+      const { world } = this.sys.ctx; const from = { x: this.x, z: this.z, y: this.y }; const goal = goalOf(x, z, y);
       // The street he is on, in the direction he faces if it is near; put off the road, any street and any direction.
       const near = world.roads.nearestEdge(this.x, this.z, { maxDist: 12, heading: this.heading, headingTol: 1.7, y: this.y, connected: true });
       let way = null;
@@ -121,7 +121,7 @@ export class Unit {
     this.beside += clamp(WAY.side - this.beside, -0.07, 0.07);
     keepTo(vehicle, this, line.pts, i, this.beside, want, this.input);
     if (this.input.turn > 1.1) { const q = line.pts[Math.min(line.pts.length - 1, i + Math.round(8 / line.step))]; aimAt(vehicle, this, q.x, q.z, Math.min(want, 5), this.input); }
-    this.why = { want, side: WAY.side, at: WAY.at, off: this.input.off };
+    const { why } = this; why.want = want; why.side = WAY.side; why.at = WAY.at; why.off = this.input.off;
     this._drive();
   }
 
@@ -164,14 +164,14 @@ export class Unit {
     avoid(ME, AIM, this.sys.things(this.vehicle, him), WAY);
     v = Math.min(v, WAY.slow);
     if (WAY.side) {
-      const l = Math.hypot(x - this.x, z - this.z) || 1; const fx = (x - this.x) / l; const fz = (z - this.z) / l;
+      const l = hyp(x - this.x, z - this.z) || 1; const fx = (x - this.x) / l; const fz = (z - this.z) / l;
       const a = clamp(WAY.at, 5, 22);
       x = this.x + fx * a - fz * WAY.side; z = this.z + fz * a + fx * WAY.side;
     }
     // A sharp turn from where he looks now needs less speed.
     const off = Math.abs(wrap(Math.atan2(x - this.x, this.z - z) - this.heading));
     if (off > 0.5) v = Math.min(v, off > 1.3 ? 5 : 9);
-    this.why = { want: v, side: WAY.side, at: WAY.at, off };
+    const { why } = this; why.want = v; why.side = WAY.side; why.at = WAY.at; why.off = off;
     this.aim.x = x; this.aim.z = z;
     this.steer(x, z, v);
   }
@@ -180,18 +180,18 @@ export class Unit {
 
   /** @param {number} h s @param {object} him see `target` in index.js @param {object} rules row of RESPONSE */
   pursue(h, him, rules) {
-    const top = this.def.speed / 3.6;
+    const top = this.def.speed / 3.6; const skill = rules.skill ?? 1;
     const { trail } = this.sys;
-    this.pitWait -= h;
     if (this.vehicle.mode === 'rails' || !this.firm) { this.road(him.x, him.z, this.def.speed, { y: him.y }); return; }
     if (!him.vehicle) { this._onFoot(him); return; }
-    if (this.open && this.d < DIRECT) { this._round(h, him, rules, top); return; }
+    // Straight at him: whoever dares less keeps to the way he took as long as he is quick, and loses ground in each bend.
+    if (this.open && this.d < (him.speed > 7 && this.pit <= 0 ? DIRECT * skill * skill : DIRECT)) { this._round(h, him, rules, top); return; }
     const i = trail.near(this.x, this.z, POLICE.crumbs.reach);
     if (i >= 0 && trail.pts[i].wheels) {
       this.how = 'trail';
       const left = trail.left(i);
-      const most = Math.min(top, left < 14 && !this.clear ? 9 : top, him.speed + Math.sqrt(2 * (this.vehicle.tuning.lean ? 1.6 : 3.5) * Math.max(0, this.d - 6)) + 1);
-      this._line(trail, i, most, GRIP, him.vehicle);
+      const most = Math.min(top, left < 14 && !this.clear ? 9 : top, him.speed + Math.sqrt(2 * (this.vehicle.tuning.lean ? 1.6 : 3.5) * skill * Math.max(0, this.d - 6)) + 1);
+      this._line(trail, i, most, GRIP * skill, him.vehicle);
       return;
     }
     const p = this.sys.meet(this.d);
@@ -207,12 +207,11 @@ export class Unit {
     let { a, s } = PLACES[this.place];
     const his = him.speed;
     const flat = him.vehicle.spec.dims.length / 2 + this.vehicle.spec.dims.length / 2;
-    if (this.place === 'behind') a = -(flat + (his > 6 ? 2.6 + his * 0.16 : 1.4));
+    if (this.place === 'behind') { const shy = 1 - (rules.skill ?? 1); a = -(flat + (his > 6 ? 2.6 + his * (0.16 + 2 * shy) : 1.4 + 7 * shy)); }      // who dares less keeps further off, and leaves him room to back out
     else if (this.place === 'tail' || this.place === 'second') a -= his * 0.35;
     else if (this.place === 'front') a = flat + (his > 6 ? 5 : 1.6);
     // ---- pushing: at the corner of his car, or into the back of it
-    const may = rules.pit && this.def.role !== 'shadow' && his > pit.from && his < pit.to && this.pitWait <= 0;
-    if (this.pit > 0) { this.pit -= h; if (this.pit <= 0) this.pitWait = pit.every; } else if (may && along < 1 && along > -12 && this.place !== 'front') this.pit = 2.6;
+    if (this.pit > 0) this.pit -= h; else if (rules.pit && this.def.role !== 'shadow' && his > pit.from && his < pit.to && along < 1 && along > -12 && this.place !== 'front' && this.sys.mayPush(rules.pit)) this.pit = 2.6;
     if (this.pit > 0) {
       const g = pitAim(along, side);
       const gap = g.a - along;
@@ -225,12 +224,12 @@ export class Unit {
     const px = him.x + fx * a + rx * s; const pz = him.z + fz * a + rz * s;
     const gap = a - along;
     if (his < 2) {
-      const left = Math.hypot(px - this.x, pz - this.z);
+      const left = hyp(px - this.x, pz - this.z);
       if (left < 1.8 || this.d < flat * 0.8 + 1.2 || (this.place === 'behind' && gap < 0.8 && Math.abs(side) < 3)) { this.stop(); return; }
       this._go(px, pz, clamp(Math.sqrt(2 * 2.5 * left), 1.5, 11), him.vehicle);
       return;
     }
-    const v = holdSpeed(gap, his, top);
+    const v = his + (holdSpeed(gap, his, top) - his) * (gap > 0 ? rules.skill ?? 1 : 1);
     const lead = clamp(6 + this.v * 0.5, 7, 22);
     const x = px + fx * Math.max(0, lead - Math.max(0, gap)); const z = pz + fz * Math.max(0, lead - Math.max(0, gap));
     this._go(x, z, v, him.vehicle);
@@ -268,7 +267,7 @@ export class Unit {
   }
 
   /** How fast it goes over the ground, whatever the wheels say. */
-  get rush() { const u = this.vehicle.body?.linvel(V); return u ? Math.hypot(u.x, u.z) : 0; }
+  get rush() { const u = this.vehicle.body?.linvel(V); return u ? hyp(u.x, u.z) : 0; }
 
   /** It is no unit of ours any more. */
   drop() {

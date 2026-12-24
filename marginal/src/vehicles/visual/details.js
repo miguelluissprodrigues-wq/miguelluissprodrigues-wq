@@ -107,6 +107,13 @@ export function ribbon(b, surface, points, width, s, { off = 0.003, step = 0.07,
   const k = b.chunk(60);
   k.drape = drape;
   let last = null;
+  // A gap carries the direction across it in its colour, so that the shader can keep it wide enough for the pixels of the screen.
+  const styled = s.mat === MAT.seam ? (now) => {
+    const at = (v) => [k.pos[3 * v], k.pos[3 * v + 1], k.pos[3 * v + 2]];
+    const [p, q, r, t] = [last[1], now[1], last[0], now[0]].map(at);
+    const d = p.map((v, i) => r[i] + t[i] - v - q[i]); const l = Math.hypot(...d) || 1;
+    return { ...s, rgb: d.map((v) => Math.round((v / l * 0.5 + 0.5) * 255)) };
+  } : () => s;
   for (let i = 0; i < pts.length; i++) {
     const a = pts[Math.max(0, i - 1)]; const c = pts[Math.min(pts.length - 1, i + 1)];
     const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
@@ -114,8 +121,8 @@ export function ribbon(b, surface, points, width, s, { off = 0.003, step = 0.07,
     const p = (-(c[1] - a[1]) / l) * w; const q = ((c[0] - a[0]) / l) * w;
     const now = [k.v(...surface.at(pts[i][0] + p, pts[i][1] + q, off), 0, 1, width), k.v(...surface.at(pts[i][0] - p, pts[i][1] - q, off), 0, 0, width)];
     if (last) {
-      if (surface.hand > 0) k.quad(last[1], now[1], now[0], last[0], s);
-      else k.quad(last[0], now[0], now[1], last[1], s);
+      if (surface.hand > 0) k.quad(last[1], now[1], now[0], last[0], styled(now));
+      else k.quad(last[0], now[0], now[1], last[1], styled(now));
     }
     last = now;
   }

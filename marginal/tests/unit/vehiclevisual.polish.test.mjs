@@ -17,7 +17,7 @@ for (const [livery, types] of Object.entries(LIVERIES)) {
     test(`${id} as ${livery}: blue lamps on both sides, inside its bounds and the budget`, () => {
       const name = modelName(id, livery);
       assert.equal(entryOf(name), VEHICLES[id]);
-      for (const [level, most] of [['hero', 60000], ['near', 16500], ['mid', 4500], ['far', 800]]) {
+      for (const [level, most] of [['hero', 60000], ['near', 16000], ['mid', 4500], ['far', 800]]) {
         const m = buildModel(name, level);
         assert.ok(m.main / 3 <= most, `${level}: ${m.main / 3} triangles`);
         const lamps = new Set();
@@ -47,9 +47,13 @@ test('the reflection cube: at most two faces a frame, after a jump too; the made
   const ctx = { scene, renderer: { coordinateSystem: 2000 }, time: { now: 0 }, gfx: { track() {}, untrack() {}, requestSceneRender: (o) => asked.push(o) } };
   const cube = new StreetCube(ctx, 16); const car = new Object3D(); const me = {};
   const on = () => cube.uniforms.uVehCubeOn.value;
+  const places = () => cube.uniforms.uVehCubeAt.value.map((v) => v.toArray());
   const frame = () => {
+    const old = places();
     asked = []; ctx.time.now += 1 / 60; cube.follow(me, car);
+    assert.deepEqual(places(), old, 'the picture of this frame still finds the old faces where they were drawn');
     for (const o of asked) { o.before(); assert.equal(hidden.visible, false); o.after(); assert.equal(hidden.visible, true); }
+    for (const o of asked) assert.ok(cube.uniforms.uVehCubeAt.value[o.face].distanceTo(car.position) < 1, 'and the next one the new faces');
     assert.ok(asked.length <= 2, `${asked.length} faces`);
     return asked.map((o) => o.face);
   };

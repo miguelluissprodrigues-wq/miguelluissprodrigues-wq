@@ -19,6 +19,7 @@ uniform samplerCube uEnvMap;
   uniform samplerCube uVehCube;                               // the street round the followed car
   uniform float uVehCubeOn;
   uniform vec3 uVehCubeAt[6];                                  // where each face was drawn: they are a few frames apart
+  uniform float uVehCubeFar[6];                                // and how far the houses are on that side
 #endif
 uniform float uVehRich;                                       // 1 on high and ultra: rough metal mirrors a blurred sky of its own
 uniform float uVehNear;                                       // metres at which near models end
@@ -77,10 +78,11 @@ vec3 vehStreet(vec3 R, float rough) {
   #ifdef VEH_CUBE
     vec3 seen = vec3(0.0);
     if (uVehCubeOn > 0.0) {
-      // The ray starts beside the middle of the cube: follow it to the road, or to houses some 14 m away. Each face knows where it
+      // The ray starts beside the middle of the cube: follow it to the road, or to the houses on that side. Each face knows where it
       // was drawn, so that none lags behind the others.
-      vec3 o = vGfxWorldPos - uVehCubeAt[vehFace(R)];
-      float along = R.y < -0.02 ? min((o.y + 0.95) / -R.y, 14.0) : 14.0;
+      int side = vehFace(R);
+      vec3 o = vGfxWorldPos - uVehCubeAt[side]; float far = uVehCubeFar[side];
+      float along = R.y < -0.02 ? min((o.y + 0.95) / -R.y, far) : far;
       vec3 to = vGfxWorldPos + R * along;
       seen = min(textureLod(uVehCube, to - uVehCubeAt[vehFace(to - vGfxWorldPos + o)], max(rough - 0.045, 0.0) * 8.0).rgb, vec3(6.0));
       seen *= mix(1.0, mix(0.2, 1.0, smoothstep(0.1, 1.8, reach)), smoothstep(0.02, -0.05, R.y));   // the car's own shadow lies there
@@ -201,9 +203,9 @@ float vehTail(int style, vec2 q, float r, float s) {
 }
 `;
 
-//                      paint fixed trim  glass chrom rubbr rim   inter lens  text  grill under cloth blob  seam  plate blur  beam
-const ROUGH = 'float[18](0.5,  0.5,  0.55, 0.03, 0.06, 0.88, 0.3,  0.8,  0.2,  0.35, 0.45, 0.95, 0.9,  1.0,  0.9,  0.4,  0.4,  1.0)';
-const METAL = 'float[18](0.0,  0.0,  0.0,  0.0,  1.0,  0.0,  0.9,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.6,  0.0)';
+//                      paint fixed trim  glass chrom rubbr rim   inter lens  text  grill under cloth blob  seam  plate blur
+const ROUGH = 'float[17](0.5,  0.5,  0.55, 0.03, 0.06, 0.88, 0.3,  0.8,  0.2,  0.35, 0.45, 0.95, 0.9,  1.0,  0.9,  0.4,  0.4)';
+const METAL = 'float[17](0.0,  0.0,  0.0,  0.0,  1.0,  0.0,  0.9,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.6)';
 
 export const FRAGMENT_COLOR = /* glsl */`
   int vehM = int(vVehMat.x + 0.5);
@@ -313,20 +315,27 @@ export const FRAGMENT_COLOR = /* glsl */`
       vec2 uv = vVehUv.xy;
       int style = int(vVehMat.z * 255.0 + 0.5);
       bool rear = vehLamp == 2 || vehLamp == 3;
-      if (vehDamage > 0.3 && vehLamp > 0 && vehLamp < 11) {   // the four corners fail one after the other: dark, with a cracked cover
-        float dead = step(0.35 + 0.6 * vehHash(vec3(vVehInfo.y * 61.0, vVehLocal.x > 0.0 ? 3.0 : 7.0, vVehLocal.z > 0.0 ? 5.0 : 11.0)), vehDamage);
+      if (vehDamage > 0.3 && vehLamp > 0 && vehLamp != 11) {   // the four corners fail one after the other: dark, with a cracked cover
+        float dead = step(0.35 + 0.6 * fract(vVehInfo.y * 37.0 + ((vVehLocal.x > 0.0 ? 1.0 : 0.0) + (vVehLocal.z > 0.0 ? 2.0 : 0.0)) * 0.618), vehDamage);   // lampFails in damage.js
         vehOn *= 1.0 - dead;
         vehBroken = dead * (1.0 - smoothstep(0.02, 0.07 + vehPx * 9.0, vehCrack(uv * vec2(clamp(vVehUv.z, 1.0, 6.0), 1.0) * 3.0 + vVehInfo.y * 17.0)));
       }
       if (style == 255) style = 0;
       vec3 gu = vehGrad(uv.x); vec3 gv = vehGrad(uv.y);
       vec3 under = vehUnder(vehLamp == 1 ? 0.035 : 0.016);
-      vec2 deep = uv + clamp(vec2(dot(gu, under), dot(gv, under)), -0.4, 0.4) * step(vehPx, 0.02);
+      vec2 slip = vec2(dot(gu, under), dot(gv, under));
+      if (vehLamp == 1 || vehLamp == 12) {                    // round lenses: from the smooth normal and the height of the lamp (in its colour), the same on every triangle
+        gu = normalize(cross((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, vehN)); gv = cross(vehN, gu);
+        vec3 e = -normalize(vViewPosition);
+        under = e * (min(0.035 / max(pow(vVehCol.r, 0.4545) * 0.5, 0.05), 0.32) / max(abs(dot(e, vehN)), 0.35));   // in heights of the lamp
+        slip = vec2(dot(gu, under) / max(vVehUv.z, 0.2), dot(gv, under));
+      }
+      vec2 deep = uv + clamp(slip, -0.4, 0.4) * (1.0 - smoothstep(0.01, 0.02, vehPx));
       vec2 q = vec2((vVehLocal.x > 0.0) == rear ? uv.x : 1.0 - uv.x, uv.y);
       float s = clamp(length(fwidth(uv)) * 0.7, 0.012, 0.3);
       vec2 mid2 = uv * 2.0 - 1.0;
-      if (vehLamp == 1 || (vehLamp == 0 && vVehCol.g > 0.3)) {
-        float low = fract(vehOn); float day = floor(vehOn) / 20.0;
+      if (vehLamp == 1 || vehLamp == 12) {
+        float low = vehLamp == 12 ? vehOn : fract(vehOn); float day = vehLamp == 12 ? 0.0 : floor(vehOn) / 20.0;
         bool one = style == 3 || style == 6;
         float cells = one ? 1.0 : clamp(floor(vVehUv.z / 1.25 + 0.4), 1.0, 3.0);
         vec2 p = vec2(fract(clamp(deep.x, 0.001, 0.999) * cells) - 0.5, deep.y - 0.5 - (one ? 0.0 : 0.05)) * vec2(vVehUv.z / cells, 1.0) * 2.0;
@@ -381,6 +390,7 @@ export const FRAGMENT_COLOR = /* glsl */`
         } else {
           vec3 lit = vehLamp == 4 ? vec3(1.0, 0.96, 0.9) * mix(4.5, 3.0, uNight)
             : vehLamp == 5 || vehLamp == 6 ? vec3(1.0, 0.33, 0.012) * mix(6.5, 3.8, uNight)
+            : vehLamp == 13 ? vec3(1.0, 0.03, 0.016) * mix(8.0, 6.0, uNight)
             : vehLamp == 7 || vehLamp == 8 ? vec3(0.02, 0.13, 1.0) * 7.0 : vec3(0.0);
           if ((vehLamp == 7 || vehLamp == 8) && vehOn > 1.0) {   // the alarm: double flash, the two sides in turn; up to 1 they burn steadily
             float t = fract(uTime * 1.35 + (vehLamp == 8 ? 0.5 : 0.0) + vVehInfo.y);
@@ -420,7 +430,14 @@ export const FRAGMENT_COLOR = /* glsl */`
     else if (vehM == 14) {                                    // panel gap: a line with soft edges inside its band
       float width = vVehMat.z * 0.0255;
       float side = abs(vVehUv.y - 0.5) * vVehUv.z;
-      vehA = clamp((width * 0.5 - side) / max(vehPx, 1e-5) + 0.5, 0.0, 1.0) * min(1.0, width / vehPx * 1.6);
+      float px = max(length(vec2(dFdx(vVehUv.y), dFdy(vVehUv.y))) * vVehUv.z, 1e-5);   // across it: along it a pixel may cover much more
+      vehA = min(clamp((width * 0.5 - side) / px + 0.5, 0.0, 1.0), width / px * 1.25);
+      if (vehPx < 0.003) {                                    // it has depth: the eye sees the lit edge of the panel beyond before it sees the dark
+        vec3 e = normalize(vViewPosition); vec3 over = normalize(vehGrad(vVehUv.y) + 1e-9);
+        float lean = -dot(e, over) / max(abs(dot(e, vehN)), 0.15);
+        float deep = (width * 0.5 - (vVehUv.y - 0.5) * vVehUv.z * sign(lean)) / max(abs(lean), 1e-3);
+        vehC = mix(vehC, vVehPaint.rgb * 0.5, (1.0 - smoothstep(0.0, 0.009, deep)) * (1.0 - smoothstep(0.0015, 0.003, vehPx)));
+      }
       if (vehPx < 0.006) {                                    // the edges of the panels: folded inwards, dark on one side and bright on the other
         float fold = (1.0 - smoothstep(width * 0.5, width * 1.45, side)) * (1.0 - smoothstep(0.002, 0.006, vehPx)) * (1.0 - vehA);
         float up = step(0.5, vVehUv.y);
@@ -443,22 +460,6 @@ export const FRAGMENT_COLOR = /* glsl */`
       vehC = mix(vehC, vec3(0.02), max(vehPlate(uv, vVehUv.z, vVehInfo.x), clamp((0.04 - min(e.x, e.y)) / max(length(fwidth(uv)), 0.01) + 0.5, 0.0, 1.0) * min(1.0, 0.05 / max(fwidth(uv.y), 0.001))));
       vehGlow = vehC * 0.3 * vehOn; vehCoat = 0.6; vehCoatRough = 0.2;
     }
-    #ifndef VEH_SOLID
-    else if (vehM == 17) {                                  // the lit road ahead: two overlapping cones, y from the lamps away
-      vec2 q = vec2(vVehUv.x * 2.0 - 1.0, vVehUv.y);
-      vec2 side = (q.x + vec2(-0.2, 0.2) * (1.0 - q.y)) / (0.3 + 0.5 * q.y);        // no pow(): undefined below zero
-      float cones = dot(exp(-2.2 * side * side), vec2(1.0));
-      float along = smoothstep(0.0, 0.14, q.y) * pow(1.0 - q.y, 1.6);
-      float beam = cones * along * (1.0 - smoothstep(0.75, 1.0, abs(q.x))) * vehOn;
-      if (beam < 0.004) discard;
-      vehC = vec3(0.0);
-      #ifdef STANDARD
-        vehA = 0.02; vehGlow = vec3(1.0, 0.9, 0.72) * beam * 0.09 / 0.02;   // light adds, it does not cover
-      #else
-        vehA = min(beam * 0.55, 0.62); vehGlow = vec3(1.0, 0.9, 0.72) * 1.15;
-      #endif
-    }
-    #endif
 
     if (vehBroken > 0.0) { vehC = mix(vehC, vec3(0.62), vehBroken * 0.7); vehRough = mix(vehRough, 0.7, vehBroken); vehMetal *= 1.0 - vehBroken; }
     bool skin = vehM == 0 || vehM == 1;
@@ -505,7 +506,7 @@ export const FRAGMENT_COLOR = /* glsl */`
       }
     }
     // Less sky reaches the parts close to the ground.
-    if (vehM != 13 && vehM != 8 && vehM != 17) vehC *= mix(0.5, 1.0, smoothstep(0.02, 0.5, vVehLocal.y));
+    if (vehM != 13 && vehM != 8) vehC *= mix(0.5, 1.0, smoothstep(0.02, 0.5, vVehLocal.y));
   }
   #ifdef VEH_SOLID
     vehA = 1.0;
@@ -553,7 +554,7 @@ ${after}`;
 /** Medium and up: what a pane mirrors does not get weaker because one can see through it. */
 export const OPAQUE = /* glsl */`
   #ifdef STANDARD
-    if (vehM == 13 || vehM == 17) outgoingLight = vehGlow;
+    if (vehM == 13) outgoingLight = vehGlow;
     else if (vehClear) {
       float shine = max(max(outgoingLight.r - totalDiffuse.r, outgoingLight.g - totalDiffuse.g), outgoingLight.b - totalDiffuse.b);
       float a = clamp(max(diffuseColor.a, vehF), 0.02, 1.0);
@@ -567,7 +568,7 @@ export const OPAQUE = /* glsl */`
 /** Low: a mirror image of sky and street, and the sun, added to Lambert's light. */
 export const FRAGMENT_LOW = /* glsl */`
   #ifndef STANDARD
-  if (vehM != 13 && vehM != 17) {
+  if (vehM != 13) {
     float gloss = max(vehCoat, max(vehMirror, vehMetal));
     if (gloss > 0.02 && gl_FrontFacing) {
       vec3 R = reflect(normalize(vGfxWorldPos - cameraPosition), inverseTransformDirection(vehN, viewMatrix));

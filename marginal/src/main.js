@@ -397,6 +397,7 @@ function frameBehaviour(ctx, app, harness) {
     if (key === 'core.autoTier') Object.assign(window5, { time: 0, frames: 0, tries: 0, last: null });
   });
   ctx.events.on('quality:change', () => {
+    if (config.phone) return;                      // `gfx.pace` has set it already
     scaler.scale = 1;
     config.renderScale = 1;
   });

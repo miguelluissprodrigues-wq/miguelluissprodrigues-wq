@@ -7,12 +7,14 @@
  * lets frames grow to 25 ms first.
  *
  * - Judged are windows of two seconds, by the mean of their frames without the hitches (`hitches.js`): a hitch is loading or compiling
- *   and sheds nothing.
+ *   and sheds nothing. That holds while hitches are rare; when more than one frame in twenty is long, the game is slow and the plain
+ *   mean counts. Whatever is left out, a window that misses the goal with everything in it gives nothing back and raises nothing.
  * - Down: two long windows, then one step a window; far too long, a window a second. In the first three seconds of play it works out
- *   from the estimated savings how far to go and jumps.
+ *   from the estimated savings how far to go and jumps. Frames of a quarter of a second in a row: straight to the tier below.
  * - Up: the last step taken is given back after calm windows, more of them after every step that did not hold. A step that did not
- *   hold twice stays down for the session.
- * - When our own script fills the frame the picture is not what costs: only knobs that save draw calls go.
+ *   hold twice stays down for the session. A tier that was lost is tried once more after two minutes with room and nothing shed, if a
+ *   second with its number of pixels holds the goal; lost twice, it is left alone.
+ * - When our own script fills the frame the picture is not what costs: only knobs that save draw calls go, then the tier, once.
  * - A steady 33 ms may be the system's cap (low power mode) and not a slow GPU. The scale goes to 0.65 for a second to find out: frames
  *   that get faster show the GPU. Else it is a cap, and 33 ms are the target until frames get faster.
  */
@@ -25,7 +27,11 @@ const SHORT = 1;                                   // s: in the quick start and 
 const STEP = 0.05;
 const FLOOR = 0.65;
 const FIRST_SCALE = 0.9;                           // Smooth goes so far before it touches a knob
-const LOADING = 0.25;                              // s: longer frames are not even looked at
+const LOADING = 0.25;                              // s: longer frames are loading, unless they come in a row
+/** So many frames over LOADING in one window, for so many seconds and longer than all others together, are the pace of the game. */
+const SWAMP = { frames: 4, seconds: 2 };
+/** Hitches are left out of the mean while they are at most this part of the frames of a window, or so few. */
+const RARE = { part: 0.05, frames: 2 };
 const STALL = 1;                                   // s: longer frames are counted, not averaged
 /** ms: over `slow` a goal is missed, under `fast` it is held with room. `tier`: over this at the lowest rung the tier goes down. */
 export const GOALS = {
@@ -46,16 +52,26 @@ const RAISE = 8;                                   // calm windows with nothing 
 const QUICK = 3;                                   // s of the quick start
 /**
  * A High that must shrink to less than this part of itself is stripped bare: the tier below, whole, looks better. Not on the word of a
- * single second: so many windows in a row must say it.
+ * single second, nor on that of the first moment, when the world is still being uploaded: so many windows in a row must say it.
  */
 const BARE = 0.55;
-const SURE = { quick: 2, play: 4 };
-/** Our own script takes more than this part of a frame: the GPU waits for it. Only knobs that save so many draw calls can help then. */
-const SCRIPT = { part: 0.8, calls: 4 };
+const SURE = { quick: 3, play: 4 };
+/**
+ * Our own script, with `rest` ms for the browser, explains more than `part` of the time by which frames are too long, counted in whole
+ * beats of the display: 18 ms of script make a frame of 33. Only knobs that save so many draw `calls` can help then, up to `steps` a
+ * window when frames are far too long. When they are used up and frames stay over `tier` ms for so many `windows`, the tier below: it has
+ * fewer cars and people and shorter rings. When that saved less than a tenth of the script, not once more.
+ */
+const SCRIPT = { rest: 1, part: 0.6, calls: 4, steps: 3, tier: { smooth: 28, sharp: 34 }, windows: 4, relief: 0.9 };
+const BEAT = 1000 / 60;                            // ms
+/** A lost tier: after so many seconds with room and nothing shed a look whether it holds now, unless it was lost so often. */
+const RETRY = { calm: 120, losses: 2 };
 const FAR = 1.35;                                  // times too long: windows get short
 /** Share of the time of a frame that goes with the pixels drawn, and time of a tier with nothing shed, High 1. Estimates. */
 const PER_PIXEL = 0.8;
 const TIER_TIME = { low: 0.15, medium: 0.45, high: 1, ultra: 1.25 };
+/** Megapixels of a tier on a phone (docs/PHONE.md §1). */
+export const TIER_PIXELS = { low: 0.9, medium: 1.5, high: 2.3, ultra: 2.8 };
 
 const round = (v) => Math.round(v * 20) / 20;
 const timeAt = (scale) => 1 - PER_PIXEL + PER_PIXEL * scale * scale;
@@ -89,7 +105,7 @@ export class Pacer {
     this.ceiling = TIERS.length - 1;
     /** Ids of the steps taken, in their order. */
     this.taken = [];
-    /** What it did and why: `{ t, why, ms, down: string[], up: string[], tier? }`; `why`: slow quick calm failed cap script. */
+    /** What it did and why: `{ t, why, ms, down: string[], up: string[], tier? }`; `why`: slow quick calm failed cap script look. */
     this.log = [];
     /** Windows since the last change. */
     this.since = 0;
@@ -98,6 +114,8 @@ export class Pacer {
     /** Goes up with every change of `scale` or `levels`. */
     this.revision = 0;
     this._t = 0;
+    /** Tier → how often it was lost. */
+    this.losses = new Map();
     this._frames = new Float32Array(1024);
     this._sorted = new Float32Array(1024);
     this._fails = new Map();                       // step → how often it did not hold when given back
@@ -108,6 +126,11 @@ export class Pacer {
     this._notCap = 0;                              // windows; and until a window was faster
     this._idle = { n: 0, near: 0 };
     this._quick = 0;
+    this._confirm = false;                         // a quick start that wants the tier below waits for more windows
+    this._look = 0;                                // scale of the look at a lost tier, 0: not looking
+    this._room = 0;                                // when the present time with room and nothing shed began, 0: it has not
+    this._relief = 0;                              // ms of script a frame when a tier was given up for it
+    this._w = { ms: 0, least: 0, real: 0, odd: false, quick: false, steady: false };
     this._lowering = null;
     this.rest();
   }
@@ -115,6 +138,7 @@ export class Pacer {
   /** Render scale to draw at. */
   get scale() {
     if (this._probing) return FLOOR;
+    if (this._look) return this._look;
     let scale = 1;
     for (const id of this.taken) if (id.startsWith('scale:')) scale = Math.min(scale, Number(id.slice(6)));
     return scale;
@@ -144,13 +168,21 @@ export class Pacer {
   /** Forget what was measured and look away for a moment: after a pause, a teleport, a change of tier. */
   rest(seconds = 2) {
     this._skip = seconds;
-    this._sum = this._n = this._script = 0;
-    this._good = this._slow = this._atFloor = this._odd = 0;
+    this._clear();
+    this._good = this._slow = this._atFloor = this._odd = this._room = 0;
+  }
+
+  /** A new window. */
+  _clear() {
+    this._sum = this._n = 0;                       // frames up to LOADING
+    this._long = this._longTime = 0;               // the longer ones
+    this._script = this._need = 0;                 // ms, of all: script, and the beats of the display that it takes
   }
 
   /** The first seconds of play, or of a tier the player chose: measure and jump. */
   start() {
     this._quick = QUICK;
+    this._confirm = false;
     this.rest(0.4);
   }
 
@@ -159,7 +191,8 @@ export class Pacer {
     const keep = this._lowering;
     this._lowering = null;
     this.proven = null;
-    this._probing = 0;
+    this._probing = this._look = 0;
+    this._confirm = false;
     this._climbed = null;
     this._notCap = 0;
     this._patience = CALM;
@@ -186,7 +219,10 @@ export class Pacer {
 
   _note(why, ms, change) {
     this.log.push({ t: this._t, why, ms, down: [], up: [], ...change });
-    if (this.log.length > 60) this.log.shift();
+    if (this.log.length > 60) {                    // the jump at the start and the changes of tier are kept longest
+      const i = this.log.findIndex((e) => !e.tier && e.why !== 'quick');
+      this.log.splice(Math.max(i, 0), 1);
+    }
     this.since = 0;
     this.revision++;
   }
@@ -210,30 +246,73 @@ export class Pacer {
   frame(rdt, { tier, auto, saving = false, script = 0 }) {
     if (!(rdt > 0)) return null;
     this._t += rdt;
-    if (rdt > LOADING) return null;
+    const counted = Math.min(rdt, LOADING);
     if (this._skip > 0) {
-      this._skip -= rdt;
+      this._skip -= counted;
       return null;
+    }
+    if (this._quick > 0) this._quick -= counted;
+    this._script += script;
+    this._need += Math.ceil((script + SCRIPT.rest) / BEAT) * BEAT;
+    if (rdt > LOADING) {
+      if (rdt < STALL) this._long++;               // a frame of a second is a freeze, no pace
+      this._longTime += rdt;
+      return this._long >= SWAMP.frames && this._longTime >= SWAMP.seconds && this._longTime > this._sum ? this._swamped(tier, auto && !saving) : null;
     }
     if (this._n < this._frames.length) this._frames[this._n++] = rdt * 1000;
     this._sum += rdt;
-    this._script += script;
-    if (this._quick > 0) this._quick -= rdt;
-    const quick = this._quick > 0 || this._probing > 0;
+    const quick = this._quick > 0 || this._confirm || this._probing > 0 || this._look > 0;
     if (this._sum < (quick || this._far ? SHORT : WINDOW)) return null;
     const w = this._read();
-    this._bound = this._script / this._n > w.ms * SCRIPT.part;
-    this._sum = this._n = this._script = 0;
+    this._bind(saving || this.capped ? 2 * BEAT : BEAT);
+    this._clear();
     return this._judge(w, tier, auto, saving, quick);
   }
 
-  /** What a window says: `ms` mean without the hitches; `least` that of its calmer half, for loading that fills a part of it; `steady`: the beat of a 30 Hz display; `odd`: a beat it cannot show. */
+  /** Is it our script that makes the frames of this window longer than `goal` ms? */
+  _bind(goal) {
+    const n = this._n + this._long;
+    const over = (this._sum + this._longTime) * 1000 - n * goal;
+    this._bound = over > 0 && this._need - n * goal > over * SCRIPT.part;
+    this._ours = this._script / n;
+  }
+
+  /** Frames of a quarter of a second in a row: no step of this tier can help. */
+  _swamped(tier, auto) {
+    const ms = ((this._sum + this._longTime) * 1000) / (this._n + this._long);
+    this._bind(BEAT);
+    this._clear();
+    this.since++;
+    this._good = this._room = this._look = this._probing = 0;
+    this._climbed = null;
+    this.capped = false;
+    this._notCap = NOT_CAPPED;
+    this.revision++;
+    if (++this._slow < 2) return null;
+    const ratio = GOALS[this.goal].fast / ms;
+    const next = this._below(tier);
+    if (auto && next) return this._lower(tier, next, ms, ratio);
+    const down = this.steps(tier, auto).map((s) => s.id).filter((id) => !this.taken.includes(id));
+    if (down.length) {
+      this.taken.push(...down);
+      this._note(this._bound ? 'script' : 'slow', ms, { down });
+    }
+    return null;
+  }
+
+  /**
+   * What a window says: `ms` mean without the hitches, if they are rare; `least` that of its calmer half, for loading that fills a part
+   * of it; `real` mean with everything; `steady`: the beat of a 30 Hz display; `odd`: a beat it cannot show.
+   */
   _read() {
     const all = this._frames.subarray(0, this._n);
     const middle = this._n >> 1;
     const sorted = this._sorted.subarray(0, this._n);
     sorted.set(all);
-    const over = hitchOver(sorted.sort()[middle]);
+    let over = hitchOver(sorted.sort()[middle]);
+    let hitches = 0;
+    for (const ms of all) if (ms > over) hitches++;
+    if (hitches > Math.max(RARE.frames, this._n * RARE.part)) over = Infinity;
     const mean = (from, to) => {
       let sum = 0;
       let n = 0;
@@ -248,11 +327,18 @@ export class Pacer {
       else if (ms <= 30.5) quick++;
       else if (ms > 45 && ms < 55) half++;
     }
-    const odd = half > Math.max(1, this._n * CAP.half);
-    return { ms: mean(0, this._n), least: Math.min(mean(0, middle), mean(middle, this._n)), odd, quick: quick > Math.max(1, this._n * CAP.quick), steady: near >= this._n * CAP.beat && quick <= Math.max(1, this._n * CAP.quick) && !odd };
+    const w = this._w;
+    w.ms = mean(0, this._n);
+    w.least = Math.min(mean(0, middle), mean(middle, this._n));
+    w.real = ((this._sum + this._longTime) * 1000) / (this._n + this._long);
+    w.odd = half > Math.max(1, this._n * CAP.half);
+    w.quick = quick > Math.max(1, this._n * CAP.quick);
+    w.steady = near >= this._n * CAP.beat && !w.quick && !w.odd;
+    return w;
   }
 
   _judge(w, tier, auto, saving, quick) {
+    if (this._look) return this._looked(w, tier, auto);
     if (++this.since === HELD && !this.capped && !saving && !this._probing) this.proven = [...this.taken];
     if (this._notCap > 1 || w.ms < 28) this._notCap = Math.max(this._notCap - 1, 0);
     if (this._probing) return this._probed(w, tier, auto);
@@ -272,14 +358,14 @@ export class Pacer {
     const halved = saving || this.capped;          // a frame lasts twice as long on purpose
     const ms = halved ? w.ms / 2 : w.ms;
     this._far = !halved && ms > goal.slow * FAR;
-    if (ms <= goal.slow || (halved ? w.least / 2 : w.least) <= goal.slow) return this._calm(ms < goal.fast, ms, tier, auto, !halved);
+    if (ms <= goal.slow || (halved ? w.least / 2 : w.least) <= goal.slow) return this._calm(ms < goal.fast && (halved ? w.real / 2 : w.real) <= goal.slow, ms, tier, auto, !halved);
     if (!halved && !this._bound && w.steady && !this._notCap && (quick || this._slow >= 1)) {
       this._probing = w.ms;
       this._skip = 0.3;                            // frames under way
       this.revision++;
       return null;
     }
-    this._good = 0;
+    this._good = this._room = 0;
     if (++this._slow < 2 && !quick && !(this._climbed && this.since <= HELD)) return null;
     return this._down(ms, tier, auto && !saving, quick && !halved ? goal.fast * 0.97 / ms : 0);
   }
@@ -299,7 +385,7 @@ export class Pacer {
     // Behind a display of 60 Hz 33 ms can be anything over 16.7: the second look says how much at most.
     const most = Math.min(before, Math.max(ms, 1000 / 60) * timeAt(this._scaleTaken()) / timeAt(FLOOR));
     const guess = ms < GOALS.smooth.fast ? (most + 1000 / 60) / 2 : most;
-    this._slow = SURE.play;
+    this._slow = this._quick > 0 ? 1 : SURE.play;
     return guess > GOALS[this.goal].slow ? this._down(guess, tier, auto, this._quick > 0 ? GOALS[this.goal].fast * 0.97 / guess : 0) : null;
   }
 
@@ -319,32 +405,56 @@ export class Pacer {
       this._slow = 0;
       return null;
     }
-    if (this._bound) ratio = 0;
-    const steps = this.steps(tier, auto).filter((s) => !this._bound || s.calls >= SCRIPT.calls);
+    if (this._bound) return this._relieve(ms, tier, auto);
+    const steps = this.steps(tier, auto);
     const next = this._below(tier);
-    const over = auto && !this._bound && next && ms > GOALS[this.goal].tier[tier];
+    const goal = GOALS[this.goal];
+    const over = auto && next && ms > goal.tier[tier];
     const now = steps.reduce((k, step) => (this.taken.includes(step.id) ? k * step.left : k), 1);
-    const bare = over && (now * GOALS[this.goal].fast) / ms < BARE;
-    if (bare && this._slow >= (ratio ? SURE.quick : SURE.play)) return this._lower(tier, next, ms, ratio);
+    const bare = over && (now * goal.fast) / ms < BARE;
+    this._confirm = bare && ratio > 0;
+    if (bare && this._slow >= (ratio ? SURE.quick : SURE.play)) return this._lower(tier, next, ms, ratio, now);
+    // Not sure yet that High must go. At the start it sheds as far as High is worth it, later only the size until the next window.
+    const enough = bare && ratio ? Math.max(ratio, BARE / now) : ratio;
     const down = [];
     let left = 1;
-    // Not sure yet that High must go: only the size until the next window.
-    for (const step of bare ? steps.filter(({ scale }) => scale >= FIRST_SCALE - 1e-6) : steps) {
+    for (const step of bare && !ratio ? steps.filter(({ scale }) => scale >= FIRST_SCALE - 1e-6) : steps) {
       if (this.taken.includes(step.id)) continue;
+      if (ratio && left <= enough) break;
       down.push(step.id);
       left *= step.left;
-      if (left <= ratio || !ratio) break;
+      if (!ratio) break;
     }
     if (over && (ratio ? left > ratio && !bare : !down.length && ++this._atFloor >= 2)) {
-      return this._lower(tier, next, ms, ratio);
+      return this._lower(tier, next, ms, ratio, now);
     }
     if (down.length) {
-      for (const id of down) if (this._t - (this._given.get(id) ?? -Infinity) < TRIED) this._failed(id);
-      this.taken.push(...down);
-      this._note(this._bound ? 'script' : ratio ? 'quick' : 'slow', ms, { down });
+      this._take(down);
+      this._note(ratio ? 'quick' : 'slow', ms, { down });
       if (ratio) this._skip = 0.3;
     }
     return null;
+  }
+
+  /** The frame is full of our own script: what saves draw calls goes, then the tier. */
+  _relieve(ms, tier, auto) {
+    this._confirm = false;
+    const down = this.steps(tier, auto).filter((s) => s.calls >= SCRIPT.calls && !this.taken.includes(s.id)).slice(0, this._far ? SCRIPT.steps : 1).map((s) => s.id);
+    if (down.length) {
+      this._take(down);
+      this._note('script', ms, { down });
+      return null;
+    }
+    const next = this._below(tier);
+    if (!auto || !next || ms <= SCRIPT.tier[this.goal] || ++this._atFloor < SCRIPT.windows) return null;
+    if (this._relief && this._ours > this._relief * SCRIPT.relief) return null;
+    this._relief = this._ours;
+    return this._lower(tier, next, ms, 0, 1, 'script');
+  }
+
+  _take(ids) {
+    for (const id of ids) if (this._t - (this._given.get(id) ?? -Infinity) < TRIED) this._failed(id);
+    this.taken.push(...ids);
   }
 
   _failed(id) {
@@ -357,12 +467,14 @@ export class Pacer {
     return TIERS[TIERS.indexOf(tier) - 1] || null;
   }
 
-  _lower(tier, next, ms, ratio) {
+  /** @param {number} ratio as in `_down` @param {number} [now] what the steps taken have left of a frame */
+  _lower(tier, next, ms, ratio, now = 1, why = 'slow') {
     this.ceiling = Math.min(this.ceiling, TIERS.indexOf(next));
+    this.losses.set(tier, (this.losses.get(tier) || 0) + 1);
     const steps = this.steps(next, true);
     const keep = [];
     if (ratio) {                                   // from the start: only as far as it must
-      let left = TIER_TIME[next] / TIER_TIME[tier];
+      let left = TIER_TIME[next] / TIER_TIME[tier] / now;
       for (const step of steps) {
         if (left <= ratio) break;
         keep.push(step.id);
@@ -371,21 +483,43 @@ export class Pacer {
     } else for (const step of steps) if (step.knob && this.taken.includes(step.id)) keep.push(step.id);      // full size again, the rest stays down
     this._lowering = keep;
     this._slow = this._atFloor = 0;
-    this._note('slow', ms, { tier: next });
+    this._note(why, ms, { tier: next });
+    return next;
+  }
+
+  /** The second with the pixels of a lost tier is over. */
+  _looked({ ms, real }, tier, auto) {
+    this._look = 0;
+    this._skip = 0.3;
+    this._good = this._room = 0;
+    this.revision++;
+    const next = TIERS[TIERS.indexOf(tier) + 1];
+    const goal = GOALS[this.goal];
+    if (!auto || !next) return null;
+    if (!(ms < goal.fast && real <= goal.slow)) {
+      this.losses.set(next, RETRY.losses);         // for this session: the next one may look again
+      this._note('look', ms);
+      return null;
+    }
+    this.ceiling = TIERS.indexOf(next);
+    this._note('calm', ms, { tier: next });
+    this._quick = QUICK;                           // measured as at the start
     return next;
   }
 
   _calm(fast, ms, tier, auto, raise) {
     this._slow = this._atFloor = 0;
+    this._confirm = false;
     if (this._climbed && this.since >= HELD) {      // it holds
       this._climbed = null;
       this._patience = Math.max(CALM, this._patience / 2);
     }
     if (!fast) {
-      this._good = 0;
+      this._good = this._room = 0;
       return null;
     }
     this._good++;
+    this._room ||= this._t;
     if (this.taken.length) {
       if (this._good < this._patience) return null;
       const group = (id) => id.slice(0, id.lastIndexOf(':'));
@@ -393,7 +527,7 @@ export class Pacer {
       const order = this.steps(tier, auto).map((s) => s.id);
       const up = this.taken.filter((id) => !down.has(group(id))).sort((a, b) => order.indexOf(b) - order.indexOf(a))[0];
       if (!up) return null;
-      this._good = 0;
+      this._good = this._room = 0;
       this.taken = this.taken.filter((id) => id !== up);
       this._note('calm', ms, { up: [up] });
       this._climbed = up;
@@ -401,7 +535,16 @@ export class Pacer {
       return null;
     }
     const next = TIERS.indexOf(tier) + 1;
-    if (!auto || !raise || this._good < RAISE || next > this.ceiling) return null;
+    if (!auto || !raise || this._good < RAISE || next >= TIERS.length) return null;
+    if (next > this.ceiling) {
+      const lost = this.losses.get(TIERS[next]) || 0;
+      if (lost && lost < RETRY.losses && next === this.ceiling + 1 && this._t - this._room >= RETRY.calm) {
+        this._look = Math.sqrt(TIER_PIXELS[TIERS[next]] / TIER_PIXELS[tier]);
+        this._skip = 0.3;                          // frames under way, and the new size
+        this.revision++;
+      }
+      return null;
+    }
     this._good = 0;
     this._note('calm', ms, { tier: TIERS[next] });
     return TIERS[next];
@@ -465,14 +608,35 @@ export class PlayLog {
 
 /** Where the rung that held is kept between sessions, and for how long. */
 const STORE = 'pace';
-const VERSION = 1;
+const VERSION = 2;
 const MEMORY = 3 * 24 * 3600 * 1000;               // ms
 
-/** The rung that held in the last session here, or null: `{ tier, goal, taken, lost }`, `lost` a tier that could not be held. */
-export function heldRung(storage) {
+/**
+ * What tells one build of the code from another: `data-build` of the page if it has one, else what the one code file of the published
+ * page gives away: the lines where its core stands, which move with whatever is bundled above them, and its size where the browser tells
+ * it (a sandboxed frame does not). Nothing when the game is served from its sources. Always to be called from the same place.
+ */
+export function buildOf(stack = new Error().stack) {
+  const named = globalThis.document?.documentElement?.dataset?.build;
+  if (named) return named;
+  const lines = [...String(stack).matchAll(/\bapp\.js[^:\s]*:(\d+)/g)].map((m) => m[1]);
+  if (!lines.length) return '';
+  const file = globalThis.performance?.getEntriesByType?.('resource').find((e) => /\bapp\.js(\?|$)/.test(e.name));
+  return [file?.decodedBodySize || 0, ...lines.slice(0, 6)].join('.');
+}
+
+/**
+ * The rung that held in the last session here, with this build and not too long ago, or null: `{ tier, goal, taken, lost, losses, data }`.
+ * `lost`: a tier that is left alone; `losses`: `{ tier, n, t }`, how often a tier was lost and when for the last time; `data`: build of the
+ * map. When the time of the lost tier is over everything is measured afresh.
+ */
+export function heldRung(storage, build = '') {
   const s = storage?.get(STORE);
-  if (!s || s.v !== VERSION || !TIERS.includes(s.tier) || !Array.isArray(s.taken) || !(Date.now() - s.t < MEMORY)) return null;
-  return s;
+  const fresh = (t) => Date.now() - t < MEMORY;
+  if (!s || s.v !== VERSION || s.build !== build || !TIERS.includes(s.tier) || !Array.isArray(s.taken) || !fresh(s.t)) return null;
+  if (!s.losses) return s;
+  if (fresh(s.losses.t)) return s;
+  return s.lost ? null : { ...s, losses: null };
 }
 
 export class Pace {
@@ -492,11 +656,21 @@ export class Pace {
     this._version = -1;
     this._told = '';
     this._second = 0;
-    const stored = heldRung(ctx.storage);
+    /** For `pacer.frame`, the same object every time. */
+    this._frame = { tier: '', auto: false, saving: false, script: 0 };
+    this._build = ctx.build ?? buildOf();
+    let stored = heldRung(ctx.storage, this._build);
     this._lost = stored && TIERS.includes(stored.lost) ? stored.lost : null;       // tier that could not be held here
+    this._losses = (stored && stored.losses) || null;
+    if (this._losses) this.pacer.losses.set(this._losses.tier, this._losses.n);
     this.pacer.ceiling = this._highest();
     if (stored) ctx.config.held = stored.tier;
     const { events } = ctx;
+    const forget = () => {
+      this._lost = this._losses = null;
+      this.pacer.losses.clear();
+      this.pacer.ceiling = this._highest();
+    };
     events.on('quality:change', () => {
       this.pacer.retier();
       this.pacer.ceiling = Math.min(this.pacer.ceiling, this._highest());       // a lost context may have been the reason
@@ -504,6 +678,10 @@ export class Pace {
     });
     events.on('core:play', () => {
       const { config } = ctx;
+      if (stored && stored.data !== this._data()) {                             // another map: what it costs is not known
+        stored = null;
+        forget();
+      }
       if (stored && !config.fixedPixelRatio && config.phone && stored.tier === config.quality && stored.goal === this.pacer.goal && !this.pacer.taken.length) {
         this.pacer.restore(stored.taken);
         this.pacer.prune(config.quality, config.autoTier);
@@ -515,10 +693,9 @@ export class Pace {
     events.on('game:resume', () => this.pacer.rest());
     events.on('config:change', ({ key }) => {
       if (key === 'core.autoTier') {               // the player gives the choice back
-        this.pacer.ceiling = this._highest();
-        this._lost = null;
+        forget();
       } else if (key === 'core.quality') {
-        this._lost = null;
+        if (!this._changing) forget();
         if (!this._changing) this.pacer.start();
       } else if (key === 'gfx.goal') {
         this.pacer.goal = goal();
@@ -531,11 +708,16 @@ export class Pace {
     });
   }
 
+  /** Build of the map. */
+  _data() {
+    return this.ctx.world?.manifest?.build ?? '';
+  }
+
   _store() {
     const { storage, config } = this.ctx;
     const { goal, proven } = this.pacer;
     this.pacer.proven = null;
-    const s = { v: VERSION, tier: config.quality, goal, taken: proven, lost: config.autoTier ? this._lost : null };
+    const s = { v: VERSION, tier: config.quality, goal, taken: proven, lost: config.autoTier ? this._lost : null, losses: config.autoTier ? this._losses : null, build: this._build, data: this._data() };
     const text = JSON.stringify(s);
     if (text === this._told) return;
     this._told = text;
@@ -591,11 +773,23 @@ export class Pace {
     }
     if (!config.phone) return false;
     if (config.fixedPixelRatio || this._changing) return true;
-    const next = pacer.frame(raw, { tier: config.quality, auto: config.autoTier, saving, script });
+    const f = this._frame;
+    f.tier = config.quality;
+    f.auto = config.autoTier;
+    f.saving = saving;
+    f.script = script;
+    const next = pacer.frame(raw, f);
     if (next && config.allowed(next) === config.quality) {
       pacer.ceiling = TIERS.indexOf(config.quality);           // the device or the crash guard does not allow it: do not ask again
+      pacer.losses.delete(next);
     } else if (next) {
-      if (TIERS.indexOf(next) < TIERS.indexOf(config.quality)) this._lost = config.quality;
+      if (TIERS.indexOf(next) < TIERS.indexOf(config.quality)) {
+        this._lost = config.quality;
+        this._losses = { tier: this._lost, n: pacer.losses.get(this._lost), t: Date.now() };
+      } else if (this._lost && TIERS.indexOf(next) >= TIERS.indexOf(this._lost)) {                                // tried once more
+        this._lost = TIERS.slice(TIERS.indexOf(next) + 1).find((t) => pacer.losses.get(t)) || null;               // one above may be lost, too
+        if (this._lost) this._losses = { tier: this._lost, n: pacer.losses.get(this._lost), t: this._losses.t };
+      }
       this._changing = true;
       game.setQuality(next, { auto: true }).catch((error) => this.ctx.debug.error('core', error, 'pace')).finally(() => {
         this._changing = false;

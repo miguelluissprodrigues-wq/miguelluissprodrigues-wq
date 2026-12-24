@@ -17,6 +17,7 @@ const BUDGETS = {
   pickup: { hero: 43500, near: 16000, mid: 4000, far: 760, box: 90 },
   scooter: { hero: 9000, near: 5800, mid: 1500, far: 500, box: 40 }, moto: { hero: 9000, near: 5800, mid: 1580, far: 500, box: 40 },
 };
+const LIMIT = { hero: 60000, near: 16000, mid: 4500, far: 800, box: 100 };
 /** Light bar, stripes and lettering. */
 const SERVICE = { hero: 6500, near: 900, mid: 400, far: 60, box: 0 };
 const near = new Map(IDS.map((id) => [id, buildModel(id, 'near')]));
@@ -62,7 +63,7 @@ for (const id of IDS) {
 
   test(`${id}: whole model within the catalogue's dimensions`, () => {
     const m = near.get(id);
-    const { lo, hi } = extent(m, (i) => m.mat[4 * i] !== MAT.blob && m.mat[4 * i] !== MAT.beam && !m.mat[4 * i + 3]);
+    const { lo, hi } = extent(m, (i) => m.mat[4 * i] !== MAT.blob && !m.mat[4 * i + 3]);
     assert.ok(lo[1] > -0.005 && lo[1] < 0.01, `stands on the ground: ${lo[1]}`);
     assert.ok(Math.abs(hi[2] - lo[2] - dims.length) < 0.16, `length ${hi[2] - lo[2]}`);
     assert.ok(Math.abs(hi[1] - dims.height) < (VEHICLES[id].service ? 0.2 : 0.06), `height ${hi[1]}`);
@@ -104,7 +105,7 @@ for (const id of IDS) {
     for (const level of ['hero', 'near', 'mid', 'far', 'box']) {
       const m = level === 'near' ? near.get(id) : buildModel(id, level);
       const tris = m.main / 3;
-      assert.ok(tris <= budget[level] + (VEHICLES[id].service ? SERVICE[level] : 0) && tris < last, `${level}: ${tris} triangles`);
+      assert.ok(tris <= Math.min(budget[level] + (VEHICLES[id].service ? SERVICE[level] : 0), LIMIT[level]) && tris < last, `${level}: ${tris} triangles`);
       last = tris;
       const n = m.position.length / 3;
       assert.ok(m.index.every((i) => i < n) && m.position.every(Number.isFinite));
@@ -141,10 +142,10 @@ test('lamps: indicators are on their own side', () => {
 });
 
 test('drawing order: lettering and gaps on what they lie on, glass last; near models: all that is blended after all that is solid', () => {
-  const { text, seam, blur, blob, beam } = MAT;
+  const { text, seam, blur, blob } = MAT;
   const orders = {
-    near: (mat, clear) => (clear ? 4 : mat === beam ? 3 : [text, seam, blur].includes(mat) ? 2 : mat === blob ? 1 : 0),
-    mid: (mat, clear) => (clear ? 5 : mat === beam ? 4 : mat === MAT.glass ? 3 : [text, seam, blur].includes(mat) ? 2 : mat === blob ? 0 : 1),
+    near: (mat, clear) => (clear ? 3 : [text, seam, blur].includes(mat) ? 2 : mat === blob ? 1 : 0),
+    mid: (mat, clear) => (clear ? 4 : mat === MAT.glass ? 3 : [text, seam, blur].includes(mat) ? 2 : mat === blob ? 0 : 1),
   };
   for (const id of IDS) {
     for (const level of ['near', 'mid']) {
@@ -158,7 +159,7 @@ test('drawing order: lettering and gaps on what they lie on, glass last; near mo
         if (level === 'near') assert.equal(k >= m.split, o > 0, `${id}: the second draw call begins at \`split\``);
       }
       assert.equal(m.layered, level === 'near');
-      if (level === 'mid') assert.equal(m.split, m.main - m.beam - m.glass);
+      if (level === 'mid') assert.equal(m.split, m.main - m.glass);
     }
   }
 });

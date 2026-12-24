@@ -195,8 +195,8 @@ kbd{box-sizing:border-box;display:inline-flex;align-items:center;justify-content
 .slip .ask{color:var(--ink)}
 .slip{position:absolute;left:50%;bottom:calc(12em + var(--safe-bottom,0px));box-sizing:border-box;width:30em;min-height:18em;margin-left:-15em;padding:1.5em 1.8em 1.1em;background:#F7F4EA;color:var(--ink);box-shadow:.3em .5em 0 rgba(10,20,40,.35);transform:rotate(2deg);display:flex;flex-direction:column;animation:hud-slip .35s ease-out;pointer-events:auto;
   background-image:repeating-linear-gradient(0deg,transparent 0 2.3em,rgba(31,78,140,.08) 2.3em calc(2.3em + 1px))}
-.slip header{display:flex;justify-content:space-between;align-items:baseline;gap:1em;padding-bottom:.6em;border-bottom:2px solid var(--ink)}
-.slip h2{margin:0;font:700 1.7em/1.1 var(--sign);font-size:max(1.7em,14px);letter-spacing:.05em;text-transform:uppercase}
+.slip header{display:flex;justify-content:space-between;align-items:baseline;gap:.6em;padding-bottom:.6em;border-bottom:2px solid var(--ink)}
+.slip h2{margin:0;font:700 1.7em/1.1 var(--sign);font-size:max(1.7em,14px);letter-spacing:.02em;text-transform:uppercase}
 .slip header span,.slip h2,.slip dt{white-space:nowrap}
 .slip header span,.slip dd{font:600 1.3em/1.3 ui-monospace,"Courier New",monospace;font-size:max(1.3em,11px)}
 .slip dl{display:grid;grid-template-columns:auto 1fr;gap:.35em 1.6em;margin:.8em 0 .4em;flex:1;align-content:start}
@@ -220,6 +220,7 @@ kbd{box-sizing:border-box;display:inline-flex;align-items:center;justify-content
 [data-mode=wide] .station{left:var(--radio-left);top:var(--radio-top);right:auto;bottom:auto;max-width:var(--radio-w)}
 [data-mode=tall] .station{left:var(--l);right:auto;bottom:var(--b);max-width:calc(100% - 22em)}
 [data-mode=tall] .station .plate{min-width:0;flex:0 1 auto}
+[data-mode=wide] .chart{font-size:calc(1em*var(--chart-k,1));margin-left:auto}
 [data-mode=wide] .notes{position:absolute;left:var(--notes-left);top:var(--notes-top);width:var(--notes-w);transition:opacity .3s}
 #hud.dim>.notes{opacity:.5}
 [data-mode=wide] .cluster{right:var(--cluster-right);bottom:var(--cluster-bottom);transform:scale(var(--cluster-k,1))}

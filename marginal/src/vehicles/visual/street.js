@@ -21,14 +21,25 @@ const FADE = 0.35;
 /** Beyond so many metres in one frame the vehicle is somewhere else: what the cube shows is of no use any more. */
 const JUMP = 8;
 const at = new Vector3();
+/** How far the houses on a side are said to be: metres before anybody has looked, least, most. */
+const GUESS = 14;
+const NEAREST = 4;
+const FURTHEST = 45;
+/** Unit vectors of the four upright faces, and the angles beside them at which it is measured in turn. */
+const SIDES = { 0: [1, 0], 1: [-1, 0], 4: [0, 1], 5: [0, -1] };
+const ASIDE = [0, 0.4, -0.4];
+const ray = { x: 0, y: 0, z: 0 };
+const ANSWER = { out: {} };
 
 export class StreetCube {
   /** @param {object} ctx @param {number} size pixels per face */
   constructor(ctx, size) {
     this.ctx = ctx;
     this.size = size;
-    /** `uVehCubeOn` 0 made-up street … 1 the cube; `uVehCubeAt`: where each face was drawn. */
-    this.uniforms = { uVehCube: { value: null }, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: Array.from({ length: 6 }, () => new Vector3()) } };
+    /** `uVehCubeOn` 0 made-up street … 1 the cube; `uVehCubeAt`: where each face was drawn, set once it has been;
+     *  `uVehCubeFar`: metres from there to the houses on that side, without which an old face shows them in another place than a new one. */
+    this.uniforms = { uVehCube: { value: null }, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: Array.from({ length: 6 }, () => new Vector3()) }, uVehCubeFar: { value: new Array(6).fill(GUESS) } };
+    this._looks = 0;
     this.target = null;
     this.rig = new CubeCamera(0.4, FAR, null);
     this.owner = null;
@@ -54,9 +65,10 @@ export class StreetCube {
     // One request per face, used again every time.
     this._requests = Array.from({ length: 6 }, (_, face) => {
       const r = {
-        camera: null, target: null, face, label: 'vehicles.street', mips: false,
+        camera: null, target: null, face, place: new Vector3(), label: 'vehicles.street', mips: false,
         before: () => { this.target.texture.mipmapsAutoUpdate = r.mips; this._hide(); },
-        after: () => { this._show(); this._drawn |= 1 << face; },
+        // The picture of the frame is drawn before the faces that it asked for: until then the old one is looked up at its old place.
+        after: () => { this._show(); this.uniforms.uVehCubeAt.value[face].copy(r.place); this._drawn |= 1 << face; },
       };
       return r;
     });
@@ -83,6 +95,7 @@ export class StreetCube {
       this._drawn = 0;
       this._step = this._still = 0;
       on.value = 0;
+      for (const face in SIDES) this._measure(+face, 1);
     }
     if (this._drawn !== 63) {                                 // three frames for the first round
       let will = this._drawn;
@@ -114,11 +127,23 @@ export class StreetCube {
     this.rig.updateCoordinateSystem();
   }
 
+  /** Look for the houses on a side with one ray of physics; `share` of what it finds counts, so that a gap between two does not. */
+  _measure(face, share) {
+    const { physics } = this.ctx.systems ?? {};
+    if (!physics?.raycast) return;
+    const [x, z] = SIDES[face]; const a = share === 1 ? 0 : ASIDE[this._looks++ % 3]; const c = Math.cos(a); const s = Math.sin(a);
+    ray.x = x * c - z * s; ray.z = x * s + z * c;
+    const hit = physics.raycast(at, ray, FURTHEST / c, physics.GROUPS.TERRAIN | physics.GROUPS.STATIC, ANSWER);
+    const far = this.uniforms.uVehCubeFar.value;
+    far[face] += (Math.min(Math.max(hit ? hit.distance * c : FURTHEST, NEAREST), FURTHEST) - far[face]) * share;
+  }
+
   _face(face, mips) {
-    this.uniforms.uVehCubeAt.value[face].copy(at);
     this.rig.position.copy(at);
     this.rig.updateMatrixWorld(true);
     const r = this._requests[face];
+    r.place.copy(at);
+    if (face in SIDES) this._measure(face, 0.25);
     r.mips = mips;
     r.camera = this.rig.children[face];
     r.target = this.target;

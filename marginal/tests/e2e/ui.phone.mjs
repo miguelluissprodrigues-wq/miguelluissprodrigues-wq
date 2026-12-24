@@ -1,6 +1,6 @@
 /**
  * The interface on phones, by touch alone: `index.html` upright and on its side, on foot and at the wheel. Nothing under 11 px, no target under 48, controls and
- * display apart, every page of the menu by thumb. Parts: `node tests/e2e/ui.phone.mjs [hud|menu]`.
+ * display apart, every page of the menu by thumb. Parts: `node tests/e2e/ui.phone.mjs [hud|words|menu]`.
  */
 import assert from 'node:assert/strict';
 import { PHONES, runPhone } from './lib/phone.mjs';
@@ -92,8 +92,115 @@ if (wanted('hud')) {
   });
 }
 
+if (wanted('words')) {
+  // Everything that speaks at once: notes, a long line, the station, in every size, for both hands and all sizes of the controls.
+  await runPhone(PHONES.iphone.wide, { task: 'ui.phone', page: 'index', world: 'data', quality: 'low', manifest: MANIFEST, lang: 'pt' }, async ({ page, game, touch, rotate, shot }) => {
+    const settle = async () => { await page.waitForTimeout(120); await game.step(6); await page.waitForTimeout(420); };
+    const snap = async (name) => { await game.settle(); await game.step(1); await game.render(); await page.waitForTimeout(300); await shot(name); };
+    const set = (key, value) => game.eval(([k, v]) => window.__game.ctx.config.set(k, v), [key, value]);
+    const LINES = {
+      pt: 'Os documentos são genuínos, meu caro. A autoridade que os assina é que tem uma existência mais discutível.',
+      en: 'The documents are perfectly genuine, my dear friend. It is the authority that signs them whose existence is open to debate.',
+    };
+    /** All of it; the radio's plate only at the wheel. */
+    const fill = async (lang = 'pt') => {
+      await game.cmd('ui.off');
+      await game.eval(() => { window.__game.ctx.systems.ui.setWeapon({ id: 'pistol', clip: 12, reserve: 48 }); });
+      await game.cmd('ui.objective', true, true); await game.cmd('ui.heat', 5, true); await game.cmd('ui.vitals', 60, 80); await game.cmd('ui.money', 1234567); await game.cmd('ui.ask');
+      for (const kind of ['money', 'mission', 'warning']) await game.cmd('ui.notify', kind);
+      await game.eval((line) => window.__game.ctx.systems.ui.subtitle('Dr. Salvaterra', line, 12), LINES[lang]);
+      await game.step(40);                                    // the money has run to its sum
+    };
+    const words = () => game.eval(() => {
+      const two = document.querySelector('#hud .subtitle.on .two'); const purse = document.querySelector('#hud .purse'); const [a, b] = [...purse.children].map((e) => e.getBoundingClientRect());
+      return { cut: two.scrollHeight - two.clientHeight, text: two.lastChild.textContent, purse: Math.round(purse.scrollWidth - purse.clientWidth), gap: Math.round(b.left - a.right), notes: document.querySelectorAll('#hud .note').length };
+    });
+    await touch.tap('#card-menu button');
+    await game.step(20);
+    await game.settle();
+    const SMALL = { viewport: { width: 640, height: 360 }, insets: {} };
+    const PLACES = [PHONES.iphone.wide, PHONES.pro.wide, PHONES.browser.wide, PHONES.pro.tall, PHONES.iphone.tall, SMALL, { viewport: { width: 360, height: 640 }, insets: {} }];
+    for (const ride of ['foot', 'vehicle']) {
+      if (ride === 'vehicle') {
+        await game.eval(() => {
+          const { ctx } = window.__game; const s = ctx.game.subject();
+          ctx.systems.player.enter(ctx.systems.vehicles.spawn('hatch_a', { x: s.x, z: s.z, heading: s.heading, color: 0x27456E }), { now: true });
+        });
+        await game.step(20);
+      }
+      for (const p of PLACES) {
+        await rotate(p);
+        for (const left of p.viewport.width > p.viewport.height ? [false, true] : [false]) for (const size of p.viewport.width > p.viewport.height ? [0, 1, 2] : [1]) {
+          await set('touch.left', left); await set('touch.size', size);
+          await fill();
+          if (ride === 'vehicle') await game.eval(() => window.__game.ctx.events.emit('radio:track', { name: 'Onda Atlântica', artist: 'Os Limos', title: 'Maré de Terça' }));
+          await settle();
+          const what = `${ride}, ${p.viewport.width} × ${p.viewport.height}, ${left ? 'left' : 'right'}-handed, size ${size}`;
+          assert.equal(await page.isVisible('#hud .station.on'), ride === 'vehicle', what);
+          await clean(game, what);
+          const w = await words();
+          assert.deepEqual([w.cut, w.purse], [0, 0], what + ': cut ' + JSON.stringify(w));
+          assert.ok(w.gap >= 3 && w.notes >= 1, what + ': ' + JSON.stringify(w));
+        }
+      }
+    }
+    await set('touch.left', false); await set('touch.size', 1);
+
+    // Every page of the line is read, in its order.
+    await rotate(PHONES.browser.wide);
+    await fill(); await settle();
+    const read = [];
+    for (let i = 0; i < 130 && await page.isVisible('#hud .subtitle.on'); i++) { const { text } = await words(); if (read.at(-1) !== text) read.push(text); await game.step(6); }
+    assert.ok(read.length >= 2, 'pages: ' + read.length);
+    assert.equal(read.join(' '), LINES.pt);
+
+    // A note that comes together with a new piece on the radio is seen for its five seconds.
+    await game.cmd('ui.off'); await game.step(10 * 60);
+    await game.eval(() => { const { events } = window.__game.ctx; events.emit('radio:track', { name: 'Onda Atlântica', artist: 'Os Limos', title: 'Maré de Terça' }); events.emit('ui:notify', { text: 'ui.demo.unlocked', kind: 'mission' }); });
+    let seen = 0; let both = 0;
+    for (let i = 0; i < 60; i++) { await game.step(6); const n = await page.isVisible('#hud .note'); seen += n; both += n && await page.isVisible('#hud .station.on'); }
+    assert.ok(seen >= 48 && seen <= 52 && both >= 45, `the note was seen for ${seen / 10} s, ${both / 10} of them beside the station`);
+
+    // Three in the tall view; turned on its side the ones that do not fit wait and come back.
+    await game.cmd('ui.off'); await rotate(PHONES.pro.tall); await settle();
+    for (const kind of ['money', 'mission', 'warning']) await game.cmd('ui.notify', kind);
+    await game.step(6);
+    const before = (await words().catch(() => null)) ?? await game.eval(() => document.querySelectorAll('#hud .note').length);
+    assert.equal(before.notes ?? before, 3);
+    await rotate(PHONES.browser.wide); await settle();
+    assert.equal(await page.locator('#hud .note').count(), 2);
+    await clean(game, 'turned with three notes');
+    const texts = new Set();
+    for (let i = 0; i < 100; i++) { for (const t of await page.locator('#hud .note p').allTextContents()) texts.add(t); await game.step(6); }
+    assert.equal(texts.size, 3, 'all three were seen: ' + [...texts].join(' | '));
+    assert.equal(await page.locator('#hud .note').count(), 0);
+
+    // Pictures in both languages.
+    for (const lang of ['pt', 'en']) {
+      await game.eval((l) => window.__game.ctx.i18n.setLanguage(l), lang);
+      for (const p of [PHONES.iphone.wide, PHONES.browser.wide, PHONES.pro.tall]) {
+        await rotate(p); await fill(lang); await settle();
+        const id = `${p.viewport.width}-${lang}`;
+        await snap(`phone-words-${id}`);
+        for (const kind of ['arrest', 'hospital']) {
+          await game.cmd('ui.off'); await game.cmd('ui.slip', kind); await game.step(40); await page.waitForTimeout(450);
+          const s = await survey(game);
+          assert.deepEqual([s.words, s.small], [[], []]);
+          const wrapped = await page.$$eval('#hud .slip h2, #hud .slip header span, #hud .slip dt, #hud .slip dd', (list) => list.filter((e) => e.getClientRects().length && e.offsetHeight > 1.7 * parseFloat(getComputedStyle(e).fontSize)).map((e) => e.textContent));
+          assert.deepEqual(wrapped, [], 'broken over two lines');
+          const wide = await page.$eval('#hud .slip', (e) => e.scrollWidth - e.clientWidth);
+          assert.ok(wide <= 0, 'the slip holds its words: ' + wide);
+          assert.equal(await page.isVisible('#hud .station.on'), false);
+          await snap(`phone-${kind}-${id}`);
+          await touch.tap('#hud .slip .ask'); await game.step(60);
+        }
+      }
+    }
+  });
+}
+
 if (wanted('menu')) {
-  await runPhone(PHONES.iphone.wide, { task: 'ui.phone', page: 'index', manifest: MANIFEST, lang: 'en' }, async ({ page, game, touch, rotate, shot }) => {
+  for (const lang of ['en', 'pt']) await runPhone(PHONES.iphone.wide, { task: 'ui.phone', page: 'index', manifest: MANIFEST, lang }, async ({ page, game, touch, rotate, shot }) => {
     const settle = async () => { await page.waitForTimeout(250); await game.step(3); };
     await touch.tap('#card-menu [data-id=credits]');
     await touch.tap('#card .sheet [data-id=back]');
@@ -103,12 +210,12 @@ if (wanted('menu')) {
       await rotate(p); await settle();
       await touch.tap('[data-touch=pause]'); await settle();
       await clean(game, 'menu ' + p.viewport.width);
-      await shot(`phone-pause-${p.viewport.width}`);
+      await shot(`phone-pause-${p.viewport.width}-${lang}`);
       for (const id of ['map', 'music', 'player', 'settings', 'controls', 'credits', 'quit']) {
         await touch.tap(`#menu [data-id=${id}]`); await settle();
         const s = await survey(game);
         assert.deepEqual([s.words, s.small], [[], []], `${id}, ${p.viewport.width}`);
-        if (id === 'music') await shot(`phone-music-${p.viewport.width}`);
+        if (['music', 'settings', 'controls'].includes(id)) await shot(`phone-${id}-${p.viewport.width}-${lang}`);
         await touch.tap('#menu .bar'); await settle();
         assert.equal((await game.cmd('ui.state')).page, null);
       }

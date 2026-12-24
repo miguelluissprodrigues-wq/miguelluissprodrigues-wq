@@ -27,11 +27,14 @@ await run({ task: 'vehiclevisual.polish', sys: 'environment,post,fx', at: '445,-
     });
     await game.eval(() => { const g = window.__game; for (let i = 0; i < 6; i++) { g.step(1); g.ctx.scheduler.flush(); } return new Promise((done) => { setTimeout(done, 1500); }); });
     const before = await programs();
+    const road = () => game.eval(() => window.__game.ctx.renderer.info.programs.filter((p) => p.name === 'vehicles.road').length);
+    assert.equal(await road(), 1, 'that of the light on the road too');
     await game.setTime(13);
     await game.cmd('vehiclevisual.show', { vehicles: [{ type: 'hatch_a', x: 0, z: 0, heading: 0.4, seed: 3 }, { type: 'hatch_a', x: 4, z: -30, heading: 0.4, seed: 4 }], camera: { from: [0, 1.7, 6.6], to: [0, 0.6, 0], fov: 42 } });
     await draw();
     const list = await game.eval(() => window.__game.ctx.renderer.info.programs.filter((p) => p.cacheKey.includes('vehicles')).map((p) => (p.cacheKey.includes('depth|') ? 'depth ' : '') + p.cacheKey.match(/vehicles[\w.]*/)[0]));
     console.log(`programs compiled ahead: ${before}; in use after the first pictures: ${list.join(', ')}`);
+    assert.equal(await road(), 1);
     if (list.length !== 3) console.log((await game.eval(() => window.__game.ctx.renderer.info.programs.filter((p) => p.cacheKey.includes('depth|vehicles')).map((p) => p.cacheKey.slice(-400)))).join('\n--\n'));
     assert.equal(before, 3, 'the two programs of the picture and that of the shadows are made before a vehicle is seen');
     assert.equal(list.length, 3, 'and none is made at first sight: ' + list.join(', '));
@@ -84,10 +87,10 @@ await run({ task: 'vehiclevisual.polish', sys: 'environment,post,fx', at: '445,-
         v.setDamage(0.95);
         const { y } = v._shed.at; let top = y;
         for (let i = 0; i < 90; i++) { g.step(1); top = Math.max(top, v._shed.at.y); }
-        return { from: y, top, to: v._shed.at.y, floor: v._shed.floor, children: v.object3D.parent.children.length };
+        return { from: y, top, to: v._shed.at.y, floor: v._shed.floor, lies: v._shed.lies, children: v.object3D.parent.children.length };
       });
       console.log('bumper: ' + JSON.stringify(fell));
-      assert.ok(fell.to < fell.from && fell.to >= fell.floor && fell.to < fell.floor + 0.2, 'it lies on the ground');
+      assert.ok(fell.to < fell.from && Math.abs(fell.to - fell.floor - fell.lies) < 0.01 && fell.lies < 0.35, 'it lies on the ground');
     }
     for (let i = 0; i < 2; i++) await game.render();
     await shot('damage');
@@ -98,11 +101,13 @@ await run({ task: 'vehiclevisual.polish', sys: 'environment,post,fx', at: '445,-
   }
 
   if (wanted('overdraw') && !POLISH_CODE) {
+    await game.setTime(23);
     // White added per layer of what is blended, behind the depth of what is solid: 40 of 255 for each.
     const share = await game.eval(async () => {
       const g = window.__game; const { ctx } = g;
       const T = await import('three');
-      await g.cmd['vehiclevisual.show']({ vehicles: [{ type: 'sedan_a', x: 0, z: 0, heading: 0.5, seed: 3 }, { type: 'suv_a', x: 3.4, z: -5, heading: 0.5, seed: 4 }, { type: 'hatch_a', x: -3.4, z: -5, heading: 0.5, seed: 5 }], camera: { from: [0.6, 2.05, 6.6], to: [0, 0.85, 0], fov: 45 } });
+      const lights = { head: 1, fog: 1 };
+      await g.cmd['vehiclevisual.show']({ vehicles: [{ type: 'sedan_a', x: 0, z: 0, heading: 0.5, seed: 3, lights }, { type: 'suv_a', x: 3.4, z: -5, heading: 0.5, seed: 4, lights }, { type: 'hatch_a', x: -3.4, z: -5, heading: 0.5, seed: 5, lights }], camera: { from: [0.6, 2.05, 6.6], to: [0, 0.85, 0], fov: 45 } });
       g.step(3);
       const { renderer, camera } = ctx;
       const scene = new T.Scene();
@@ -111,6 +116,10 @@ await run({ task: 'vehiclevisual.polish', sys: 'environment,post,fx', at: '445,-
       for (const v of ctx.systems.fx.visuals) for (const [m, mat, order] of [[v._mesh, solid, 0], [v._glass, blended, 1]]) {
         const c = new T.InstancedMesh(m.geometry, mat, 1); c.matrixAutoUpdate = false; m.updateWorldMatrix(true, false); c.matrix.copy(m.matrixWorld); c.renderOrder = order; c.frustumCulled = false; c.onBeforeRender = m.onBeforeRender; scene.add(c);
       }
+      const { road } = ctx.systems.fx.visuals[0]._lib;
+      const light = road.material.clone(); light.blending = T.AdditiveBlending; light.fragmentShader = 'void main() { gl_FragColor = vec4(vec3(40.0 / 255.0), 1.0); }';
+      const strips = new T.Mesh(road.mesh.geometry, light); strips.frustumCulled = false; strips.renderOrder = 2; scene.add(strips);
+      const lit = road.count;
       const rt = new T.WebGLRenderTarget(1600, 740);
       const keep = renderer.getRenderTarget(); const tone = renderer.toneMapping;
       renderer.setRenderTarget(rt); renderer.toneMapping = T.NoToneMapping; renderer.setClearColor(0, 1); renderer.clear();
@@ -126,11 +135,12 @@ await run({ task: 'vehiclevisual.polish', sys: 'environment,post,fx', at: '445,-
       g2.putImageData(im, 0, 0);
       Object.assign(canvas.style, { position: 'fixed', inset: '0', zIndex: 99999 }); canvas.id = 'over'; document.body.append(canvas);
       rt.dispose();
-      return { mean: layers / covered, most, screen: covered / (1600 * 740) };
+      return { lit, mean: layers / covered, most, screen: covered / (1600 * 740) };
     });
     await shot('overdraw');
     await game.eval(() => document.getElementById('over').remove());
     console.log(`blended layers where there are any: ${share.mean.toFixed(2)} on average, ${share.most} at most, on ${(share.screen * 100).toFixed(1)} % of the picture`);
+    assert.equal(share.lit, 3, 'with the light of all three on the road');
     assert.ok(share.mean <= 2, 'overdraw');
   }
 });

@@ -9,15 +9,17 @@ import {
 import { createAtlas } from './atlas.js';
 import { boundsOf } from './bounds.js';
 import { Followed, followRange, followScore } from './followed.js';
-import { SLOT, STRIDE, createMaterial, packThree } from './material.js';
+import { SLOT, STRIDE, createMaterial, packPair } from './material.js';
 import { LEVELS, buildModel, buildModelSteps } from './models.js';
+import { RoadLight } from './roadlight.js';
+import { settlingSteps } from './settle.js';
 import { StreetCube } from './street.js';
 
 /**
  * Tier knobs. Distances in metres from the camera up to which a level is drawn; beyond `box`
  * nothing is. `hero`: the single vehicle that the camera follows, one at a time, gets a finer `near` within so many times the
  * distance of the game's chase camera for its length (`followed.js`); 0: none does. `spot`: a vehicle
- * asks for a real headlamp within this distance; `beam`: lamps without one lighten the road as far as this; `blob`: strength
+ * asks for a real headlamp within this distance; `beam`: the light of lamps on the road is drawn as far as this; `blob`: strength
  * of the contact shadow in sunshine; `shadow`: vehicles cast within this distance; `cube`: pixels per face of the reflection
  * cube round the vehicle drawn at `hero`; `rich`: the metal under the lacquer mirrors a blurred sky of its own (one read).
  */
@@ -65,6 +67,8 @@ class Library {
       [this.material, this.glass], [createMaterial(ctx, this.atlas, 'solid'), this.glass],
       [createMaterial(ctx, this.atlas, 'solid', this.street.uniforms), createMaterial(ctx, this.atlas, 'glass', this.street.uniforms)],
     ];
+    /** Light of all lamps on the road. */
+    this.road = new RoadLight(ctx, low);
     this.scheduler = ctx.scheduler;
     /** The one vehicle that is drawn at `hero`. */
     this.followed = new Followed();
@@ -97,13 +101,14 @@ class Library {
 
   /**
    * What of the knobs the shaders want to know: `near`, the metres at which near models give way to coarser ones (their windows
-   * darken towards it), and `rich`.
+   * darken towards it), `rich`, and how many rows of pixels the picture has.
    */
   handover({ near, rich }) {
-    if (near === this._near && rich === this._rich) return;
-    this._near = near; this._rich = rich;
+    const rows = Math.round(this.gfx.height * this.gfx.pixelRatio);
+    if (near === this._near && rich === this._rich && rows === this._rows) return;
+    this._near = near; this._rich = rich; this._rows = rows;
     this.glass.userData.vehNear.value = near || 1e6;
-    for (const pair of this.dress) for (const { userData } of pair) userData.vehRich.value = rich;
+    for (const pair of this.dress) for (const { userData } of pair) { userData.vehRich.value = rich; userData.vehRows.value = rows; }
   }
 
   /**
@@ -124,6 +129,7 @@ class Library {
       holder.add(mesh);
     };
     for (const material of new Set(this.dress.flat())) add(material, !this.low, holder);
+    const lamp = new Mesh(this.road.mesh.geometry, this.road.material); holder.add(lamp);
     if (!this.low) { const depth = this.material.userData.depthMaterial; depth.side = DoubleSide; add(depth, false, shade); }   // as the shadow pass sets it
     const before = renderer.getRenderTarget();
     renderer.setRenderTarget(gfx.sceneRT ?? null);
@@ -138,6 +144,7 @@ class Library {
       await Promise.all(done);
     } finally {
       renderer.setRenderTarget(before);
+      lamp.removeFromParent();
       for (const mesh of [...holder.children, ...shade.children]) { releaseGeometry(mesh.geometry, model); mesh.dispose(); }
     }
   }
@@ -160,6 +167,14 @@ class Library {
     if (this.models.has(key)) return;
     const m = yield* buildModelSteps(id, LEVELS[level]);
     if (!this.models.has(key) && !this.disposed) this._keep(key, m);
+  }
+
+  /** Work out ahead what lies on what in a model, for its dents (`settle.js`): in slices, once, as `model.settling`. */
+  prepareDents(id, level) {
+    const m = this.model(id, level);
+    if (m.settling || m.asked) return;
+    m.asked = true;
+    this.scheduler.add(function* () { m.settling = yield* settlingSteps(m); }, { priority: 4, label: 'vehicles.dents' });
   }
 
   _keep(key, m) {
@@ -207,6 +222,7 @@ class Library {
     this.models.clear();
     for (const pair of this.dress) for (const material of pair) material.dispose();
     this.street?.dispose();
+    this.road.dispose();
     this.atlas.dispose();
     this.gfx.untrack('vehicles.lettering');
   }
@@ -229,7 +245,7 @@ export function wrapGeometry(model, instances) {
   g.setDrawRange(0, model.split);
   g.boundingBox = model.box;
   g.boundingSphere = model.sphere;
-  g.userData = { main: model.main, glass: model.glass, beam: model.beam, split: model.split, layered: model.layered, proxy: model.proxy, lit: false };
+  g.userData = { main: model.main, glass: model.glass, split: model.split, layered: model.layered, proxy: model.proxy };
   return g;
 }
 
@@ -276,17 +292,19 @@ const smooth = (t) => { const x = Math.min(Math.max(t, 0), 1); return x * x * (3
 export const gloomOf = (ctx) => Math.max(ctx.gfx.uniforms.uNight.value, 0.35 * ctx.env.dusk);
 
 /**
- * What a vehicle does to the ground, and the blur of its wheels, for `iMisc.z`.
+ * Contact shadow and blur of the wheels, for `iMisc.z`.
  * @param {object} ctx @param {object} k tier knobs @param {number} level @param {number} distance
- * @param {number} air 1 on the ground … 0 well above it @param {number} blur @param {number} head its head lamps
+ * @param {number} air 1 on the ground … 0 well above it @param {number} blur
  */
-export function groundOf(ctx, k, level, distance, air, blur, head) {
+export function groundOf(ctx, k, level, distance, air, blur) {
   const sun = Math.min(ctx.env.key.intensity / 1.5, 1);
   const casts = distance < k.shadow && level !== 2 && level !== 3;
   const blob = casts ? k.blob + (0.85 - k.blob) * (1 - sun) : Math.max(k.blob, 0.8);   // its real shadow does the rest
-  const beam = distance < k.beam ? head * gloomOf(ctx) * Math.min((1 - distance / k.beam) * 3, 1) : 0;
-  return packThree(blob * air, blur, beam);
+  return packPair(blob * air, blur);
 }
+
+/** Share of the light of a lamp that is drawn on the road at a distance: it fades towards the end of the knob `beam`. */
+export const beamOf = (ctx, k, distance) => (distance < k.beam ? gloomOf(ctx) * Math.min((1 - distance / k.beam) * 3, 1) : 0);
 
 /**
  * Level of detail for a distance. A coarser level than `now` is taken 10 % later than a finer one.
@@ -302,8 +320,7 @@ export function chooseLevel(k, distance, now, low) {
 /**
  * The two meshes of `count` vehicles, sharing geometry and instances. The body is drawn before the sea, so that a car standing
  * in shallow water shows below the surface; the see-through glass after the sea and without writing depth, so that the sea
- * shows in the windows. The light that lamps throw on the road goes with the glass, while `userData.lit` of the geometry is
- * set, and on near models all else that is blended.
+ * shows in the windows. On near models all else that is blended goes with the glass.
  * @returns {{ mesh: InstancedMesh, glass: InstancedMesh }}
  */
 export function makeMeshes(lib, geometry, count, name) {
@@ -331,14 +348,14 @@ export function makeMeshes(lib, geometry, count, name) {
 
 const nothing = () => {};
 const drawGlass = (_r, _s, _c, geometry) => {
-  const { main, glass, split, lit, layered } = geometry.userData;
-  const start = lit || layered ? split : main - glass;
+  const { main, glass, split, layered } = geometry.userData;
+  const start = layered ? split : main - glass;
   geometry.setDrawRange(start, main - start);
 };
 const drawBody = (_r, _s, _c, geometry) => geometry.setDrawRange(0, geometry.userData.split);
 
 /** Whether the second mesh has anything to draw. */
-export const hasOverlay = ({ layered, glass, beam, lit }) => layered || glass > 0 || (lit && beam > 0);
+export const hasOverlay = ({ layered, glass }) => layered || glass > 0;
 
 /** Give the two meshes the materials for their geometry. @param {boolean} [followed] the one vehicle that mirrors its street */
 export function dress(lib, mesh, glass, followed = false) {

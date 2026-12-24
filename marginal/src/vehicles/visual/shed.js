@@ -1,5 +1,6 @@
 /**
- * A bumper that has fallen off: a small mesh of its own that drops, bounces once or twice, slides and lies there for a while.
+ * A bumper that has fallen off: a small mesh of its own that drops, bounces once or twice, slides and lies on the ground there, be
+ * it a slope or a deck, for a while.
  * It is only a picture: nothing collides with it.
  */
 import { BufferAttribute, BufferGeometry, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three';
@@ -11,7 +12,12 @@ const LIFE = 30;
 const FAR = 90;
 const q = new Quaternion();
 const axis = new Vector3();
+const still = new Quaternion();
 const one = new Vector3(1, 1, 1);
+const up = new Vector3();
+const world = new Vector3();
+/** Metres between the places at which the slope is measured. */
+const STEP = 0.4;
 
 /**
  * The triangles of `tag` of a model as a geometry of their own, around their middle.
@@ -47,8 +53,9 @@ export class Shed {
    * @param {Float32Array} look instance data of the vehicle
    * @param {import('three').Object3D} from the vehicle, its matrices up to date @param {Vector3} velocity m/s, of the vehicle
    * @param {number} now seconds
+   * @param {(x: number, z: number, y: number) => number} ground height of what is below a place of the world at the height `y`
    */
-  constructor(lib, model, position, tag, look, from, velocity, now) {
+  constructor(lib, model, position, tag, look, from, velocity, now, ground) {
     const cut = cutOut(model, position, tag);
     /** False once it is gone. */
     this.alive = Boolean(cut);
@@ -66,13 +73,26 @@ export class Shed {
     from.parent.add(mesh);
     from.updateMatrix();
     this.at = new Vector3(...cut.middle).applyMatrix4(from.matrix);
-    this.floor = new Vector3().setFromMatrixPosition(from.matrix).y;
-    this.lies = Math.max(cut.half * 0.35, 0.05);               // on its back it is flatter
+    this.ground = ground;
+    this.rises = new Vector3(0, 1, 0);                         // the normal of the ground below it
+    this.floor = this._floor();
+    this.lies = Math.max(cut.half * 0.9, 0.05);                // on its lower or its upper edge, which gives a little
     this.turn = from.quaternion.clone();
     this.v = velocity.clone().multiplyScalar(0.75);
     this.v.y = 1.2;
     this.spin = new Vector3((Math.sign(cut.middle[2]) || 1) * 2.6, 0.9, 0.7);
     this.start = this.last = now;
+  }
+
+  /** Height of the ground below it, in the frame of its parent, whose axes are upright. */
+  _floor() {
+    world.copy(this.at).applyMatrix4(this.mesh.parent.matrixWorld);
+    const { x, y, z } = world;
+    const h = this.ground(x, z, y);
+    // Near the ground the slope counts; a step (a kerb, the edge of a deck) is not one.
+    const a = y - h < 1 ? this.ground(x + STEP, z, y) - h : 0; const b = y - h < 1 ? this.ground(x, z + STEP, y) - h : 0;
+    this.rises.set(Math.abs(a) < STEP * 0.7 ? -a / STEP : 0, 1, Math.abs(b) < STEP * 0.7 ? -b / STEP : 0).normalize();
+    return h + this.at.y - y;
   }
 
   /** Once a frame. @param {number} now seconds @param {Vector3} eye */
@@ -88,12 +108,23 @@ export class Shed {
       at.addScaledVector(v, dt);
       const angle = spin.length() * dt;
       if (angle > 0) turn.premultiply(q.setFromAxisAngle(axis.copy(spin).normalize(), angle));
+      this.floor = this._floor();
+      const { rises } = this;
       if (at.y < this.floor + this.lies) {
         at.y = this.floor + this.lies;
-        v.y = v.y < -1.2 ? -v.y * 0.28 : 0;
-        const grip = Math.max(1 - (v.y ? 0.4 : dt * 5), 0);
-        v.x *= grip; v.z *= grip; spin.multiplyScalar(v.y ? 0.6 : Math.max(1 - dt * 9, 0));
-        if (!v.y && Math.hypot(v.x, v.z) < 0.08) v.set(0, 0, 0);
+        const along = -(v.x * rises.x + v.z * rises.z) / rises.y;   // how fast the ground rises or falls under it
+        const hits = v.y - along;
+        const bounces = hits < -1.2;
+        const grip = Math.max(1 - (bounces ? 0.4 : dt * 5), 0);
+        v.x *= grip; v.z *= grip;
+        v.y = along * grip + (bounces ? -hits * 0.28 : 0);
+        spin.multiplyScalar(bounces ? 0.6 : Math.max(1 - dt * 9, 0));
+        if (!bounces) {                                       // it comes to rest on whichever edge is lower, level with the ground
+          up.set(0, 1, 0).applyQuaternion(turn);
+          axis.copy(rises); if (up.dot(rises) < 0) axis.negate();
+          turn.premultiply(q.setFromUnitVectors(up, axis).slerp(still, Math.exp(-dt * 7)));
+          if (Math.hypot(v.x, v.z) < 0.08 && up.dot(axis) > 0.998) v.set(0, 0, 0);
+        }
       }
     }
     mesh.matrixAutoUpdate = false;

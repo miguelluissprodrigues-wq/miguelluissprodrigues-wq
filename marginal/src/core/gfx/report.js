@@ -15,9 +15,9 @@ const STRINGS = {
     pace: 'Frame rate', hitches: 'Hitches', knobs: 'Details', steps: 'Steps', script: 'Script',
     gone: 'No room here for: {names}.',
     recent: '{rate}/s, worst 1 %: {low}/s (last {n} frames)', hitch: '{rate} a minute: {labels}', scriptMs: '{ms} ms a frame',
-    hand: 'by hand', smooth: 'Smooth', sharp: 'Sharp', scale: 'size', noSteps: 'none taken', stay: 'stay down: {names}',
+    hand: 'by hand', smooth: 'Smooth', sharp: 'Sharp', scale: 'size', noSteps: 'none taken', many: '{n} steps', stay: 'stay down: {names}',
     label: { other: 'other', shaders: 'shaders', uploads: 'uploads', script: 'script' },
-    step: { slow: 'too slow', quick: 'at the start, too slow', calm: 'room', failed: 'did not hold', cap: 'capped by the system', script: 'script too slow' },
+    step: { slow: 'too slow', quick: 'at the start, too slow', calm: 'room', failed: 'did not hold', cap: 'capped by the system', script: 'script too slow', look: 'no room for the quality above' },
     passed: 'all passed', notRun: 'not run on this quality', failed: 'failed: {names}', asking: 'asking…', measuring: 'measuring…', notYet: 'not reached yet',
     automatic: 'automatic', capped: 'system caps at 30 a second', none: 'none',
     pixels: '{w} × {h} = {mpx} Mpx, × {ratio}, scale {scale}',
@@ -42,9 +42,9 @@ const STRINGS = {
     pace: 'Fluidez', hitches: 'Soluços', knobs: 'Pormenores', steps: 'Passos', script: 'Código',
     gone: 'Sem espaço aqui para: {names}.',
     recent: '{rate}/s, pior 1 %: {low}/s (últimas {n} imagens)', hitch: '{rate} por minuto: {labels}', scriptMs: '{ms} ms por imagem',
-    hand: 'à mão', smooth: 'Fluida', sharp: 'Nítida', scale: 'tamanho', noSteps: 'nenhum', stay: 'ficam em baixo: {names}',
+    hand: 'à mão', smooth: 'Fluida', sharp: 'Nítida', scale: 'tamanho', noSteps: 'nenhum', many: '{n} passos', stay: 'ficam em baixo: {names}',
     label: { other: 'outros', shaders: 'programas de cor', uploads: 'envios', script: 'código' },
-    step: { slow: 'lento', quick: 'lento no arranque', calm: 'folga', failed: 'não aguentou', cap: 'limite do sistema', script: 'código lento' },
+    step: { slow: 'lento', quick: 'lento no arranque', calm: 'folga', failed: 'não aguentou', cap: 'limite do sistema', script: 'código lento', look: 'sem folga para a qualidade acima' },
     passed: 'todos passaram', notRun: 'não feitos nesta qualidade', failed: 'falharam: {names}', asking: 'a perguntar…', measuring: 'a medir…', notYet: 'ainda não chegou',
     automatic: 'automática', capped: 'o sistema limita a 30 por segundo', none: 'nenhum',
     pixels: '{w} × {h} = {mpx} Mpx, × {ratio}, escala {scale}',
@@ -83,6 +83,26 @@ const CSS = `
 
 const num = (v, digits = 0) => v.toFixed(digits);
 const total = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+
+/**
+ * The log of the pacer as the report shows it. @param {object[]} log `Pacer.log`
+ * @returns {object[]} its entries in the order of time, each with `until`; `ms` of a row of steps is that of the first
+ */
+export function stepRows(log) {
+  const rows = [];
+  for (const e of log) {
+    const last = rows[rows.length - 1];
+    const main = !!e.tier || e.why === 'quick';
+    if (last && !main && !last.main && last.why === e.why && !!last.down.length === !!e.down.length && !!last.up.length === !!e.up.length) {
+      last.down.push(...e.down);
+      last.up.push(...e.up);
+      last.until = e.t;
+    } else rows.push({ ...e, down: [...e.down], up: [...e.up], until: e.t, main });
+  }
+  const main = rows.filter((e) => e.main);
+  const kept = new Set([...main.slice(0, 2), ...main.slice(2).slice(-3), ...rows.filter((e) => !e.main).slice(-3)]);
+  return rows.filter((e) => kept.has(e));
+}
 
 /** Adds `deviceReport` and `showDeviceReport` to `ctx.game`. @param {object} ctx after `ctx.gfx` exists */
 export class DeviceReport {
@@ -173,7 +193,10 @@ export class DeviceReport {
     return knobs.list().map((d) => `${t(d.label)} ${t(d.levels[knobs.level(d.id)])}${knobs.hand(d.id) === null ? '' : ` (${t('report.hand')})`}`).join('; ');
   }
 
-  /** The last things the pace keeper did, newest first, and why. */
+  /**
+   * What the pace keeper did and why, in the order of time: the jump at the start and the changes of tier (the first two and the last
+   * three), then the latest steps between them, rows of the same kind as one.
+   */
   _steps() {
     const { t, gfx } = this.ctx;
     const { pacer } = gfx.pace;
@@ -182,11 +205,11 @@ export class DeviceReport {
       const def = gfx.knobs.get(id.slice(0, i));
       return def ? t(def.label) : `${t('report.scale')} ${id.slice(i + 1)}`;
     };
-    const names = (ids) => (ids.length > 3 ? `${name(ids[0])} … ${name(ids[ids.length - 1])} (${ids.length})` : ids.map(name).join(', '));
-    const said = pacer.log.slice(-5).reverse().map(({ t: s, why, ms, down, up, tier }) => {
-      const at = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const names = (ids) => (ids.length > 2 ? t('report.many', { n: ids.length }) : ids.map(name).join(', '));      // which: the row above
+    const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const said = stepRows(pacer.log).map(({ t: s, until, why, ms, down, up, tier }) => {
       const what = [tier && t('gfx.' + tier), down.length && '− ' + names(down), up.length && '+ ' + names(up)].filter(Boolean).join(' ');
-      return `${at} ${what}${what ? ': ' : ''}${t('report.step.' + why)}, ${num(ms, 1)} ms`;
+      return `${clock(s)}${until > s + 1 ? '–' + clock(until) : ''} ${what}${what ? ': ' : ''}${t('report.step.' + why)}, ${num(ms, 1)} ms`;
     });
     const { left } = pacer;
     return [...(said.length ? said : [t('report.noSteps')]), ...(left.length ? [t('report.stay', { names: names(left) })] : [])].join('; ');
@@ -216,11 +239,15 @@ export class DeviceReport {
     this._panel = panel;
     (shell.root.isConnected ? shell.root : this.ctx.uiRoot).append(panel);
     this._fill();
+    // The room may change after `gfx:resize`: the safe areas come with the turn, in their own time.
+    this._watch = new ResizeObserver(() => this._fill());
+    this._watch.observe(panel);
     this._measure();
     this._askWebGpu();
   }
 
   close() {
+    this._watch?.disconnect();
     this._panel?.remove();
     this._panel = null;
   }

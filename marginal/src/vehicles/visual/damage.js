@@ -1,6 +1,13 @@
 /** Dents and loose bumpers: displacement fields over the vertices of one vehicle. Three-free. */
 import { TAG } from './mesh.js';
 
+/**
+ * From which damage on the lamps of a corner are dead: the four corners fail one after the other between 0.35 and 0.95. The same
+ * sum stands in `surfaces.js`; the numbers are small, so that every GPU agrees with JavaScript.
+ * @param {number} seed 0…1, slot 21 of the instance data @param {boolean} right @param {boolean} rear
+ */
+export const lampFails = (seed, right, rear) => { const v = seed * 37 + ((right ? 1 : 0) + (rear ? 2 : 0)) * 0.618; return 0.35 + 0.6 * (v - Math.floor(v)); };
+
 /** Deepest total displacement of a vertex, metres. */
 export const MAX_DENT = 0.32;
 

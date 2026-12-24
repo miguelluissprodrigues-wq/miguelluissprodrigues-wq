@@ -243,7 +243,7 @@ export class Screens {
       return;
     }
     game.focusCanvas();
-    if (input.device === 'kbm') input.requestLock();
+    if (input.device === 'kbm' && input.context === input.base) input.requestLock();       // not over a paper that asks
   }
 
   /** Back to the title: the game is saved and rests behind the poster. */
@@ -358,7 +358,7 @@ export class Screens {
     this._popResume = null;
     game.shell._continue = false;
     game.resumeInterrupted();
-    if (this.inGame() && input.device === 'kbm') input.requestLock();
+    if (this.inGame() && input.device === 'kbm' && input.context === input.base) input.requestLock();
   }
 
   /** Core rebuilds the picture after a lost context: nothing to tap yet. */

@@ -48,6 +48,7 @@ export default function create(ctx) {
   root.name = 'traffic';
   const { world, events } = ctx;
   const net = new Network(world);
+  let casts = null; let hooked = 0; let hookedLast = null;            // see `spareFar`
   const obstacles = [];
   const people = [];
   const walkers = [];                                  // pedestrians on the carriageway
@@ -300,6 +301,25 @@ export default function create(ctx) {
   function walled(a) {
     for (let i = 0; i < a.segs.length && a.segs[i].x0 < a.X + 14; i++) { const { seg } = a.segs[i]; if (sim.walls.has(seg.kind === 'lane' ? seg.edge : seg.to.edge)) return true; }
     return false;
+  }
+
+  /** Vehicles cast up to 60 m: a cascade of the sun's shadow that begins there gets none of them (a third of their triangles). */
+  function spareFar() {
+    const { children } = batch.object3D;
+    if (hooked === children.length && hookedLast === children[children.length - 1]) return;
+    hooked = children.length; hookedLast = children[hooked - 1];
+    const { shadow } = ctx.gfx.lights.sun;
+    const cascades = [0, 1, 2].map((i) => shadow.getCamera(i));
+    for (const mesh of children) {
+      if (!mesh.castShadow || mesh.userData.spared) continue;
+      mesh.userData.spared = true;
+      const before = mesh.onBeforeShadow;
+      mesh.onBeforeShadow = (r, o, c, view, g, m, group) => {
+        before(r, o, c, view, g, m, group);
+        const { splits } = shadow;
+        for (let i = 1; i < splits.length; i++) if (view === cascades[i] && splits[i - 1] >= casts[ctx.config.quality].shadow) mesh.count = 0;
+      };
+    }
   }
 
   /** All bodies are taken: the farthest one goes back on rails if it is more than `beyond` metres away. */
@@ -592,6 +612,7 @@ export default function create(ctx) {
       if (ctx.gfx) {
         const [visual, model] = await Promise.all([import('../../vehicles/visual/index.js'), import('./trainmodel.js')]);
         batch = visual.createVehicleBatch(ctx);
+        casts = visual.VEHICLE_KNOBS;
         root.add(batch.object3D);
         trainModel = new model.TrainModel(ctx, ctx.config.quality !== 'low');
         root.add(trainModel.object3D);
@@ -670,6 +691,7 @@ export default function create(ctx) {
       if (!started || !ctx.gfx) return;
       drawTrain();
       batch.update(ctx.camera);
+      spareFar();
       if (overlay) overlay.draw(net, sim, focusOf());
     },
 

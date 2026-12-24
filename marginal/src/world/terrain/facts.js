@@ -3,9 +3,12 @@
  * how near the next house wall is, whether water would stand there, and whether anything changes near by at all. One value per
  * cell of the id texture (maps.js). Pure, runs in Node.
  *
- * Byte B of the id texture: low 4 bits `style`, high 4 bits `angle` (sixteenths of half a turn).
- * Byte A: bit 7 `calm`: the class and the pattern are the same for some cells around, so that the shader needs no
- * other look-up; bits 4…6: nearness of a house wall, 7 at the wall, 0 from 2.1 m on; bits 0…3: how likely water stands here.
+ * Byte B of the id texture: low 4 bits `style`, high 4 bits `angle` (sixteenths of half a turn). Cells beside paving carry its style.
+ * Byte A, bit 7 `calm`: the class and the pattern are the same for some cells around (and no wall is near natural ground), so
+ * that the shader needs no other look-up. The lower bits, what lies beside the cell, are those of maps.js.
+ *
+ * The facts texture (RGBA4, filtered): R nearness of a house wall, 1 at the wall, 0 from 2.1 m on; G how likely water stands
+ * here; B 0 on plazas without a drawing, else 1; A how near the edge of the road or paving is, 1 at the edge, 0 from 1.5 cells on.
  */
 
 /** Styles of `plaza` cells; from `PLAZA_YARD` on: plain stone in four tones. */
@@ -28,7 +31,8 @@ const COAST_STYLE = PLAZA.waves | (toAngle(COAST) << 4);
 export function toAngle(radians) {
   return ((Math.round((radians / Math.PI) * 16) % 16) + 16) % 16;
 }
-export const packFacts = (calm, wall, low) => (calm ? 128 : 0) | (wall << 4) | low;
+/** A texel of the facts texture from four numbers 0…15. */
+export const packFacts = (wall, low, drawn, edge) => (wall << 12) | (low << 8) | (drawn << 4) | edge;
 
 function hashText(text) {
   let h = 2166136261;
@@ -317,27 +321,52 @@ function markOutline(s, p, { n, own, dist }, wx, wz, cell) {
   }
 }
 
-function writeRow(f, j, what, low, out, wz, cell, wx) {
+/** What the eight cells around `p` tell: the style of paving beside a cell that has none, and the share of them in other families. */
+function around({ n, own, style }, p, what, out) {
+  const c = own[p];
+  const mine = what.family[c];
+  let paving = c === what.plaza || c === what.concrete ? style[p] : -1;
+  let other = 0;
+  for (let dj = -n; dj <= n; dj += n) {
+    for (let di = -1; di <= 1; di++) {
+      const q = p + di + dj;
+      if (what.family[own[q]] !== mine) other++;
+      if (paving < 0 && own[q] === what.plaza) paving = style[q];
+    }
+  }
+  out[4 * p + 2] = paving < 0 ? style[p] : paving;
+  return Math.min(15, other * 5);
+}
+
+function writeRow(f, j, what, low, out, facts, wz, cell, wx) {
   const { n, own, style, dist, wall } = f;
   const z = wz + j * cell;
   for (let i = 0, p = j * n; i < n; i++, p++) {
-    const calm = dist[p] >= 2 * (what.natural[own[p]] ? CALM : CALM_HARD) && i >= 1 && j >= 1 && i < n - 1 && j < n - 1;
+    const inside = i >= 1 && j >= 1 && i < n - 1 && j < n - 1;
+    const c = own[p];
+    const natural = what.natural[c];
+    const calm = inside && dist[p] >= 2 * (natural ? CALM : CALM_HARD) && !(natural && wall[p]);
     out[4 * p + 2] = style[p];
-    out[4 * p + 3] = packFacts(calm, wall[p], Math.round(15 * low(wx + i * cell, z)));
+    const edge = inside && dist[p] < 4 ? around(f, p, what, out) : 0;
+    if (calm) out[4 * p + 3] |= 128;
+    else out[4 * p + 3] &= 127;
+    const plain = c === what.plaza && ((style[p] & 15) < PLAZA.waves || (style[p] & 15) > PLAZA.scales);
+    facts[p] = packFacts(wall[p] ? 2 * wall[p] + 1 : 0, Math.round(15 * low(wx + i * cell, z)), plain ? 0 : 15, edge);
   }
 }
 
 /**
- * Generator (it yields `true` where it looks at the clock): fills bytes B and A of `out` (4 bytes a cell, R and G are left alone).
+ * Generator (it yields `true` where it looks at the clock): fills byte B and bit 7 of byte A of `out` (4 bytes a cell; the rest is left alone) and the facts texture.
  * @param {object} world
  * @param {object} tile stream tile
  * @param {{ x0: number, z0: number, cell: number, gutter: number }} grid west and north edge of the square, metres a cell
  * @param {Facts} f with `own` filled
  * @param {{ places: ReturnType<typeof patternPlaces>, plaza: number, concrete: number, sea: number, natural: Uint8Array }} what class ids;
- *   `natural`: 1 for classes without a hard edge
+ *   `natural`: 1 for classes without a hard edge, `family`: number of the family of each class
  * @param {Uint8Array} out
+ * @param {Uint16Array} facts one number a cell, `packFacts`
  */
-export function* fillFacts(world, tile, grid, f, what, out) {
+export function* fillFacts(world, tile, grid, f, what, out, facts) {
   const { n, label, dist, wall } = f;
   const { x0, z0, cell, gutter } = grid;
   const wx = x0 + (0.5 - gutter) * cell;            // centre of cell 0
@@ -402,7 +431,7 @@ export function* fillFacts(world, tile, grid, f, what, out) {
     t = performance.now();
   }
   for (let j = 0; j < n; j++) {
-    writeRow(f, j, what, low, out, wz, cell, wx);
+    writeRow(f, j, what, low, out, facts, wz, cell, wx);
     if (due()) {
       yield true;
       t = performance.now();

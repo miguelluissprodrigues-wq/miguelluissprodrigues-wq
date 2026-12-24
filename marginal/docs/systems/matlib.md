@@ -6,7 +6,7 @@ may). The copy is found by `ctx.gfx`, because every system has a `ctx` object of
 
 | file | content |
 |---|---|
-| `layers.js` | `LAYERS`: names, metres of one repeat, layout; `layout(low)`, `bytes(low)` (pure, Node) |
+| `layers.js` | `LAYERS`: names, metres of one repeat, average (`mean`), layout; `layout(low)`, `bytes(low)` (pure, Node) |
 | `draw.js` | GLSL that draws the layers |
 | `index.js` | `acquireMatlib(ctx)` |
 
@@ -32,6 +32,7 @@ lib.release();                           // in dispose(); the last one frees the
 GLSL: constants `MAT_<NAME>` (float layer numbers), `MAT_SIZE` (texels a side);
 
 - `vec4 matTex(float layer, vec2 uv)`, `vec4 matTexGrad(layer, uv, dx, dy)` — uv in repeats. Inside a branch use the second.
+- `vec4 matTexSoft(layer, uv, dx, dy)` — one trilinear fetch, no anisotropy: for `noise` and other layers nobody looks at closely. May stand in a branch.
 - `vec2 matSlope(vec4 t)` — slope of the relief along u and v; tilt the normal by `normalize(n − (s.x · tangent + s.y · bitangent) · bump)`.
 - `float matRough(float rough, float bump, float texels)` — roughness that takes up the relief the mips have smoothed away
   (specular antialiasing); `texels` = layer texels across one pixel = `length(dFdx(uv)) * MAT_SIZE`.
@@ -83,9 +84,9 @@ A layer that stands in on Low has another layout than the one asked for: a shade
 | texels a side | 256 | 512 |
 | layers | 15 | 25 |
 | memory (`matlib` in `gfx.track`) | 5.0 MB | 33.3 MB |
-| anisotropy | 2 | 8 |
+| anisotropy | 2 | 4 (ultra 8) |
 
-It is the same texture on medium, high and ultra. Drawing is two passes a layer and one mip chain at the end, one pass a slice; a scratch
+It is the same texture on medium, high and ultra, and keeps the anisotropy of the tier it was first acquired on. Drawing is two passes a layer and one mip chain at the end, one pass a slice; a scratch
 target of one layer exists meanwhile. After a lost context core re-creates the systems, which acquire and draw it again.
 
 ## Adding a layer

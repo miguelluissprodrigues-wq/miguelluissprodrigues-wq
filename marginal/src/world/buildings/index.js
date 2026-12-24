@@ -7,7 +7,7 @@
  * Events consumed: tile:enter, quad:lod, tile:exit, game:ready, quality:change. Emits none.
  * Tier knobs: `KNOBS` below, plus core's ring radii and `shadowDistance`.
  */
-import { CanvasTexture, Group, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RedFormat, Vector4 } from 'three';
+import { BatchedMesh, BufferAttribute, CanvasTexture, Group, LinearFilter, LinearMipmapLinearFilter, MeshBasicMaterial, NoColorSpace, RedFormat, Vector4 } from 'three';
 import { acquireMatlib } from '../../gfx/matlib/index.js';
 import { quadRect, rectDistance } from '../stream.js';
 import { Batch } from './batch.js';
@@ -46,12 +46,12 @@ const KNOBS = {
   high: {
     near: { overhang: true, trim: true, steps: 2, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false, sheds: 1, apron: 0, things: false },
-    shader: 3, kit: [60, 36], signs: 1024, pictures: 256, farArea: 40, farBoxes: false, farRange: Infinity, room: { nearWall: 50, nearSolid: 310, nearShadow: 137, nearBars: 28, midWall: 66, midSolid: 57 },
+    shader: 3, kit: [48, 32], signs: 1024, pictures: 256, farArea: 40, farBoxes: false, farRange: Infinity, room: { nearWall: 50, nearSolid: 310, nearShadow: 137, nearBars: 28, midWall: 66, midSolid: 57 },
   },
   ultra: {
     near: { overhang: true, trim: true, steps: 2, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: true, posts: true, sheds: 1, apron: 0, things: false },
-    shader: 3, kit: [90, 30], signs: 1024, pictures: 256, farArea: 20, farBoxes: false, farRange: Infinity, room: { nearWall: 73, nearSolid: 460, nearShadow: 200, nearBars: 40, midWall: 92, midSolid: 105 },
+    shader: 4, kit: [90, 30], signs: 1024, pictures: 256, farArea: 20, farBoxes: false, farRange: Infinity, room: { nearWall: 73, nearSolid: 460, nearShadow: 200, nearBars: 40, midWall: 92, midSolid: 105 },
   },
 };
 /** A phone has the rings of `high` on `ultra` (core.md): room for those, or 47 MB lie idle, twice. */
@@ -82,6 +82,7 @@ export default function create(ctx) {
   let tex = null;                                   // { lib, pictures, signs, kit }: what the materials share
   let pictures = null;
   let gone = false;
+  let swaps = 0;                                    // changes of tier so far
   let site = null;
   let mode = null;                                  // debug colours
   let landmarks = false;                            // debug: also draw what `landmarks` will draw
@@ -187,7 +188,7 @@ export default function create(ctx) {
     const due = pacer();
     const flush = function* (k) {
       yield;
-      const piece = out[LAYERS[k]].take(true);
+      const piece = yield* out[LAYERS[k]].takeSteps(true);
       yield;
       const id = yield* targets[k].addSteps(piece);
       if (id !== null) into[k].push(id);            // nothing yields between the two: `into` knows every piece
@@ -440,6 +441,44 @@ export default function create(ctx) {
     return out;
   }
 
+  /**
+   * Medium, High and Ultra have shaders of their own. A new one is compiled beside the running game; the old one draws until it is ready,
+   * so that a change of tier in the middle of a drive does not stop the picture.
+   */
+  function changeMaterials(next) {
+    const turn = ++swaps;
+    const release = ctx.stream.hold('buildings.shaders');
+    const put = () => {
+      if (gone || turn !== swaps) return;
+      [materials.wall, materials.solid] = next;
+      batches.nearWall.mesh.material = materials.wall;
+      batches.nearSolid.mesh.material = materials.solid;
+    };
+    compile(next).then(put, (error) => { ctx.debug.error('buildings', error, 'shaders'); put(); }).finally(release);
+  }
+
+  /** Compile materials of batches as the picture will use them, without waiting for them in a frame. */
+  async function compile(list) {
+    const { renderer, sceneRT } = ctx.gfx;
+    const holder = new Group();
+    for (const m of list) {
+      const mesh = new BatchedMesh(1, 3, 3, m);
+      mesh.receiveShadow = true;
+      for (const name of ['position', 'normal']) mesh.geometry.setAttribute(name, new BufferAttribute(new Float32Array(9), 3));      // three looks at them when it picks a program
+      holder.add(mesh);
+    }
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(sceneRT);
+    try {
+      const done = renderer.compileAsync(holder, ctx.camera, ctx.scene);
+      renderer.setRenderTarget(before);
+      await done;
+    } finally {
+      renderer.setRenderTarget(before);
+      for (const mesh of holder.children) mesh.dispose();
+    }
+  }
+
   // --- commands --------------------------------------------------------------------------
 
   const settle = () => ctx.scheduler.drain(ctx.stream.settle());
@@ -574,7 +613,7 @@ export default function create(ctx) {
       nearWall: new Batch('buildings.near.wall', materials.wall, caps('nearWall', 1.45)),
       nearSolid: new Batch('buildings.near.solid', materials.solid, caps('nearSolid', 1.6)),
       nearShadow: ctx.config.knobs.shadowDistance > 0
-        ? new Batch('buildings.near.shadow', materials.wall, { ...caps('nearShadow', 1.55), casts: true, distant }) : null,
+        ? new Batch('buildings.near.shadow', materials.shadow, { ...caps('nearShadow', 1.55), casts: true, distant }) : null,
       nearBars: new Batch('buildings.near.bars', materials.bars, caps('nearBars', 1.6)),
       midWall: new Batch('buildings.mid.wall', materials.wallFar, caps('midWall', 1.6)),
       midSolid: new Batch('buildings.mid.solid', materials.solidFar, caps('midSolid', 1.7)),
@@ -604,14 +643,15 @@ export default function create(ctx) {
       const drawing = ctx.stream.hold('buildings.pictures');
       ctx.scheduler.add(() => pictures.draw(), { priority: 3, label: 'buildings.pictures' }).finally(drawing);
       materials = {
-        wall: null, solid: null, bars: barsMaterial(ctx),
+        wall: null, solid: null, bars: barsMaterial(ctx), shadow: new MeshBasicMaterial(),                // of `shadow` only the depth is ever drawn
         wallFar: wallMaterial(ctx, tab, tex, 0), solidFar: solidMaterial(ctx, tex, 0),
       };
       nearMaterials = (detail) => {
         const key = 'near' + detail;
         materials[key] ??= wallMaterial(ctx, tab, tex, detail);
-        materials[key + 'solid'] ??= solidMaterial(ctx, tex, detail);
-        return [materials[key], materials[key + 'solid']];
+        const solid = `near${Math.min(detail, 3)}solid`;                          // Ultra differs in the façades only
+        materials[solid] ??= solidMaterial(ctx, tex, Math.min(detail, 3));
+        return [materials[key], materials[solid]];
       };
       [materials.wall, materials.solid] = nearMaterials(knobs.shader);
       createBatches();
@@ -630,9 +670,7 @@ export default function create(ctx) {
         if ((quality === 'low') !== (prev === 'low')) return;                      // core re-creates us then
         knobs = knobsOf(config);
         kit.setReach(...knobs.kit);
-        [materials.wall, materials.solid] = nearMaterials(knobs.shader);         // Medium has a shorter shader
-        batches.nearWall.mesh.material = materials.wall;
-        batches.nearSolid.mesh.material = materials.solid;
+        changeMaterials(nearMaterials(knobs.shader));
         rebuild();
       });
 

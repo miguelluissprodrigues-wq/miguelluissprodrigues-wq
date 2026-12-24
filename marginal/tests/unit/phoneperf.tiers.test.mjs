@@ -44,6 +44,7 @@ test('on a phone the pixel budget of the tier decides alone; ultra there has no 
   config.applyQuality('ultra');
   assert.ok(Math.abs(pixels(430, 932) - 2.8e6) < 1);
   assert.equal(config.knobs.samples, 0);
+  for (const k of ['lod0Radius', 'lod1Radius', 'shadowDistance']) assert.equal(config.knobs[k], TIER_KNOBS.high[k], k);
   config.applyQuality('low');
   assert.ok(Math.abs(pixels(390, 844) - 0.9e6) < 1);
   // The picture keeps 1.3 megapixels on the upper tiers.

@@ -10,7 +10,7 @@
  */
 import {
   BatchedMesh, BufferAttribute, BufferGeometry, Color, DataArrayTexture, DataTexture, GLSL3, Group,
-  Mesh, NearestFilter, PlaneGeometry, RGBAFormat, ShaderMaterial, SRGBColorSpace, Texture, UnsignedByteType,
+  LinearFilter, Mesh, NearestFilter, PlaneGeometry, RGBAFormat, ShaderMaterial, SRGBColorSpace, Texture, UnsignedByteType, UnsignedShort4444Type,
   Vector3, Vector4,
 } from 'three';
 import { rectDistance } from '../stream.js';
@@ -18,7 +18,7 @@ import { acquireMatlib } from '../../gfx/matlib/index.js';
 import { Decals } from './decals.js';
 import { Facts, patternPlaces } from './facts.js';
 import { backdropRings, farChunk, highest, patchIndex, patchSize, patchVertices } from './grid.js';
-import { LOOKS, classUniforms, hasLook, meanColour } from './looks.js';
+import { LOOKS, classUniforms, detailMeans, hasLook, meanColour } from './looks.js';
 import { ID_SIZE, MARGIN0, MARGIN1, Pool, familyTable, fillIds, mapSize, ringCapacity } from './maps.js';
 import { landOverview } from './overview.js';
 import { MapStore, Painter } from './painter.js';
@@ -26,16 +26,17 @@ import { backdropShader, farShader, lookShader, nearFragment, nearVertex } from 
 
 /**
  * near1024: quadrants up to this distance get 1024² maps (A.6), the other LOD0 quadrants 512².
- * normals: relief in the light. rich: second detail octave, ragged borders, grime, whole stones in patterns.
+ * normals: relief in the light. rich: second detail octave, trodden sand, ragged borders of the sand, cliffs from two sides, walls on grass.
+ * stones: patterns made of whole stones.
  * rings: drops on standing water. wear: wheel tracks. decals: covers, gullies, trenches … (`LEVELS` in decals.js). fade: where the
  * overview picture takes over, as shares of the LOD1 radius. relief: metres to which normals act.
  * overview: scale of the overview picture. coarse, first, grow: rings of the backdrop (grid.js).
  */
 const KNOBS = {
-  low: { near1024: 100, normals: false, rich: false, rings: false, decals: 'few', wear: true, fade: [0.4, 0.95], relief: 1, overview: 0.5, coarse: 250, first: 250, grow: 1.22 },
-  medium: { near1024: 100, normals: true, rich: true, rings: false, decals: 'half', wear: true, fade: [0.35, 0.95], relief: 160, overview: 0.8, coarse: 250, first: 150, grow: 1.09 },
-  high: { near1024: 150, normals: true, rich: true, rings: true, decals: 'full', wear: true, fade: [0.35, 0.95], relief: 220, overview: 0.8, coarse: 125, first: 100, grow: 1.06 },
-  ultra: { near1024: 150, normals: true, rich: true, rings: true, decals: 'most', wear: true, fade: [0.35, 0.95], relief: 280, overview: 1, coarse: 125, first: 100, grow: 1.05 },
+  low: { near1024: 100, normals: false, rich: false, stones: false, rings: false, decals: 'few', wear: true, fade: [0.4, 0.95], relief: 1, overview: 0.5, coarse: 250, first: 250, grow: 1.22 },
+  medium: { near1024: 100, normals: true, rich: false, stones: true, rings: false, decals: 'half', wear: true, fade: [0.35, 0.95], relief: 160, overview: 0.8, coarse: 250, first: 150, grow: 1.09 },
+  high: { near1024: 150, normals: true, rich: true, stones: true, rings: true, decals: 'full', wear: true, fade: [0.35, 0.95], relief: 220, overview: 0.8, coarse: 125, first: 100, grow: 1.06 },
+  ultra: { near1024: 150, normals: true, rich: true, stones: true, rings: true, decals: 'most', wear: true, fade: [0.35, 0.95], relief: 280, overview: 1, coarse: 125, first: 100, grow: 1.05 },
 };
 /** Skirt depths in metres (A.2). */
 const SKIRT = { lod0: 6, lod1: 12, far: 25 };
@@ -62,10 +63,12 @@ export default function create(ctx) {
   let overview = null;
   let backdropData = null;
   let backdropMesh = null;
+  let farMaterial = null;                           // kept over a change of tier: their programs are the same on all but Low
+  let backdropMaterial = null;
+  let compiling = false;                            // the near ground waits for its programs after a change of tier
   let atlas = null;
   let generation = 0;                               // jobs of an older generation stop at their next yield
   let disposed = false;
-  const looks = new Map();
   const lastFocus = { x: Infinity, z: Infinity };   // where map sizes were last looked at; Infinity: look again
   let short = false;                                // a quadrant waits for a layer of the other map size
 
@@ -81,7 +84,7 @@ export default function create(ctx) {
   function nearMaterial(name, uniforms, holes) {
     const code = nearFragment(ctx.world, knobs, lib, holes);
     const material = ctx.gfx.extendMaterial(lit(), {
-      key: `terrain.near.${holes ? 'holes.' : ''}${ctx.config.quality}`,
+      key: `terrain.near.${holes ? 'holes.' : ''}${knobs.rich ? 'rich' : knobs.stones ? 'plain' : 'low'}`,
       uniforms: { ...shared, ...uniforms },
       vertexHead: nearVertex.head, vertexTransform: nearVertex.transform,
       fragmentHead: code.head, fragmentColor: code.color, fragmentEmissive: code.emissive, replace: code.replace,
@@ -176,28 +179,37 @@ export default function create(ctx) {
     ids.generateMipmaps = false;
     ids.name = 'terrain.ids';
     ids.needsUpdate = true;
-    ctx.gfx.track('terrain.ids', ids.image.data.length);
+    const facts = new DataArrayTexture(new Uint16Array(ID_SIZE * ID_SIZE * layers), ID_SIZE, ID_SIZE, layers);
+    facts.format = RGBAFormat;
+    facts.type = UnsignedShort4444Type;
+    facts.minFilter = LinearFilter;
+    facts.magFilter = LinearFilter;
+    facts.generateMipmaps = false;
+    facts.name = 'terrain.facts';
+    facts.needsUpdate = true;
+    ctx.gfx.track('terrain.ids', ids.image.data.byteLength + facts.image.data.byteLength);
 
     const patches0 = new Float32Array(4 * 64);
     const patches1 = new Float32Array(4 * 64);
     const radius = lod1Radius;
     const fade = [knobs.fade[0] * radius, knobs.fade[1] * radius, knobs.relief, 0];
     const u0 = {
-      uTerPatch: u(patches0), uTerParts: u(1), uTerMapA: u(big.texture), uTerMapB: u(small.texture), uTerIds: u(ids),
+      uTerPatch: u(patches0), uTerParts: u(1), uTerMapA: u(big.texture), uTerMapB: u(small.texture), uTerIds: u(ids), uTerFacts: u(facts),
       uTerSpan: u(new Vector4(half, MARGIN0, big.size, small.size)), uTerFade: u(new Vector4(...fade)), uTerTint: u(new Color(TINTS.lod0)),
     };
     const u1 = {
-      uTerPatch: u(patches1), uTerParts: u(4), uTerMapA: u(tile.texture), uTerMapB: u(tile.texture), uTerIds: u(ids),
+      uTerPatch: u(patches1), uTerParts: u(4), uTerMapA: u(tile.texture), uTerMapB: u(tile.texture), uTerIds: u(ids), uTerFacts: u(facts),
       uTerSpan: u(new Vector4(ts, MARGIN1, tile.size, tile.size)), uTerFade: u(new Vector4(...fade)), uTerTint: u(new Color(TINTS.lod1)),
     };
     near = {
-      big, small, tile, ids, patches0, patches1, u0, u1,
+      big, small, tile, ids, facts, patches0, patches1, u0, u1,
       layers: new Pool(layers), slots0: new Pool(quads), slots1: new Pool(slots1),
       mesh0: slotMesh('lod0', quads, half / world.gridStep, nearMaterial('lod0', u0, false)),
       mesh1: slotMesh('lod1', 4 * slots1, half / terrainStep1, nearMaterial('lod1', u1, false)),
     };
     decals = new Decals(ctx, lib, knobs.decals, root);
     near.twin0 = twinMesh(near.mesh0, quads, nearMaterial('lod0.holes', u0, true));
+    near.meshes = [near.mesh0, near.twin0, near.mesh1];
   }
 
   function disposeNear() {
@@ -209,6 +221,7 @@ export default function create(ctx) {
     }
     for (const store of [near.big, near.small, near.tile]) store.dispose();
     near.ids.dispose();
+    near.facts.dispose();
     decals.dispose();
     decals = null;
     ctx.gfx.untrack('terrain.ids');
@@ -219,10 +232,12 @@ export default function create(ctx) {
     patches.set([x0, z0, layer, id], 4 * slot);
   }
 
-  function uploadIds(n, layer, bytes) {
-    n.ids.image.data.set(bytes, layer * bytes.length);
-    n.ids.addLayerUpdate(layer);
-    n.ids.needsUpdate = true;
+  function uploadIds(n, layer, bytes, texels) {
+    for (const [texture, data] of [[n.ids, bytes], [n.facts, texels]]) {
+      texture.image.data.set(data, layer * data.length);
+      texture.addLayerUpdate(layer);
+      texture.needsUpdate = true;
+    }
   }
 
   // --- jobs ------------------------------------------------------------------------------
@@ -271,13 +286,14 @@ export default function create(ctx) {
           taken.map = n.tile.pool.take();
           taken.id = n.layers.take();
           const bytes = new Uint8Array(4 * ID_SIZE * ID_SIZE);
+          const texels = new Uint16Array(ID_SIZE * ID_SIZE);
           const facts = takeFacts();
-          for (const _ of fillIds(world, tile, tile.x0, tile.z0, ts, table, bytes, facts, places)) {
+          for (const _ of fillIds(world, tile, tile.x0, tile.z0, ts, table, bytes, facts, places, texels)) {
             yield;
             if (stale()) return;
           }
           spare.push(facts);
-          uploadIds(n, taken.id, bytes);
+          uploadIds(n, taken.id, bytes, texels);
           for (const _ of painter.paint(tile, tile.x0, tile.z0, ts, MARGIN1, n.tile, taken.map)) {
             yield;
             if (stale()) return;
@@ -333,13 +349,14 @@ export default function create(ctx) {
         if (top > 0) {
           taken.id = n.layers.take();
           const bytes = new Uint8Array(4 * ID_SIZE * ID_SIZE);
+          const texels = new Uint16Array(ID_SIZE * ID_SIZE);
           const facts = takeFacts();
-          for (const _ of fillIds(world, tile, r.x0, r.z0, half, table, bytes, facts, places)) {
+          for (const _ of fillIds(world, tile, r.x0, r.z0, half, table, bytes, facts, places, texels)) {
             yield;
             if (stale()) return;
           }
           spare.push(facts);
-          uploadIds(n, taken.id, bytes);
+          uploadIds(n, taken.id, bytes, texels);
         }
       }
       if (taken.map >= 0) {
@@ -442,6 +459,7 @@ export default function create(ctx) {
   }
 
   function queueTile(rec) {
+    if (compiling) return;                          // `rebuild` asks for all of them when it is ready
     const { tile } = rec;
     const { focus } = ctx.stream;
     // LOD0 is shown only over a complete LOD1, so tiles about to have LOD0 quadrants go first (S5).
@@ -451,6 +469,7 @@ export default function create(ctx) {
   }
 
   function queueQuad(rec, q, resize = false) {
+    if (compiling) return;
     const turn = generation;
     if (resize) rec.sizing[q] = true;
     ctx.scheduler.add(() => quadJob(rec, q, turn, resize), { priority: 1, tile: rec.tile, q, label: resize ? 'terrain.resize' : 'terrain.quad' });
@@ -512,10 +531,8 @@ export default function create(ctx) {
         yield;
       }
     }
-    const code = farShader(world, knobs, lib);
-    const material = ctx.gfx.extendMaterial(lit(), {
-      key: `terrain.far.${config.quality}`,
-      uniforms: { ...shared, uTileMask: ctx.gfx.uniforms.uTileMask, uTerTint: u(new Color(TINTS.far)) }, ...code,
+    const material = farMaterial ??= ctx.gfx.extendMaterial(lit(), {
+      key: 'terrain.far', uniforms: { ...shared, uTileMask: ctx.gfx.uniforms.uTileMask, uTerTint: u(new Color(TINTS.far)) }, ...farShader(world, knobs, lib),
     });
     material.name = 'terrain.far';
     const sum = (f) => chunks.reduce((s, c) => s + f(c), 0);
@@ -547,7 +564,6 @@ export default function create(ctx) {
     if (!far) return;
     far.removeFromParent();
     far.dispose();
-    far.material.dispose();
     far = null;
   }
 
@@ -562,9 +578,7 @@ export default function create(ctx) {
     g.setAttribute('position', new BufferAttribute(data.position, 3));
     g.setAttribute('normal', new BufferAttribute(data.normal, 3));
     g.setIndex(new BufferAttribute(data.index, 1));
-    const material = ctx.gfx.extendMaterial(lit(), {
-      key: `terrain.backdrop.${config.quality}`, uniforms: shared, ...backdropShader(world, knobs, lib),
-    });
+    const material = backdropMaterial ??= ctx.gfx.extendMaterial(lit(), { key: 'terrain.backdrop', uniforms: shared, ...backdropShader(world, knobs, lib) });
     material.name = 'terrain.backdrop';
     backdropMesh = new Mesh(g, material);
     backdropMesh.name = 'terrain.backdrop';
@@ -578,7 +592,6 @@ export default function create(ctx) {
     if (!backdropMesh) return;
     backdropMesh.removeFromParent();
     backdropMesh.geometry.dispose();
-    backdropMesh.material.dispose();
     backdropMesh = null;
   }
 
@@ -655,20 +668,28 @@ export default function create(ctx) {
   /** Everything a change between medium, high and ultra touches. The far field covers until it is done. */
   async function rebuild(quality) {
     generation++;
-    for (const rec of records.values()) dropTile(rec);
-    knobs = seen(quality);
-    disposeNear();
-    buildNear();
-    applyDebug();
-    for (const rec of records.values()) {
-      rec.sizing.fill(false);
-      queueTile(rec);
-      for (let q = 0; q < 4; q++) if (rec.tile.qlod[q] === 0) queueQuad(rec, q);
-    }
-    for (const m of looks.values()) m.dispose();
-    looks.clear();
+    const turn = generation;
     const release = ctx.stream.hold('terrain.far');
     try {
+      for (const rec of records.values()) dropTile(rec);
+      knobs = seen(quality);
+      disposeNear();
+      buildNear();
+      // The new programs are compiled while the far field still covers the ground, not at the first draw.
+      const shy = [...near.meshes, ...decals.meshes];
+      compiling = true;
+      for (const m of shy) m.visible = false;
+      await ctx.gfx.compile();
+      if (disposed || turn !== generation) return;
+      compiling = false;
+      for (const m of shy) m.visible = true;
+      applyDebug();
+      lookAgain();
+      for (const rec of records.values()) {
+        rec.sizing.fill(false);
+        queueTile(rec);
+        for (let q = 0; q < 4; q++) if (rec.tile.qlod[q] === 0) queueQuad(rec, q);
+      }
       await ctx.scheduler.add(buildFar, { priority: 3, label: 'terrain.far' });
       buildBackdrop();
       applyDebug();
@@ -698,7 +719,7 @@ export default function create(ctx) {
       extension: {
         key: `terrain.look.${attribute ? 'vertex' : 'class'}.${config.quality}`,
         uniforms: {
-          uTerClass: shared.uTerClass, uMatlib: shared.uMatlib, uEnvMap: shared.uEnvMap, uTime: shared.uTime, uWetness: shared.uWetness, uRain: shared.uRain,
+          uTerClass: shared.uTerClass, uTerMean: shared.uTerMean, uMatlib: shared.uMatlib, uEnvMap: shared.uEnvMap, uTime: shared.uTime, uWetness: shared.uWetness, uRain: shared.uRain,
           uTerLook: u(id), uTerRelief: u(knobs.relief),
         },
         ...lookShader(world, knobs, lib, attribute),
@@ -857,7 +878,7 @@ void main() {
       lib = acquireMatlib(ctx);
       places = patternPlaces(world);
       shared = {
-        uTerClass: u(classUniforms(world.classes.surface, lib.layer)), ...lib.uniforms, uEnvMap: gfx.uniforms.uEnvMap, uTerFlat: u(flat),
+        uTerClass: u(classUniforms(world.classes.surface, lib.layer)), uTerMean: u(detailMeans(world.classes.surface)), ...lib.uniforms, uEnvMap: gfx.uniforms.uEnvMap, uTerFlat: u(flat),
         uTime: gfx.uniforms.uTime, uWetness: gfx.uniforms.uWetness, uRain: gfx.uniforms.uRain,
         uTerOverview: u(null), uTerWorld: u(new Vector4(xMin, zMin, 1 / (xMax - xMin), 1 / (zMax - zMin))), uTerDebug: u(0),
         uTerShore: u(null), uTerShoreGrid: u(new Vector4(1, 1, 0, 0)), uTerRunUp: u(-1),
@@ -922,6 +943,8 @@ void main() {
       disposeNear();
       disposeFar();
       disposeBackdrop();
+      if (farMaterial) farMaterial.dispose();
+      if (backdropMaterial) backdropMaterial.dispose();
       if (painter) painter.dispose();
       if (lib) lib.release();
       if (overview) overview.dispose();

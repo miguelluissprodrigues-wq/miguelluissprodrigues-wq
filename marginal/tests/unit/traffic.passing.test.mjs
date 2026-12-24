@@ -71,6 +71,15 @@ test('nobody overtakes into the lane where something stands', async () => {
   r.run(25, (sim) => { if (!slow.gone) slow.v = Math.min(slow.v, 4); for (const q of [a, slow]) if (!q.gone) assert.ok(!touches(sim, q, o)); if (!a.gone && a.segs[a.front].seg === r.net.lane(18, 0)) assert.ok(a.a > -6, 'saw it too late'); });
 });
 
+test('nobody pulls out in front of the player who comes up in the next lane', async () => {
+  for (const [back, v, may] of [[3, 12, false], [8, 12, false], [14, 12, false], [25, 12, false], [55, 12, true], [8, 0, true], [-20, 12, true]]) {
+    const r = await simRig(); const a = r.put('hatch_a', 18, 1, 90, 6); assert.ok(a);
+    const p = [0, 0, 0, 0]; r.net.lane(18, 0).track.at(90 - a.L - back - 2.1, p);
+    r.sim.obstacles.push({ x: p[0], z: p[1], heading: Math.atan2(p[2], -p[3]), vx: v * p[2], vz: v * p[3], hl: 2.1, hw: 0.9, person: false, agent: null, vehicle: null, still: false });
+    assert.equal(r.sim.change(a, 0), may, `${back} m behind him at ${v} m/s`);
+  }
+});
+
 test('one lane: past it where the street is wide enough beside it, else he waits', async () => {
   let r = await simRig(); let o = stand(r, 42, 0, 90, 1.35); let a = r.put('hatch_a', 42, 0, 40, 8);
   assert.ok(pass(r, a, o) < 30, 'half on the kerb leaves space');

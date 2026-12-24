@@ -183,7 +183,7 @@ asked for, after the crash guard and the test drawings.
 | `terrainStep1`, `terrainStepFar` (m) | 25, 125 | 10, 50 | 10, 25 | 10, 25 |
 | `maxPixelRatio`, `maxPixels` | 1.5, 0.9 M | 1.25, 1.5 M | 1.5, 2.3 M | 2, 4.2 M |
 | `sceneTarget`, `samples` | false, 0 | true, 0 | true, 0 | true, 4 |
-| `shadowMapSize`, `shadowDistance` (m) | 0, 0 | 1024, 200 | 2048, 300 | 2048, 400 |
+| `shadowMapSize`, `shadowDistance` (m) | 0, 0 | 1024, 160 | 1024, 260 | 1536, 320 (260 on a phone) |
 | `spotLights`, `pointLights` | 0, 0 | 2, 2 | 4, 4 | 4, 4 |
 
 The LOD0 terrain step is no knob: it is the 5 m grid (`world.gridStep`) on every tier. Both steps
@@ -204,7 +204,7 @@ full render scale steps up (never to ultra), at most three windows. That is the 
 - **Start.** `strongPhone`: a pixel ratio of 3 and six logical cores → `high`, else `low`. WebKit on iOS answers 2 cores on every device; there the
   screen decides: an iPhone at least 390 CSS px wide with ratio 3, but not 414 (models before 2020) → `high`.
 - **Pixels.** On a phone `config.knobs` has `maxPixelRatio` 3, so `maxPixels` rules: low 0.9 M, medium 1.5 M, high 2.3 M, ultra 2.8 M with `samples` 0
-  and the streaming rings of `high` (memory).
+  and the streaming rings and `shadowDistance` of `high` (memory, triangles of the shadow pass). `gfx.setShadow` ends no cascade beyond `shadowDistance`.
   430 × 932 at `high`: ratio 2.40.
 - **Pace** (`gfx.pace`, logic in `Pacer`, unit-tested against simulated GPUs). Windows of 2 s; frames over 250 ms and the first seconds after a pause or a
   change of tier do not count. Two windows above 19.5 ms: the scale goes down 0.05 a window; calm windows below 17.6 ms bring it back, with a doubling wait after a

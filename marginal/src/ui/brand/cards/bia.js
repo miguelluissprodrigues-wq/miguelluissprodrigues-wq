@@ -17,7 +17,7 @@ function lifted(pen) {
 }
 
 export default function bia(pen) {
-  const far = pen.p(box(-60, -40, 1420, 800), I.deep)
+  const far = pen.p(box(-60, -240, 1420, 1000), I.deep)
     + pen.clip(box(60, 210, 600, 400), sky(pen, [[0, I.azure], [260, I.sky], [340, I.cream]]), pen.p('M40 460Q180 372 330 400T680 380V620H40Z', I.leaf), houses(pen, [[90, 500, 90, 80, 1], [190, 500, 120, 110, 2], [330, 500, 90, 74, 1], [440, 500, 110, 96, 1], [570, 500, 100, 80, 2]]), pen.p(box(60, 496, 600, 120), I.sand))
     + pen.p(box(48, 198, 624, 16) + box(48, 198, 14, 420) + box(658, 198, 14, 420), I.navy)
     // tools on the wall

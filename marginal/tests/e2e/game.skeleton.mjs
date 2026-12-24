@@ -36,10 +36,17 @@ const alone = (game) => game.eval(() => {
   const { ctx, cmd } = window.__game;
   if (!ctx.systems.traffic) return;
   cmd['traffic.force'](0);
+  ctx.systems.traffic.reserve({ x: 0, z: 0, r: 20000 });     // nobody parks either
   cmd['traffic.clear'](ctx.stream.focus.x, ctx.stream.focus.z, 5000);
 });
 // Eight pictures per run (DESIGN 9): of the real world when there is one.
 const PICTURES = hasData ? 'data' : 'fixture';
+/** On the real world where there is room: a straight of the Marginal, not the lamps and the roundabout of the station. */
+const straight = async (game) => {
+  await game.teleport(1059, -365, -2.67);
+  await game.cmd('freedrive.reset');
+  await game.step(30);
+};
 const pictures = (world) => async ({ game, shot }, name) => {
   await game.settle();
   await game.render();
@@ -76,10 +83,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     assert.deepEqual([start.paused, start.context], [false, 'vehicle']);
     assert.ok(Math.abs(start.speed) < 0.05 && ahead(parked, start) < 0.05, 'stands still without input');
     if (!fixture) {
-      // On the real world where there is room: a straight of the Marginal, not the roundabout of the station.
-      await game.teleport(1059, -365, -2.67);
-      await game.cmd('freedrive.reset');
-      await game.step(30);
+      await straight(game);
       start = await read(game);
     }
 
@@ -233,6 +237,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     await page.tap('#card-menu li:first-child button');
     await page.waitForSelector('#card', { state: 'hidden' });
     await game.step(20);
+    if (!fixture) await straight(game);
     const start = await read(game);
     await pointer('pointerdown', 1, ...await centre('throttle'));
     await game.step(120);

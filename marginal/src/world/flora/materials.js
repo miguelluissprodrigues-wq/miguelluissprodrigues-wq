@@ -5,7 +5,8 @@
  * Instances carry two vec4: iA = x, y, z, scale · iB = turn, row, tint, mode (`scatter.js`); for meshes the last one is
  * the share of their leaf cards that is there, negative without the wood (`index.js` chooses it).
  */
-import { DoubleSide, Vector2, Vector4 } from 'three';
+import { DoubleSide, MeshBasicMaterial, ShaderChunk, Vector2, Vector3, Vector4 } from 'three';
+import { IBL_DIFFUSE } from '../../core/gfx/lightchunks.js';
 import { ATLAS_COLS, ATLAS_ROWS, CELL } from './atlas.js';
 import { CARD_RANGE, UV_RANGE } from './pools.js';
 
@@ -61,40 +62,116 @@ vec4 floraLeaf(vec2 uv, float cell) {
   return textureGrad(uLeaf, floraAt(uv, cell), dFdx(uv) / grid, dFdy(uv) / grid);
 }`;
 
+/** What core's shadow chunk must declare for `floraSunShadow`; without it plants take core's own filter. */
+const SUN_NAMES = ['sampler2DShadow sunShadowMap', 'mat4 sunShadowMatrix', 'vec4 sunShadowCascade', 'vec4 vSunShadowWorldPosition', 'vec3 vSunShadowWorldNormal', 'SUN_LIGHT_CASCADES'];
+export const ownSunShadow = () => SUN_NAMES.every((name) => ShaderChunk.shadowmap_pars_fragment.includes(name));
+
 /**
- * Direct light on leaves: the usual light on the lit side, and what shines through them, yellower, on the other side and
- * most of all towards the light. three calls it with the colour already dimmed by the shadow, so nothing glows in the shade.
+ * Shadow of the sun for plants: the finest cascade that holds the point and no other, `uFloraTaps` comparisons of 2 × 2 texels, at
+ * most FLORA_TAPS. Leaves and blades are smaller than the soft edge that core's filter gives to walls and roads.
  */
-const LEAF_LIGHT = `
+const SUN_SHADOW = `
+#if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF) && NUM_SUN_LIGHT_SHADOWS > 0
+#define FLORA_OWN_SHADOW
+float floraSunShadow(sampler2DShadow map, SunLightShadow sun, int index) {
+  for (int i = 0; i < SUN_LIGHT_CASCADES; i++) {
+    vec4 cascade = sunShadowCascade[index * SUN_LIGHT_CASCADES + i];
+    if (cascade.y == 0.0 || vSunShadowWorldPosition.w > cascade.w) break;
+    vec3 at = (sunShadowMatrix[index * SUN_LIGHT_CASCADES + i] * vec4(vSunShadowWorldPosition.xyz + vSunShadowWorldNormal * cascade.z, 1.0)).xyz;
+    vec2 off = abs(at.xy - 0.5);
+    if (max(off.x, off.y) > 0.5 - 4.0 / sun.shadowMapSize.x) continue;
+    at = vec3((at.x + cascade.x) * cascade.y, at.y, clamp(at.z, 0.0, 1.0));
+    vec2 k = vec2(cascade.y, 1.0) / sun.shadowMapSize;
+    float lit;
+    if (uFloraTaps < 1.5) lit = texture(map, at);
+    else {
+      lit = 0.5 * (texture(map, vec3(at.xy + k * vec2(-1.1, -0.5), at.z)) + texture(map, vec3(at.xy + k * vec2(1.1, 0.5), at.z)));
+      #if FLORA_TAPS > 2
+        lit = 0.5 * lit + 0.25 * (texture(map, vec3(at.xy + k * vec2(0.5, -1.1), at.z)) + texture(map, vec3(at.xy + k * vec2(-0.5, 1.1), at.z)));
+      #endif
+    }
+    return mix(1.0, mix(lit, 1.0, smoothstep(0.88, 1.0, vSunShadowWorldPosition.w / cascade.w)), sun.shadowIntensity);
+  }
+  return 1.0;
+}
+#endif
+`;
+
+/**
+ * Light on plants instead of three's physical model, which reads four textures more for a mirror image that no leaf shows:
+ * - direct light on the lit side, and what shines through, yellower, on the other side and most of all towards the light. three
+ *   calls it with the colour already dimmed by the shadow, so nothing glows in the shade;
+ * - a gloss of the sun (`gloss`), while `uFloraFine` is on;
+ * - the light of the sky from one read of its softest level (`sky`: from the vertex), and of that a faint sheen.
+ */
+const leafLight = ({ taps = 4, gloss = false, sky = false } = {}) => `
+#define FLORA_TAPS ${taps}
+uniform float uFloraTaps; uniform float uFloraFine;
+${sky ? 'varying vec3 vFloraSky;' : ''}
 float floraLeafy; float floraThin; float floraAo;
 #ifdef STANDARD
 #define FLORA_MATERIAL PhysicalMaterial
 #else
 #define FLORA_MATERIAL LambertMaterial
 #endif
+${ownSunShadow() ? SUN_SHADOW : ''}
 void floraDirect(const in IncidentLight light, const in vec3 at, const in vec3 n, const in vec3 v, const in vec3 cn, const in FLORA_MATERIAL material, inout ReflectedLight reflectedLight) {
-  RE_Direct(light, at, n, v, cn, material, reflectedLight);
-  if (floraLeafy <= 0.0) return;
-  float back = clamp(0.35 - 0.65 * dot(n, light.direction), 0.0, 1.0);
-  float into = max(dot(v, -light.direction), 0.0);
-  into *= into; into *= into;
+  float nl = dot(n, light.direction);
   vec3 c = material.diffuseColor;
-  reflectedLight.directDiffuse += light.color * (c * vec3(1.15, 1.12, 0.5) + 0.05 * sqrt(c) * vec3(0.5, 0.6, 0.05)) * (floraLeafy * floraThin * (0.55 * back + 1.25 * into) * RECIPROCAL_PI);
+  vec3 lit = max(nl, 0.0) * RECIPROCAL_PI * c;
+  ${gloss ? `#ifdef STANDARD
+    if (uFloraFine > 0.5 && nl > 0.0) reflectedLight.directSpecular += nl * light.color * BRDF_GGX(light.direction, v, n, material);
+  #endif` : ''}
+  if (floraLeafy > 0.0) {
+    float back = clamp(0.35 - 0.65 * nl, 0.0, 1.0);
+    float into = max(dot(v, -light.direction), 0.0);
+    into *= into; into *= into;
+    lit += (c * vec3(1.15, 1.12, 0.5) + 0.05 * sqrt(c) * vec3(0.5, 0.6, 0.05)) * (floraLeafy * floraThin * (0.55 * back + 1.25 * into) * RECIPROCAL_PI);
+  }
+  reflectedLight.directDiffuse += light.color * lit;
 }
 `;
 /** Our own normal (world space) and the light on leaves. */
-const lightWith = (expression) => [
+const lightWith = (expression, sky = false) => [
   ['lights_fragment_begin', `
   normal = normalize((viewMatrix * vec4(${expression}, 0.0)).xyz);
 #undef RE_Direct
 #define RE_Direct floraDirect
-#include <lights_fragment_begin>`],
+#undef RE_IndirectSpecular
+#ifdef STANDARD
+  #undef STANDARD
+  #define FLORA_STANDARD
+#endif
+#ifdef FLORA_OWN_SHADOW
+  #define getSunShadow floraSunShadow
+#endif
+#include <lights_fragment_begin>
+#ifdef FLORA_STANDARD
+  #define STANDARD
+#endif`],
+  ['#include <lights_fragment_maps>', `${sky ? '#ifdef STANDARD\n  iblIrradiance += vFloraSky;\n  #undef USE_ENVMAP\n#endif' : ''}
+#include <lights_fragment_maps>
+#ifdef STANDARD
+  irradiance += iblIrradiance;
+#endif`],
+  ['#include <lights_fragment_end>', `#ifdef STANDARD
+  reflectedLight.indirectDiffuse += irradiance * RECIPROCAL_PI * 0.95 * material.diffuseColor;
+  reflectedLight.indirectSpecular += iblIrradiance * 0.016;
+#else
+  #include <lights_fragment_end>
+#endif`],
   // Shade among the leaves takes light of the sky, not of the sun: that is the shadow map's part.
   ['#include <aomap_fragment>', `#include <aomap_fragment>
   reflectedLight.indirectDiffuse *= floraAo * (1.0 + 0.3 * clamp(floraLeafy, 0.0, 1.0) * floraThin);      // the sky shines through leaves too
   reflectedLight.indirectSpecular *= floraAo * floraAo * (1.0 - 0.4 * clamp(floraLeafy, 0.0, 1.0));
   reflectedLight.directDiffuse *= mix(1.0, floraAo, 0.3);`],
 ];
+/** Light of the sky on a normal, at the vertices: for pictures and tufts, whose normals hardly turn within a card. */
+const SKY_VERTEX = `
+uniform samplerCube uEnvMap;
+varying vec3 vFloraSky;
+vec3 floraSky(vec3 n) { return textureLod(uEnvMap, n, 8.0).rgb * ${(Math.PI * IBL_DIFFUSE).toFixed(4)}; }
+`;
 
 /** Shades a whole plant by the shadow at one place of the world instead of its own surface. */
 const SHADE_AT = ['#include <worldpos_vertex>', `#include <worldpos_vertex>
@@ -105,7 +182,7 @@ const SHADE_AT = ['#include <worldpos_vertex>', `#include <worldpos_vertex>
 /**
  * @param {object} ctx system context
  * @param {{ leaf, leafNormal, bark: import('three').Texture, rows: object[], drawn: number, sway: boolean, coverRows: object[],
- *   grassRows: object[], blobs: boolean }} o `rows[i]` = { radius, mid, half, trunkR, height, crownR, bottom, star, split } per
+ *   grassRows: object[], blobs: boolean }} o `rows[i]` = { radius, mid, half, trunkR, height, crownR, bottom, star, split, stem } per
  *   row of the variants, `drawn` = number of rows with impostors; `leafNormal` and `bark` are null on Low
  */
 export function createMaterials(ctx, { leaf, leafNormal, bark, rows, drawn, sway, coverRows, grassRows, blobs }) {
@@ -128,7 +205,11 @@ export function createMaterials(ctx, { leaf, leafNormal, bark, rows, drawn, sway
     uGround: { value: null },
     uGroundAt: { value: new Vector4(0, 0, 1, 720) },
     uGrassReach: { value: 18 },
+    /** Comparisons of a shadow lookup (1, 2 or 4), and 1 where leaves have relief and gloss: knobs of a tier that need no new program. */
+    uFloraTaps: { value: 4 },
+    uFloraFine: { value: 1 },
   };
+  const cost = { uFloraTaps: shared.uFloraTaps, uFloraFine: shared.uFloraFine };
   const { uFade, uFloraTime, uWind, uLeaf, uLeafNormal, uBark, uIds } = shared;
   const lit = (params) => ctx.gfx.litMaterial({ roughness: 0.82, side: DoubleSide, ...params });
   const IDS = 'if (uIds > 0.5) diffuseColor.rgb = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + floraRow * 0.618034));';
@@ -137,7 +218,7 @@ export function createMaterials(ctx, { leaf, leafNormal, bark, rows, drawn, sway
   const mesh = lit(rich ? { roughness: 0.62 } : {});
   ctx.gfx.extendMaterial(mesh, {
     key: 'flora.mesh' + (sway ? '' : '.still') + (rich ? '' : '.plain'),
-    uniforms: { uLeaf, uIds, uCamPos: u.uCamPos, ...(rich ? { uLeafNormal, uBark } : {}), ...(sway ? { uFloraTime, uWind } : {}) },
+    uniforms: { uLeaf, uIds, uCamPos: u.uCamPos, ...cost, ...(rich ? { uLeafNormal, uBark } : {}), ...(sway ? { uFloraTime, uWind } : {}) },
     vertexHead: `${INSTANCE}${PLANT_VERTEX}
 uniform vec3 uCamPos;
 varying vec4 vFloraN; varying vec4 vFloraUv; varying vec4 vFloraC1; varying vec4 vFloraC2; varying float vFloraRow;
@@ -171,13 +252,13 @@ ${sway ? WIND : ''}`,
     transformed += leafy * vec3(sin(uFloraTime * 3.1 + p.x * 2.3 + p.y * 1.7 + iB.x), 0.6 * sin(uFloraTime * 4.3 + p.z * 2.9 + iB.x), sin(uFloraTime * 2.7 + p.z * 2.1 - p.y * 1.3));` : ''}
     vFloraN = vec4(normal.x * c + normal.z * s, normal.y, normal.z * c - normal.x * s, floraFlutter > 0.0 ? 1.0 : 0.0);
     vFloraUv = vec4(floraUv, ${rich ? 'floraFlutter > 0.0 ? floraCell : floraLayer' : 'floraCell'}, tint);
-    vFloraC1 = vec4(aC1.rgb * aC1.rgb, floraShade); vFloraC2 = vec4(aC2.rgb * aC2.rgb, 0.0); vFloraRow = iB.y;
+    vFloraC1 = vec4(aC1.rgb * aC1.rgb, floraShade); vFloraC2 = vec4(aC2.rgb * aC2.rgb, floraFlutter > 0.0 ? floraLayer : 0.0); vFloraRow = iB.y;
   }`,
     fragmentHead: `uniform sampler2D uLeaf; uniform float uIds;
 ${rich ? 'uniform sampler2D uLeafNormal; uniform highp sampler2DArray uBark;' : ''}
 varying vec4 vFloraN; varying vec4 vFloraUv; varying vec4 vFloraC1; varying vec4 vFloraC2; varying float vFloraRow;
 float floraRow; vec3 floraN;
-${TINT}${LEAF_SAMPLE}${LEAF_LIGHT}`,
+${TINT}${LEAF_SAMPLE}${leafLight({ gloss: rich })}`,
     fragmentColor: `
   {
     bool wood = vFloraN.w < 0.5;
@@ -193,10 +274,12 @@ ${TINT}${LEAF_SAMPLE}${LEAF_LIGHT}`,
       vec2 grid = vec2(${ATLAS_COLS}.0, ${ATLAS_ROWS}.0);
       vec2 cell = floraAt(at, vFloraUv.z);
       leaf = textureGrad(uLeaf, cell, gx / grid, gy / grid);
-      if (leaf.a < 0.5) discard;
-      relief = textureGrad(uLeafNormal, cell, gx / grid, gy / grid).rg * 2.0 - 1.0;
+      if (leaf.a < 0.5 && vFloraC2.w < 0.5) discard;
+      // Beyond some twenty metres a leaf is smaller than a pixel: its relief fades out and is not read any more.
+      float near = uFloraFine * (1.0 - smoothstep(14.0, 22.0, vViewPosition.z));
+      if (near > 0.02) relief = (textureGrad(uLeafNormal, cell, gx / grid, gy / grid).rg * 2.0 - 1.0) * near;
     }` : `leaf = floraLeaf(at, vFloraUv.z);
-    if (leaf.a < 0.5 && !wood) discard;`}
+    if (leaf.a < 0.5 && !wood && vFloraC2.w < 0.5) discard;`}
     floraLeafy = wood ? 0.0 : 1.0;
     floraThin = leaf.b;
     floraAo = 0.25 + 0.75 * vFloraC1.a;
@@ -221,19 +304,19 @@ ${TINT}${LEAF_SAMPLE}${LEAF_LIGHT}`,
   const few = rows.slice(0, drawn);
   const [E0, E1] = BAKE_ELEVATIONS;
   const uRows = { value: few.map((r) => new Vector4(r.radius, r.mid, r.half, r.star ? 0.08 : 0.28)) };
-  const uSplit = { value: few.map((r) => new Vector2(splitOf(r, E0), splitOf(r, E1))) };
+  const uSplit = { value: few.map((r) => new Vector3(splitOf(r, E0), splitOf(r, E1), r.split ? Math.min(1, r.stem / r.radius) : 1)) };
   const atlas = { uImpostorColour: { value: null }, uImpostorNormal: { value: null }, uImpostorGrid: { value: new Vector2(16, 8) } };
   ctx.gfx.extendMaterial(impostor, {
     key: 'flora.impostor' + (sway ? '' : '.still'),
     uniforms: {
-      uRows, uSplit, uFade, uIds, uRing: shared.uRing, uCamPos: u.uCamPos, uKeyDir: u.uKeyDir, uTileMask: u.uTileMask, uWorldMin: u.uWorldMin, uTileSize: u.uTileSize, ...atlas,
+      uRows, uSplit, uFade, uIds, uRing: shared.uRing, uCamPos: u.uCamPos, uKeyDir: u.uKeyDir, uEnvMap: u.uEnvMap, ...cost, ...atlas,
       ...(sway ? { uFloraTime, uWind } : {}),
     },
     vertexHead: `${INSTANCE}
-uniform vec4 uRows[${drawn}]; uniform vec2 uSplit[${drawn}]; uniform vec4 uFade; uniform vec2 uRing; uniform vec3 uCamPos; uniform vec3 uKeyDir;
-uniform sampler2D uTileMask; uniform vec2 uWorldMin; uniform float uTileSize; uniform vec2 uImpostorGrid;
-varying vec4 vFloraUv; varying vec4 vFloraRight; varying vec4 vFloraUp; varying vec4 vFloraTo;
-vec3 floraShadeAt;
+uniform vec4 uRows[${drawn}]; uniform vec3 uSplit[${drawn}]; uniform vec4 uFade; uniform vec2 uRing; uniform vec3 uCamPos; uniform vec3 uKeyDir;
+uniform vec2 uImpostorGrid;
+varying vec4 vFloraUv; varying vec4 vFloraRight; varying vec4 vFloraUp; varying vec4 vFloraTo; varying vec3 vFloraPut;
+vec3 floraShadeAt;${rich ? SKY_VERTEX : ''}
 ${sway ? WIND : ''}`,
     vertexTransform: `
   {
@@ -249,7 +332,6 @@ ${sway ? WIND : ''}`,
     if (mode > 0.5 && mode < 1.5) keep.y = smoothstep(uFade.z, uFade.w, dist);
     if (mode > 2.5 && mode < 3.5) keep.x = smoothstep(uFade.z, uFade.w, dist);
     if (mode < 0.5) size *= 1.0 - smoothstep(uRing.x, uRing.y, dist);
-    if (mode > 3.5 && texelFetch(uTileMask, ivec2((iA.xz - uWorldMin) / uTileSize), 0).b > 0.5) size = 0.0;
     if (keep.x <= 0.0 || keep.y >= 1.0) size = 0.0;
     vec2 flat2 = to.xz / max(length(to.xz), 1e-3);
     float c = cos(iB.x); float s = sin(iB.x);
@@ -266,19 +348,21 @@ ${sway ? WIND : ''}`,
     float split = high > 0.5 ? uSplit[row].y : uSplit[row].x;
     float lift = position.y < -0.5 ? -1.0 : position.y > 0.5 ? 1.0 : split;
     float v = position.y < -0.5 ? 0.0 : position.y > 0.5 ? 1.0 : ${LOWER.toFixed(2)};
+    float over = position.x * (position.z > 0.5 ? uSplit[row].z : 1.0);
     vec3 middle = iA.xyz + vec3(0.0, size * shape.y, 0.0);
-    transformed = middle + size * (right * shape.x * position.x + up * tall * lift);
+    transformed = middle + size * (right * shape.x * over + up * tall * lift);
     floraShadeAt = mix(middle, transformed, 0.7) + uKeyDir * (size * shape.x * 1.15 + 0.8);
     ${sway ? 'transformed.xz += floraWind(iA.xyz, max(transformed.y - iA.y, 0.0));' : ''}
     float cell = floor(iB.y + 0.5) * ${VIEWS}.0 + 2.0 * high + side;
     vec2 corner = vec2(mod(cell, uImpostorGrid.x), floor(cell / uImpostorGrid.x));
-    vFloraUv = vec4((corner + vec2(0.5 + 0.5 * position.x * mirror, v)) / uImpostorGrid, keep);
-    vFloraRight = vec4(right * mirror, iB.z); vFloraUp = vec4(up, iB.y); vFloraTo = vec4(facing, shape.w);
+    vFloraUv = vec4((corner + vec2(0.5 + 0.5 * over * mirror, v)) / uImpostorGrid, keep);
+    vFloraPut = vec3(vec2(over * mirror, 0.15 + 0.75 * lift) * 0.72, position.z > 0.5 && uSplit[row].z < 1.0 ? 0.0 : 1.0); vFloraRight = vec4(right * mirror, iB.z); vFloraUp = vec4(up, iB.y); vFloraTo = vec4(facing, shape.w);
+    ${rich ? 'vFloraSky = floraSky(normalize(vec3(0.0, 0.7, 0.0) + facing + 0.5 * (right * over + up * position.y)));' : ''}
   }`,
     fragmentHead: `uniform sampler2D uImpostorColour; uniform sampler2D uImpostorNormal; uniform float uIds; uniform vec2 uImpostorGrid;
-varying vec4 vFloraUv; varying vec4 vFloraRight; varying vec4 vFloraUp; varying vec4 vFloraTo;
+varying vec4 vFloraUv; varying vec4 vFloraRight; varying vec4 vFloraUp; varying vec4 vFloraTo; varying vec3 vFloraPut;
 vec3 floraN; float floraRow;
-${TINT}${CLUSTERS}${LEAF_LIGHT}`,
+${TINT}${CLUSTERS}${leafLight({ taps: 2, sky: rich })}`,
     fragmentColor: `
   {
     vec2 texel = vFloraUv.xy * vec2(textureSize(uImpostorColour, 0));
@@ -289,14 +373,14 @@ ${TINT}${CLUSTERS}${LEAF_LIGHT}`,
       float noise = floraClusters(vFloraUv.xy * uImpostorGrid * 14.0);
       if (noise >= vFloraUv.z || noise < vFloraUv.w) discard;
     }
-    vec2 nn = textureLod(uImpostorNormal, vFloraUv.xy, lod).rg * 2.0 - 1.0;
+    vec2 nn = uFloraFine > 0.5 ? textureLod(uImpostorNormal, vFloraUv.xy, lod).rg * 2.0 - 1.0 : vFloraPut.xy * (0.75 + 0.35 * leaf.g);
     floraN = vFloraRight.xyz * nn.x + vFloraUp.xyz * nn.y + vFloraTo.xyz * sqrt(max(0.02, 1.0 - dot(nn, nn)));
-    floraLeafy = 1.0; floraThin = 0.5; floraAo = 0.72;         // as dark as the mesh is among its own leaves
+    floraLeafy = vFloraPut.z; floraThin = 0.5; floraAo = 0.72;         // as dark as the mesh is among its own leaves
     diffuseColor.rgb = 0.9 * floraTint(leaf.rgb * leaf.rgb, vFloraRight.w);
     floraRow = floor(vFloraUp.w + 0.5);
     ${IDS}
   }`,
-    replace: [...lightWith('floraN'), SHADE_AT],
+    replace: [...lightWith('floraN', rich), SHADE_AT],
   });
 
   // --- ground cover --------------------------------------------------------------------------
@@ -305,7 +389,7 @@ ${TINT}${CLUSTERS}${LEAF_LIGHT}`,
     ctx.gfx.extendMaterial(cover, {
       key: sway ? 'flora.cover' : 'flora.cover.still',
       uniforms: {
-        uLeaf, uCoverFade: shared.uCoverFade, uCamPos: u.uCamPos, ...(sway ? { uFloraTime, uWind } : {}),
+        uLeaf, uCoverFade: shared.uCoverFade, uCamPos: u.uCamPos, uEnvMap: u.uEnvMap, ...cost, ...(sway ? { uFloraTime, uWind } : {}),
         uCoverSize: { value: coverRows.map((r) => new Vector4(r.half, r.height, r.cellId, r.flat)) },
         uCoverC1: { value: coverRows.map((r) => new Vector4(...r.rgb1, 1)) },
         uCoverC2: { value: coverRows.map((r) => new Vector4(...r.rgb2, 1)) },
@@ -313,7 +397,7 @@ ${TINT}${CLUSTERS}${LEAF_LIGHT}`,
       vertexHead: `${INSTANCE}
 uniform vec4 uCoverSize[${coverRows.length}]; uniform vec4 uCoverC1[${coverRows.length}]; uniform vec4 uCoverC2[${coverRows.length}];
 uniform vec2 uCoverFade; uniform vec3 uCamPos;
-varying vec4 vFloraN; varying vec4 vFloraUv; varying vec3 vFloraC1; varying vec3 vFloraC2;
+varying vec4 vFloraN; varying vec4 vFloraUv; varying vec3 vFloraC1; varying vec3 vFloraC2;${rich ? SKY_VERTEX : ''}
 ${sway ? WIND : ''}`,
       vertexTransform: `
   {
@@ -331,10 +415,11 @@ ${sway ? WIND : ''}`,
     vFloraN = vec4(normalize(vec3(q.x, 1.1, q.z)), shape.w > 0.5 ? 0.9 : mix(0.55, 1.08, position.y));
     vFloraUv = vec4(position.x * 0.496 + 0.5, position.y * 0.992 + 0.004, shape.z, iB.z);
     vFloraC1 = uCoverC1[kind].rgb; vFloraC2 = uCoverC2[kind].rgb;
+    ${rich ? 'vFloraSky = floraSky(vFloraN.xyz);' : ''}
   }`,
       fragmentHead: `uniform sampler2D uLeaf;
 varying vec4 vFloraN; varying vec4 vFloraUv; varying vec3 vFloraC1; varying vec3 vFloraC2;
-${TINT}${LEAF_SAMPLE}${LEAF_LIGHT}`,
+${TINT}${LEAF_SAMPLE}${leafLight({ taps: 2, sky: rich })}`,
       fragmentColor: `
   {
     vec4 leaf = floraLeaf(vFloraUv.xy, vFloraUv.z);
@@ -342,7 +427,7 @@ ${TINT}${LEAF_SAMPLE}${LEAF_LIGHT}`,
     floraLeafy = 0.8; floraThin = leaf.b; floraAo = min(1.0, vFloraN.w);
     diffuseColor.rgb = floraTint(mix(vFloraC1, vFloraC2, leaf.g) * (0.4 + 1.3 * leaf.r) * mix(0.75, 1.0, vFloraN.w), vFloraUv.w);
   }`,
-      replace: lightWith('normalize(vFloraN.xyz)'),
+      replace: lightWith('normalize(vFloraN.xyz)', rich),
     });
   }
 
@@ -352,13 +437,13 @@ ${TINT}${LEAF_SAMPLE}${LEAF_LIGHT}`,
     ctx.gfx.extendMaterial(grass, {
       key: sway ? 'flora.grass' : 'flora.grass.still',
       uniforms: {
-        uCamPos: u.uCamPos, uPush: shared.uPush, uGround: shared.uGround, uGroundAt: shared.uGroundAt, uGrassReach: shared.uGrassReach, ...(sway ? { uFloraTime, uWind } : {}),
+        uCamPos: u.uCamPos, uPush: shared.uPush, uGround: shared.uGround, ...cost, uGroundAt: shared.uGroundAt, uGrassReach: shared.uGrassReach, ...(sway ? { uFloraTime, uWind } : {}),
         uGrassKind: { value: grassRows.map((r) => new Vector4(r.height, r.width, r.dry, r.spread)) },
       },
       vertexHead: `${INSTANCE}
 attribute vec4 aBlade;
-uniform vec4 uGrassKind[${grassRows.length}]; uniform vec3 uCamPos; uniform vec4 uPush[4]; uniform vec4 uGroundAt; uniform float uGrassReach;
-varying vec4 vFloraN; varying vec4 vGrassAt; varying vec3 vGrassTint;
+uniform vec4 uGrassKind[${grassRows.length}]; uniform vec3 uCamPos; uniform vec4 uPush[4]; uniform vec4 uGroundAt; uniform float uGrassReach; uniform sampler2D uGround;
+varying vec4 vFloraN; varying vec2 vGrassAt; varying vec3 vGrassTint;
 ${sway ? WIND : ''}`,
       vertexTransform: `
   {
@@ -398,18 +483,18 @@ ${sway ? WIND : ''}`,
     vFloraN = vec4(normalize(vec3(0.0, 1.0, 0.0) + 0.28 * (face * (dot(face.xz, eye) > 0.0 ? -1.0 : 1.0) + 0.5 * position.x * vec3(across.x, 0.0, across.y)) * gone), mix(1.0, mix(0.93, 1.0, t), gone));
     // The colours of the ground lie side by side, three classes in a row.
     vec2 g = clamp(vec2(foot.x - uGroundAt.x, uGroundAt.y - foot.z) * uGroundAt.z + 0.5, 0.01, 0.99);
-    vGrassAt = vec4((vec2(float(kind % 3), float(kind / 3)) + g) / vec2(3.0, 2.0), t, gone);
+    vec3 soil = textureLod(uGround, (vec2(float(kind % 3), float(kind / 3)) + g) / vec2(3.0, 2.0), 0.0).rgb;
+    vGrassAt = vec2(t, gone);
     float own = fract(aBlade.w * 13.7 + iB.z * 3.1);
     vGrassTint = mix(vec3(1.0), mix(vec3(0.8, 0.95, 0.72), vec3(1.22, 1.12, 0.9), own), gone);
-    vGrassTint = mix(vGrassTint, vec3(1.55, 1.3, 0.92), k.z * step(0.62, fract(own * 5.7)) * gone);
+    vGrassTint = mix(vGrassTint, vec3(1.55, 1.3, 0.92), k.z * step(0.62, fract(own * 5.7)) * gone) * soil;
   }`,
-      fragmentHead: `uniform sampler2D uGround;
-varying vec4 vFloraN; varying vec4 vGrassAt; varying vec3 vGrassTint;
-${LEAF_LIGHT}`,
+      fragmentHead: `varying vec4 vFloraN; varying vec2 vGrassAt; varying vec3 vGrassTint;
+${leafLight()}`,
       fragmentColor: `
   {
-    diffuseColor.rgb = textureLod(uGround, vGrassAt.xy, 0.0).rgb * vGrassTint * mix(1.0, mix(1.02, 1.55, vGrassAt.z), vGrassAt.w);
-    floraLeafy = vGrassAt.w; floraThin = 0.7 * vGrassAt.z; floraAo = min(1.0, vFloraN.w);
+    diffuseColor.rgb = vGrassTint * mix(1.0, mix(1.02, 1.55, vGrassAt.x), vGrassAt.y);
+    floraLeafy = vGrassAt.y; floraThin = 0.7 * vGrassAt.x; floraAo = min(1.0, vFloraN.w);
   }`,
       replace: lightWith('normalize(vFloraN.xyz)'),
     });
@@ -499,6 +584,14 @@ varying float vFloraDark; varying vec2 vFloraRim;`,
       fragmentHead: 'varying float vFloraDark; varying vec2 vFloraRim;',
       fragmentColor: 'diffuseColor = vec4(0.0, 0.0, 0.0, textureLod(map, vMapUv, 1.6).a * vFloraDark * (1.0 - smoothstep(0.55, 0.98, length(vFloraRim))));',
     });
+  }
+
+  // What only throws shadows is never shaded: in the main pass its mesh carries a material that costs next to nothing to compile.
+  for (const m of [caster, leafCaster]) {
+    if (!m) continue;
+    const unseen = new MeshBasicMaterial({ map: leaf, alphaTest: m.alphaTest, side: DoubleSide, colorWrite: false, depthWrite: false });
+    Object.defineProperty(m.userData, 'unseen', { value: unseen });
+    m.addEventListener('dispose', () => unseen.dispose());
   }
 
   const all = [mesh, impostor, cover, grass, caster, leafCaster, blob].filter(Boolean);

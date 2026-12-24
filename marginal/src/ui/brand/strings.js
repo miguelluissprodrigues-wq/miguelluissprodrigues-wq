@@ -16,7 +16,7 @@ export const TITLE_STRINGS = {
       nigel: '“I never lie before sunset.”', caixao: '“This road has a toll.”', quintela: '“Lovely view. I’ll take it.”',
     },
     newGame: 'New game', settings: 'Settings', credits: 'Credits', back: 'Back',
-    newAsk: 'A new game replaces the one that is saved here.', newYes: 'Start over',
+    newAsk: 'A new game replaces the one that is saved here.', newYes: 'Start over', newReady: 'New game ready: your old one is gone.',
     tip: 'Tip:',
     tips: {
       1: 'pull the handbrake into a bend and the tail comes round.',
@@ -46,7 +46,7 @@ export const TITLE_STRINGS = {
       nigel: '“Nunca minto antes do pôr do sol.”', caixao: '“Esta estrada tem portagem.”', quintela: '“Bela vista. Fico com ela.”',
     },
     newGame: 'Novo jogo', settings: 'Definições', credits: 'Créditos', back: 'Voltar',
-    newAsk: 'Um novo jogo substitui o que está guardado aqui.', newYes: 'Começar de novo',
+    newAsk: 'Um novo jogo substitui o que está guardado aqui.', newYes: 'Começar de novo', newReady: 'Novo jogo pronto: o antigo já não existe.',
     tip: 'Dica:',
     tips: {
       1: 'puxa o travão de mão à entrada da curva e a traseira roda.',

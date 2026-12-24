@@ -79,6 +79,15 @@ export class Writer {
    *   those of the `fine` triangles
    */
   take(packed = false) {
+    const steps = this.takeSteps(packed);
+    for (;;) {
+      const { done, value } = steps.next();
+      if (done) return value;
+    }
+  }
+
+  /** `take` as a generator that yields between its parts; the writer must not be written to until it is done. */
+  * takeSteps(packed = false) {
     if (!this.indices.length && !this.last.length) {
       this.n = 0;
       return null;
@@ -87,17 +96,13 @@ export class Writer {
     this.layout.forEach(([name, , itemSize, normalized], k) => {
       attributes[name] = { array: this.data[k].slice(0, this.n * itemSize), itemSize, normalized };
     });
+    yield;
     const core = this.indices.length;
     const all = this.last.length ? this.indices.concat(this.last) : this.indices;
     const index = this.n > 65535 ? Uint32Array.from(all) : Uint16Array.from(all);
-    const p = attributes.position.array;
-    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < p.length; i += 3) {
-      for (let k = 0; k < 3; k++) {
-        box[k] = Math.min(box[k], p[i + k]);
-        box[k + 3] = Math.max(box[k + 3], p[i + k]);
-      }
-    }
+    yield;
+    const box = boundsOf(attributes.position.array);
+    yield;
     const out = { attributes, index, core, vertices: this.n, box };
     if (packed) pack(out);
     this.n = 0;
@@ -105,6 +110,20 @@ export class Writer {
     this.last = [];
     return out;
   }
+}
+
+function boundsOf(p) {
+  let [x0, y0, z0, x1, y1, z1] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) {
+    const [x, y, z] = [p[i], p[i + 1], p[i + 2]];
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+  }
+  return [x0, y0, z0, x1, y1, z1];
 }
 
 function pack(piece) {
@@ -117,8 +136,8 @@ function pack(piece) {
   piece.attributes.position = { array, itemSize: 4, normalized: false };
 }
 
-/** Returns true about every 1.5 ms: the moment for a job to yield. */
-export function pacer(ms = 1.5) {
+/** Returns true about every millisecond: the moment for a job to yield. */
+export function pacer(ms = 1) {
   let next = performance.now() + ms;
   return () => {
     const now = performance.now();

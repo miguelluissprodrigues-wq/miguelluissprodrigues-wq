@@ -49,6 +49,19 @@ const faults = (frame, inset = {}) => frame.evaluate((i) => {
       if (r.left < b.left - 1 || r.right > b.right + 1 || r.bottom > b.bottom + 2 || r.top < b.top - 2) bad.push(`text over the edge of ${box.className || box.tagName}: ${e.textContent.slice(0, 40)}`);
     }
   }
+  // The plate stays off the head: the chin is the origin of the figure's `face` group, 60 units to each side, and upright the hair above it.
+  const plate = document.querySelector('#card .plate');
+  const head = !sheet && seen(plate) && [...document.querySelectorAll('#card .postcard:last-child .figure g')].find((g) => g.getAttribute('transform') === 'translate(0 20)');
+  if (!sheet && seen(plate) && !head) bad.push('no head in the picture');
+  if (head) {
+    const m = head.getScreenCTM();
+    const at = (x, y) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
+    const p = plate.getBoundingClientRect();
+    const [[ax, top], [bx, chin]] = [at(-50, app.height > app.width ? -175 : -145), at(50, 0)];
+    const [l, r] = [Math.min(ax, bx), Math.max(ax, bx)];
+    if (p.left < r && l < p.right && p.top < chin && top < p.bottom) bad.push(`plate ${[p.left, p.top, p.right, p.bottom].map(Math.round)} on the head ${[l, top, r, chin].map(Math.round)}`);
+    if (chin > safe.b * 0.68) bad.push('the face stands behind the menu');
+  }
   return bad;
 }, inset);
 
@@ -80,6 +93,11 @@ const parts = {
     for (const [name, lang, open, insets] of [
       ['1280x720', 'en', (o, fn) => run({ ...base, ...o, viewport: desktop }, fn), {}],
       ['932x430', 'pt', (o, fn) => runPhone(PHONES.pro.wide, { ...base, ...o, context: { deviceScaleFactor: 1 } }, fn), PHONES.pro.wide.insets],
+      ['640x360', 'pt', (o, fn) => run({ ...base, ...o, viewport: { width: 640, height: 360 } }, fn), {}],
+      ['667x375', 'en', (o, fn) => run({ ...base, ...o, viewport: { width: 667, height: 375 } }, fn), {}],
+      ['360x640', 'pt', (o, fn) => run({ ...base, ...o, viewport: { width: 360, height: 640 } }, fn), {}],
+      ['844x390', 'en', (o, fn) => runPhone(PHONES.iphone.wide, { ...base, ...o, context: { deviceScaleFactor: 1 } }, fn), PHONES.iphone.wide.insets],
+      ['390x844', 'en', (o, fn) => runPhone(PHONES.iphone.tall, { ...base, ...o, context: { deviceScaleFactor: 1 } }, fn), PHONES.iphone.tall.insets],
       ['430x932', 'en', (o, fn) => runPhone(PHONES.pro.tall, { ...base, ...o, context: { deviceScaleFactor: 1 } }, fn), PHONES.pro.tall.insets],
     ]) {
       await open({ lang }, async ({ frame, game, shot }) => {
@@ -155,6 +173,18 @@ const parts = {
         window.__game.ctx.game.shell.title.start();
       });
       assert.equal(await page.getAttribute('#card .postcard', 'data-card'), 'tico');
+      assert.equal(await page.locator('#card-menu').evaluate((e) => e.childElementCount), 0, 'no dead menu');
+      // At once after "Play" as well, and a menu drawn meanwhile stays.
+      const [menu, picture] = await game.eval(() => {
+        const { title } = window.__game.ctx.game.shell;
+        const host = document.getElementById('card-menu');
+        host.innerHTML = '<ul id="old"></ul>';
+        title.stop();
+        host.insertAdjacentHTML('beforeend', '<ul id="fresh"></ul>');
+        title.start();
+        return [[...host.children].map((e) => e.id), document.querySelectorAll('#card .postcard').length];
+      });
+      assert.deepEqual([menu, picture], [['fresh'], 1]);
       assert.deepEqual(await game.eval(() => window.__game.ctx.i18n.missing()), []);
     });
   },
@@ -174,6 +204,10 @@ const parts = {
       await Promise.all([page.waitForEvent('load'), page.click('#card .sheet [data-id=newYes]')]);
       await page.waitForFunction(() => window.__game && window.__game.ctx.game.phase === 'title');
       assert.equal(await page.textContent('#card-menu li:first-child button'), 'Play');
+      assert.match(await page.textContent('#card-status'), /New game ready/);
+      assert.deepEqual(await faults(frame), []);
+      await shot('new-game-ready');
+      assert.equal(await page.evaluate(() => localStorage.getItem('marginal.core.newGame')), null, 'said once');
       assert.equal(await page.evaluate(() => localStorage.getItem('marginal.save.auto')), null);
     });
   },

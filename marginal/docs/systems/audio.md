@@ -37,7 +37,7 @@ Units: metres, seconds, m/s, Hz; `gain` is a factor (1 = as made), `pitch` a fac
 
 | member | |
 |---|---|
-| `play(name, { position?, x?, y?, z?, gain = 1, pitch = 1, delay = 0, wet = 0, bus?, priority? })` → `{ stop() }` or null | once. `position` is `{ x, y, z }` or `[x, y, z]`; without one the sound has no place; without `y` it is at the height of the ears. Null when it is too far, not made yet, less important than what plays, or the sound is off. An endless name plays for `seconds` (1). An unknown name gives null, is listed in `stats().unknown` and warned of on localhost |
+| `play(name, { position?, x?, y?, z?, gain = 1, pitch = 1, delay = 0, wet = 0, bus?, priority?, seconds?, vehicle? })` → `{ stop() }` or null | once. `position` is `{ x, y, z }` or `[x, y, z]`; without one the sound has no place; without `y` it is at the height of the ears. Null when it is too far, not made yet, less important than what plays, or the sound is off. An endless name plays for `seconds` (1); `'alarm'` with `vehicle` sounds from that vehicle for `seconds` (13), once, however often it is asked for. An unknown name gives null, is listed in `stats().unknown` and warned of on localhost |
 | `loop(name, { the same })` → handle | `handle.set({ position \| x, y, z, vx, vz, gain, pitch })`, `handle.stop(fade = 0.08)`, `handle.alive`. Works at any time, also before the start; out of earshot it costs nothing. `vx, vz`: velocity, for the pitch of what passes. **Stop it**, or it goes on for ever |
 | `step({ position, speed = 1.4, surface?, gain? })` | one footstep; `surface` a surface class or `'wood'`, default: looked up |
 | `attachVehicle(vehicle, { player: true })`, `attachVehicle(null)` | which vehicle has the full model. Not needed when `player.vehicle` (or `freedrive.car`) exists: read every frame. Other vehicles need no call: they are found in `vehicles.list`. An attached vehicle that despawns is forgotten |
@@ -52,7 +52,7 @@ Units: metres, seconds, m/s, Hz; `gain` is a factor (1 = as made), `pitch` a fac
 no focus). They are on the page "Sound" of core's pause menu (`shell.page('audio')`); `ui` has to offer the same four keys.
 
 **Events.** Emitted: `audio:start { context }`. Consumed, so **do not play these yourself**: `vehicle:impact` (blow by change of speed and kind, once per pair; `other.kind` `'character'` a thud;
-downward normal a landing), `vehicle:wrecked`, `player:enterVehicle` (door shut, starter if the engine was off), `player:exitVehicle` (door open, shut 0.95 s later), `traffic:horn`, `time:hour` (bells),
+downward normal a landing), `vehicle:wrecked`, `player:enterVehicle` (door shut, starter unless somebody else drove it within the last 20 s), `player:exitVehicle` (door open, shut 0.95 s later), `player:land { speed, water }` (landing with a step on that ground, or a splash), `player:alarm { vehicle }` (13 s, or until the vehicle despawns or its hazard lamps, once on, stay dark for 0.5 s; `play('alarm', { vehicle })` beside it is the same alarm), `traffic:horn`, `time:hour` (bells, only when the clock came to the hour by itself: not after `setTime` or `skip`),
 `ui:notify` (postcard), `money:change`, `heat:change` upwards (alert), `quality:change`, `config:change`, `core:play`, `game:ready`, `game:teleport`, `vehicle:despawn`. Until a system `ui` exists the buttons of core's menus click.
 
 **Debug commands:** `audio.stats()`, `.names()`, `.play(name, o)`, `.place()` (surroundings and mix), `.own()` (engine, blend, tyres), `.others()`, `.voices()`, `.tally()` (starts per sound), `.level()` → `{ peak, rms }` of the output.
@@ -60,7 +60,7 @@ downward normal a landing), `vehicle:wrecked`, `player:enterVehicle` (door shut,
 ## Needs from others
 
 - `player`: `vehicle` (null on foot) and `character` (a Character in the scene, moved by its `object3D.position`): steps then come by themselves, from the phase of the gait (`character.anim.phase`; a foot strikes at 0 and
-  0.5), `land` and `jump` from the clip. Else call `step`. Emit `player:enterVehicle` when the driver sits, `player:exitVehicle` when the door opens. `setListenerInterior(1)` in a cockpit view if the camera is not within the body.
+  0.5), `jump` from the clip, strokes from the clips `swim` and `tread`, landings from `player:land` (the clip `land` without that event sounds, too: down from a wall, out of a car). Else call `step`. Emit `player:enterVehicle` when the driver sits, `player:exitVehicle` when the door opens. `setListenerInterior(1)` in a cockpit view if the camera is not within the body.
 - `peds.list`: `x y z speed character`, as it has it. `traffic`: `trains()`, `signalState(signal, 2)`, `traffic:horn`, as it has them.
 - `police`, ambulances: `vehicle.input.lights.siren = true` is enough. The pattern goes by `spec.service`. `combat`: `play('shot.pistol', { position, wet: 0.3 })`.
 - A vehicle counts as running when `state.rpm > 0`, not wrecked, not `parked`, and it has a `driver`, throttle or speed.
@@ -83,16 +83,16 @@ smooth, wet, setts, gravel, soft; slides by `slide` and load: squeal, wet hiss, 
 **Other vehicles**: the 2 to 4 most audible within 135 m: engine (1 or 2 loops), tyre noise, side, distance, Doppler. **Loops and shots** go through strips: level `ref / distance` beyond `ref`, nothing beyond `max`; the higher the distance the duller.
 When strips run out, the lowest `level × priority` gives way with a 12 ms fade.
 
-**Ambience**, five looks a second at the world data round the camera (sea within 700 m, plants, cafés and squares within 130 m, nearest large road): `ambienceMix(place, sky)` is a pure table, tested.
+**Ambience**, five looks a second at the world data round the camera (sea within 700 m, plants within 85 m where both the cover raster and `surfaceAt` say so, cafés and squares within 130 m, nearest large road): `ambienceMix(place, sky)` is a pure table, tested.
 
 | bed | where, when |
 |---|---|
-| `surf` | towards the open sea by `ocean.exposureAt`, more in wind, up to 800 m; `lap` in the bay, up to 75 m; single `wave`s break on the nearest shore every 5 to 15 s |
+| `surf` | towards the open sea by `ocean.exposureAt`, more in wind, up to 800 m; in the bay never below 0.12 within 180 m, gone at 420 m; `lap` in the bay, strong up to 75 m, gone at 240 m; single `wave`s break on the nearest shore every 5 to 15 s |
 | `hum` | large roads, by the hour (peaks 8:30, 18:20); `murmur` cafés and squares, most at 20:30, with `clatter` at the tables |
-| `cicadas` | plants, 10 to 20 h, clear and dry, away from the sea; `crickets` plants, night |
+| `cicadas` | plants, 10 to 20 h, clear and dry, away from the sea; `crickets` plants, night; both down to 40 % between cafés and squares |
 | `wind` | wind speed, open places and heights; `pines` woods; `rain`; `thunder` in showers; `gull`s by day within 420 m of the sea |
 
-`bell.church`: at each full hour from 8 to 22 the two nearest of 44 churches within 1 km. `train`, `train.brake`, `crossing.go` and `.wait` (nearest signal within 34 m) with `traffic`.
+`bell.church`: at each full hour from 8 to 22 the two nearest of 44 churches within 1 km; a new hour ends the strokes of the last one. `train`, `train.brake`, `crossing.go` and `.wait` (nearest signal within 34 m) with `traffic`.
 
 ## Tier knobs (`TIERS` in `index.js`)
 
@@ -164,8 +164,9 @@ When strips run out, the lowest `level × priority` gives way with a 12 ms fade.
 | `step.sand` ×4 | 0.3 | 3–24 | 0.70 | 0.12 | 1250–2500 | 92 % |
 | `step.grass` ×4 | 0.3 | 3–24 | 0.70 | 0.11 | 2500–5000 | 91 % |
 | `step.gravel` ×4 | 0.3 | 3–24 | 0.70 | 0.13 | 2500–5000 | 93 % |
-| `step.wood` ×4 | 0.3 | 3–24 | 0.70 | 0.12 | 80–160 | 15 % |
+| `step.wood` ×4 | 0.3 | 3–24 | 0.70 | 0.13 | 80–160 | 21 % |
 | `step.water` ×4 | 0.5 | 3–24 | 0.70 | 0.17 | 1250–2500 | 90 % |
+| `stroke` ×4 | 0.7 | 3–30 | 0.60 | 0.16 | 1250–2500 | 92 % |
 | `cloth` ×3 | 0.3 | 4–12 | 0.40 | 0.10 | 1250–2500 | 97 % |
 | `land` ×2 | 0.3 | 4–30 | 0.70 | 0.14 | 20–80 | 50 % |
 | `punch` ×2 | 0.2 | 4–40 | 0.80 | 0.12 | 80–160 | 30 % |
@@ -242,6 +243,7 @@ feedback, dispose }`; `noiseChannels(seconds, sampleRate, { color, seed, channel
 
 `synth/dsp.js`: arrays without a browser, as generators that yield every few thousand samples (`finish(gen)` runs one through; in a scheduler job `yield*` it): `noise`, `filter`, `sweep`, `resonate`, `envelope`, `tone`, `strike`, `saturate`, `level`; plain: `add`, `fade`, `loopify`,
 `peakTo`, `describe(buf, sr) → { peak, rms, bands, band, top, centre, phone }`, `spectrum`. Instruments as pure `Float32Array`s work in Node tests.
+`work.done` counts the samples touched; a loop of your own over a long array says `yield worked(n)` every few thousand samples. The unit test allows 450 000 between two yields.
 
 **A new sound** is a row in one of the tables of `bank/`: `{ make: function* (sr, seed) → [channels], sr, bus, gain, ref, max, priority, variants?, loop?, jitter?, flat? }`. The unit tests check every row.
 
@@ -307,10 +309,11 @@ feedback, dispose }`; `noiseChannels(seconds, sampleRate, { color, seed, channel
 | `shot.pistol` | 0.34 | 0.163 | 80–160 | 123 | 713 | 35 % |
 
 - Engines while the speed runs up and down twice with the pedal stamped: nothing above 0.0001 above 11 kHz in any millisecond, so no click from blending, load or speed. The closest pair of classes, city car and classic, differ in 18 % of their power by octave.
-- `audio.drive.mjs`, 3 simulated minutes from the station of Cascais towards Estoril and back with traffic and people, rain at the end. **Low**: at most 22 of 24 sources, 74 to 101 nodes without a trend, 0.23 ms a frame. **High**: at most 37 of 40, 141 to 160 nodes, 0.29 ms. `dispose` leaves 0 nodes and 0 sources. The times are
+- `audio.drive.mjs`, 3 simulated minutes from the station of Cascais towards Estoril and back with traffic and people, rain at the end. **Low**: at most 22 of 24 sources, 77 to 98 nodes without a trend, 0.20 ms a frame; 414 sounds started, 23 stolen, 6 missed. **High**: at most 38 of 40, 143 to 162 nodes, 0.32 ms; 413, 13, 3. `dispose` leaves 0 nodes and 0 sources. The times are
   those of the hook `frame` in Chromium on the shared 4-core test machine; not measured on a phone. The threads of the browser that mix are not in it.
-- Memory of the samples: 10 MB for the first 29 sounds, 22 MB on Low after that drive (High: 23 MB, measured before all single sounds were made ahead, now some 3 MB more); 30 MB if every sound with every take is made. It is not in `gpuMB`; it counts as array buffers of the page.
-- Making the sounds: 2.5 to 3.2 s of computing for everything with every take in Node on the busy test machine, as background jobs, most slices under 1 ms, single ones up to some 7 ms (14 ms the worst seen, `cicadas`); the first 29 sounds and the player's engine come before the rest. A sound that is not made yet is not played. In the package: about 165 KB of code, not compressed.
+- `audio.town.mjs`, Low: on foot at `spawn.default` at 15 h the output has RMS 0.026 to 0.027 (0.015 before the beds were raised).
+- Memory of the samples: 10 MB for the first 29 sounds, 22 MB on Low after that drive, 28 MB on High; 30 MB if every sound with every take is made. It is not in `gpuMB`; it counts as array buffers of the page.
+- Making the sounds: 2.5 to 3.2 s of computing for everything with every take in Node on the busy test machine, as background jobs, slices at most 1.7 ms (best of four warmed runs each, `murmur`); a cold first run on a busy machine takes longer; the first 29 sounds and the player's engine come before the rest. A sound that is not made yet is not played. In the package: about 165 KB of code, not compressed.
 
 
 ## Known limits
@@ -329,4 +332,5 @@ feedback, dispose }`; `noiseChannels(seconds, sampleRate, { color, seed, channel
 ## Tests
 
 `tests/unit/audio.{sounds,voices}.test.mjs` (the second brings its own stand-in for WebAudio); `tests/e2e/audio.render.mjs` (offline renders, `tests/out/audio/renders.json` and `.wav`), `audio.game.mjs` (phone: tap, pedal, horn, pause, settings, tier change, sound
-refused), `audio.drive.mjs` (three simulated minutes; `--high` for High).
+refused), `audio.drive.mjs` (three simulated minutes at the pace of the sound; `--high` for High), `audio.town.mjs` (on foot with `player`, `traffic`, `peds`: level where the game begins, steps, landings, water, doors, starter, alarm, bells, siren, thunder).
+**Pace.** Frames stepped faster than the audio clock pile sounds up in the strips; `stolen` and `missed` mean something only when `now()` keeps up with the frames.

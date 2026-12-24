@@ -2,11 +2,12 @@
  * What this game changes in the light of three's own materials, for all of them at once (they are patched in `ShaderChunk`
  * before the first program is compiled):
  *
- * - Shadows of the sun: three cascades chosen by place, a fixed soft filter without noise (`shadows.js` fills the matrices).
+ * - Shadows of the sun: three cascades chosen by place, a fixed soft filter without noise (`shadows.js` fills the matrices);
+ *   not read where the surface looks away from the light.
  * - Shadows of clouds on the sun's light, worked out at the vertices: no texture unit of the fragment shader.
- * - Lights that do not reach a pixel cost nothing there.
+ * - Lights that do not reach a pixel cost nothing there, and lamps of the pool that are out cost one comparison.
  * - The environment map lights matt surfaces with `IBL_DIFFUSE` of its strength (the hemisphere light gives the rest) and is
- *   mirrored at full strength.
+ *   mirrored at full strength; matt surfaces mirror what lights them already, without a read of their own.
  * - `gfx_surround`: the hook for what the surroundings do to the light of the sky (`SURROUND` below).
  */
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, ShaderChunk } from 'three';
@@ -14,6 +15,8 @@ import { shareUniform } from './haze.js';
 
 /** Share of the captured sky in the light on matt surfaces; `light.js` of the environment system counts on it. */
 export const IBL_DIFFUSE = 0.4;
+/** Roughness above which the mirror image is taken from the light on the surface: 96 % of the way to its blur, on a mirror of 4 %. */
+export const MATT = 0.8;
 /** Cascades the shaders are built for. A tier with fewer leaves the last ones empty. */
 export const CASCADES = 3;
 
@@ -53,52 +56,59 @@ const APPLY_SURROUND = `
 #endif
 `;
 
-/** 5 × 5 tent from nine hardware-filtered comparisons, exact at any position: no dots, no steps. */
+/** 3 × 3 tent from four hardware-filtered comparisons, exact at any position: no dots, no steps. */
 const FILTER = `
 #if defined( SHADOWMAP_TYPE_PCF )
   float gfxSoftShadow( sampler2DShadow shadowMap, vec2 mapSize, vec2 tile, vec3 at ) {
     vec2 uv = at.xy * mapSize;
     vec2 base = floor( uv + 0.5 );
     vec2 s = uv + 0.5 - base;
-    base -= 0.5;
-    vec2 w0 = 4.0 - 3.0 * s; vec2 w2 = 1.0 + 3.0 * s;
-    vec2 o0 = ( 3.0 - 2.0 * s ) / w0 - 2.0; vec2 o1 = ( 3.0 + s ) / 7.0; vec2 o2 = s / w2 + 2.0;
+    vec2 w0 = 3.0 - 2.0 * s; vec2 w1 = 1.0 + 2.0 * s;
     vec2 k = vec2( tile.y, 1.0 ) / mapSize;
-    vec2 a = base * k + vec2( tile.x * tile.y, 0.0 );
-    vec2 p0 = a + o0 * k; vec2 p1 = a + o1 * k; vec2 p2 = a + o2 * k;
-    float sum = w0.y * ( w0.x * texture( shadowMap, vec3( p0.x, p0.y, at.z ) ) + 7.0 * texture( shadowMap, vec3( p1.x, p0.y, at.z ) ) + w2.x * texture( shadowMap, vec3( p2.x, p0.y, at.z ) ) );
-    sum += 7.0 * ( w0.x * texture( shadowMap, vec3( p0.x, p1.y, at.z ) ) + 7.0 * texture( shadowMap, vec3( p1.x, p1.y, at.z ) ) + w2.x * texture( shadowMap, vec3( p2.x, p1.y, at.z ) ) );
-    sum += w2.y * ( w0.x * texture( shadowMap, vec3( p0.x, p2.y, at.z ) ) + 7.0 * texture( shadowMap, vec3( p1.x, p2.y, at.z ) ) + w2.x * texture( shadowMap, vec3( p2.x, p2.y, at.z ) ) );
-    return sum / 144.0;
+    vec2 a = ( base - 0.5 ) * k + vec2( tile.x * tile.y, 0.0 );
+    vec2 p0 = a + ( ( 2.0 - s ) / w0 - 1.0 ) * k; vec2 p1 = a + ( s / w1 + 1.0 ) * k;
+    return ( w0.y * ( w0.x * texture( shadowMap, vec3( p0, at.z ) ) + w1.x * texture( shadowMap, vec3( p1.x, p0.y, at.z ) ) )
+      + w1.y * ( w0.x * texture( shadowMap, vec3( p0.x, p1.y, at.z ) ) + w1.x * texture( shadowMap, vec3( p1, at.z ) ) ) ) / 16.0;
   }
 #endif
 `;
 
 /**
- * The finest cascade that holds the point, blended into the next one along its border. Which one it is depends on the place
- * alone, not on the view: a cascade that is drawn only now and then needs nothing else to stay right.
+ * The finest cascade that holds the point, blended into the next one along the last tenth to its border. Which one it is
+ * depends on the place alone, not on the view: a cascade that is drawn only now and then needs nothing else to stay right.
+ * Never more than two are read, and beyond the last none.
  * `sunShadowCascade[ i ]`: place in the atlas, 1 / number of places (0: no such cascade), offset along the normal in metres,
- * and depth of view at which all shadows end.
+ * and depth of view at which all shadows end. `shadowRadius`: how many of the cascades, from the near one on, are read with
+ * the filter; the others with a single comparison.
  */
 const SUN_SHADOW = `
     float getSunShadow( sampler2DShadow shadowMap, SunLightShadow sunLightShadow, int shadowIndex ) {
+      float reach = sunShadowCascade[ shadowIndex * SUN_LIGHT_CASCADES ].w;
+      if ( vSunShadowWorldPosition.w >= reach ) return 1.0;
       float lit = 0.0;
       float rest = 1.0;
-      float reach = 1.0;
       for ( int i = 0; i < SUN_LIGHT_CASCADES; i ++ ) {
         vec4 cascade = sunShadowCascade[ shadowIndex * SUN_LIGHT_CASCADES + i ];
-        if ( cascade.y == 0.0 || vSunShadowWorldPosition.w > cascade.w ) break;
-        reach = cascade.w;
+        if ( cascade.y == 0.0 ) break;
         vec3 at = ( sunShadowMatrix[ shadowIndex * SUN_LIGHT_CASCADES + i ] * vec4( vSunShadowWorldPosition.xyz + vSunShadowWorldNormal * cascade.z, 1.0 ) ).xyz;
         vec2 out2 = abs( at.xy - 0.5 ) * 2.0;
-        float share = rest * ( 1.0 - smoothstep( 0.88, 1.0 - 8.0 / sunLightShadow.shadowMapSize.x, max( out2.x, out2.y ) ) );
+        float share = 1.0 - smoothstep( 0.9, 1.0 - 8.0 / sunLightShadow.shadowMapSize.x, max( out2.x, out2.y ) );
         if ( share <= 0.0 ) continue;
-        lit += share * gfxSoftShadow( shadowMap, sunLightShadow.shadowMapSize, cascade.xy, vec3( at.xy, clamp( at.z, 0.0, 1.0 ) ) );
+        if ( rest < 1.0 ) share = 1.0;                 // the second one read is the last
+        share *= rest;
+        at.z = clamp( at.z, 0.0, 1.0 );
+        #if defined( SHADOWMAP_TYPE_PCF )
+          lit += share * ( float( i ) < sunLightShadow.shadowRadius
+            ? gfxSoftShadow( shadowMap, sunLightShadow.shadowMapSize, cascade.xy, at )
+            : texture( shadowMap, vec3( ( at.x + cascade.x ) * cascade.y, at.yz ) ) );
+        #else
+          lit += share;
+        #endif
         rest -= share;
         if ( rest < 0.004 ) break;
       }
       lit += rest;
-      return mix( mix( lit, 1.0, smoothstep( 0.88, 1.0, vSunShadowWorldPosition.w / reach ) ), 1.0, 1.0 - sunLightShadow.shadowIntensity );
+      return mix( 1.0, lit, sunLightShadow.shadowIntensity * ( 1.0 - smoothstep( 0.88, 1.0, vSunShadowWorldPosition.w / reach ) ) );
     }
 
   #endif
@@ -168,15 +178,36 @@ export function patchLightChunks() {
   const text = ShaderChunk[begin];
   if (text.split(direct).length !== 5) throw new Error("three's shader chunk lights_fragment_begin has changed");
   ShaderChunk[begin] = text.split(direct).join(`if ( directLight.visible ) { ${direct} }`);
+  // Leaves (flora's materials name themselves) and other thin things are lit from behind, too.
   swap(begin, 'getSunLightInfo( sunLight, directLight );', `getSunLightInfo( sunLight, directLight );
     #if ${SHADED}
       directLight.color *= vGfxCloudShade;
     #endif
+    #if ! defined( DOUBLE_SIDED ) && ! defined( FLORA_MATERIAL )
+      directLight.visible = dot( geometryNormal, directLight.direction ) > 0.0
+      #ifdef USE_CLEARCOAT
+        || dot( geometryClearcoatNormal, directLight.direction ) > 0.0
+      #endif
+      ;
+    #endif
+    directLight.visible = directLight.visible && directLight.color != vec3( 0.0 );
 `);
+  for (const kind of ['Point', 'Spot']) {
+    const light = kind.toLowerCase() + 'Light';
+    const get = `get${kind}LightInfo( ${light}, geometryPosition, directLight );`;
+    swap(begin, get, `directLight.visible = ${light}.color != vec3( 0.0 );
+    if ( directLight.visible ) { ${get} } else { directLight.color = vec3( 0.0 ); }`);
+  }
   // In full shadow the sun needs no evaluation either.
   swap(begin, 'getSunShadow( sunShadowMap[ i ], sunLightShadow, UNROLLED_LOOP_INDEX ) : 1.0;', `getSunShadow( sunShadowMap[ i ], sunLightShadow, UNROLLED_LOOP_INDEX ) : 1.0;
     directLight.visible = directLight.visible && directLight.color != vec3( 0.0 );`);
   ShaderChunk.lights_pars_begin += '\n#include <gfx_surround_pars_fragment>\n';
+  swap('lights_fragment_maps', 'vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `vec3 iblRadiance;
+    #if defined( ENVMAP_TYPE_PMREM ) && defined( STANDARD )
+      if ( material.roughness > ${MATT} ) iblRadiance = iblIrradiance * ${(1 / (Math.PI * IBL_DIFFUSE)).toFixed(6)};
+      else
+    #endif
+    iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );`);
   ShaderChunk.lights_fragment_maps += APPLY_SURROUND;
 
   swap('envmap_physical_pars_fragment', 'return PI * envMapColor.rgb * envMapIntensity;', `return PI * ${IBL_DIFFUSE} * envMapColor.rgb * envMapIntensity;`);

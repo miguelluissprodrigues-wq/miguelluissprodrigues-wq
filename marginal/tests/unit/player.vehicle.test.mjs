@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { VEHICLES } from '../../src/content/vehicles.js';
 import { doorsOf, wayRound } from '../../src/player/cabin.js';
+import { HARM } from '../../src/player/index.js';
 import { boxDistance, boxOf } from '../../src/player/util.js';
 import { playerRig, provingGround } from '../lib/player-rig.mjs';
 
@@ -338,4 +339,22 @@ test('locked controls, prompts of others, saving', async () => {
   assert.equal(t.player.vehicle.type, 'van_a');
   assert.equal(t.player.view().vehicle, 'bonnet');
   t.end();
+});
+
+test('health comes back slowly, to 50 and no further, once nothing has hurt him for a while', async () => {
+  const s = await playerRig({ given: await flat() });
+  s.player.hurt(60);
+  s.go(HARM.calm - 0.5);
+  assert.equal(s.player.health, 40);
+  s.player.hurt(5);                                                             // begins the wait again
+  s.go(HARM.calm - 0.5);
+  assert.equal(s.player.health, 35);
+  s.go(5.5);
+  assert.ok(Math.abs(s.player.health - 40) < 0.2, 'health ' + s.player.health);
+  s.go(15);
+  assert.equal(s.player.health, 50);
+  s.player.heal(20);
+  s.go(HARM.calm + 3);
+  assert.equal(s.player.health, 70);
+  s.end();
 });

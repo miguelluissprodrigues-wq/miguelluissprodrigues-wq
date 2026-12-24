@@ -78,6 +78,7 @@ if (!existsSync(join(ROOT, 'data/manifest.json'))) {
       const facts = new Facts(ID_SIZE);
       facts.each = true;
       const bytes = new Uint8Array(4 * ID_SIZE * ID_SIZE);
+      const texels = new Uint16Array(ID_SIZE * ID_SIZE);
       const half = world.tileSize / 2;
       const out = {};
       /** Times of the steps of a job, the best of several runs each. `true` from a step: it is one of those that go on for a millisecond. */
@@ -111,10 +112,10 @@ if (!existsSync(join(ROOT, 'data/manifest.json'))) {
             await best('map' + store.size, () => painter.paint(tile, tile.x0 + (q & 1) * half, tile.z0 + (q >> 1) * half, span, margin, store, 0));
           }
         }
-        await best('ids', () => fillIds(world, tile, tile.x0, tile.z0, 2 * half, table, bytes, facts, places));
+        await best('ids', () => fillIds(world, tile, tile.x0, tile.z0, 2 * half, table, bytes, facts, places, texels));
         for (let q = 0; q < 4; q++) {
           const [x0, z0] = [tile.x0 + (q & 1) * half, tile.z0 + (q >> 1) * half];
-          await best('ids', () => fillIds(world, tile, x0, z0, half, table, bytes, facts, places));
+          await best('ids', () => fillIds(world, tile, x0, z0, half, table, bytes, facts, places, texels));
           await best('patch', function* patch() { highest(world, x0, z0, half); patchVertices(world, x0, z0, half, world.gridStep, 6); });
           let list;
           await best('decals.place', function* place() { list = yield* placeDecals(world, tile, q, x0, z0, half, 1, new Pavements(world, tile, x0, z0, half)); });

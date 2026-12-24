@@ -16,8 +16,8 @@ import { LAYERS, bytes, layerSize, layout } from './layers.js';
 
 export { LAYERS };
 
-/** Largest anisotropy of the layers (8: roads and walls are seen at grazing angles). */
-const ANISOTROPY = { low: 2, medium: 8, high: 8, ultra: 8 };
+/** Largest anisotropy of the layers. Every step is another trilinear fetch per read on the ground, which is always seen at a slant. */
+const ANISOTROPY = { low: 2, medium: 4, high: 4, ultra: 8 };
 
 /** `ctx.gfx` → `low` → { lib, users }. Every system has a `ctx` of its own, but all of them have one `gfx`. */
 const libraries = new WeakMap();
@@ -37,6 +37,10 @@ const float MAT_SETT_STEP = ${SETT_STEP.toFixed(1)};
 // One layer; uv in repeats. matTexGrad may stand inside a branch.
 vec4 matTex(float layer, vec2 uv) { return texture(uMatlib, vec3(uv, layer)); }
 vec4 matTexGrad(float layer, vec2 uv, vec2 dx, vec2 dy) { return textureGrad(uMatlib, vec3(uv, layer), dx, dy); }
+// One trilinear read without anisotropy, for noises that nobody looks at closely; dx, dy as above.
+vec4 matTexSoft(float layer, vec2 uv, vec2 dx, vec2 dy) {
+  return textureLod(uMatlib, vec3(uv, layer), log2(max(0.55 * MAT_SIZE * sqrt(max(dot(dx, dx), dot(dy, dy))), 1e-4)));
+}
 // Slope of the relief from a read.
 vec2 matSlope(vec4 t) { return (t.ba - 0.5) * 2.0; }
 // Centre of the calcada stone at uv, in repeats: bit for bit the same all over a stone (medium and up).

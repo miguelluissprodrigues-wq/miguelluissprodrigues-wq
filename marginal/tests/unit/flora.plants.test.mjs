@@ -7,7 +7,7 @@ import { BARKS, barkJob } from '../../src/world/flora/bark.js';
 import { UV_RANGE, plantGeometry } from '../../src/world/flora/pools.js';
 import { LOWER, splitOf } from '../../src/world/flora/materials.js';
 import { CLOSE, CLUMPS, DRESS, plantTypes } from '../../src/world/flora/species.js';
-import { DETAIL, PLANTS, buildPlant } from '../../src/world/flora/treegen.js';
+import { DETAIL, PLANTS, buildPlant, widthBelow } from '../../src/world/flora/treegen.js';
 
 const manifest = JSON.parse(await readFile(new URL('../fixtures/world/manifest.json', import.meta.url), 'utf8'));
 const { types, id, rows, drawn } = plantTypes(manifest.classes.treeSpecies);
@@ -97,11 +97,34 @@ test('cards shrink one after the other to a point of their own; wood goes last, 
   const t = types[id.plane];
   const p = buildPlant(t.name, t, 0, DETAIL.MID);
   const turns = [];
-  for (let i = p.woodCount; i < p.index.length; i += 6) turns.push(p.card[4 * p.index[i] + 3]);
+  let cores = 0;
+  let i = p.woodCount;
+  // The dark cores are drawn first and are the first to go.
+  for (; p.cell[p.index[i]] >= 32; i += 3, cores++) assert.ok(Math.abs(p.card[4 * p.index[i] + 3] - 0.98) < 1e-6);
+  assert.equal(cores, 16 * 8, 'eight triangles in every mass of leaves');
+  for (; i < p.index.length; i += 6) turns.push(p.card[4 * p.index[i] + 3]);
   turns.sort((a, b) => a - b);
   // Evenly spread: at any share that share of the cards is there.
   turns.forEach((v, i) => assert.ok(v >= 0 && v < 0.99 && Math.abs(v - (0.98 * i) / turns.length) < 0.03, `${i}: ${v}`));
   for (let i = 0; i < p.woodCount; i++) assert.equal(p.card[4 * p.index[i] + 3], 1);
+});
+
+test('cards are drawn from the outside of the crown inwards', () => {
+  const t = types[id.oak];
+  const p = buildPlant(t.name, t, 0, DETAIL.MID);
+  const outs = [];
+  for (let i = p.woodCount; i < p.index.length; i += 6) if (p.cell[p.index[i]] < 32) outs.push(Math.hypot(p.card[4 * p.index[i]], p.card[4 * p.index[i] + 2]));
+  const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+  assert.ok(mean(outs.slice(0, outs.length / 3)) > 1.4 * mean(outs.slice((-outs.length / 3) | 0)));
+});
+
+test('the picture of a bare stem is as narrow as the stem', () => {
+  for (const [name, share] of [['umbrellaPine', 0.4], ['fanPalm', 0.25]]) {
+    const t = types[id[name]];
+    const p = buildPlant(t.name, t, 0, DETAIL.MID);
+    const wide = widthBelow(p, t.height * (t.proxy[0] - 0.1));
+    assert.ok(wide >= t.trunkR && wide < share * p.radius, `${name}: ${wide} of ${p.radius}`);
+  }
 });
 
 test('packed vertices: 40 bytes, true to the plant', () => {

@@ -2,19 +2,20 @@
 
 /**
  * `mapSize`: side of one cascade in texels; `splits`: metres from the camera at which each ends; `every`: drawn each n-th
- * frame, the near one always; `soft`: half width of the filter's tent in texels, for the offset. On Low there are no shadows.
+ * frame, the near one always; `soft`: how many of them are read with four comparisons, the others with one. On Low there are
+ * no shadows.
  */
 export const SHADOWS = {
   low: null,
-  medium: { mapSize: 1536, splits: [35, 160], every: [1, 2] },
-  high: { mapSize: 1536, splits: [18, 65, 260], every: [1, 2, 4] },
-  ultra: { mapSize: 2048, splits: [22, 80, 320], every: [1, 1, 2] },
+  medium: { mapSize: 1024, splits: [35, 160], every: [1, 2], soft: 1 },
+  high: { mapSize: 1024, splits: [18, 65, 260], every: [1, 2, 4], soft: 3 },
+  ultra: { mapSize: 1536, splits: [22, 80, 320], every: [1, 2, 2], soft: 3 },
 };
 
 /** Depth bias along the light, metres. */
 const BIAS = 0.05;
 /** Half width of the filter, texels (`lightchunks.js`). */
-const SOFT = 2.5;
+const SOFT = 1.5;
 
 /**
  * Bias of a light at an elevation.

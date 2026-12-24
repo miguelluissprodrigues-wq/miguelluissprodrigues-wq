@@ -1,6 +1,7 @@
 /**
  * Everything drawn in the sky: one full-screen triangle on the far plane (air, haze, sun, moon,
- * clouds, fog banks) and the stars behind it. Two draw calls, no per-frame geometry work.
+ * clouds, fog banks) and the stars behind it. Two draw calls, no per-frame geometry work. The most a pixel reads: 13 texels on
+ * High, 8 on Medium, 7 on Low.
  *
  * The stars are drawn first and the sky over them, premultiplied: its alpha is what the clouds and
  * the moon let through.
@@ -30,6 +31,7 @@ void main() {
 
 const FRAGMENT = (haze) => `
 precision highp sampler3D;
+uniform int uDetail;                                 // 0…2: how many of the finer layers are read
 uniform sampler3D uAir, uHaze;
 uniform sampler2D uNoise;
 uniform vec3 uSunDir, uMoonDir, uSunColor, uFogColor, uCamPos;
@@ -72,38 +74,24 @@ vec3 clearSky(vec3 d, float cosSun) {
   return c * uLevel + uNightSky * mix(1.7, 0.75, smoothstep(0.0, 0.5, d.y));
 }
 
-/** Size of the detail to read from a slice at distance t: a pixel, or the way to the next slice. */
-float detail(vec3 d, float t, float gap) { return max(t * uPixel / sqrt(max(d.y, 0.05)), gap * 0.45); }
-
-/** Where a ray crosses the slice at height hn (0…1), and in z the distance along it. */
-vec3 slice(vec3 d, float hn) {
-  float t = shell(d.y, 950.0 + 430.0 * hn);
-  return vec3(uCamPos.xz + d.xz * t + uDrift, t);
-}
-
-/** Crumbs of the edge, and the height of the heap a little further towards the sun. */
-vec2 inside(vec3 d, vec3 at, float hn, float gap, vec2 toSun) {
-  float pixel = detail(d, at.z, gap);
-  return vec2(noiseAt(at.xy + d.xz * 40.0 * hn, 2900.0, pixel).g, noiseAt(at.xy + toSun, ${CLOUD_TILE}.0, pixel).r);
-}
-
-#ifdef PANORAMA
 uniform sampler2D uPanorama;
 uniform sampler3D uSolid;
 uniform vec2 uPanoramaAt;
 ${PANORAMA_GLSL}
-/** The painted heaps, slid to where wind and camera have taken them, each at its own height. */
+/**
+ * The painted heaps, slid to where wind and camera have taken them. A first read tells the height of what is seen here, and
+ * so how far it has moved; on Low all are taken to be at 0.4 of the depth.
+ */
 vec4 cumulus(vec3 d, float cosSun) {
   vec2 moved = uCamPos.xz + uDrift - uPanoramaAt;
   float t = shell(d.y, ${BASE + DEPTH * 0.4}.0);
-  // The height of what is seen here, taken over a few texels: where it jumps, the crumbs below would be drawn out into lines.
-  // Eight bits of a thin veil say little about it: it tends to 0.4 there.
-  vec2 uv = panoramaAt(normalize(d * t + vec3(moved.x, 0.0, moved.y)));
-  vec2 texel = 2.0 / vec2(textureSize(uPanorama, 0));
-  vec2 seen = textureLod(uPanorama, uv + texel, 0.0).ba + textureLod(uPanorama, uv - texel, 0.0).ba
-    + textureLod(uPanorama, uv + vec2(texel.x, -texel.y), 0.0).ba + textureLod(uPanorama, uv + vec2(-texel.x, texel.y), 0.0).ba;
-  float high = ${BASE}.0 + ${DEPTH}.0 * min((seen.y + 0.032) / (seen.x + 0.08), 1.0);
-  t = shell(d.y, high);
+  float high = ${BASE + DEPTH * 0.4}.0;
+  if (uDetail > 0) {
+    // Eight bits of a thin veil say little about its height: it tends to 0.4 there.
+    vec2 seen = textureLod(uPanorama, panoramaAt(normalize(d * t + vec3(moved.x, 0.0, moved.y))), 0.0).ba;
+    high = ${BASE}.0 + ${DEPTH}.0 * min((seen.y + 0.032) / (seen.x + 0.08), 1.0);
+    t = shell(d.y, high);
+  }
   // Metres that a pixel covers there, more where the surface runs away from the eye.
   float cover = max(t * uPixel, fwidth(t));
   vec4 heap = textureLod(uPanorama, panoramaAt(normalize(d * t + vec3(moved.x, 0.0, moved.y))), 0.0);
@@ -116,7 +104,7 @@ vec4 cumulus(vec3 d, float cosSun) {
   // where a texel is no larger than a pixel nothing is sharpened.
   float show = firm * (1.0 - smoothstep(3.0, 14.0, cover));
   float crumb = 0.0; float relief = 0.0;
-  if (show > 0.0) {
+  if (uDetail > 1 && show > 0.02) {
     vec3 at = vec3(uCamPos.x + uDrift.x + d.x * t, high, uCamPos.z + uDrift.y + d.z * t) / ${CRUMBS}.0;
     crumb = (textureLod(uSolid, at, 0.0).r - 0.48) * show;
     relief = crumb - (textureLod(uSolid, at + uSunDir * 0.06, 0.0).r - 0.48) * show;
@@ -133,64 +121,6 @@ vec4 cumulus(vec3 d, float cosSun) {
   c = mix(c, uFogColor * a, 1.0 - exp(-t * 0.000022));
   return vec4(c, 1.0 - a);
 }
-#else
-/**
- * Heaps with flat bases, marched from base to top. Returns light and what passes through.
- * The noise is read at a few slices and runs straight between them, where the density is worked out
- * at finer steps: no terraces, and no grain on the screen, which would crawl when the camera turns.
- */
-vec4 cumulus(vec3 d, float cosSun) {
-  vec3 light = vec3(0.0);
-  float through = 1.0;
-  float threshold = 1.0 - uCumulus * 0.86;
-  vec2 toSun = uSunDir.xz * (190.0 / max(length(uSunDir.xz), 0.05));
-  float silver = pow(max(cosSun, 0.0), 10.0);
-  // Low rays cross the layer at a slant and need more slices.
-  float count = floor(float(CLOUD_STEPS) * (1.0 + 1.6 * (1.0 - smoothstep(0.06, 0.45, d.y))));
-  // Two slices meet the ground plan this far apart: finer detail than that would be missed by chance.
-  float gap = 430.0 / count / max(d.y, 0.02);
-  float h0 = 0.0;
-  vec3 at0 = slice(d, 0.0);
-  float n0 = noiseAt(at0.xy, ${CLOUD_TILE}.0, detail(d, at0.z, gap)).r;
-  vec2 in0 = vec2(0.0);
-  bool known = false;
-  for (int i = 1; i < CLOUD_STEPS * 3; i++) {
-    float h1 = float(i) / count;
-    if (h1 > 1.001) break;
-    vec3 at1 = slice(d, h1);
-    float n1 = noiseAt(at1.xy, ${CLOUD_TILE}.0, detail(d, at1.z, gap)).r;
-    vec2 in1 = vec2(0.0);
-    bool some = max(n0, n1) > threshold;
-    if (some) {
-      if (!known) in0 = inside(d, at0, h0, gap, toSun);
-      in1 = inside(d, at1, h1, gap, toSun);
-      for (int k = 0; k < CLOUD_FINE; k++) {
-        float f = (float(k) + 0.5) / float(CLOUD_FINE);
-        float hn = mix(h0, h1, f);
-        float n = mix(n0, n1, f);
-        vec2 more = mix(in0, in1, f);
-        float top = sqrt(clamp((n - threshold) / 0.34, 0.0, 1.0));
-        float body = top - hn * 0.92 - (1.0 - more.x) * (0.14 + 0.2 * hn);
-        float dens = smoothstep(0.0, 0.3, body);
-        if (dens <= 0.0) continue;
-        float a = 1.0 - exp(-dens * 11.0 / (count * float(CLOUD_FINE)));
-        float shade = clamp(0.62 + 2.6 * (n - more.y) + 0.35 * hn - 0.45 * body, 0.0, 1.0);
-        vec3 c = uCloudLight * shade * (0.55 + 0.45 * hn + silver * 1.6 * (1.0 - dens * 0.7))
-          + uCloudShade * mix(0.62, 1.1, hn);
-        light += c * a * through;
-        through *= 1.0 - a;
-      }
-      if (through < 0.03) break;
-    }
-    h0 = h1;
-    at0 = at1;
-    n0 = n1;
-    in0 = in1;
-    known = some;
-  }
-  return vec4(light, through);
-}
-#endif
 
 #ifdef CAPTURE
 uniform float uSkyline[${SKYLINE}];
@@ -240,7 +170,8 @@ void main() {
       float t = shell(d.y, 8000.0);
       vec2 p = uCamPos.xz + d.xz * t + uHighDrift;
       float pixel = t * uPixel / sqrt(max(d.y, 0.05));
-      float veil = noiseAt(p, 52000.0, pixel).b * 0.75 + noiseAt(p, 17000.0, pixel).b * 0.25;
+      float veil = noiseAt(p, 52000.0, pixel).b;
+      veil = uDetail > 1 ? veil * 0.75 + noiseAt(p, 17000.0, pixel).b * 0.25 : veil * 0.82 + 0.09;
       float a = smoothstep(0.58, 1.0, veil) * uCirrus * 0.62 * smoothstep(0.02, 0.2, d.y);
       float forward = 0.75 + 1.3 * pow(max(cosSun, 0.0), 6.0);
       c = mix(c, uCloudLight * forward * 0.8 + uCloudShade * 0.7, a);
@@ -260,7 +191,8 @@ void main() {
       float t = shell(d.y, 1100.0);
       vec2 p = uCamPos.xz + d.xz * t + uDrift;
       float pixel = t * uPixel / sqrt(max(d.y, 0.05));
-      float n = 0.62 * noiseAt(p, 9000.0, pixel).a + 0.38 * noiseAt(p + 700.0, 2600.0, pixel).a;
+      float n = noiseAt(p, 9000.0, pixel).a;
+      n = uDetail > 1 ? 0.62 * n + 0.38 * noiseAt(p + 700.0, 2600.0, pixel).a : 0.75 * n + 0.125;
       float a = smoothstep(0.0, 0.35, uLid * 1.55 - 0.2 - (1.0 - n) * (1.0 - uLid) - 0.35 * (1.0 - uLid));
       vec3 lid = uLidColor * mix(0.66, 1.3, n) * (1.0 + 0.45 * uDisc * pow(max(cosSun, 0.0), 8.0));
       c = mix(c, lid, a);
@@ -276,7 +208,8 @@ void main() {
   if (uBank > 0.0) {
     // Fog bank: solid at the bottom, torn at the top, thin overhead.
     vec2 q = vec2(atan(d.x, -d.z) / PI * 3.0, d.y * 1.2);
-    float torn = textureLod(uNoise, q + uDrift / 60000.0, 1.0).a * 0.6 + textureLod(uNoise, q * 2.0 - uDrift / 45000.0, 1.0).a * 0.4;
+    float torn = textureLod(uNoise, q + uDrift / 60000.0, 1.0).a;
+    if (uDetail > 1) torn = torn * 0.6 + textureLod(uNoise, q * 2.0 - uDrift / 45000.0, 1.0).a * 0.4;
     float bank = 1.0 - smoothstep(0.1, 0.75, d.y + (torn - 0.5) * 0.35);
     veil = max(veil, uBank * mix(0.72, 1.0, bank));
   }
@@ -347,9 +280,9 @@ export class Dome {
   /**
    * @param {object} gfx `ctx.gfx` @param {import('./atmosphere.js').Atmosphere} atmosphere
    * @param {import('three').DataTexture} picture core's picture of the clouds, filled from `buildCloudNoise`
-   * @param {{ steps: number }} knobs
+   * @param {object} painted uniforms of `CloudPanorama`
    */
-  constructor(gfx, atmosphere, picture, { steps }) {
+  constructor(gfx, atmosphere, picture, painted) {
     this._air = table(atmosphere.air);
     this._haze = table(atmosphere.haze);
     const u = (value) => ({ value });
@@ -360,10 +293,10 @@ export class Dome {
       uFogColor: shared.uFogColor, uCamPos: shared.uCamPos,
       uSunCoord: u(0), uLevel: u(1), uDisc: u(1), uMoonDisc: u(0), uGrey: u(0), uHazeTop: u(0.03),
       uPixel: u(0.001), uDither: u(0), uDepth: u(1.3),
-      uCumulus: u(0), uCirrus: u(0), uLid: u(0), uBank: u(0),
+      uDetail: u(2), uCumulus: u(0), uCirrus: u(0), uLid: u(0), uBank: u(0),
       uNightSky: u(new Vector3()), uCloudLight: u(new Vector3()),
       uCloudShade: u(new Vector3()), uLidColor: u(new Vector3()), uGround: u(new Vector3()),
-      uDrift: u(new Vector2()), uHighDrift: u(new Vector2()),
+      uDrift: u(new Vector2()), uHighDrift: u(new Vector2()), ...painted,
     };
     this._triangle = new BufferGeometry();
     this._triangle.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -371,21 +304,18 @@ export class Dome {
     const vertexShader = VERTEX(farPlane);
     const common = { vertexShader, fragmentShader: FRAGMENT(gfx.glsl.haze), side: DoubleSide, depthWrite: false, fog: false };
     this.material = new ShaderMaterial({
-      ...common, uniforms: this.uniforms, defines: { CLOUD_STEPS: steps, CLOUD_FINE: 4 }, transparent: true, blending: CustomBlending,
+      ...common, uniforms: this.uniforms, transparent: true, blending: CustomBlending,
       blendSrc: OneFactor, blendDst: SrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
       forceSinglePass: true,
     });
     /**
-     * Its own values where the 64 px cube needs others: pixel size, the camera in its middle, and a haze
-     * that does not follow the camera.
+     * Its own values where the cube needs others: pixel size, and a haze that does not follow the camera.
      */
     this._captureHaze = u(new Vector3());
     this._captureMaterial = new ShaderMaterial({
-      ...common, defines: { CLOUD_STEPS: 5, CLOUD_FINE: 2, CAPTURE: 1 }, blending: NoBlending, depthTest: false, toneMapped: false,
-      uniforms: { ...this.uniforms, uPixel: u(1 / 32), uCamPos: u(new Vector3()), uFogColor: this._captureHaze, uSkyline: u(new Float32Array(SKYLINE)) },
+      ...common, defines: { CAPTURE: 1 }, blending: NoBlending, depthTest: false, toneMapped: false,
+      uniforms: { ...this.uniforms, uPixel: u(1 / 32), uFogColor: this._captureHaze, uSkyline: u(new Float32Array(SKYLINE)) },
     });
-    this._still = this._captureMaterial.uniforms.uCamPos;
-    this._shared = shared;
     const { TERRAIN } = gfx.layers;
     this.sky = new Mesh(this._triangle, this.material);
     this.sky.name = 'environment.sky';
@@ -409,38 +339,16 @@ export class Dome {
     this.stars.renderOrder = TERRAIN - 101;
   }
 
-  /**
-   * Take the cumulus from a painted panorama, or march it (null). Recompiles when that changes.
-   * @param {object|null} uniforms of `CloudPanorama`
-   */
-  setPanorama(uniforms) {
-    for (const m of [this.material, this._captureMaterial]) {
-      if ((m.defines.PANORAMA === 1) === !!uniforms) continue;
-      if (uniforms) {
-        m.defines.PANORAMA = 1;
-        Object.assign(m.uniforms, uniforms);
-      } else {
-        delete m.defines.PANORAMA;
-      }
-      m.needsUpdate = true;
-    }
-    this._captureMaterial.uniforms.uCamPos = uniforms ? this._shared.uCamPos : this._still;
-  }
-
   /** What the capture needs: size of its faces in pixels, and the skyline (sines of elevation, from north clockwise). */
   setCapture(size, skyline) {
     this._captureMaterial.uniforms.uPixel.value = 2 / size;
     this._captureMaterial.uniforms.uSkyline.value.set(skyline);
   }
 
-  /** Number of cloud slices; recompiles when it changes. */
-  setSteps(steps) {
-    if (this.material.defines.CLOUD_STEPS === steps) return;
-    this.material.defines.CLOUD_STEPS = steps;
-    this.material.needsUpdate = true;
-  }
-
-  /** Copy the values of the hour. @param {object} s sky state of `light.js` @param {object} look `Weather.now` */
+  /**
+   * Copy the values of the hour; `uCumulus` is set by whoever paints the clouds.
+   * @param {object} s sky state of `light.js` @param {object} look `Weather.now`
+   */
   set(s, look, drift, highDrift) {
     const u = this.uniforms;
     u.uSunCoord.value = s.sunCoord;
@@ -450,7 +358,6 @@ export class Dome {
     u.uMoonDisc.value = s.moonDisc;
     u.uGrey.value = look.grey;
     u.uHazeTop.value = look.haze;
-    u.uCumulus.value = look.cumulus;
     u.uCirrus.value = look.cirrus;
     u.uLid.value = look.lid;
     u.uBank.value = look.bank;

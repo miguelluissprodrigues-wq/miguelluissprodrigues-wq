@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  FAMILIES, FAMILY_ORDER, ID_GUTTER, ID_SIZE, LEVEL, Pool, codeExpression, familyTable, fillIds, idCentre, mapSize, packCode, packGround,
+  FAMILIES, FAMILY_ORDER, ID_GUTTER, ID_SIZE, LEVEL, Pool, codeExpression, familyTable, fillIds, idCentre, mapSize, naturalCodes, packCode, packGround,
+  packSides,
   ringCapacity, spread, toTexel,
 } from '../../src/world/terrain/maps.js';
 import { layout } from '../../src/gfx/matlib/layers.js';
 import { CALM, Facts, PLAZA, PLAZA_YARD, hollows, packStyle, patternPlaces, toAngle } from '../../src/world/terrain/facts.js';
 import { drapeDecal, placeDecals } from '../../src/world/terrain/decals.js';
-import { LOOKS, STRIDE, classUniforms, hasLook, meanColour } from '../../src/world/terrain/looks.js';
+import { LOOKS, STRIDE, classUniforms, detailMeans, hasLook, meanColour } from '../../src/world/terrain/looks.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
 const world = await loadFromDisk();
@@ -33,6 +34,9 @@ test('every surface class has a look and the family the data gives it', () => {
     assert.ok(Math.abs(u[o + 12] * LOOKS[c.name].tile - 1) < 1e-6);
     assert.ok(u.subarray(o, o + 16).every(Number.isFinite));
   }
+  const means = detailMeans(surface);
+  assert.equal(means.length, 2 * surface.length);
+  assert.ok(means.every((v) => v >= 0 && v < 0.6), 'every layer of a class has its average');
   assert.throws(() => classUniforms([{ name: 'lava' }], layer), /no look/);
   for (const name of ['lava', 'toString', 'constructor', '__proto__', '', undefined]) {
     assert.equal(hasLook(name), false);
@@ -127,6 +131,67 @@ test('id layers give the class of world.surfaceAt', async () => {
       else assert.equal(unpackCodes(out[p])[family], code);
     }
   }
+});
+
+test('a cell knows what lies beside it: the shader finds both sides of a border in one read', async () => {
+  const { code, classes } = naturalCodes(world);
+  for (const c of world.classes.surface) if (table[c.id].family < 0) assert.equal(classes[code[c.id]], c.id, c.name);
+  const sides = new Set();
+  for (const sx of [-1, 0, 1]) for (const sz of [-1, 0, 1]) if (sx || sz) {
+    const k = packSides(sx, sz);
+    const d = k > 3 ? k + 1 : k;                    // as in shader.js
+    assert.deepEqual([(d % 3) - 1, Math.floor(d / 3) - 1], [sx, sz]);
+    sides.add(k);
+  }
+  assert.equal(sides.size, 8);
+  assert.equal(Math.max(...sides), 7);
+
+  const data = await world.loadTile(0, 1);
+  const tile = { ix: 0, iz: 1, x0: -400, z0: -100, data };
+  const out = new Uint8Array(4 * ID_SIZE * ID_SIZE);
+  const texels = new Uint16Array(ID_SIZE * ID_SIZE);
+  const own = (i, j) => {
+    const p = 4 * (i + j * ID_SIZE);
+    const f = (out[p + 1] >> 5) - 1;
+    return f < 0 ? out[p + 1] & 31 : world.ids.surface[FAMILIES[FAMILY_ORDER[f]][unpackCodes(out[p])[f]]];
+  };
+  let borders = 0;
+  let hard = 0;
+  let edges = 0;
+  for (const [x0, z0] of [[-400, -100], [-150, -100], [-400, 150], [-150, 150]]) {
+    for (const _ of fillIds(world, tile, x0, z0, 250, table, out, new Facts(ID_SIZE), patternPlaces(world), texels)) { /* run to the end */ }
+    for (let j = 1; j < ID_SIZE - 1; j++) {
+      for (let i = 1; i < ID_SIZE - 1; i++) {
+        const c = own(i, j);
+        const f = table[c].family;
+        const p = i + j * ID_SIZE;
+        const a = out[4 * p + 3];
+        const cross = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => own(i + x, j + z));
+        if (f < 0) {
+          const others = cross.filter((o) => o !== c && table[o].family < 0);
+          assert.equal(classes[a & 15] !== c, others.length > 0);
+          if (!others.length) continue;
+          borders++;
+          assert.equal(a & 128, 0, 'no border in a calm cell');
+          const k = (a >> 4) & 7;
+          const d = k > 3 ? k + 1 : k;
+          const [sx, sz] = [(d % 3) - 1, Math.floor(d / 3) - 1];
+          if (sx) assert.equal(own(i + sx, j), classes[a & 15]);
+          if (sz) assert.equal(own(i, j + sz), classes[a & 15]);
+        } else if (f < 2) {
+          const others = cross.filter((o) => o !== c && table[o].family === f);
+          const beside = world.ids.surface[FAMILIES[FAMILY_ORDER[f]][a & 7]];
+          if (others.length) {
+            hard++;
+            assert.notEqual(beside, c);
+          }
+          if (cross.some((o) => table[o].family !== f)) { edges++; assert.ok((texels[p] & 15) > 0, 'edge of the paving'); }
+          else if (a & 128) assert.equal(texels[p] & 15, 0);
+        }
+      }
+    }
+  }
+  assert.ok(borders > 30 && hard > 50 && edges > 500, `${borders} natural borders, ${hard} between roads or pavings, ${edges} edges`);
 });
 
 test('a calm cell has one class and one pattern around it, whatever the polygons do', async () => {

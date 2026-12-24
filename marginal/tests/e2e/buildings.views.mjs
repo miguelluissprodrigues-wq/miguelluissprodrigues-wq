@@ -3,7 +3,7 @@
  * from above and the town across the bay, by day and at night, from the chase camera and at 3 m from a wall; on High also a phone held
  * upright and sideways. Pictures `views-<name>-<hour>[-low].png`.
  * Checks what stands there: the kit around the openings, doors on the walls, shop lights, and the texture units in use.
- *   node tests/e2e/run.mjs buildings.views     (VIEWS=shop3m,roofs HOURS=17 TIERS=high for some of them)
+ *   node tests/e2e/run.mjs buildings.views     (VIEWS=shop3m,roofs HOURS=17 TIERS=high for some of them; SIZE=2233x1030: the phone's picture, 1:1)
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -17,6 +17,8 @@ const VIEWS = {                                     // x, z, metres above the gr
 };
 const PHONES = { upright: { width: 430, height: 932 }, wide: { width: 932, height: 430 } };         // CSS pixels of a large phone
 const names = (process.env.VIEWS || Object.keys(VIEWS).join()).split(',');
+const size = process.env.SIZE ? { width: Number(process.env.SIZE.split('x')[0]), height: Number(process.env.SIZE.split('x')[1]) } : { width: 1280, height: 720 };
+const tag = process.env.SIZE ? '-' + process.env.SIZE : '';
 const hours = (process.env.HOURS || '17,23').split(',').map(Number);
 const SYSTEMS = 'environment,post,terrain,ocean,buildings,flora,streets';
 
@@ -24,7 +26,7 @@ const there = await access('data/manifest.json').then(() => true, () => false);
 if (!there) console.log('SKIPPED: no data/manifest.json');
 else {
   for (const quality of (process.env.TIERS || 'high,low').split(',')) {
-    await run({ task: 'buildings.views', sys: SYSTEMS, world: 'data', at: '-49,215', quality, viewport: { width: 1280, height: 720 } }, async ({ game, shot, page }) => {
+    await run({ task: 'buildings.views', sys: SYSTEMS, world: 'data', at: '-49,215', quality, viewport: size }, async ({ game, shot, page }) => {
       for (const name of names) {
         const [x, z, up, yaw, pitch] = VIEWS[name];
         await game.teleport(x, z);
@@ -38,7 +40,7 @@ else {
           await game.step(hour > 20 ? 30 : 4);
           await game.eval(() => window.__game.ctx.gfx.lights.sun.shadow.refresh());              // the dearest frame: every cascade
           await game.render();
-          await shot(`views-${name}-${hour}${quality === 'high' ? '' : '-' + quality}`);
+          await shot(`views-${name}-${hour}${quality === 'high' ? '' : '-' + quality}${tag}`);
           const s = await game.stats();
           const { kit } = await game.cmd('buildings.count');
           console.log(quality, name, hour, `calls ${s.calls.main} + ${s.calls.shadow}, triangles ${s.triangles.main} + ${s.triangles.shadow}, ${s.gpuMB} MB, kit ${JSON.stringify(kit)}`);
@@ -85,7 +87,7 @@ else {
             await shot(`views-phone-${name}-${hour}`);
           }
         }
-        await page.setViewportSize({ width: 1280, height: 720 });
+        await page.setViewportSize(size);
       }
       // Texture units of the fragment shaders: at most 16 may be bound, with the shadow and environment maps.
       const units = await game.eval(() => {

@@ -98,14 +98,18 @@ export class Voices {
   }
 
   /**
-   * An endless sound. The handle changes it at any time: `set({ x, y, z, vx, vz, gain, pitch })`, `stop(seconds?)`.
+   * An endless sound. The handle changes it at any time: `set({ x, y, z, vx, vz, gain, pitch })`, `stop(seconds?)`. What changes every frame
+   * writes `x … pitch` on the handle itself: no object is made for it.
    */
   loop(name, o = {}) {
     const s = SOUNDS[name]; if (!s) throw new RangeError('unknown sound: ' + name);
     if (!s.loop) throw new TypeError(`${name} is a single sound: use play()`);
     const h = {
       name, sound: s, x: o.x, y: o.y ?? this.listener.y, z: o.z, vx: 0, vz: 0, gain: o.gain ?? 1, pitch: o.pitch ?? 1, bus: o.bus || s.bus, wet: o.wet || 0, far: o.far || 1, priority: o.priority ?? s.priority, voice: null, alive: true, fade: 0.08,
-      set: (n) => { for (const k of ['x', 'y', 'z', 'vx', 'vz', 'gain', 'pitch']) if (n[k] !== undefined) h[k] = n[k]; return h; },
+      set: (n) => {
+        if (n.x !== undefined) h.x = n.x; if (n.y !== undefined) h.y = n.y; if (n.z !== undefined) h.z = n.z; if (n.vx !== undefined) h.vx = n.vx; if (n.vz !== undefined) h.vz = n.vz;
+        if (n.gain !== undefined) h.gain = n.gain; if (n.pitch !== undefined) h.pitch = n.pitch; return h;
+      },
       stop: (fade = 0.08) => { h.alive = false; h.fade = fade; if (h.voice) this._stop(h.voice, fade / 4); this.loops.delete(h); },
     };
     this.loops.add(h); this.bank.want(name); return h;

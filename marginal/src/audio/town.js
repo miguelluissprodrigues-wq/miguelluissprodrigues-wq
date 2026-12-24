@@ -16,12 +16,15 @@ export class Town {
     }
   }
 
-  /** The hour is struck by the two nearest churches, each with its own bell and its own idea of the time. */
+  /** The hour is struck by the two nearest churches, each with its own bell and its own idea of the time. What was left of the last hour is dropped. */
   hour(hour) {
-    const n = strokes(hour); if (!n) return; const l = this.listener;
+    this.queue.length = 0; const n = strokes(hour); if (!n) return; const l = this.listener;
     const near = this.churches.map((c) => ({ c, d: l.distance(c.x, c.y, c.z) })).filter((e) => e.d < 1000).sort((a, b) => a.d - b.d).slice(0, 2);
     near.forEach(({ c }, i) => { for (let k = 0; k < n; k++) this.queue.push({ t: 0.5 + i * 3.3 + k * 1.75, c, pitch: 0.82 + 0.09 * (c.k % 5) }); });
   }
+
+  /** The clock was set: nobody rings for an hour that did not come. */
+  hush() { this.queue.length = 0; }
 
   update(dt) {
     for (let i = this.queue.length - 1; i >= 0; i--) { const q = this.queue[i]; q.t -= dt; if (q.t <= 0) { this.queue.splice(i, 1); this.voices.play('bell.church', { x: q.c.x, y: q.c.y, z: q.c.z, pitch: q.pitch }); } }

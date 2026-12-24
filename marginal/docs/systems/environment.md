@@ -128,22 +128,22 @@ night. The north wind blows 1.6 m/s at dawn and 8 m/s from 16:00 to 20:00, plus 
   something transparent.
 - Colour comes from two 3D tables (10 × 24 × 42, half float) computed at boot: scattering by air and maritime haze, ozone,
   estimated multiple scattering. Brightness comes from the curve `SKY` in `light.js`.
-- **Cumulus** (medium and above) is painted into a panorama of the upper half sky (`clouds.js`): solid noise 48³ cuts lumps and crumbs
-  out of heaps whose ground plan is the cover picture, base 950 m, up to 780 m deep, five steps towards the sun for every sample. A texel holds
+- **Cumulus** is painted on every tier into a panorama of the upper half sky (`clouds.js`): solid noise 48³ cuts lumps and crumbs
+  out of heaps whose ground plan is the cover picture, base 950 m, up to 780 m deep, four steps towards the sun for every sample. A texel holds
   the share of sunlight, of skylight, the opacity and the height of what is seen (the first two and the last times the opacity), not colours, so the light of the hour applies at once. It is painted
-  again in 32 vertical strips, one a frame, when wind and camera have moved it 25 m, the sun has turned 0.6° or the cover has changed; after a jump of clock or weather in one frame. Between
-  paintings the dome slides it with wind and camera, each cloud at its own height. No cloud, no work.
+  again in 64 or 128 vertical strips, one a frame, when wind and camera have moved it 60 m, the sun has turned 1.1° or the cover has changed; in one frame only after a jump of clock or weather, or of the camera by 500 m.
+  The first clouds of a day show when their first picture is complete, one to two seconds after the change begins. Between
+  paintings the dome slides it with wind and camera, each cloud at its own height (on Low all at one). No cloud, no work.
   The ground plan is bent by the solid noise at every height and read without its finest lumps: straight up from it they stood as grooves in the flanks.
 - **Crumbs of the clouds**: a texel of the panorama is about three pixels of the phone held level, four of the phone held upright. The dome reads the solid noise again at the place in the air
   that a pixel shows (`CRUMBS`: repeats every 260 m, smallest lumps 16 m) and lets it cut the edge and give the sunlit flanks relief; it fades where a pixel covers 3 to 14 m.
   How much it sharpens depends on how many pixels a texel has: nothing up to 1.95 (High in a picture 720 high), all of it from 3.35 (the phone held upright); a phone held level (2.7) gets about half.
-  Under a cumulus sky a pixel reads the panorama 5 times (twice before), and in a cloud the solid noise twice.
-- On **Low** the cumulus is marched in the sky itself at 7 slices, as before; no noise is fixed to the screen on any tier.
+  Only on High and Ultra. No noise is fixed to the screen on any tier.
 - Cirrus, the overcast lid and the fog bank are flat layers read from the cover picture, at a mip level chosen by pixel size.
 - About 60 of the stars are real (Plough, Scorpius, Summer Triangle, Pole Star).
-- **Capture:** `gfx.captureEnvironment` when the sun has moved 1°, the light of the sky changed by 5 %, the camera has moved 400 m, clouds in the sky have
-  drifted 400 m, or time, weather or tier were set; at most once per `captureEvery` frames. It is spread over twelve frames (six faces, six levels of roughness), but done at once after a jump of the clock, the
-  weather or the tier. The captured sky has clouds and glow, no discs (the key
+- **Capture:** `gfx.captureEnvironment` when the sun has moved 2°, the light of the sky changed by 5 %, the camera has moved 400 m, clouds in the sky have
+  drifted 400 m, or time, weather or tier were set; at most once per `captureEvery` frames. It is spread over 22 frames (six faces, then the levels of roughness, levels 1 and 3 face by face), but done at once after a jump of the clock or the
+  weather. A change between Medium, High and Ultra captures nothing. The filter takes 48 samples a texel, not three's 256, and reads coarser levels for it. The captured sky has clouds and glow, no discs (the key
   light makes the highlight), a skyline in 32 directions from the height of the land plus 4 to 9 m of trees and roofs, and lit ground below. Its haze is the mean of the horizon, not `fogColor`, so it does not
   depend on where the camera looks.
 - Above Low the cube has 256 px a face, and `uEnvMap` **is** `scene.environment`: level 0 sharp, levels 1 to 5 prefiltered for rising roughness
@@ -159,6 +159,7 @@ follow the height of the camera then, `env.weather.fog` does not.
 - three's own materials with `fog: true` have it by themselves. A `ShaderMaterial` that contains `gfx.glsl.fogPars` gets the values without naming them.
 - `gfx.glsl.fog`: as before, a statement on `vec3 color` and `vec3 worldPos`. For light that only fades (lamps, sprites): `color *= gfxAir(worldPos - uCamPos, uCamPos.y)` with `fogPars` or `gfx.glsl.haze`.
 - In JavaScript: `airAlong(hazeUniform.value, dx, dy, dz, eyeY)` → `[r, g, b]`.
+- `gfxThin(rise, eyeY)` is the density part of `gfxAir`; three's materials have it worked out at the vertices (`vFogView.w`) and pay `gfxThrough(distance, thin)` in the pixel.
 - `uFogDensity` stays what it was, for old formulas; `exp(−(uFogDensity · d)²)` is **not** what the ground does any more.
 
 ## Lit materials (`src/core/gfx/lightchunks.js`)
@@ -166,7 +167,9 @@ follow the height of the camera then, `env.weather.fog` does not.
 Patches of three's `ShaderChunk`, applied before the first program; a changed three makes them throw at boot.
 
 - **Mirror image at full strength.** `scene.environmentIntensity` is 1; matt surfaces take `IBL_DIFFUSE` = 0.4 of the captured sky. Two-sided materials without clearcoat (leaves, grass, awnings) mirror 0.4.
-- **Lights that do not reach a pixel are skipped**: pool lights by day, the sun in full shadow.
+- **Matt surfaces** (roughness over `MATT` = 0.8) take their mirror image from the light of the sky they have read already: one read less.
+- **Lights that do not reach a pixel are skipped**: lamps of the pool that are out after one comparison, the sun in full shadow, and the sun with its shadow map where the surface looks away from it.
+  Two-sided materials and flora's are lit from behind and always read; a one-sided material whose own `RE_Direct` lights its back would need the same exception (`lightchunks.js`).
 - **Cloud shade** on the sun's light, on everything lit that is drawn with shadows (medium and above), read at the *vertices* from `cloudPicture`: no fragment texture unit. For own shaders:
   `CLOUD_SHADE_GLSL` with `cloudUniforms` gives `float gfxCloudShade(vec3 worldPos)`.
 - **Hook for sky occlusion and bounce**: assign `ShaderChunk.gfx_surround_pars_fragment` (uniforms, functions) and `ShaderChunk.gfx_surround_fragment` (statements that set `gfxSkyOpen`, `gfxMirrorOpen`, `gfxBounce`)
@@ -180,23 +183,75 @@ Patches of three's `ShaderChunk`, applied before the first program; a changed th
 - The size of a cascade follows the view in steps, because the cameras open with speed: too small, it grows 7 % beyond what is needed, and it shrinks (to 3 % above) only when
   16 % too large. A swing of the field of view by ±8° twice in ten seconds gives 12 sizes of texel and no cascade off its turn. So a texel is up to 16 % larger than the table below while driving.
 - The start-up probe (`probe.js`, `compare`) draws and compares the same formats: 16-bit depth beside one byte of colour.
-- Filter: a 5 × 5 tent from nine comparisons, no noise. Offset along the normal in texels of the cascade, depth bias 5 cm.
-- A device with textures under 4608 px gets smaller cascades.
+- Filter: a 3 × 3 tent from four comparisons, no noise; `soft` cascades have it, the others a single comparison with the hardware's own filtering. Offset along the normal in texels of
+  the cascade, depth bias 5 cm. A pixel reads one cascade, two in the last tenth before a border, never three.
+- A device with textures under 3072 px gets smaller cascades.
 
 ## Tier knobs
 
 | | low | medium | high | ultra |
 |---|---|---|---|---|
-| clouds | 7 slices in the sky | 1024 × 256, 32 strides | 2048 × 512, 48 | 2048 × 512, 64 |
-| cloud shade | – | 0.72 | 0.72 | 0.72 |
+| `detail`: finer layers of the sky | 0 | 1 | 2 | 2 |
+| `clouds`: size, strides, frames to paint | 1024 × 256, 20, 64 | 1024 × 256, 28, 64 | 2048 × 512, 36, 128 | 2048 × 512, 48, 128 |
+| `cloudShade` | – | 0.72 | 0.72 | 0.72 |
 | captured sky | 64 px | 256 px | 256 px | 256 px |
-| `captureEvery` (frames) | 60 | 40 | 30 | 30 |
+| `captureEvery` (frames) | 60 | 60 | 60 | 60 |
 | `dither` | 0.006 | 0.004 | 0.004 | 0.004 |
-| cascade size, ends (m) | none | 1536: 35, 160 | 1536: 18, 65, 260 | 2048: 22, 80, 320 |
-| drawn every … frames | – | 1, 2 | 1, 2, 4 | 1, 1, 2 |
-| texel, phone's wide view (cm) | – | 6.7, 32 | 3.5, 13, 52 | 3.2, 11, 48 |
+| `shadow`: cascade size, ends (m) | none | 1024: 35, 160 | 1024: 18, 65, 260 | 1536: 22, 80, 320 |
+| … drawn every … frames | – | 1, 2 | 1, 2, 4 | 1, 2, 2 |
+| … `soft`: read with four comparisons | – | the first | all | all |
+| … texel, phone's wide view (cm) | – | 10, 48 | 5.2, 20, 79 | 4.2, 16, 64 |
 
 `shadowMapSize` and `shadowDistance` in `src/core/config.js` name the same size and the last end: casters are gathered by them.
+
+### What a pixel pays
+
+Texture reads, each shadow comparison counted; before = the build of 24 December.
+
+| share of the light in every lit material | before, medium to ultra | ultra, high | medium | low |
+|---|---|---|---|---|
+| shadow map, one cascade | 9 | 4 | 4 to 35 m, then 1 | 0 |
+| shadow map, in the band before a border | 18, up to 27 | 8 | 5 | 0 |
+| surface looks away from the sun | 9 to 27 | 0 | 0 | 0 |
+| three's lobe table | 1 | 1 | 1 | 0 |
+| light of the sky | 1 | 1 | 1 | 0 |
+| mirror image (with a clearcoat one more) | 1 | 1, matt 0 | 1, matt 0 | 0 |
+| **matt, in the open** | 12 | 6 | 6, then 3 | 0 |
+| **worst** | 30 | 11 | 8 | 0 |
+| vertex shader: cloud shade | 1 | 1 | 1 | 0 |
+
+| the sky | before, medium to ultra | before, low | ultra, high | medium | low |
+|---|---|---|---|---|---|
+| air and haze tables | 2 | 2 | 2 | 2 | 2 |
+| moon's disc | 1 | 1 | 1 | 1 | 1 |
+| cirrus | 2 | 2 | 2 | 1 | 1 |
+| cumulus | 7 | up to 55 | 4 | 2 | 1 |
+| overcast lid | 2 | 2 | 2 | 1 | 1 |
+| fog bank | 2 | 2 | 2 | 1 | 1 |
+| **worst** (no weather has them all) | 16 | 64 | 13 | 8 | 7 |
+
+Drawing the sky covers a pixel once, after all solid things, and the stars a few thousand pixels more. Nothing here discards or is tested by alpha.
+
+Work that is not paid by the screen's pixels:
+
+| | before | now |
+|---|---|---|
+| texels of the shadow atlas on High / Medium | 7.1 M / 4.7 M | 3.1 M / 2.1 M |
+| largest step of a capture of the sky | 25 M reads, every 8 s | 1.2 M reads, every 16 s |
+| painting clouds on High, a frame | 7.7 M reads, at worst 9.8 M | 1.5 M, at worst 2.0 M |
+| first clouds of a day, or a change of tier under clouds | all strips in one frame | one strip a frame |
+
+### What can be shed, and what it buys
+
+| knob | cheaper setting | saves |
+|---|---|---|
+| `shadow.soft` | 3 → 1 | 3 reads beyond the first cascade (6 in the band); free to change in play (a uniform) |
+| `shadow.splits` | 3 → 2 cascades | 1.0 M texels of map, the third cascade's calls (up to a dozen) and triangles every fourth frame |
+| `shadow.mapSize` | 1024 → 768 | 44 % of the texels; makes the atlas anew |
+| `detail` | 2 → 1 → 0 | 5, then 1 reads in the sky; a uniform |
+| `clouds` | the row of Medium | 4 MB → at worst 0.9 M instead of 2.0 M reads a frame while clouds are painted, 6 MB |
+| `captureEvery` | 60 → 240 | captures while driving or at sunset; about 9 M reads each |
+| `cloudShade` | 0 | nothing in the pixel; 1 read a vertex |
 
 ## Cost
 
@@ -204,22 +259,30 @@ Measured in the integrated picture (`environment.light.mjs`, 1280 × 720). GPU t
 
 | tracked memory, MB | low | medium | high | ultra |
 |---|---|---|---|---|
-| shadow map (16-bit depth and one byte of colour) | – | 13.5 | 20.3 | 36.0 |
+| shadow map (16-bit depth and one byte of colour) | – | 6.0 | 9.0 | 20.3 |
 | captured sky (two prefiltered cubes and the painted one) | 0.25 | 12.0 | 12.0 | 12.0 |
-| cumulus panorama and solid noise | – | 2.1 | 8.1 | 8.1 |
+| cumulus panorama and solid noise | 2.1 | 2.1 | 8.1 | 8.1 |
 | cloud picture | 0.33 | 0.33 | 0.33 | 0.33 |
-| all | 0.6 | 27.9 | 40.7 | 56.4 |
-| before December's light pass | 0.5 | 10.5 | 40.5 | 40.5 |
+| all | 2.7 | 20.4 | 29.4 | 40.7 |
+| on 24 December | 0.6 | 27.9 | 40.7 | 56.4 |
+| on 23 December, before the light pass | 0.5 | 10.5 | 40.5 | 40.5 |
 
-The ultra column is worked out from the sizes; the other three are read from the running game. The old shadow map was tracked at 5 bytes a texel.
+The ultra column is worked out from the sizes; the other three are read from the running game. The shadow map of 23 December was tracked at 5 bytes a texel.
 
 - Draw calls: one for the sky, one more for the stars, one for a strip of clouds while they are painted, one or a few in a frame of a capture. No full-screen pass beside the sky.
 - Shadow pass on High at the four places: 13 to 41 calls, 86,000 to 300,000 triangles in a frame in which the near cascade and a far one are due.
 - Texture units: shadow map and captured sky take one each of a lit material. The most in one program is 9 (`terrain.lod0`) of 16, the shadow map and the sky among them.
-- A filter takes 9 comparison reads, 18 in the narrow bands between two cascades.
+- Counts at the same places and hours before and after this round of saving, 1280 × 720, main + shadow + post: High, station 18:30, 70 + 32 + 22 calls, 1.26 M + 0.14 M triangles; Medium 64 + 14 + 22,
+  0.71 M + 0.09 M; Low 42, 0.17 M. They did not change: what was saved is reads, texels of the map and memory (High −11 MB, Medium −7.5 MB, Low +2.1 MB for its painted clouds).
+- What was given up: a little softness of the filter's own (5 × 5 to 3 × 3 texels, which are larger now, so that edges are as soft on the ground as before but their finest detail is coarser); shadows beyond 35 m on Medium
+  have harder edges; crumbs of the clouds on Medium; clouds follow the wind and a change of weather one to two seconds later.
 
 ## Known limits
 
+- While the cover of the clouds changes (over a minute), their edges move on in steps of one to two seconds, a picture at a time.
+  Each new picture is a small step while driving, too: 0.4 of 255 on average over the sky against 0.1 between ordinary frames, up to 78 in single pixels of the edges.
+- The cascades share one texture, so a phone's GPU, which draws in tiles, has to load and store the held ones, too, whenever one is drawn. A layer for each would spare that; three's sun light cannot draw into layers.
+- Medium pays 8 reads for light at its worst where High pays 11 (73 %), 3 against 6 on matt ground beyond 35 m; in the sky 8 against 13. With its smaller picture a frame of Medium comes to about half of one of High.
 - Two evaluations of the light run per frame (`update`, `preRender`), about 3 µs each. They create no objects; the JavaScript engine still
   boxes some numbers (about 250 bytes each).
 - `stats().ms.environment` is a running mean: for some frames after `setTime` or `setWeather` it shows the capture.

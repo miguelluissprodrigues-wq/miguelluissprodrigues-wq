@@ -14,9 +14,12 @@ export const struck = (before, after) => (before < 0.5 && after >= 0.5) || after
 
 const REACH = 16;                                     // m
 
+/** Seconds between two strokes of the swimming clips. */
+const STROKE = { swim: 0.75, tread: 0.9 };
+
 export class Steps {
   /** @param {{ voices: object, listener: object, surfaceAt: (x: number, z: number, y?: number) => string, tier: object, random: () => number }} o */
-  constructor(o) { Object.assign(this, o); this.known = new Map(); this.wait = 0; this.near = []; }
+  constructor(o) { Object.assign(this, o); this.known = new Map(); this.wait = 0; this.near = []; this.landed = -1; this.clock = 0; }
 
   /** One step, for anybody. `surface`: a class name, or 'wood'. */
   step(x, y, z, speed = 1.4, { surface, gain = 1 } = {}) {
@@ -24,11 +27,21 @@ export class Steps {
     this.voices.play(name, { x, y, z, gain: gain * f, pitch: 0.94 + 0.12 * f }); if (speed > 2.6 && this.random() < 0.4) this.voices.play('cloth', { x, y: y + 1, z, gain: 0.6 * gain * f });
   }
 
+  /** The player comes down, told by `player:land`: at `speed` m/s, on the ground or into the water. */
+  land(x, y, z, speed, water) {
+    this.landed = this.clock;
+    if (water) { this.voices.play('splash', { x, y, z, gain: Math.min(1.1, 0.3 + speed / 9), pitch: 1.25 - 0.03 * Math.min(speed, 10) }); return; }
+    const f = Math.min(1.4, 0.35 + speed / 7); this.voices.play('land', { x, y, z, gain: f, pitch: 1.08 - 0.02 * Math.min(speed, 9) });
+    this.voices.play(stepSound(this.surfaceAt(x, z, y)), { x, y, z, gain: 0.7 * f });
+  }
+
   /** `who`: `{ x, y, z, speed, character }`; `gain` 1 for the player. */
   _walk(who, x, y, z, speed, character, gain, dt) {
-    let k = this.known.get(who); if (!k) this.known.set(who, k = { phase: 0, way: 0, clip: null, seen: 0 }); k.seen = this.turn;
+    let k = this.known.get(who); if (!k) this.known.set(who, k = { phase: 0, way: 0, clip: null, seen: 0, stroke: 0 }); k.seen = this.turn;
     const anim = character?.anim; const clip = anim?.clip?.name || null;
-    if (clip !== k.clip) { if (clip === 'land') this.voices.play('land', { x, y, z, gain }); else if (clip === 'jump') this.voices.play('cloth', { x, y: y + 1, z, gain }); k.clip = clip; }
+    // A landing told by an event has sounded already, with its clip or without; the clip alone tells of stepping down from a car or a wall.
+    if (clip !== k.clip) { if (clip === 'land') { if (gain < 1 || this.clock - this.landed > 0.3) this.voices.play('land', { x, y, z, gain }); } else if (clip === 'jump') this.voices.play('cloth', { x, y: y + 1, z, gain }); k.clip = clip; k.stroke = 0.2; }
+    if (STROKE[clip]) { if ((k.stroke -= dt) <= 0) { k.stroke += STROKE[clip]; this.voices.play('stroke', { x, y, z, gain: gain * (clip === 'swim' ? 0.6 + 0.2 * Math.min(speed, 2.5) : 0.45) }); } return; }
     if (speed < 0.25 || (clip && !WALKING.has(clip))) { if (anim) k.phase = anim.phase; return; }
     let hit;
     if (anim && !anim.frozen) { hit = struck(k.phase, anim.phase); k.phase = anim.phase; } else { k.way += speed * dt; const stride = 0.55 + 0.17 * speed; hit = k.way > stride; if (hit) k.way %= stride; }
@@ -36,7 +49,7 @@ export class Steps {
   }
 
   update(dt, player, people) {
-    this.turn = (this.turn || 0) + 1;
+    this.turn = (this.turn || 0) + 1; this.clock += dt;
     if (player) this._walk(player.key, player.x, player.y, player.z, player.speed, player.character, 1, dt);
     this.wait -= dt;
     if (this.wait <= 0 && people) {

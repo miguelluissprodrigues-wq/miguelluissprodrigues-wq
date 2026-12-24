@@ -59,24 +59,30 @@ for (const quality of ['low', 'high']) {
       const gl = ctx.renderer.getContext();
       const samplers = new Set([gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY, gl.SAMPLER_2D_ARRAY_SHADOW, gl.SAMPLER_CUBE_SHADOW,
         gl.INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D, gl.INT_SAMPLER_2D_ARRAY, gl.UNSIGNED_INT_SAMPLER_2D_ARRAY]);
-      const out = { discards: 0, most: 0, decals: 0, matlib: ctx.gfx._tracked.get('matlib') / 1048576 };
+      const out = { discards: 0, most: 0, vertex: 0, decals: 0, matlib: ctx.gfx._tracked.get('matlib') / 1048576 };
       for (const p of ctx.renderer.info.programs) {
         const source = gl.getShaderSource(p.fragmentShader);
         if (!source.includes('uTerIds') && !source.includes('vDecKind')) continue;
+        // The limit of 16 holds for each stage: what only the vertices read is counted apart.
         let units = 0;
+        let vertex = 0;
         for (let i = 0; i < gl.getProgramParameter(p.program, gl.ACTIVE_UNIFORMS); i++) {
           const u = gl.getActiveUniform(p.program, i);
-          if (samplers.has(u.type) && !/^batching/.test(u.name)) units += u.size;
+          if (!samplers.has(u.type)) continue;
+          if (new RegExp(`\\b${u.name.replace(/\[.*/, '')}\\b`).test(source)) units += u.size;
+          else vertex += u.size;
         }
         out.most = Math.max(out.most, units);
+        out.vertex = Math.max(out.vertex, vertex);
         if (source.includes('vDecKind')) out.decals = units;
         else if (source.includes('#define TER_HOLES')) out.discards++;
         else if (/^\s*#ifdef TER_HOLES\s*\n\s*if \(hole\) discard;/m.test(source) === false) throw new Error('the near material has changed: look for its discard');
       }
       return { ...out, count: window.__game.cmd['terrain.count']() };
     });
-    console.log(`${quality}: at most ${cost.most} texture units, decals ${cost.decals}; library ${cost.matlib.toFixed(1)} MB; decals ${JSON.stringify(cost.count.decals)}`);
+    console.log(`${quality}: at most ${cost.most} texture units in the fragment shader, ${cost.vertex} more in the vertex shader, decals ${cost.decals}; library ${cost.matlib.toFixed(1)} MB; decals ${JSON.stringify(cost.count.decals)}`);
     assert.ok(cost.most > 5 && cost.most <= 10, `${cost.most} texture units: 16 is the limit, and light maps are still to come`);
+    assert.ok(cost.vertex <= 6, `${cost.vertex} texture units in the vertex shader`);
     assert.ok(cost.discards <= 1);
     assert.ok(cost.count.decals.quads > 0 && cost.count.decals.triangles > 50 && cost.count.decals.growths === 0, 'decals');
 

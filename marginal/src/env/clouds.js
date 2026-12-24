@@ -19,11 +19,11 @@ import { hash32 } from '../core/hash.js';
 export const CLOUD_TILE = 11000;
 export const BASE = 950;
 export const DEPTH = 780;
-/** Strips, one a frame. */
-export const STRIPS = 32;
 /** The panorama is painted again when wind and camera have moved it this far (m), or the sun has turned by this (rad). */
-const SLIDE = 25;
-const TURN = 0.01;
+const SLIDE = 60;
+const TURN = 0.02;
+/** A camera that is this far from where the picture was painted has jumped (m): all is painted at once. */
+const JUMP = 500;
 
 /** Cover above which there is cloud, for a share of cumulus 0…1. */
 export const coverFrom = (cumulus) => 1 - cumulus * 0.86;
@@ -65,7 +65,7 @@ export function* buildSolidNoise(seed = 91) {
           f[(z * N + y) * N + x] += amplitude * (1 - Math.min(Math.sqrt(best), 1));
         }
       }
-      if (z % 4 === 3) yield;
+      if (z % 2 === 1) yield;
     }
   };
   yield* layer(4, 0.56, seed);
@@ -107,6 +107,7 @@ uniform sampler3D uSolid;
 uniform vec3 uToSun;
 uniform vec2 uAt;
 uniform float uFrom;
+uniform int uSteps;
 varying vec2 vUv;
 ${PANORAMA_GLSL}
 const float BASE = ${BASE}.0; const float DEPTH = ${DEPTH}.0;
@@ -140,13 +141,13 @@ void main() {
   float t0 = shell(d.y, BASE); float t1 = shell(d.y, BASE + DEPTH);
   float sun = 0.0; float sky = 0.0; float through = 1.0; float seen = 0.0;
   if (d.y > 0.01) {
-    float gap = (t1 - t0) / float(STEPS);
+    float gap = (t1 - t0) / float(uSteps);
     float fine = clamp(gap * 0.4, 12.0, 55.0);
     float t = t0 + gap * 0.5;
     // Long strides through clear air. Where a cloud begins, its surface is looked for, and short ones are counted from there:
     // strides at fixed heights would draw contour lines on it.
     int empty = 3;
-    for (int i = 0; i < STEPS * 2; i++) {
+    for (int i = 0; i < uSteps * 2; i++) {
       if (t > t1) break;
       vec3 p = vec3(uAt.x + d.x * t, BASE + DEPTH * (t - t0) / (t1 - t0), uAt.y + d.z * t);
       float dens = density(p, true);
@@ -170,7 +171,7 @@ void main() {
       for (int k = 0; k < SUN_STEPS; k++) {
         s += reach;
         way += density(p + uToSun * s, k < 2) * reach;
-        reach *= 1.75;
+        reach *= 2.1;
       }
       float a = 1.0 - exp(-dens * fine * 0.02);
       // Light that has been scattered many times comes through where the straight beam does not.
@@ -199,9 +200,9 @@ export class CloudPanorama {
       wrapT: RepeatWrapping, wrapR: RepeatWrapping, unpackAlignment: 1, needsUpdate: true,
     });
     const u = (value) => ({ value });
-    this._uniforms = { uNoise: u(noise), uSolid: u(this._solid), uToSun: u(new Vector3(0, 1, 0)), uAt: u(new Vector2()), uFrom: u(1) };
+    this._uniforms = { uNoise: u(noise), uSolid: u(this._solid), uToSun: u(new Vector3(0, 1, 0)), uAt: u(new Vector2()), uFrom: u(1), uSteps: u(32) };
     this._material = new ShaderMaterial({
-      uniforms: this._uniforms, defines: { STEPS: 48, SUN_STEPS: 5 }, blending: NoBlending, depthTest: false, depthWrite: false, fog: false, toneMapped: false,
+      uniforms: this._uniforms, defines: { SUN_STEPS: 4 }, blending: NoBlending, depthTest: false, depthWrite: false, fog: false, toneMapped: false,
       vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: PAINT,
     });
@@ -213,34 +214,63 @@ export class CloudPanorama {
     this._scene = new Scene();
     this._scene.add(quad);
     this._camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    this._targets = [];
+    this._targets = [null, null];
     this._strip = -1;
+    this._strips = 64;
+    this._width = 0;
+    this._height = 0;
     /** Uniforms for whoever draws the picture: the texture, and the place it was painted for. */
     this.uniforms = { uPanorama: u(null), uPanoramaAt: u(new Vector2()), uSolid: this._uniforms.uSolid };
     this._shown = { at: this.uniforms.uPanoramaAt.value, sun: new Vector3(), from: 9 };
     this._next = { at: this._uniforms.uAt.value, sun: new Vector3(), from: 9 };
   }
 
-  /** @param {{ size: number[], steps: number }} o width and height of the picture; slices of the march */
-  configure({ size: [w, h], steps }) {
-    if (this._targets.length && this._targets[0].width === w && this._material.defines.STEPS === steps) return;
-    this._free();
-    this._targets = [0, 1].map((i) => {
-      const t = new WebGLRenderTarget(w, h, { format: RGBAFormat, type: UnsignedByteType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: RepeatWrapping, depthBuffer: false });
-      t.texture.name = 'environment.clouds' + i;
-      t.scissorTest = true;
-      return t;
-    });
-    this.uniforms.uPanorama.value = this._targets[0].texture;
-    this._material.defines.STEPS = steps;
-    this._material.needsUpdate = true;
-    this._shown.from = 9;
+  /**
+   * The picture in use stays until one of the new size is painted.
+   * @param {{ size: number[], steps: number, strips: number }} o width and height of the picture; strides through the layer; in how
+   *   many frames it is painted
+   */
+  configure({ size, steps, strips }) {
+    [this._width, this._height] = size;
+    this._strips = strips;
+    this._uniforms.uSteps.value = steps;
+    this._strip = -1;
+  }
+
+  _target(i) {
+    const old = this._targets[i];
+    if (old && old.width === this._width) return old;
+    if (old) old.dispose();
+    const t = new WebGLRenderTarget(this._width, this._height, { format: RGBAFormat, type: UnsignedByteType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: RepeatWrapping, depthBuffer: false });
+    t.texture.name = 'environment.clouds';
+    t.scissorTest = true;
+    this._targets[i] = t;
+    return t;
+  }
+
+  /** Make both pictures and the painter's program ready, by painting an empty strip: under the first clouds would be too late. */
+  warm() {
+    this._target(0);
+    const target = this._target(1);
+    target.scissor.set(0, 0, 1, this._height);
+    this._uniforms.uFrom.value = 2;
+    this._draw(target);
+  }
+
+  _draw(target) {
+    const { renderer } = this;
+    const before = renderer.getRenderTarget();
+    const { autoClear } = renderer;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(target);
+    renderer.render(this._scene, this._camera);
+    renderer.setRenderTarget(before);
+    renderer.autoClear = autoClear;
   }
 
   /** Bytes of both pictures and the solid noise. */
   get bytes() {
-    const [t] = this._targets;
-    return t ? t.width * t.height * 8 + SOLID ** 3 : 0;
+    return this._width * this._height * 8 + SOLID ** 3;
   }
 
   /** Whether the shown picture is one of the present cover. */
@@ -249,26 +279,28 @@ export class CloudPanorama {
   }
 
   /**
-   * Keep the picture up to date: one strip at most, or all of it at once.
+   * Keep the picture up to date: one strip at most, or all of it at once. Until the first is complete there is none to show:
+   * `ready`.
    * @param {number} x place of the camera among the clouds: camera plus drift, metres @param {number} z
    * @param {Vector3} toSun @param {number} cumulus 0…1 @param {boolean} [now] paint all of it in this call
    */
   update(x, z, toSun, cumulus, now = false) {
-    if (!this._targets.length || cumulus <= 0.004) {
+    if (cumulus <= 0.004) {
       this._strip = -1;
-      if (cumulus <= 0.004) this._shown.from = 9;
+      this._shown.from = 9;
       return;
     }
     const from = coverFrom(cumulus);
     const shown = this._shown;
+    const far = Math.hypot(shown.at.x - x, shown.at.y - z);
+    if (this.ready && far > JUMP) now = true;
     if (this._strip < 0) {
-      const far = Math.hypot(shown.at.x - x, shown.at.y - z);
-      if (!now && this.ready && far < SLIDE && shown.sun.distanceTo(toSun) < TURN && Math.abs(shown.from - from) < 0.004) return;
+      if (!now && this.ready && this._targets[0].width === this._width && far < SLIDE && shown.sun.distanceTo(toSun) < TURN && Math.abs(shown.from - from) < 0.004) return;
       this._begin(x, z, toSun, from);
-    } else if (now || Math.hypot(this._next.at.x - x, this._next.at.y - z) > 4 * SLIDE + 200) {
-      this._begin(x, z, toSun, from);                    // the camera has jumped, or all is wanted now
+    } else if (now) {
+      this._begin(x, z, toSun, from);
     }
-    if (now || !this.ready) this._paint(0, STRIPS);
+    if (now) this._paint(0, this._strips);
     else this._paint(this._strip, 1);
   }
 
@@ -284,19 +316,12 @@ export class CloudPanorama {
   }
 
   _paint(first, count) {
-    const { renderer } = this;
-    const target = this._targets[1];
-    const w = target.width / STRIPS;
+    const target = this._target(1);
+    const w = target.width / this._strips;
     target.scissor.set(first * w, 0, count * w, target.height);
-    const before = renderer.getRenderTarget();
-    const { autoClear } = renderer;
-    renderer.autoClear = false;
-    renderer.setRenderTarget(target);
-    renderer.render(this._scene, this._camera);
-    renderer.setRenderTarget(before);
-    renderer.autoClear = autoClear;
+    this._draw(target);
     this._strip = first + count;
-    if (this._strip < STRIPS) return;
+    if (this._strip < this._strips) return;
     this._strip = -1;
     this._targets.reverse();
     const { _shown: shown, _next: next } = this;
@@ -306,21 +331,8 @@ export class CloudPanorama {
     shown.from = next.from;
   }
 
-  _free() {
-    for (const t of this._targets) t.dispose();
-    this._targets = [];
-  }
-
-  /** Give the pictures back (Low). */
-  release() {
-    this._free();
-    this.uniforms.uPanorama.value = null;
-    this._shown.from = 9;
-    this._strip = -1;
-  }
-
   dispose() {
-    this._free();
+    for (const t of this._targets) if (t) t.dispose();
     this._solid.dispose();
     this._geometry.dispose();
     this._material.dispose();

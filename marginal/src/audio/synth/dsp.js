@@ -9,6 +9,14 @@
 import { mulberry32 } from '../../core/hash.js';
 
 export const BLOCK = 8192;
+/** Cost of a sine beside a multiplication or two. */
+export const SINE = 4;
+/**
+ * What the functions of this file have computed so far, in samples touched. Not a clock: the tests read it between two slices of a job to see that
+ * none does too much at once, on any machine. Own loops over whole arrays tell it, too: `yield worked(n)`.
+ */
+export const work = { done: 0 };
+export const worked = (n) => { work.done += n; };
 export const TAU = 2 * Math.PI;
 
 /** Run a generator to its end. @returns its return value */
@@ -44,7 +52,7 @@ export function* noise(buf, seed, gain = 1, color = 'white') {
         buf[i] += gain * 0.28 * (a + b + c + w * 0.1848);
       }
     } else for (; i < end; i++) { d = 0.996 * d + 0.09 * (next() * 2 - 1); buf[i] += gain * d; }
-    yield;
+    yield worked(BLOCK);
   }
   return buf;
 }
@@ -83,7 +91,7 @@ export function* filter(buf, sr, type, f, q = 0.707, { wrap = false, db = 0 } = 
       x2 = x1; x1 = x; y2 = y1; y1 = y;
       buf[i] = y;
     }
-    yield;
+    yield worked(BLOCK);
   }
   return buf;
 }
@@ -97,9 +105,9 @@ export function* sweep(buf, sr, at, q = 2, kind = 'bandpass') {
     const high = buf[i] - low - damp * band;
     band += f * high;
     buf[i] = kind === 'lowpass' ? low : kind === 'highpass' ? high : band * damp;
-    if (i % BLOCK === BLOCK - 1) yield;
+    if (i % BLOCK === BLOCK - 1) yield worked(2 * BLOCK);
   }
-  return buf;
+  worked(2 * (buf.length % BLOCK)); return buf;
 }
 
 /**
@@ -109,12 +117,12 @@ export function* sweep(buf, sr, at, q = 2, kind = 'bandpass') {
 export function* resonate(buf, sr, bands, dry = 0, wrap = false) {
   const out = new Float32Array(buf.length);
   if (dry) for (let i = 0; i < buf.length; i++) out[i] = buf[i] * dry;
-  yield;
+  yield worked(buf.length);
   for (const [f, q, g] of bands) {
     if (f > sr * 0.45) continue;
-    const part = yield* filter(Float32Array.from(buf), sr, 'bandpass', f, q, { wrap });
+    const part = yield* filter(buf.slice(), sr, 'bandpass', f, q, { wrap });
     for (let i = 0; i < part.length; i++) out[i] += g * part[i];
-    yield;
+    yield worked(part.length);
   }
   return out;
 }
@@ -126,7 +134,7 @@ export function* envelope(buf, sr, fn) {
     const b = fn((i + 16) / sr);
     for (let k = 0; k < 16 && i + k < buf.length; k++) buf[i + k] *= a + (b - a) * (k / 16);
     a = b;
-    if (i % BLOCK === 0) yield;
+    if (i % BLOCK === 0) yield worked(2 * BLOCK);
   }
   return buf;
 }
@@ -139,6 +147,7 @@ export function add(buf, part, gain = 1, at = 0, wrap = false) {
     if (j >= n) { if (!wrap) break; j = 0; }
     if (j >= 0) buf[j] += gain * part[i];
   }
+  worked(part.length);
   return buf;
 }
 
@@ -159,9 +168,9 @@ export function* tone(buf, sr, { f, a = 1, partials = [[1, 1]], from = 0, second
     let v = 0;
     for (let p = 0; p < partials.length; p++) if (partials[p][0] * hz < sr * 0.45) v += partials[p][1] * Math.sin(TAU * ph * partials[p][0]);
     buf[i] += v * (lev + (next - lev) * ((k & 15) / 16));
-    if ((k & 1023) === 1023) yield;
+    if ((k & 1023) === 1023) yield worked(1024 * SINE * partials.length);
   }
-  return buf;
+  worked((Math.max(0, i1 - i0) & 1023) * SINE * partials.length); return buf;
 }
 
 /** Struck body: decaying partials `[[Hz, gain, seconds to −60 dB], …]` from time `at`. */
@@ -172,7 +181,7 @@ export function* strike(buf, sr, partials, at = 0, gain = 1) {
     const w = TAU * f / sr; const r = Math.exp(-6.908 / (t60 * sr)); const c = 2 * r * Math.cos(w);
     let y1 = 0; let y2 = -g * gain * Math.sin(w) / r; const n = Math.min(buf.length, i0 + Math.ceil(t60 * sr * 1.1));
     for (let i = i0; i < n; i++) { const y = c * y1 - r * r * y2; y2 = y1; y1 = y; buf[i] += y; }
-    yield;
+    yield worked(Math.max(0, n - i0));
   }
   return buf;
 }
@@ -182,7 +191,7 @@ export function* saturate(buf, drive = 1) {
   for (let i = 0; i < buf.length;) {
     const end = Math.min(i + BLOCK, buf.length);
     for (; i < end; i++) buf[i] = Math.tanh(buf[i] * drive) / drive;
-    yield;
+    yield worked(BLOCK * SINE);
   }
   return buf;
 }
@@ -203,6 +212,7 @@ export function loopify(buf, sr, seconds, x = 0.25) {
   const n = samples(seconds, sr); const m = Math.min(samples(x, sr), buf.length - n);
   const out = buf.slice(0, n);
   for (let i = 0; i < m; i++) { const k = i / m; out[i] = buf[i] * Math.sin(k * Math.PI / 2) + buf[n + i] * Math.cos(k * Math.PI / 2); }
+  worked(n + 2 * SINE * m);
   return out;
 }
 
@@ -214,7 +224,7 @@ export function rmsOf(...arrays) { let s = 0; let n = 0; for (const b of arrays)
  */
 export function* level(arrays, rms, peak = 0.95) {
   yield;
-  const now = rmsOf(...arrays); yield;
+  const now = rmsOf(...arrays); yield worked(arrays.length * arrays[0].length);
   const k = now > 0 ? rms / now : 0; const knee = 0.7 * peak; const room = peak - knee;
   for (const b of arrays) {
     for (let i = 0; i < b.length;) {
@@ -223,7 +233,7 @@ export function* level(arrays, rms, peak = 0.95) {
         const v = b[i] * k; const m = v < 0 ? -v : v;
         b[i] = m <= knee ? v : Math.sign(v) * (knee + room * Math.tanh((m - knee) / room));
       }
-      yield;
+      yield worked(2 * BLOCK);
     }
   }
   return arrays;
@@ -232,7 +242,7 @@ export function* level(arrays, rms, peak = 0.95) {
 /** Scale so that the highest sample is `peak`. */
 export function peakTo(arrays, peak = 0.9) {
   const p = peakOf(...arrays); if (p > 0) for (const b of arrays) for (let i = 0; i < b.length; i++) b[i] *= peak / p;
-  return arrays;
+  worked(2 * arrays.length * arrays[0].length); return arrays;
 }
 
 // ---- looking at a sound -------------------------------------------------------------------------------------------

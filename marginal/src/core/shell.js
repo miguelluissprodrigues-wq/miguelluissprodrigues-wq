@@ -18,6 +18,9 @@ import { TitleScreen } from '../ui/brand/title.js';
 const CREDIT = 'Map data © OpenStreetMap contributors (ODbL), via Overture Maps Foundation. '
   + 'Elevation: Mapzen Terrain Tiles on AWS (EU-DEM, SRTM, GMTED, ETOPO1).';
 
+/** Stored while the page loads again for a new game. */
+const FRESH = 'core.newGame';
+
 const CSS = `
 #shell,.core-error{position:absolute;inset:0;z-index:10;pointer-events:none;color:#fff;font:400 10px/1.3 var(--body);
   font-size:clamp(4px,min(100cqw/128,100cqh/72),20px)}
@@ -577,6 +580,8 @@ export class Shell {
     if (this.released || !this.card) return;
     const { ctx } = this;
     this._popMenu = ctx.input.push('menu');
+    const started = !saved && !!ctx.storage.get(FRESH);        // the page was loaded again for a new game
+    ctx.storage.remove(FRESH);
     const host = document.getElementById('card-menu');
     this._titleMenu = new Menu(host, ctx.t);
     this._titleMenu.set([
@@ -589,7 +594,7 @@ export class Shell {
     // The progress strip has done its work; its place takes the note about saving, if any.
     this.card.classList.add('ready');
     document.getElementById('card-percent').textContent = '';
-    this._status = ctx.storage.available ? null : 'core.shell.session';
+    this._status = !ctx.storage.available ? 'core.shell.session' : started ? 'core.title.newReady' : null;
     const status = document.getElementById('card-status');
     status.textContent = '';
     status.style.whiteSpace = 'normal';
@@ -611,6 +616,7 @@ export class Shell {
   /** Every system starts from nothing only at boot: forget the save and load the page again. */
   _newGame() {
     this.ctx.storage.remove('save.auto');
+    this.ctx.storage.set(FRESH, true);
     window.location.reload();
   }
 

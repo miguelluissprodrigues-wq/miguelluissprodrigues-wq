@@ -15,6 +15,8 @@ const SLANT = -9;
  * @returns {string} an `<svg>`
  */
 export function lockup({ height = 0, tone = 'sunset', id = 'lockup' + ++serial } = {}) {
+  if (tone !== 'sunset' && tone !== 'cream') throw new RangeError('no such tone: ' + tone);
+  if (!Number.isFinite(height) || height < 0) throw new RangeError('no such height: ' + height);
   const small = height > 0 && height < 64;
   const name = setLine('CASCAIS', { gap: 6 });
   const sunset = tone === 'sunset';

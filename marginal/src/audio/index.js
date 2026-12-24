@@ -5,12 +5,12 @@
  * `names`, `stats`. Full description, list of sounds and the toolkit for music: `docs/systems/audio.md`.
  * Events emitted: `audio:start { context }`, when there is a context to play in, and again when a new one had to be made.
  * Events consumed: `game:ready`, `game:teleport`, `quality:change`, `config:change`, `core:play`, `vehicle:impact`, `vehicle:wrecked`, `vehicle:despawn`,
- * `player:enterVehicle`, `player:exitVehicle`, `traffic:horn`, `time:hour`, `ui:notify`, `money:change`, `heat:change`.
+ * `player:enterVehicle`, `player:exitVehicle`, `player:land`, `player:alarm`, `traffic:horn`, `time:hour`, `ui:notify`, `money:change`, `heat:change`.
  * Hooks: `frame` only. Knobs per tier: `TIERS`.
  */
 import { Bank, FIRST, NEXT, SOUNDS } from './bank/index.js';
 import { ambienceMix, Beds, Moments, Place } from './ambience.js';
-import { DOOR_OF, GROUND, OtherCars, OwnCar } from './cars.js';
+import { DOOR_OF, GROUND, OtherCars, OwnCar, engineRuns } from './cars.js';
 import { ENGINE_OF, layerSpeeds } from './bank/engines.js';
 import { HORN_OF, STARTER_OF } from './bank/road.js';
 import { Graph } from './graph.js';
@@ -57,6 +57,12 @@ const point = (o) => {
   return Array.isArray(p) ? { ...o, x: p[0], y: p[1], z: p[2] } : { ...o, x: p.x, y: p.y, z: p.z };
 };
 const NONE = [];
+/** Seconds that a car alarm sounds; the player system flashes the lamps as long. */
+const ALARM = 13;
+/** Seconds after which a vehicle whose driver was last seen at the wheel with the engine on counts as switched off. */
+const WARM = 20;
+/** Game hours that pass in one frame at most when the clock runs by itself: 2 s. */
+const JUMP = 1 / 60;
 const INERT = Object.freeze({ name: '', alive: false, set() { return INERT; }, stop() {} });
 
 export default function create(ctx) {
@@ -66,9 +72,11 @@ export default function create(ctx) {
   let graph = null; let voices = null; let own = null; let others = null; let beds = null; let moments = null; let steps = null; let town = null; let bank = null;
   const listener = new Listener(); const place = new Place(world, null); const mix = {}; const sky = { hour: 12, wind: 0, rain: 0, cloud: 0, fog: 0, wetness: 0, inside: 0 };
   const held = new Set();                             // loops asked for through the API: they survive a new context
+  const alarms = new Map();                          // vehicle → { h, t: s left, lit: its lamps have flashed, dark: s without them }
+  const ran = new WeakMap();                         // vehicle → `clock` when its engine was last seen running under somebody else
   const hits = new Map(); const later = []; const off = []; const unknown = new Set();
   let attached = null; let attachedAt = false; let interior = null; let inside = 0; let ducked = { amount: 0, until: 0 }; let blurred = false; let page = null;
-  let looked = 0; let clock = 0; let stuck = 0; let lastTime = -1; let tries = 0; let cold = true; let meter = null; let spent = 0; let frames = 0; let highest = 0; let place0 = false; let odd = false; let half = 0;
+  let looked = 0; let clock = 0; let stuck = 0; let lastTime = -1; let tries = 0; let cold = true; let hourBefore = NaN; let meter = null; let spent = 0; let frames = 0; let highest = 0; let place0 = false; let odd = false; let half = 0;
   const groups = world.classes ? world.classes.surface.map((s) => GROUND[s.name] || 'soft') : []; const groupOf = (id) => groups[id] || 'soft';
   const walker = { key: null, x: NaN, y: 0, z: 0, speed: 0, character: null };
 
@@ -170,6 +178,33 @@ export default function create(ctx) {
     const h = voices.loop(HORN_OF[ctx.systems.vehicles?.specOf?.(type)?.class] || 'horn.car', { x, y: world.heightAt(x, z) + 1, z, wet: 0.2 }); later.push({ t: 0.35 + 0.4 * random(), fn: () => h.stop(0.03) });
   }
 
+  /** The alarm of a car: from the car, as long as its lamps flash. @returns the handle */
+  function sound(vehicle, seconds = ALARM) {
+    const had = alarms.get(vehicle); if (had) return had.h; const p = vehicle.object3D.position;
+    const h = system.loop('alarm', { x: p.x, y: p.y + 1, z: p.z, wet: 0.2 }); if (h.alive) alarms.set(vehicle, { h, t: seconds, lit: false, dark: 0 }); return h;
+  }
+
+  function soundAlarms(dt) {
+    for (const [v, a] of alarms) {
+      const lights = v.input?.lights; const lit = Boolean(lights && typeof lights === 'object' && lights.hazard); a.t -= dt; a.dark = lit ? 0 : a.dark + dt;
+      // Whoever puts the lamps out for good ends the alarm: the thief who has got away with it. (They are dark for a moment when he sits down.)
+      if (a.t <= 0 || !v.alive || !a.h.alive || !v.object3D || (a.lit && a.dark > 0.5)) { a.h.stop(0.05); alarms.delete(v); continue; }
+      a.lit ||= lit; const p = v.object3D.position; a.h.set({ x: p.x, y: p.y + 1, z: p.z });
+    }
+  }
+
+  /** Which engines run under other people: whoever takes such a vehicle from them needs no starter. */
+  function lookAtEngines(list, own) {
+    const p = ctx.systems.player; const who = p?.character;
+    for (const v of list) if (v !== own && v.driver && v.driver !== p && v.driver !== who && v.alive && engineRuns(v)) ran.set(v, clock);
+  }
+
+  /** Strokes of the bells only when the clock came to the hour by itself, not when somebody set it or slept. */
+  function onHour(hour) {
+    const now = ctx.time.clock; const d = (((now - hourBefore) % 24) + 24) % 24; const struck = d < JUMP && Math.floor(hourBefore) !== Math.floor(now);
+    if (struck) town?.hour(hour); else town?.hush();
+  }
+
   function readSky() {
     const e = ctx.env; const w = e?.weather || {}; sky.hour = ctx.time.clock ?? 12; sky.wind = w.wind ? Math.hypot(w.wind.x, w.wind.y) : 0; sky.rain = w.rain || 0; sky.cloud = w.cloud || 0; sky.fog = w.fog || 0; sky.wetness = w.wetness || 0; sky.inside = inside;
   }
@@ -201,7 +236,8 @@ export default function create(ctx) {
     if (v && !own) { own = new OwnCar({ graph, bank, voices, tier, groupOf, random }, v, cold); cold = true; }
     if (own && !own.leaving) own.update(dt, now, sky);
     // The others every second frame: their values glide over 50 ms anyway.
-    half += dt; if ((odd = !odd)) { others.update(half, now, ctx.systems.vehicles?.list || NONE, v, sky.wetness > 0.45); half = 0; }
+    half += dt; if ((odd = !odd)) { const list = ctx.systems.vehicles?.list || NONE; lookAtEngines(list, v); others.update(half, now, list, v, sky.wetness > 0.45); half = 0; }
+    if (alarms.size) soundAlarms(dt);
     steps.update(dt, walkerNow(dt), ctx.systems.peds?.list); town.update(dt); moments.update(dt, place, mix, sky);
     for (let i = later.length - 1; i >= 0; i--) if ((later[i].t -= dt) <= 0) later.splice(i, 1)[0].fn();
   }
@@ -230,11 +266,12 @@ export default function create(ctx) {
 
     /**
      * Play a sound once.
-     * @param {string} name @param {{ position?: { x, y, z }|number[], x?: number, y?: number, z?: number, gain?: number, pitch?: number, delay?: number, wet?: number, bus?: string, priority?: number }} [o]
-     *   without a position it has no place; `gain` 1 and `pitch` 1 as made; `delay` s; `wet`: share sent to the reverb
+     * @param {string} name @param {{ position?: { x, y, z }|number[], x?: number, y?: number, z?: number, gain?: number, pitch?: number, delay?: number, wet?: number, bus?: string, priority?: number, seconds?: number, vehicle?: object }} [o]
+     *   without a position it has no place; `gain` 1 and `pitch` 1 as made; `delay` s; `wet`: share sent to the reverb; `seconds`: how long an endless sound goes on (1); `vehicle`, for `alarm` only: from that vehicle, 13 s
      * @returns {{ stop(): void }|null} null when it is not heard
      */
     play(name, o = {}) {
+      if (name === 'alarm' && o.vehicle?.object3D) return sound(o.vehicle, o.seconds);
       if (!known(name) || !voices || shared.context.state !== 'running') return null;
       if (SOUNDS[name].loop) { const h = system.loop(name, o); later.push({ t: o.seconds ?? 1, fn: () => h.stop() }); return h; }
       return voices.play(name, point(o));
@@ -298,10 +335,11 @@ export default function create(ctx) {
       events.on('game:ready', () => { place0 = true; }); events.on('game:teleport', () => { place0 = true; cold = false; });
       events.on('vehicle:impact', onImpact);
       events.on('vehicle:wrecked', ({ vehicle }) => { const p = vehicle.object3D?.position; if (p) voices?.play('impact.heavy', { x: p.x, y: p.y, z: p.z, gain: 0.8, wet: 0.25 }); });
-      events.on('vehicle:despawn', ({ vehicle }) => { if (vehicle === attached) { attached = null; attachedAt = false; } });
-      events.on('player:enterVehicle', ({ vehicle }) => { cold = !(vehicle?.state?.rpm > 0 && vehicle.driver && !vehicle.parked); door(vehicle, 'door.close', 0); });
-      events.on('player:exitVehicle', ({ vehicle }) => { door(vehicle, 'door.open', 0); if (DOOR_OF[vehicle?.spec?.class] !== 'stand') door(vehicle, 'door.close', 0.95); });
-      events.on('traffic:horn', farHorn); events.on('time:hour', ({ hour }) => town?.hour(hour));
+      events.on('vehicle:despawn', ({ vehicle }) => { alarms.get(vehicle)?.h.stop(0.05); alarms.delete(vehicle); if (vehicle === attached) { attached = null; attachedAt = false; } });
+      events.on('player:enterVehicle', ({ vehicle }) => { cold = !(vehicle?.state?.rpm > 0 && !vehicle.parked && clock - (ran.get(vehicle) ?? -Infinity) < WARM); door(vehicle, 'door.close', 0); });
+      events.on('player:exitVehicle', ({ vehicle }) => { ran.delete(vehicle); door(vehicle, 'door.open', 0); if (DOOR_OF[vehicle?.spec?.class] !== 'stand') door(vehicle, 'door.close', 0.95); });
+      events.on('traffic:horn', farHorn); events.on('time:hour', ({ hour }) => onHour(hour));
+      events.on('player:land', ({ speed, water }) => { const p = ctx.systems.player?.position; if (p && steps && system.running) steps.land(p.x, p.y, p.z, speed || 0, water); }); events.on('player:alarm', ({ vehicle }) => { if (vehicle?.object3D) sound(vehicle); });
       events.on('ui:notify', () => system.play('ui.postcard')); events.on('money:change', () => system.play('ui.money')); events.on('heat:change', ({ level, prev }) => { if (level > (prev || 0)) system.play('ui.alert'); });
 
       const cmd = (name, fn) => ctx.debug.register('audio.' + name, fn);
@@ -314,7 +352,7 @@ export default function create(ctx) {
     },
 
     frame(rdt) {
-      clock += rdt; if (able) warm(); if (!graph) return; const c = shared.context; if (c.state !== 'running') return;
+      hourBefore = ctx.time.clock; clock += rdt; if (able) warm(); if (!graph) return; const c = shared.context; if (c.state !== 'running') return;
       const t0 = performance.now(); const now = c.currentTime;
       if (now === lastTime) { stuck += rdt; if (stuck > 1.5) return; } else { stuck = 0; tries = 0; } lastTime = now;
       const paused = ctx.time.paused || (ctx.game.phase && ctx.game.phase !== 'play'); const { glide } = graph; glide.game.to(paused ? 0 : 1, now);
@@ -327,7 +365,7 @@ export default function create(ctx) {
 
     dispose() {
       for (const f of off) f(); off.length = 0; page?.remove(); page = null; if (shared.context) shared.context.removeEventListener?.('statechange', onState);
-      tearDown(); held.clear(); later.length = 0; hits.clear();
+      tearDown(); held.clear(); alarms.clear(); later.length = 0; hits.clear();
     },
   };
   return system;

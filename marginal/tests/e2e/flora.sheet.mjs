@@ -6,7 +6,7 @@ const ROWS = [
   ['trees', ['umbrellaPine', 'maritimePine', 'datePalm', 'fanPalm', 'plane', 'eucalyptus', 'araucaria'], 11, 36, 9],
   ['small', ['jacaranda', 'olive', 'cypress', 'oak', 'tamarisk', 'citrus'], 9, 26, 6],
   ['shrubs', ['bougainvillea', 'lentisk', 'broom', 'hedge', 'oleander', 'pittosporum', 'agave', 'pricklyPear'], 3.4, 13, 1.6],
-  ['dress', ['lavender', 'aloe', 'bedWarm', 'bedCool', 'weed', 'litterDry', 'litterViolet', 'hedgeFace', 'creeperIvy', 'creeperMagenta'], 1.9, 9, 1.2],
+  ['dress', ['lavender', 'aloe', 'bedWarm', 'bedCool', 'weed', 'litterDry', 'litterViolet', 'hedgeFace', 'hedgeEnd', 'creeperIvy', 'creeperMagenta'], 1.9, 10, 1.2],
 ];
 
 await run({ task: 'flora.sheet', sys: 'flora', quality: 'high', params: { ground: '0' }, viewport: { width: 1280, height: 720 } }, async ({ game, shot }) => {

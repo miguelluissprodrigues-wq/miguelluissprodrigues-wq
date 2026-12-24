@@ -152,7 +152,7 @@ for (const quality of ['low', 'high']) {
           const { sun } = ctx.gfx.lights;
           return { cast: sun.castShadow, size: sun.shadow.mapSize.x, far: sun.shadow.camera.far, clock: ctx.time.clock, env: !!ctx.scene.environment, background: ctx.scene.background };
         });
-        const want = { medium: [true, 1536, 160], ultra: [true, 2048, 320], high: [true, 1536, 260], low: [false] }[tier];
+        const want = { medium: [true, 1024, 160], ultra: [true, 1536, 320], high: [true, 1024, 260], low: [false] }[tier];
         assert.deepEqual([s.cast, s.size, s.far].slice(0, want.length), want);
         assert.equal(s.env, tier !== 'low');
         assert.equal(s.background, null);

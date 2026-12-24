@@ -65,6 +65,13 @@ await run({ task: 'phoneperf.leak', page: 'index', world: 'data', quality, viewp
   const { game } = session;
   await phonePixels(game);
   await play(session);
+  // The scripted driver sees neither who drives nor who is parked: the streets to himself.
+  await game.cmd('traffic.force', 0);
+  await game.eval(() => {
+    const { ctx, cmd } = window.__game;
+    ctx.systems.traffic?.reserve({ x: 0, z: 0, r: 20000 });
+    cmd['traffic.clear'](0, 0, 20000);
+  });
   const lap = async (n) => {
     let metres = 0;
     for (const [x, z] of ROUND) {

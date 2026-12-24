@@ -22,10 +22,11 @@ import { bakeImpostors } from './impostors.js';
 import { createMaterials } from './materials.js';
 import { checkPlants, checkPress } from './checks.js';
 import { pressVehicles } from './press.js';
-import { BlockPool, PoolShare, StreamPool, casterGeometry, impostorGeometry, plantGeometry, quadGeometry } from './pools.js';
+import { PictureField, PictureShare, Rings, intoCells } from './pictures.js';
+import { StreamPool, casterGeometry, impostorGeometry, plantGeometry, quadGeometry } from './pools.js';
 import { Block, COVERS, GRASS, MODE, SCRUB_CLUMPS, WILD_MAX, createScatter, occupancyJob } from './scatter.js';
 import { CLOSE, plantTypes, rowOf } from './species.js';
-import { DETAIL, buildPlant, linear, mergePlants } from './treegen.js';
+import { DETAIL, buildPlant, linear, mergePlants, widthBelow } from './treegen.js';
 
 /**
  * leaf, cell: pixels of a cell of the leaf and of the impostor atlas · bark: pixels of a bark layer, 0 = none, bark of the leaf
@@ -35,13 +36,14 @@ import { DETAIL, buildPlant, linear, mergePlants } from './treegen.js';
  * wild: density of the scatter · canopy, far, farScrub: density
  * and spacing (m) of the clumps, those of scrub beyond the ring apart (0 = none) · casters: most shadow proxies · leafy: metres to which trees cast the shadow of their
  * leaves, and most triangles of those · cover: radius (m), tufts per 100 m², quads · grass: radius (m), tufts per m² ·
- * dress: radius (m) and density of beds, weeds and litter; hedges and creepers are always there · blobs: Low's stain under trees
+ * dress: radius (m) and density of beds, weeds and litter; hedges and creepers are always there · blobs: Low's stain under trees ·
+ * taps: comparisons of a shadow lookup, 1, 2 or 4 · fine: relief and gloss of leaves near the camera, and normals of the pictures
  */
 const KNOBS = {
-  low: { leaf: 128, bark: 0, cell: 96, detail: 0, near: 48, nearTriangles: 30000, close: 0, closeTriangles: 0, wild: 0.45, canopy: 0.55, far: 75, farScrub: 0, casters: 0, leafy: null, cover: { radius: 30, per: 16, grass: false, quads: 2 }, grass: null, dress: { radius: 26, density: 0 }, blobs: 60, sway: false },
-  medium: { leaf: 256, bark: 256, cell: 128, detail: 1, near: 65, nearTriangles: 320000, close: 15, closeTriangles: 60000, wild: 0.75, canopy: 0.8, far: 50, farScrub: 40, casters: 1200, leafy: { radius: 25, triangles: 8000 }, cover: { radius: 34, per: 50, grass: false, quads: 3 }, grass: { radius: 11, per: 11 }, dress: { radius: 32, density: 0.6 }, blobs: 0, sway: true },
-  high: { leaf: 256, bark: 256, cell: 128, detail: 1, near: 95, nearTriangles: 650000, close: 28, closeTriangles: 190000, wild: 1, canopy: 1, far: 40, farScrub: 30, casters: 2000, leafy: { radius: 45, triangles: 18000 }, cover: { radius: 55, per: 100, grass: true, quads: 3 }, grass: { radius: 18, per: 24 }, dress: { radius: 45, density: 1 }, blobs: 0, sway: true },
-  ultra: { leaf: 256, bark: 256, cell: 128, detail: 1, near: 130, nearTriangles: 1100000, close: 40, closeTriangles: 300000, wild: 1.1, canopy: 1, far: 40, farScrub: 30, casters: 2800, leafy: { radius: 60, triangles: 24000 }, cover: { radius: 70, per: 144, grass: true, quads: 3 }, grass: { radius: 26, per: 24 }, dress: { radius: 60, density: 1 }, blobs: 0, sway: true },
+  low: { leaf: 128, bark: 0, cell: 96, detail: 0, near: 48, nearTriangles: 30000, close: 0, closeTriangles: 0, wild: 0.45, canopy: 0.55, far: 75, farScrub: 0, casters: 0, leafy: null, cover: { radius: 30, per: 16, grass: false, quads: 2 }, grass: null, dress: { radius: 26, density: 0 }, blobs: 60, sway: false, taps: 1, fine: true },
+  medium: { leaf: 256, bark: 256, cell: 128, detail: 1, near: 56, nearTriangles: 150000, close: 14, closeTriangles: 40000, wild: 0.75, canopy: 0.8, far: 50, farScrub: 40, casters: 1200, leafy: { radius: 25, triangles: 8000 }, cover: { radius: 34, per: 50, grass: false, quads: 3 }, grass: { radius: 11, per: 11 }, dress: { radius: 32, density: 0.6 }, blobs: 0, sway: true, taps: 1, fine: false },
+  high: { leaf: 256, bark: 256, cell: 128, detail: 1, near: 72, nearTriangles: 300000, close: 24, closeTriangles: 120000, wild: 1, canopy: 1, far: 40, farScrub: 30, casters: 2000, leafy: { radius: 36, triangles: 14000 }, cover: { radius: 55, per: 100, grass: true, quads: 3 }, grass: { radius: 18, per: 24 }, dress: { radius: 45, density: 1 }, blobs: 0, sway: true, taps: 4, fine: true },
+  ultra: { leaf: 256, bark: 256, cell: 128, detail: 1, near: 130, nearTriangles: 1100000, close: 40, closeTriangles: 300000, wild: 1.1, canopy: 1, far: 40, farScrub: 30, casters: 2800, leafy: { radius: 60, triangles: 24000 }, cover: { radius: 70, per: 144, grass: true, quads: 3 }, grass: { radius: 26, per: 24 }, dress: { radius: 60, density: 1 }, blobs: 0, sway: true, taps: 4, fine: true },
 };
 /**
  * On a phone Ultra keeps the triangles and draw calls of High (DESIGN A.7), and in the pine wood the ground and the sea take
@@ -50,25 +52,16 @@ const KNOBS = {
 const knobsOf = ({ quality, phone }) => KNOBS[phone && quality === 'ultra' ? 'high' : quality];
 const BIN = 2;                                      // metres, for choosing the mesh radius
 const CLOSE_FADE = 0.78;                            // the same for the level with twigs
-const NEAR_FADE = 0.8;                              // cross-fade from this share of the mesh radius
+const NEAR_FADE = 0.87;                             // cross-fade from this share of the mesh radius
 const WILD_FADE = 50;                               // metres over which single trees become clumps
 const SHRUB_SHADOW = 60;                            // metres beyond which shrubs cast no shadow
 const SHRUB_LEAVES = 0.6;                           // shrubs cast leafy shadows to this share of the trees' distance
 const DRESS_MOST = 900;                             // instances of one group of dressing in view
 const CASTER_STEP = 5;                              // metres of movement between choices of casters
-
-/** In place, without the working memory of `Array.sort`; a few hundred at most, nearly in order inside a block. */
-function sortByDistance(list) {
-  for (let i = 1; i < list.length; i++) {
-    const t = list[i];
-    let k = i - 1;
-    while (k >= 0 && list[k].d > t.d) {
-      list[k + 1] = list[k];
-      k--;
-    }
-    list[k + 1] = t;
-  }
-}
+const CELLS = 4;                                    // to a side of a quadrant, for the pictures
+const REACH = 26;                                   // metres the crown of a tree or a clump stands out from its foot at most, any way
+/** `renderOrder`: after everything solid, what is never cut out before what is, and the near before the far. */
+const ORDER = { grass: 1, close: 2, near: 3, cover: 4, plants: 5, clumps: 6 };
 
 export default function create(ctx) {
   const root = new Group();
@@ -82,8 +75,7 @@ export default function create(ctx) {
   const viewProjection = new Matrix4();
   const bins = new Float64Array(200);
   const casterAt = { x: NaN, z: NaN, dirty: true };
-  const twigged = [];                               // trees close to the camera, sorted: the first `twigs` of `spare`
-  const spare = [];                                 // their records, used again every frame
+  const chosen = { rings: new Rings(bins.length + 1, BIN), block: [], i: new Int32Array(1024), d: new Float32Array(1024) };      // plants in view, by distance
   const pressed = [];                               // from `press()`
   let knobs; let plants; let scatter; let materials; let leaf; let leafNormal; let bark; let impostors;
   let rows = [];                                    // per variant: type, mesh, measures
@@ -95,7 +87,8 @@ export default function create(ctx) {
   let labels = null;
   let nearRadius = 0;
   let closeRadius = 0;
-  let fresh = true;                                 // the grass may be planted all at once
+  const cold = [];                                  // pools made in play, to be drawn once: a few in every frame
+  let fresh = true;                                 // grass and ground cover may be planted all at once
   let windTime = 0;
   let bakes = 0;
   let disposed = false;
@@ -115,6 +108,7 @@ export default function create(ctx) {
       const t = types[r.type];
       if (t.group) continue;
       const p = buildPlant(t.name, t, r.variant, knobs.detail);
+      yield;
       r.geometry = plantGeometry(p);
       r.triangles = p.triangles;
       r.closeGeometry = null;
@@ -122,6 +116,7 @@ export default function create(ctx) {
       if (knobs.detail && CLOSE.has(t.name)) {
         yield;
         const c = buildPlant(t.name, t, r.variant, DETAIL.CLOSE);
+        yield;
         r.closeGeometry = plantGeometry(c);
         r.closeTriangles = c.triangles;
       }
@@ -173,7 +168,8 @@ export default function create(ctx) {
     const t = plants.types[r.type];
     r.parts = [{ geometry: r.geometry, x: 0, z: 0, turn: 0, scale: 1 }];
     Object.assign(r, { radius: p.radius * 1.03, mid: (p.y0 + p.y1) / 2, half: ((p.y1 - p.y0) / 2) * 1.03, mean: meanColour(p) });
-    Object.assign(r, { trunkR: t.trunkR, height: t.height, crownR: t.crownR, bottom: t.proxy[0], star: t.proxy[1], split: t.proxy[0] > 0.6 ? t.height * (t.proxy[0] - 0.04) : 0 });
+    Object.assign(r, { trunkR: t.trunkR, height: t.height, crownR: t.crownR, bottom: t.proxy[0], star: t.proxy[1], split: t.proxy[0] > 0.6 ? t.height * (t.proxy[0] - 0.1) : 0 });
+    r.stem = r.split ? 1.08 * widthBelow(p, r.split) : r.radius;
   }
 
   /** All shrubs cast the shadow of one heap of leaves, stretched to their size: one draw a cascade instead of eight. */
@@ -273,8 +269,8 @@ export default function create(ctx) {
     const ring = ringCounts();
     const quad = (world.tileSize / 2) ** 2;
     // Clumps have no split in their pictures: two triangles do.
-    const pool = (name, capacity, geometry = impostorGeometry()) => {
-      const p = new BlockPool('flora.' + name, geometry, materials.impostor, Math.ceil(capacity), { receive: knobs.casters > 0 });
+    const pictures = (name, capacity, order, geometry = impostorGeometry()) => {
+      const p = new PictureField('flora.' + name, geometry, materials.impostor, Math.ceil(capacity), { receive: knobs.casters > 0, order });
       root.add(p.mesh);
       return p;
     };
@@ -282,15 +278,26 @@ export default function create(ctx) {
     const density = Math.max(1, tune.density);
     const stream = (kind, r, geometry, material, capacity, receive = true) => {
       const s = new StreamPool(`flora.${kind}.${plants.types[r.type].name}${r.variant}`, geometry, material, capacity, { receive });
+      s.mesh.renderOrder = ORDER[kind] || 0;
       root.add(s.mesh);
       return s;
     };
     // Only the shadow pass draws them: no instances outside it (DESIGN 4.4, shadow policy).
-    const onlyInShadow = (c, material) => {
+    // Leaf by leaf in the near cascade, where a texel is 2 to 5 cm; all trees as proxies in the others, those with leaves of their own come last.
+    const near0 = ctx.gfx.lights.sun.shadow.getCamera(0);
+    const onlyInShadow = (c, material, leaves) => {
       c.mesh.castShadow = true;
+      c.shadowOnly = true;
       c.mesh.customDepthMaterial = material.userData.depthMaterial;
-      c.mesh.onBeforeShadow = () => { c.geometry.instanceCount = c.n; };
-      c.mesh.onAfterShadow = () => { c.geometry.instanceCount = 0; };
+      c.mesh.onAfterRender = () => {};
+      c.geometry.instanceCount = 0;
+      c.mesh.onBeforeShadow = (_r, _s, _c, view) => {
+        c.geometry.instanceCount = c.cold ? c.n || 1 : view === near0 ? (leaves ? c.n : c.far) : leaves ? 0 : c.n;
+      };
+      c.mesh.onAfterShadow = () => {
+        c.geometry.instanceCount = 0;
+        c.cold = false;
+      };
     };
     /** One pool for all rows with the same geometry. `make(row)` may refuse with null. */
     const perGeometry = (key, make) => {
@@ -306,18 +313,19 @@ export default function create(ctx) {
     const close = perGeometry('closeGeometry', (r) => (knobs.close ? stream('close', r, r.closeGeometry, materials.mesh, Math.min(150, Math.ceil(knobs.closeTriangles / r.closeTriangles) + 1)) : null));
     const leafy = perGeometry('shadeGeometry', (r) => {
       if (!knobs.leafy) return null;
-      const s = stream('leafy', r, r.shadeGeometry, materials.leafCaster, Math.min(400, Math.ceil(knobs.leafy.triangles / r.shadeTriangles) + 1), false);
-      onlyInShadow(s, materials.leafCaster);
+      const s = stream('leafy', r, r.shadeGeometry, materials.leafCaster.userData.unseen, Math.min(400, Math.ceil(knobs.leafy.triangles / r.shadeTriangles) + 1), false);
+      onlyInShadow(s, materials.leafCaster, true);
       return s;
     });
-    const plantsPool = pool('plants', placed + Math.ceil(ring.quads * quad * WILD_MAX * knobs.wild * density));
-    const clumpsPool = pool('clumps', Math.min((ring.tiles * 4 * quad * knobs.canopy * density) / SCRUB_CLUMPS ** 2, 40000) + farBlock.n, quadGeometry());
+    const plantsPool = pictures('plants', placed + Math.ceil(ring.quads * quad * WILD_MAX * knobs.wild * density), ORDER.plants);
+    const clumpsPool = pictures('clumps', Math.min((ring.tiles * 4 * quad * knobs.canopy * density) / SCRUB_CLUMPS ** 2, 40000) + farBlock.n, ORDER.clumps, quadGeometry());
+    clumpsPool.hidden = new Uint8Array(world.tilesX * world.tilesZ);
     pools = {
-      impostors: [plantsPool, clumpsPool],
-      placed: new PoolShare(plantsPool),
-      wild: new PoolShare(plantsPool),
-      canopy: new PoolShare(clumpsPool),
-      far: new PoolShare(clumpsPool),
+      pictures: [plantsPool, clumpsPool], clumps: clumpsPool,
+      placed: new PictureShare(plantsPool),
+      wild: new PictureShare(plantsPool),
+      canopy: new PictureShare(clumpsPool),
+      far: new PictureShare(clumpsPool),
       // By row; and each once in `meshes`, `twigs`, `shades`.
       near: near.of, close: close.of, leafy: leafy.of,
       meshes: near.all, twigs: close.all, shades: leafy.all,
@@ -326,8 +334,9 @@ export default function create(ctx) {
     };
     pools.far.add(farBlock);
     if (knobs.casters) {
-      const c = new StreamPool('flora.casters', casterGeometry(), materials.caster, knobs.casters, { receive: false });
-      onlyInShadow(c, materials.caster);
+      const c = new StreamPool('flora.casters', casterGeometry(), materials.caster.userData.unseen, knobs.casters, { receive: false });
+      c.far = 0;                                    // proxies of the trees without leaves of their own
+      onlyInShadow(c, materials.caster, false);
       pools.caster = c;
       root.add(c.mesh);
     }
@@ -342,18 +351,21 @@ export default function create(ctx) {
       ctx.gfx.track('flora.ground', ground.bytes);
       materials.uniforms.uGround.value = ground.target.texture;
       materials.uniforms.uGrassReach.value = knobs.grass.radius;
+      grass.pool.mesh.renderOrder = ORDER.grass;
       root.add(grass.pool.mesh);
     }
     if (knobs.cover) {
       cover = new GroundCover({ ...knobs.cover, scatter, material: materials.cover, gridAt });
+      cover.pool.mesh.renderOrder = ORDER.cover;
       root.add(cover.pool.mesh);
     }
   }
 
   function dropPools() {
     if (!pools) return;
-    for (const p of [...pools.impostors, pools.caster, pools.blobs, ...pools.meshes, ...pools.twigs, ...pools.shades]) if (p) p.dispose();
+    for (const p of [...pools.pictures, pools.caster, pools.blobs, ...pools.meshes, ...pools.twigs, ...pools.shades]) if (p) p.dispose();
     pools = null;
+    cold.length = 0;
     own = null;
     if (cover) cover.dispose();
     cover = null;
@@ -387,11 +399,12 @@ export default function create(ctx) {
     const grid = yield* gridOf(rec);
     const placed = [];
     const canopy = [];
+    const side = ctx.world.tileSize / 2 / CELLS;
     for (let q = 0; q < 4; q++) {
       const rect = quadRect(tile, q);
-      placed.push(scatter.placed(tile.data, q, rect));
+      placed.push(intoCells(scatter.placed(tile.data, q, rect), side, REACH));
       yield;
-      canopy.push(scatter.canopy(grid, rect, knobs.canopy * tune.density));
+      canopy.push(intoCells(scatter.canopy(grid, rect, knobs.canopy * tune.density), side, REACH));
       yield;
     }
     if (rec.dead) return;                           // built anew meanwhile
@@ -402,14 +415,22 @@ export default function create(ctx) {
     rec.shown = true;
     shown.push(rec);
     ctx.gfx.tileMask.set('flora', tile.ix, tile.iz, true);
+    hideFar(tile, 1);
     for (let q = 0; q < 4; q++) if (rec.wild[q]) showQuad(rec, q);
     casterAt.dirty = true;
+  }
+
+  /** The far clumps of a tile give way to its own, as the mask says. */
+  function hideFar({ ix, iz }, on) {
+    pools.clumps.hidden[ix + iz * ctx.world.tilesX] = on;
+    pools.clumps.dirty = true;
   }
 
   /** LOD0 of a quadrant: its single wild trees and shrubs. */
   function* quadJob(rec, q) {
     const grid = yield* gridOf(rec);
-    const block = yield* scatter.wild(grid, quadRect(rec.tile, q), knobs.wild * tune.density);
+    const block = intoCells(yield* scatter.wild(grid, quadRect(rec.tile, q), knobs.wild * tune.density), ctx.world.tileSize / 2 / CELLS, REACH);
+    yield;
     const dress = yield* scatter.dress(rec.tile.data, grid, q, quadRect(rec.tile, q), knobs.dress.density * Math.min(1, tune.density));
     if (rec.dead) return;
     rec.dress[q] = dress;
@@ -487,6 +508,7 @@ export default function create(ctx) {
     rec.dead = true;
     for (let q = 0; q < 4; q++) hideQuad(rec, q);
     ctx.gfx.tileMask.set('flora', tile.ix, tile.iz, false);
+    hideFar(tile, 0);
     if (!rec.shown) return;
     rec.shown = false;
     shown.splice(shown.indexOf(rec), 1);
@@ -497,7 +519,10 @@ export default function create(ctx) {
 
   function* farJob() {
     const k = Math.sqrt(Math.max(0.05, tune.density));
-    return yield* scatter.far(knobs.far / k, knobs.farScrub / k);
+    const { bounds, tileSize, tilesX } = ctx.world;
+    const block = yield* scatter.far(knobs.far / k, knobs.farScrub / k);
+    yield;
+    return intoCells(block, tileSize / 2, 2 * REACH, (x, z) => Math.floor((x - bounds.xMin) / tileSize) + Math.floor((z - bounds.zMin) / tileSize) * tilesX);
   }
 
   /** Build everything anew with the current knobs: after a change of tier or density. */
@@ -510,6 +535,10 @@ export default function create(ctx) {
       for (const tile of tiles) onExit({ tile });
       dropPools();
       buildPools(far);
+      if (ctx.game?.phase === 'play') {
+        cold.push(...pools.meshes, ...pools.twigs, ...pools.shades);
+        for (const p of cold) p.warm(false);
+      }
       setDistances();
       for (const tile of tiles) {
         onEnter({ tile });
@@ -528,6 +557,8 @@ export default function create(ctx) {
     u.uFade.value.z = Math.max(20, lod0Radius - WILD_FADE);
     u.uFade.value.w = lod0Radius;
     u.uRing.value.set(lod1Radius * 0.84, lod1Radius);
+    u.uFloraTaps.value = knobs.taps;
+    u.uFloraFine.value = knobs.fine ? 1 : 0;
     if (cover) u.uCoverFade.value.set(cover.radius * 0.62, cover.radius * 0.98);
   }
 
@@ -621,7 +652,9 @@ export default function create(ctx) {
     for (const p of pools.twigs) p.begin();
     const nearMid = nearRadius * (1 + NEAR_FADE) / 2;
     const closeMid = closeRadius * (1 + CLOSE_FADE) / 2;
-    twigged.length = 0;
+    const { rings } = chosen;
+    rings.clear();
+    chosen.block.length = 0;
     blocksNear(x, z, nearRadius);
     for (let h = 0; h < hit.n; h++) {
       const block = hit.blocks[h];
@@ -630,28 +663,37 @@ export default function create(ctx) {
       for (let i = 0; i < count; i++) {
         const px = a[4 * i]; const py = a[4 * i + 1]; const pz = a[4 * i + 2];
         const d2 = (px - x) ** 2 + (py - y) ** 2 + (pz - z) ** 2;
-        if (d2 >= nearRadius * nearRadius) continue;
-        const row = b[4 * i + 1];
-        if (!inView(row, px, py, pz, a[4 * i + 3])) continue;
+        if (d2 >= nearRadius * nearRadius || !inView(b[4 * i + 1], px, py, pz, a[4 * i + 3])) continue;
         const d = Math.sqrt(d2);
+        const e = rings.add(d);
+        if (e === chosen.i.length) {
+          const [more, far] = [new Int32Array(2 * e), new Float32Array(2 * e)];
+          more.set(chosen.i);
+          far.set(chosen.d);
+          chosen.i = more;
+          chosen.d = far;
+        }
+        chosen.block.push(block);
+        chosen.i[e] = i;
+        chosen.d[e] = d;
+      }
+    }
+    // The nearest first: what stands behind them is then hidden before it is shaded.
+    for (let r = 0; r < rings.head.length; r++) {
+      for (let e = rings.head[r]; e >= 0; e = rings.next[e]) {
+        const block = chosen.block[e];
+        const i = chosen.i[e];
+        const d = chosen.d[e];
+        const row = block.b[4 * i + 1];
         if (pools.close[row] && d < closeRadius) {
-          const k = twigged.length;
-          const t = spare[k] || (spare[k] = { d: 0, block: null, i: 0, row: 0 });
-          t.d = d; t.block = block; t.i = i; t.row = row;
-          twigged.push(t);
+          const twigs = 1 - rise(closeMid, closeRadius, d);
+          if (twigs > 0) pools.close[row].push(block, i, d < closeMid ? 1 : -twigs);
           const share = rise(closeRadius * CLOSE_FADE, closeMid, d);
           if (share > 0) pools.near[row].push(block, i, d < closeMid ? -share : share);
         } else pools.near[row].push(block, i, 1.001 - rise(nearMid, nearRadius, d));
       }
     }
-    // The nearest first: what stands behind them is then hidden before it is shaded.
-    sortByDistance(twigged);
-    for (let k = 0; k < twigged.length; k++) {
-      const t = twigged[k];
-      const share = 1 - rise(closeMid, closeRadius, t.d);
-      if (share > 0) pools.close[t.row].push(t.block, t.i, t.d < closeMid ? 1 : -share);
-      t.block = null;                               // keep no block of a tile that left
-    }
+    chosen.block.length = 0;                        // keep no block of a tile that left
     const { radius } = knobs.dress;
     blocksNear(x, z, radius, true);
     for (let h = 0; h < hit.n; h++) {
@@ -715,15 +757,22 @@ export default function create(ctx) {
     for (const p of pools.shades) p.begin();
     c.begin();
     blocksNear(x, z, reach);
-    for (let h = 0; h < hit.n; h++) {
-      const block = hit.blocks[h];
-      const count = hit.counts[h];
-      const { a, b } = block;
-      for (let i = 0; i < count; i++) {
-        const d = Math.sqrt((a[4 * i] - x) ** 2 + (a[4 * i + 1] - y) ** 2 + (a[4 * i + 2] - z) ** 2);
-        const row = b[4 * i + 1];
-        if (d < leafy && pools.leafy[row] && (plants.types[rows[row].type].form !== 'shrub' || d < leafy * SHRUB_LEAVES)) pools.leafy[row].push(block, i);
-        else if (d < reach && casts(row, Math.floor(d / BIN))) c.push(block, i);
+    // Twice over the same plants: the proxies of those with leaves of their own go to the end of the list.
+    for (const last of [false, true]) {
+      if (last) c.far = c.n;
+      for (let h = 0; h < hit.n; h++) {
+        const block = hit.blocks[h];
+        const count = hit.counts[h];
+        const { a, b } = block;
+        for (let i = 0; i < count; i++) {
+          const d = Math.sqrt((a[4 * i] - x) ** 2 + (a[4 * i + 1] - y) ** 2 + (a[4 * i + 2] - z) ** 2);
+          if (d >= reach) continue;
+          const row = b[4 * i + 1];
+          const leaves = d < leafy && pools.leafy[row] && (plants.types[rows[row].type].form !== 'shrub' || d < leafy * SHRUB_LEAVES);
+          if (!!leaves !== last || (!leaves && !casts(row, Math.floor(d / BIN)))) continue;
+          if (leaves) pools.leafy[row].push(block, i);
+          c.push(block, i);
+        }
       }
     }
     c.end(false);
@@ -757,7 +806,7 @@ export default function create(ctx) {
       for (const s of rec.wildSlots) if (s) wild += s.count;
     }
     for (const [name, n] of [['placed', placed], ['wild', wild], ['canopy', canopy]]) {
-      if (pools[name].slots.used !== n) bad.push(`${name}: ${pools[name].slots.used} slots used, ${n} owned`);
+      if (pools[name].used !== n) bad.push(`${name}: ${pools[name].used} pictures kept, ${n} owned`);
     }
     return bad;
   }
@@ -786,16 +835,17 @@ export default function create(ctx) {
     };
     return {
       tiles: shown.length,
-      placed: pools.placed.slots.used, wild: pools.wild.slots.used, canopy: pools.canopy.slots.used, far: pools.far.slots.used,
-      dropped: pools.placed.slots.dropped + pools.wild.slots.dropped + pools.canopy.slots.dropped,
-      capacity: { placed: pools.placed.slots.capacity, wild: pools.wild.slots.capacity, canopy: pools.canopy.slots.capacity },
+      placed: pools.placed.used, wild: pools.wild.used, canopy: pools.canopy.used, far: pools.far.used,
+      dropped: pools.pictures[0].dropped + pools.pictures[1].dropped,
+      capacity: { plants: pools.pictures[0].capacity, clumps: pools.pictures[1].capacity },
+      drawn: { plants: pools.pictures[0].pool.n, clumps: pools.pictures[1].pool.n, cover: cover ? cover.pool.n : 0 },
       near: sum(pools.near, (r) => (r.dress ? 0 : 1)), nearRadius: Math.round(nearRadius * 10) / 10,
       nearTriangles: sum(pools.near, (r) => r.triangles),
       close: sum(pools.close, () => 1), closeRadius: Math.round(closeRadius * 10) / 10,
       closeTriangles: sum(pools.close, (r) => r.closeTriangles),
       dress: sum(pools.near, (r) => (r.dress ? 1 : 0)),
       casters: pools.caster ? pools.caster.n : 0, leafy: sum(pools.leafy, () => 1), cover: cover ? cover.live : 0,
-      shadowTriangles: (pools.caster ? pools.caster.n * 14 : 0) + sum(pools.leafy, (r) => r.shadeTriangles),
+      shadowTriangles: (pools.caster ? pools.caster.far * 14 : 0) + sum(pools.leafy, (r) => r.shadeTriangles),
       grass: grass ? grass.pool.n : 0, bakes, species,
     };
   }
@@ -816,7 +866,7 @@ export default function create(ctx) {
       const t = plants.types[plants.id[p.type]];
       (t.dress ? dress : block).add(p.x, p.y ?? ctx.world.heightAt(p.x, p.z), p.z, p.scale ?? 1, p.turn ?? 0, rowOf(t, p.variant ?? 0), p.tint ?? 0.5, MODE.PLACED);
     }
-    block.done();
+    intoCells(block.done(), 1e6, REACH);
     dress.done();
     own = { block, dress, slots: pools.placed.add(block) };
     return own.slots.count + dress.n;
@@ -956,17 +1006,20 @@ export default function create(ctx) {
     preRender() {
       if (!pools) return;
       materials.uniforms.uFloraTime.value = windTime;
+      for (let i = 0; i < 3 && cold.length; i++) cold.pop().warm();
       chooseNear(ctx.camera);
       chooseCasters(ctx.camera.position);
       if (pools.blobs) chooseBlobs(ctx.camera.position);
-      if (cover) cover.update(ctx.camera.position.x, ctx.camera.position.z);
+      for (const p of pools.pictures) p.update(ctx.camera, frustum, materials.uniforms.uFade.value, materials.uniforms.uRing.value.y);
+      const all = fresh || ctx.flags?.test;
+      fresh = false;
+      if (cover) cover.update(ctx.camera, frustum, all ? Infinity : 3);
       if (grass) {
         const { uGroundAt } = materials.uniforms;
         uGroundAt.value.w = Math.max(1, ctx.gfx.height * ctx.gfx.pixelRatio);
         ground.update(ctx.camera.position, uGroundAt.value);
         pressGrass(ctx.camera.position);
-        grass.update(ctx.camera, frustum, fresh || ctx.flags?.test ? Infinity : 10);
-        fresh = false;
+        grass.update(ctx.camera, frustum, all ? Infinity : 10);
       }
     },
 

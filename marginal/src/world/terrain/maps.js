@@ -9,7 +9,10 @@
  * Id texture (RGBA8): R = one class per hard family, packed in 2 + 3 + 1 + 2 bits, G = natural
  * class in the low 5 bits, above it the family the cell itself belongs to (0 natural, 1…4 = R G B A). In every
  * cell each family holds the class of its NEAREST cell, because the edge of a polygon runs through cells
- * whose centre belongs to the other side. B and A: pattern and facts of the place (facts.js).
+ * whose centre belongs to the other side. B: pattern of the paving (facts.js).
+ * A = what lies beside the cell, so that the shader finds both sides of a border in one read: in the low 4 bits, for natural
+ * cells the `naturalCodes` number of another natural class next to it (its own: none) and in bits 4…6 on which sides
+ * (`packSides`); for roads and hardscape the code of another class of the same family next to it. Bit 7: calm (facts.js).
  */
 import { fillFacts } from './facts.js';
 
@@ -63,6 +66,30 @@ export function codeExpression(f, byte) {
 /** Byte G of the id texture. @param {number} family −1 natural, 0…3 */
 export function packGround(natural, family) {
   return natural | ((family + 1) << 5);
+}
+
+/**
+ * Numbers 0…15 for the natural classes: the ids below 16 as they are, the others in the gaps.
+ * @returns {{ code: Uint8Array, classes: number[] }} code by class id, class id by code (unused codes: `ground`)
+ */
+export function naturalCodes(world) {
+  const { surface } = world.classes;
+  const natural = surface.filter((c) => !FAMILY_ORDER.some((f) => FAMILIES[f].includes(c.name))).map((c) => c.id);
+  if (natural.length > 16) throw new RangeError('terrain: more than 16 natural classes');
+  const classes = new Array(16).fill(world.ids.surface.ground);
+  const code = new Uint8Array(surface.length);
+  const free = Array.from({ length: 16 }, (_, k) => k).filter((k) => !natural.includes(k));
+  for (const id of natural) {
+    code[id] = id < 16 ? id : free.shift();
+    classes[code[id]] = id;
+  }
+  return { code, classes };
+}
+
+/** Sides on which the other class lies, −1, 0 or 1 along x and z and not both 0, in three bits. */
+export function packSides(sx, sz) {
+  const k = sx + 1 + 3 * (sz + 1);
+  return k > 4 ? k - 1 : k;
 }
 
 /** World coordinate → texel coordinate (continuous; texel k covers [k, k + 1]) of a map. */
@@ -245,8 +272,37 @@ function naturalPass(world, tile, { own, style: value, wall: dist }, kind, local
   }
 }
 
+/** What lies beside each cell of row `j`, in byte A. */
+function besideRow(own, kind, codes, j, out) {
+  const n = ID_SIZE;
+  const up = j > 0 ? -n : 0;
+  const down = j < n - 1 ? n : 0;
+  for (let i = 0, p = j * n; i < n; i++, p++) {
+    const c = own[p];
+    const left = i > 0 ? -1 : 0;
+    const right = i < n - 1 ? 1 : 0;
+    const [e, w, s, t] = [own[p + right], own[p + left], own[p + down], own[p + up]];
+    const f = kind.family[c];
+    let a = 0;
+    if (f === 255) {
+      a = codes[c];
+      let other = -1;
+      for (const o of [e, w, s, t]) if (other < 0 && o !== c && kind.family[o] === 255) other = o;
+      if (other >= 0) a = codes[other] | (packSides(e === other ? 1 : w === other ? -1 : 0, s === other ? 1 : t === other ? -1 : 0) << 4);
+    } else if (f < 2) {
+      a = kind.code[c];
+      if (e !== c || w !== c || s !== c || t !== c || own[p + right + down] !== c || own[p + left + down] !== c || own[p + right + up] !== c || own[p + left + up] !== c) {
+        for (const o of [e, w, s, t, own[p + right + down], own[p + left + down], own[p + right + up], own[p + left + up]]) {
+          if (o !== c && kind.family[o] === f) { a = kind.code[o]; break; }
+        }
+      }
+    }
+    out[4 * p + 3] = a;
+  }
+}
+
 /**
- * Generator that fills one layer of the id texture; cells outside the tile repeat its border.
+ * Generator that fills one layer of the id texture and of the facts texture; cells outside the tile repeat its border.
  * @param {object} world
  * @param {object} tile stream tile
  * @param {number} x0 @param {number} z0 @param {number} span the quadrant or the whole tile
@@ -254,8 +310,9 @@ function naturalPass(world, tile, { own, style: value, wall: dist }, kind, local
  * @param {Uint8Array} out 4 · ID_SIZE² bytes
  * @param {import('./facts.js').Facts} facts buffers of this job
  * @param {ReturnType<typeof import('./facts.js').patternPlaces>} places
+ * @param {Uint16Array} [texels] ID_SIZE² texels of the facts texture
  */
-export function* fillIds(world, tile, x0, z0, span, table, out, facts, places) {
+export function* fillIds(world, tile, x0, z0, span, table, out, facts, places, texels = new Uint16Array(cells)) {
   const { own } = facts;
   const kind = lists(table);
   const local = new Int32Array(ID_SIZE);
@@ -270,9 +327,14 @@ export function* fillIds(world, tile, x0, z0, span, table, out, facts, places) {
   yield;
   naturalPass(world, tile, facts, kind, local, localZ, out);
   yield;
+  const { code } = naturalCodes(world);
+  for (let j = 0; j < ID_SIZE; j++) {
+    besideRow(own, kind, code, j, out);
+    if (j % 64 === 63) yield;
+  }
   const { surface } = world.ids;
   const natural = kind.family.map((f) => (f === 255 || f === 3 ? 1 : 0));
   yield* fillFacts(world, tile, { x0, z0, cell: span / ID_SPAN, gutter: ID_GUTTER }, facts, {
-    places, natural, plaza: surface.plaza, concrete: surface.concrete, sea: surface.sea,
-  }, out);
+    places, natural, family: kind.family, plaza: surface.plaza, concrete: surface.concrete, sea: surface.sea,
+  }, out, texels);
 }

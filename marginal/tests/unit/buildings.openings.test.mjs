@@ -2,10 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
+import { MeshBasicMaterial } from 'three';
 import { loadFromDisk } from '../lib/node-world.mjs';
 import {
   doorList, openingAt, openingGlsl, OPENING, openingsOf, placeShops, roomAt, ROOM_GLSL, secondTrade, shopAt, shopByte, SHOP_GLSL, shopRuns, WINDOWS,
 } from '../../src/world/buildings/openings.js';
+import { Batch } from '../../src/world/buildings/batch.js';
 import { instancesOf, rollerUnit, shutterUnit, surroundUnit } from '../../src/world/buildings/kit.js';
 import { placeFinder, tradeOf } from '../../src/world/buildings/character.js';
 import { layoutRecord, recordSteps } from '../../src/world/buildings/builder.js';
@@ -307,4 +309,47 @@ test('packed positions come back within millimetres', () => {
   const { attributes, origin, unit } = w.take(true);
   assert.equal(attributes.position.itemSize, 4);
   points.forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(attributes.position.array[4 * i + k] * unit + origin[k] - v) < 0.003)));
+});
+
+test('no part of the work on the fullest tile takes long: between two yields, best of four passes', { skip: !real && 'no data/' }, async () => {
+  const at = real.tileAt(-49, 215);
+  const { bld } = await real.loadTile(at.ix, at.iz);
+  const site = siteOf(real, bld);
+  const high = { overhang: true, trim: true, steps: 2, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true };
+  function* build(batches) {
+    const out = { wall: new Writer('wall'), solid: new Writer('solid'), shadow: new Writer('shadow'), bars: new Writer('solid') };
+    for (let i = 0; i < bld.count; i++) {
+      yield* recordSteps(out, site, bld, i, high);
+      yield;
+      for (const [k, w] of Object.entries(out)) {
+        if (w.n < 8000 && i < bld.count - 1) continue;
+        const piece = yield* w.takeSteps(true);
+        yield;
+        yield* batches[k].addSteps(piece);
+        yield;
+      }
+    }
+  }
+  const best = [];
+  for (let pass = 0; pass < 4; pass++) {
+    const batches = Object.fromEntries(['wall', 'solid', 'shadow', 'bars'].map((k) => [k, new Batch(k, new MeshBasicMaterial(), { pieces: 64, vertices: 1200000, indices: 1900032 })]));
+    for (const [name, b] of Object.entries(batches)) {          // the buffers are made with the first piece, behind the loading screen
+      const w = new Writer(name === 'bars' ? 'solid' : name);
+      for (let v = 0; v < 3; v++) w.vertex(v, v % 2, 0, [0, 1, 0], 0, 0, [0, 0, 0, 0], [0, 0, 0, 0], ...(name === 'wall' ? [[0, 0, 0, 0], [0, 0, 0, 0]] : []));
+      w.triangle(0, 1, 2);
+      for (const g = b.addSteps(w.take(true)); !g.next().done;);
+    }
+    let k = 0;
+    for (const g = build(batches); ; k++) {
+      const t = performance.now();
+      const { done } = g.next();
+      const d = performance.now() - t;
+      best[k] = Math.min(best[k] ?? Infinity, d);
+      if (done) break;
+    }
+    for (const b of Object.values(batches)) b.dispose();
+  }
+  const worst = Math.max(...best);
+  console.log(`longest of ${best.length} parts: ${worst.toFixed(2)} ms`);
+  assert.ok(worst < 4, `${worst} ms`);
 });

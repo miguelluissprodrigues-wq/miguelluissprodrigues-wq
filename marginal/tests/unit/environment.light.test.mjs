@@ -9,6 +9,7 @@ import { buildAtmosphere, luminance, NX, NY, NZ, sunCoord } from '../../src/env/
 import { airOf, colourElevation, createSkyState, lightHour, lookFrom, smoothstep } from '../../src/env/light.js';
 import { buildCloudNoise, SIZE } from '../../src/env/noise.js';
 import { SHADOWS, shadowFor, shadowStep } from '../../src/env/shadows.js';
+import { Dome } from '../../src/env/dome.js';
 import { KINDS, LOOKS } from '../../src/env/weather.js';
 
 function finish(generator) {
@@ -149,7 +150,7 @@ test('cloud noise is reproducible, tiles and is spread evenly', () => {
 
 test('shadow settings: cascades by tier, a wider offset when the sun is low', () => {
   assert.equal(SHADOWS.low, null);
-  assert.deepEqual(['medium', 'high', 'ultra'].map((t) => [SHADOWS[t].mapSize, SHADOWS[t].splits]), [[1536, [35, 160]], [1536, [18, 65, 260]], [2048, [22, 80, 320]]]);
+  assert.deepEqual(['medium', 'high', 'ultra'].map((t) => [SHADOWS[t].mapSize, SHADOWS[t].splits]), [[1024, [35, 160]], [1024, [18, 65, 260]], [1536, [22, 80, 320]]]);
   for (const t of ['medium', 'high', 'ultra']) {
     const { shadowMapSize, shadowDistance } = TIER_KNOBS[t];       // casters are gathered up to the distance core names
     assert.deepEqual([SHADOWS[t].mapSize, SHADOWS[t].splits.at(-1)], [shadowMapSize, shadowDistance]);
@@ -201,4 +202,15 @@ test('air: thinner with height, blue goes first, fog is a layer one can stand ab
   assert.ok(airAlong(fog, 600, 0, 0, 2)[1] < 0.1, 'thick at the shore');
   assert.ok(airAlong(fog, 2000, 0, 0, 280)[1] > 0.7, 'open above');
   assert.ok(airAlong(fog, 1500, -270, 0, 280)[1] < 0.45, 'and closed below');
+});
+
+test('the sky reads 13 texels at the most, and never in a loop', () => {
+  const gfx = { uniforms: {}, glsl: { haze: '', farPlane: '' }, layers: { TERRAIN: 0 } };
+  const none = { air: new Float32Array(NX * NY * NZ * 4), haze: new Float32Array(NX * NY * NZ * 4) };
+  const dome = new Dome(gfx, none, null, {});
+  const code = dome.material.fragmentShader.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '');
+  const reads = code.match(/\b(texture|textureLod|noiseAt)\(/g).length - 2;      // noiseAt itself and the read in it
+  assert.equal(reads, 13);
+  assert.ok(!/\bfor\s*\(/.test(code));
+  dome.dispose();
 });

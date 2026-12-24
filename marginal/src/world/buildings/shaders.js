@@ -3,12 +3,13 @@
  * with holes (rails, aerials, washing), what is built around the openings near the camera, and the far field. All on
  * `ctx.gfx.litMaterial` extended through `ctx.gfx.extendMaterial`.
  *
- * `detail`: 0 distant (LOD1), 1 near on Low, 2 near on Medium, 3 near on High and Ultra.
+ * `detail`: 0 distant (LOD1), 1 near on Low, 2 near on Medium, 3 near on High, 4 near on Ultra (façades only; the rest is as 3).
+ * Everything but façades reads one layer, on High a second one near the camera; what has shrunk below a pixel gives way to its mean.
  */
 import { Color, Vector4 } from 'three';
 import { ACCENTS } from './palette.js';
 import { WINDOWS } from './openings.js';
-import { HASH, SIGN_GLSL, wallShader } from './wallshader.js';
+import { HASH, MEANS, SIGN_GLSL, wallShader } from './wallshader.js';
 
 export { WALL } from './wallshader.js';
 /** `aLook.x` of a solid. BARS, AERIAL and WASHING are drawn by `barsMaterial`: they have holes. */
@@ -69,11 +70,25 @@ ${tex.lib.glsl}${HASH}${SIGN_GLSL}`,
   vec2 bDx = dFdx(vB), bDy = dFdy(vB);
   vec2 bPx = max(abs(bDx) + abs(bDy), vec2(0.002));
   vec2 bPlace = vGfxWorldPos.xz, bPdx = dFdx(bPlace), bPdy = dFdy(bPlace);
-  float bClose = smoothstep(0.045, 0.012, max(bPx.x, bPx.y));
+  float bM = max(bPx.x, bPx.y);
+  float bClose = smoothstep(0.045, 0.012, bM);
   vec3 c = vTint;
+  #if DETAIL > 1
+    bLean(bPdx, bPdy, DETAIL > 2 ? 4.0 : 2.0);
+    vec2 bGx = bDx, bGy = bDy;
+    bLean(bGx, bGy, DETAIL > 2 ? 4.0 : 2.0);
+  #else
+    #define bGx bDx
+    #define bGy bDy
+  #endif
   // One read of soft noise for every type: large, large, medium, fine.
-  float bSpan = bType == ${SOLID.TILE}.0 || bType == ${SOLID.RIDGE}.0 || bType == ${SOLID.GRAVEL}.0 || bType == ${SOLID.PAVE}.0 || bType == ${SOLID.PATH}.0 ? 9.0 : 5.0;
-  vec4 bMac = bSpan > 6.0 ? matTexGrad(MAT_NOISE, bPlace / 9.0, bPdx / 9.0, bPdy / 9.0) : matTexGrad(MAT_NOISE, (vB + bSeed) / 5.0, bDx / 5.0, bDy / 5.0);
+  vec4 bMac = vec4(0.546, 0.487, 0.469, 0.5);         // its mean, for glass, signs, solar panels, and where it has shrunk to a few pixels
+  float bSee = bType == ${SOLID.GLASS}.0 || bType == ${SOLID.SIGN}.0 || bType == ${SOLID.SOLAR}.0 ? 0.0 : smoothstep(0.9, 0.6, bM);
+  if (bSee > 0.0) {
+    bool level = bType == ${SOLID.TILE}.0 || bType == ${SOLID.RIDGE}.0 || bType == ${SOLID.GRAVEL}.0 || bType == ${SOLID.PAVE}.0 || bType == ${SOLID.PATH}.0;
+    vec2 at = level ? bPlace / 9.0 : (vB + bSeed) / 5.0;
+    bMac = mix(bMac, matTexGrad(MAT_NOISE, at, level ? bPdx / 9.0 : bGx / 5.0, level ? bPdy / 9.0 : bGy / 5.0), bSee);
+  }
   if (bType == ${SOLID.TILE}.0 || bType == ${SOLID.RIDGE}.0) {
     // Barrel tiles: rounded across the slope, overlapping down it.
     bool field = bType == ${SOLID.TILE}.0;
@@ -100,7 +115,11 @@ ${tex.lib.glsl}${HASH}${SIGN_GLSL}`,
     #endif
     c *= 0.95;
   } else if (bType == ${SOLID.GRAVEL}.0) {             // felt in strips a metre wide, or gravel; dust that rain has left where it stood
-    vec4 m = matTexGrad(MAT_CONCRETE, bPlace / 4.0, bPdx / 4.0, bPdy / 4.0);
+    vec4 m = vec4(${MEANS.concrete[0]}, 0.0, 0.5, 0.5);
+    #if DETAIL > 2
+      float grain = smoothstep(0.08, 0.05, bM);
+      if (grain > 0.0) m = mix(m, matTexGrad(MAT_CONCRETE, bPlace / 4.0, bPdx / 4.0, bPdy / 4.0), grain);
+    #endif
     c *= 0.74 + 0.36 * bMac.r + 0.45 * (m.r - 0.5);
     bool felt = mod(bSeed, 5.0) < 3.0;
     if (felt) {
@@ -129,8 +148,10 @@ ${tex.lib.glsl}${HASH}${SIGN_GLSL}`,
     c = mix(c, c * vec3(0.60, 0.62, 0.52), 0.5 * smoothstep(0.55, 0.75, bMac.b));
     bRough = 0.8;
   } else if (bType == ${SOLID.METAL}.0) {
-    #if DETAIL > 1
-      vec4 m = matTexGrad(MAT_RIBBED, vB / 1.8, bDx / 1.8, bDy / 1.8);
+    #if DETAIL > 2
+      vec4 m = vec4(${MEANS.ribbed.join(', ')}, 0.5, 0.5);
+      float ribs = smoothstep(0.17, 0.11, bM);
+      if (ribs > 0.0) m = mix(m, matTexGrad(MAT_RIBBED, vB / 1.8, bGx / 1.8, bGy / 1.8), ribs);
       c *= 1.0 + 0.9 * (m.r - 0.55);
       bTilt = -matSlope(m) * 0.9 * smoothstep(0.09, 0.03, max(bPx.x, bPx.y));
     #else
@@ -183,7 +204,8 @@ ${tex.lib.glsl}${HASH}${SIGN_GLSL}`,
     #if DETAIL > 0
       float scale = size / 128.0;
       vec2 cell = vec2(128.0 * mod(vLook.z, 8.0), 1280.0 + 128.0 * floor(vLook.z / 8.0));
-      float mark = bSharp(bSignRead(cell + clamp(vec2(vB.x, size - vB.y) / scale, 2.0, 126.0), vec2(bDx.x, -bDx.y) / scale, vec2(bDy.x, -bDy.y) / scale), bPx.x / scale);
+      float mark = 0.16;                               // share of an icon in its plate
+      if (bM < 0.12) mark = bSharp(bSignRead(cell + clamp(vec2(vB.x, size - vB.y) / scale, 2.0, 126.0), vec2(bDx.x, -bDx.y) / scale, vec2(bDy.x, -bDy.y) / scale), bPx.x / scale);
       vec2 e = abs(vB - 0.5 * size) - 0.5 * size + 0.022;
       float rim = step(0.0, max(e.x, e.y));
       vec3 ink = dot(c, vec3(0.33)) > 0.35 ? vec3(0.05, 0.07, 0.10) : vec3(0.88, 0.84, 0.70);
@@ -204,8 +226,10 @@ ${tex.lib.glsl}${HASH}${SIGN_GLSL}`,
     c *= 0.82 + 0.25 * bMac.b;
     bRough = 0.55;
   } else {
-    #if DETAIL > 1
-      vec4 m = matTexGrad(MAT_PLASTER, (vB + bSeed) / 2.4, bDx / 2.4, bDy / 2.4);
+    #if DETAIL > 2
+      float grain = smoothstep(0.045, 0.030, bM);
+      vec4 m = vec4(0.5);
+      if (grain > 0.0) m = mix(m, matTexGrad(MAT_PLASTER, (vB + bSeed) / 2.4, bGx / 2.4, bGy / 2.4), grain);
       c *= 1.0 + 0.45 * (m.r - 0.5) - 0.10 * smoothstep(0.5, 0.8, bMac.r);
       bTilt = -matSlope(m) * 0.6 * bClose;
     #else
@@ -310,17 +334,23 @@ varying vec3 vKit; varying vec3 vKitN; flat varying vec4 vKitTint; flat varying 
   vKit = vec3(transformed.xy, position.z); vKitN = normal; vKitTint = vec4(pow(iTint.rgb, vec3(2.2)), iTint.a); vKitLook = iLook;`,
     fragmentHead: `
 varying vec3 vKit; varying vec3 vKitN; flat varying vec4 vKitTint; flat varying vec4 vKitLook;
-${tex.lib.glsl}`,
+${tex.lib.glsl}${HASH}`,
     fragmentColor: `
   vec3 c = vKitTint.rgb;
   float bRough = 0.8;
   vec2 bUv = abs(vKitN.z) > 0.5 ? vKit.xy : abs(vKitN.x) > 0.5 ? vKit.zy : vKit.xz;
   vec2 bTilt = vec2(0.0);
   float bPx = max(fwidth(vKit.y), 0.002);
+  vec2 bKx = dFdx(bUv), bKy = dFdy(bUv);
+  bLean(bKx, bKy, 4.0);
   if (vKitLook.x < 0.5) {
-    vec4 m = matTex(MAT_CONCRETE, bUv / 1.3 + vKitLook.y);
-    c *= 1.0 + 0.7 * (m.r - 0.5);
-    bTilt = -matSlope(m) * 0.5 * smoothstep(0.02, 0.006, bPx);
+    float grain = smoothstep(0.024, 0.016, bPx);        // stone is read within 15 m or so
+    c *= ${(1 + 0.7 * (MEANS.concrete[0] - 0.5)).toFixed(3)};
+    if (grain > 0.0) {
+      vec4 m = matTexGrad(MAT_CONCRETE, bUv / 1.3 + vKitLook.y, bKx / 1.3, bKy / 1.3);
+      c *= 1.0 + 0.7 * (m.r - ${MEANS.concrete[0]}) * grain;
+      bTilt = -matSlope(m) * 0.5 * smoothstep(0.02, 0.006, bPx);
+    }
   } else if (vKitLook.x < 1.5) {
     float slat = fract(vKit.y / 0.062);
     float near = smoothstep(0.04, 0.012, bPx) * step(0.5, abs(vKitN.z));

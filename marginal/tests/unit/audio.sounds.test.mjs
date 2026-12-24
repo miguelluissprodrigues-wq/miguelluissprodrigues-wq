@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Bank, FIRST, SOUNDS, render } from '../../src/audio/bank/index.js';
 import { ENGINES, ENGINE_OF, firingRate, layerSpeeds, layerWeights, renderEngine } from '../../src/audio/bank/engines.js';
-import { HORN_OF } from '../../src/audio/bank/road.js';
-import { BEDS, DARK, PEOPLE, TRAFFIC, ambienceMix, curve } from '../../src/audio/ambience.js';
+import { HORN_OF, phased } from '../../src/audio/bank/road.js';
+import { BEDS, DARK, PEOPLE, Place, TRAFFIC, ambienceMix, curve } from '../../src/audio/ambience.js';
 import { strokes } from '../../src/audio/town.js';
 import { GROUND } from '../../src/audio/cars.js';
-import { describe as look, filter, finish, noise, spectrum } from '../../src/audio/synth/dsp.js';
+import { describe as look, filter, finish, noise, spectrum, work } from '../../src/audio/synth/dsp.js';
 import { impulseResponse } from '../../src/audio/synth/space.js';
 import { VEHICLES } from '../../src/content/vehicles.js';
 import { STRINGS } from '../../src/audio/strings.js';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { loadFromDisk } from '../lib/node-world.mjs';
 
 const classes = JSON.parse(readFileSync(new URL('../../tools/pipeline/overrides/classes.json', import.meta.url)));
 
@@ -36,6 +37,20 @@ test('sounds are made in small slices, and only once', async () => {
   assert.equal(bank.pending, 0); bank.get('gull', 3); assert.equal(jobs.length, 3, 'a job that was dropped is asked for again');
   let steps = 0; for (const x of render('surf')) { void x; steps++; } assert.ok(steps > 100);
   for (const n of FIRST) assert.ok(SOUNDS[n], n);
+});
+
+test('no slice of a job does too much: counted in samples, not in time', () => {
+  // 450 000 samples of multiplying and adding are some 1 ms on a slow machine; `murmur` once did 640 000 in one slice.
+  for (const name of Object.keys(SOUNDS)) { const g = render(name); let most = 0; for (;;) { const before = work.done; const r = g.next(); most = Math.max(most, work.done - before); if (r.done) break; } assert.ok(most > 0 && most < 450e3, `${name}: ${most}`); }
+  // The one loop outside the toolkit: its function is asked at most once per sample of a block between two yields.
+  let asked = 0; let most = 0; const b = new Float32Array(120000); for (const x of phased(b, 24000, () => { asked++; return 600; }, [[1, 1]])) { void x; most = Math.max(most, asked); asked = 0; } assert.ok(Math.max(most, asked) <= 4096, String(most));
+});
+
+test('the takes of a sound differ', () => {
+  for (const [name, s] of Object.entries(SOUNDS)) {
+    const takes = Array.from({ length: s.variants || 1 }, (_, i) => finish(render(name, i))[0]);
+    for (let i = 0; i < takes.length; i++) for (let j = i + 1; j < takes.length; j++) { const [a, b] = [takes[i], takes[j]]; let ab = 0; let aa = 0; let bb = 0; for (let k = 0; k < Math.min(a.length, b.length); k++) { ab += a[k] * b[k]; aa += a[k] * a[k]; bb += b[k] * b[k]; } assert.ok(ab / Math.sqrt(aa * bb) < 0.9, `${name}: takes ${i} and ${j}`); }
+  }
 });
 
 test('every class of vehicle has an engine and a horn, every surface a ground', () => {
@@ -79,6 +94,22 @@ test('the ambience follows place, hour and weather', () => {
   assert.ok(ambienceMix(HILLS, at(15)).cicadas > 0.5); assert.equal(ambienceMix(HILLS, at(23)).cicadas, 0); assert.equal(ambienceMix(BAY, at(15)).cicadas, 0); assert.ok(ambienceMix(HILLS, at(15, { rain: 0.8 })).cicadas === 0);
   assert.ok(ambienceMix(HILLS, at(23)).crickets > 0.4); assert.equal(ambienceMix(HILLS, at(12)).crickets, 0); assert.ok(ambienceMix(HILLS, at(12, { wind: 9 })).pines > 0.4); assert.equal(ambienceMix(BAY, at(12)).pines, 0);
   assert.equal(ambienceMix(BAY, at(12)).rain, 0); assert.ok(ambienceMix(BAY, at(12, { rain: 0.8 })).rain > 0.6);
+});
+const real = existsSync(new URL('../../data/manifest.json', import.meta.url));
+test('real world: the place itself, squares are stone and suburbs are gardens', { skip: !real && 'data/ does not exist' }, async () => {
+  const world = await loadFromDisk('data/');
+  const around = async (x, z) => {
+    const p = new Place(world, null); const tiles = []; for (const dx of [-90, 0, 90]) for (const dz of [-90, 0, 90]) { const t = world.tileAt(x + dx, z + dz); if (world.hasTile(t.ix, t.iz)) tiles.push(world.loadTile(t.ix, t.iz)); }
+    await Promise.all(tiles); p.look(x, z, true); return p;
+  };
+  for (const [x, z] of [[25, 191], [-47, 224], [73, 148]]) {
+    const p = await around(x, z); assert.ok(p.green < 0.15, `square ${x}, ${z}: green ${p.green}`); assert.ok(p.town > 0.8);
+    const day = ambienceMix(p, at(15)); const night = ambienceMix(p, at(22)); assert.ok(day.cicadas < 0.1 * day.murmur && night.crickets < 0.15 * night.murmur, `${day.cicadas} ${night.crickets} ${night.murmur}`);
+  }
+  { const p = await around(-108, -188); assert.ok(p.green < 0.25, `café: ${p.green}`); const m = ambienceMix(p, at(15)); assert.ok(m.cicadas < 0.5 * m.murmur, `${m.cicadas} ${m.murmur}`); }
+  for (const [name, x, z] of [['Quinta da Marinha', -2600, -300], ['Birre', -2200, -1500], ['the hills', -4500, -3000]]) { const p = await around(x, z); assert.ok(p.green > 0.6, `${name}: green ${p.green}`); assert.ok(ambienceMix(p, at(22)).crickets > 0.5, name); }
+  // The bay is heard from the forecourt of the station, 180 m from the water.
+  const p = await around(world.anchor('spawn.default').x, world.anchor('spawn.default').z); const m = ambienceMix(p, at(15)); assert.ok(m.surf > 0.1 && m.lap > 0.01, `${p.sea} m: surf ${m.surf}, lap ${m.lap}`);
 });
 test('curves of the day', () => { assert.ok(curve(TRAFFIC, 8.5) > 0.99 && curve(TRAFFIC, 3) < 0.1 && curve(PEOPLE, 20.5) > 0.99 && curve(DARK, 23) > 0.95 && curve(DARK, 12) === 0); assert.ok(Math.abs(curve(TRAFFIC, 23.999) - curve(TRAFFIC, 0)) < 0.01); });
 test('bells', () => { assert.equal(strokes(12), 12); assert.equal(strokes(13), 1); assert.equal(strokes(22), 10); assert.equal(strokes(3), 0); assert.equal(strokes(23), 0); });

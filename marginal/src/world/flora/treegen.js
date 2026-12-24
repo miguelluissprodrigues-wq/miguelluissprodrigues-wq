@@ -28,6 +28,8 @@ const RIDGES = bark(CELL.bark, 'ridges');
 const MOTTLED = bark(CELL.barkPale, 'mottled');
 const RINGS = bark(CELL.bark, 'rings');
 const SCARS = bark(CELL.barkPalm, 'scars');
+/** Added to the cell of a leaf: the holes between the leaves are not cut out. */
+const SOLID = 32;
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smooth = (a, b, v) => {
@@ -68,14 +70,14 @@ class Mesh {
     return a + (b - a) * this.rng();
   }
 
-  /** Card count for the detail level. */
+  /** Card count for the detail level: close by all of them, else a core fills the gaps. */
   many(n) {
-    return this.high ? n : Math.max(3, Math.round(n * (this.shade ? 0.34 : 0.4)));
+    return this.close ? n : Math.max(3, Math.round(n * (this.high ? 0.6 : this.shade ? 0.34 : 0.4)));
   }
 
   /** Card size: fewer cards are larger. */
   big(s) {
-    return this.high ? s : s * (this.shade ? 1 : 1.45);
+    return this.close || this.shade ? s : s * (this.high ? 1.1 : 1.45);
   }
 
   /** Begin a card that shrinks to `p`. The order in which cards go is spread evenly, whatever their number. */
@@ -227,6 +229,51 @@ class Mesh {
     }
   }
 
+  /**
+   * The dark inside of a mass of leaves: eight solid triangles that hide the cards behind it before they are shaded. They
+   * go like a card, first of all, when the level of the plant fades.
+   */
+  core(c, rad, cell, c1, c2, { under = -1, share = 0.62 } = {}) {
+    if (!this.high) return;
+    this.pin = [c[0], c[1], c[2], 0.98];
+    const base = this.cell.length;
+    for (const n of [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) {
+      const u = 2 + 2 * n[0];
+      const v = 2 + 2 * n[2];
+      const far = n[1] < 0 ? Math.min(share, 0.6 * -under) : share;       // no lower than the leaves hang
+      this.vertex([0, 1, 2].map((k) => c[k] + n[k] * rad[k] * far), n, u, v, cell + SOLID, c1.map((v) => 0.8 * v), n[1] > 0 ? 0.6 : 0.4, c2, 0.3);
+    }
+    for (let i = 0; i < 4; i++) this.idx.push(base + i, base + 4, base + (i + 1) % 4, base + i, base + (i + 1) % 4, base + 5);
+  }
+
+  /**
+   * Leaves in the order they are drawn: cores first, then the cards from the outside of the crown inwards, so that those on the
+   * near side hide what is behind them.
+   */
+  outsideIn() {
+    const { idx, card, wood } = this;
+    const box = [Infinity, -Infinity];
+    let wide = 0.01;
+    const cards = new Map();
+    for (let i = wood; i < idx.length; i += 3) {
+      const o = 4 * idx[i];
+      const key = card.slice(o, o + 4).join();
+      if (!cards.has(key)) {
+        cards.set(key, { at: card.slice(o, o + 3), last: card[o + 3], list: [] });
+        box[0] = Math.min(box[0], card[o + 1]);
+        box[1] = Math.max(box[1], card[o + 1]);
+        wide = Math.max(wide, Math.hypot(card[o], card[o + 2]));
+      }
+      cards.get(key).list.push(idx[i], idx[i + 1], idx[i + 2]);
+    }
+    const mid = (box[0] + box[1]) / 2;
+    const half = Math.max(0.01, (box[1] - box[0]) / 2);
+    for (const c of cards.values()) c.out = c.last === 0.98 ? 9 : Math.hypot(c.at[0] / wide, c.at[2] / wide, (c.at[1] - mid) / half);
+    const sorted = [...cards.values()].sort((a, b) => b.out - a.out);
+    idx.length = wood;
+    for (const c of sorted) for (const v of c.list) idx.push(v);
+  }
+
   /** Arching strip (palm frond, tier branch): from p, compass `a`, start pitch, `droop` over its length. */
   strip(p, a, len, width, pitch, droop, cell, c1, c2, { steps = this.high ? 4 : this.shade ? 2 : 3, fold = 0.35, ao = 0.9, flutter = 1, taper = null } = {}) {
     const side = [-Math.sin(a), 0, Math.cos(a)];
@@ -339,6 +386,7 @@ class Mesh {
   }
 
   done() {
+    if (!this.shade) this.outsideIn();
     const position = new Float32Array(this.p);
     let r = 0; let y0 = Infinity; let y1 = -Infinity;
     for (let i = 0; i < position.length; i += 3) {
@@ -406,7 +454,10 @@ function crownOf(m, clusters, from, dims, hue, leaf, { r0 = 0.45, r1 = 0.12, woo
   const shape = { ...leaf };
   if (!m.close) {
     m.wood = m.idx.length;
-    for (const c of clusters) m.leaves(c.p, c.r, { c1, c2, ...shape, ...(c.leaf || {}) });
+    for (const c of clusters) {
+      m.core(c.p, c.r, shape.cell, c1, c2, { under: shape.under });
+      m.leaves(c.p, c.r, { c1, c2, ...shape, ...(c.leaf || {}) });
+    }
     return;
   }
   // Close to the camera every mass of leaves is a set of sprays at the ends of twigs, with gaps between them.
@@ -425,8 +476,9 @@ function crownOf(m, clusters, from, dims, hue, leaf, { r0 = 0.45, r1 = 0.12, woo
     }
   });
   m.wood = m.idx.length;
+  for (const c of clusters) m.core(c.p, c.r, shape.cell, c1, c2, { under: shape.under, share: 0.5 });
   const size = leaf.size * 0.5;
-  const n = Math.round((leaf.n * 4 * 0.95) / twigs);
+  const n = Math.round((leaf.n * 4 * 0.72) / twigs);
   for (const s of sprays) m.leaves(s.p, s.r, { c1, c2, ...shape, n, size, face: (leaf.face ?? 0.6) * 0.7, under: -0.85, parent: s.parent });
 }
 
@@ -699,6 +751,7 @@ const MAKERS = {
     const crown = { y0: 0, y1: H, r: R };
     const leaf = { cell: CELL.bougain, c1: hue[0], c2: hue[1], crown };
     const clusters = ringed(m, [[6, R * 0.52, H * 0.31, [R * 0.45, H * 0.34, R * 0.45]], [3, R * 0.3, H * 0.66, [R * 0.44, H * 0.3, R * 0.44]]], 0.16);
+    for (const c of clusters) m.core(c.p, c.r, leaf.cell, hue[0], hue[1]);
     for (const c of clusters) m.leaves(c.p, c.r, { ...leaf, n: m.close ? 64 : 17, size: m.close ? 0.23 : 0.42, under: -0.85, face: m.close ? 0.45 : 0.6 });
   },
 
@@ -908,7 +961,26 @@ function curtain(m, { height: H, crownR: R }, hue, cell) {
 function mound(m, { height: H, crownR: R }, hue, { rows, ...leaf }) {
   m.wood = 0;
   const clusters = ringed(m, rows.map(([n, dist, y, r, h]) => [n, R * dist, H * y, [R * r, H * h, R * r]]), 0.12);
-  for (const c of clusters) m.leaves(c.p, c.r, { under: -0.8, face: 0.6, ...leaf, c1: hue[0], c2: hue[1], crown: { y0: 0, y1: H, r: R } });
+  for (const c of clusters) {
+    m.core(c.p, c.r, leaf.cell, hue[0], hue[1], { share: 0.6 });
+    m.leaves(c.p, c.r, { under: -0.8, face: 0.6, ...leaf, c1: hue[0], c2: hue[1], crown: { y0: 0, y1: H, r: R } });
+  }
+}
+
+/** Farthest that a plant reaches from its axis below a height. */
+export function widthBelow({ position, index }, height) {
+  let wide = 0;
+  for (let i = 0; i < index.length; i++) {
+    const a = 3 * index[i];
+    const b = 3 * index[i % 3 === 2 ? i - 2 : i + 1];
+    const below = position[a + 1] < height;
+    if (below) wide = Math.max(wide, Math.hypot(position[a], position[a + 2]));
+    if (below === position[b + 1] < height) continue;
+    // The side of a triangle crosses the height.
+    const t = (height - position[a + 1]) / (position[b + 1] - position[a + 1]);
+    wide = Math.max(wide, Math.hypot(lerp(position[a], position[b], t), lerp(position[a + 2], position[b + 2], t)));
+  }
+  return wide;
 }
 
 /**

@@ -78,10 +78,11 @@ export class CascadeShadow extends SunLightShadow {
 
   /**
    * Set up the cascades of a tier.
-   * @param {{ mapSize: number, splits: number[], every: number[] }} o `mapSize` of one cascade; `every`: drawn each n-th frame
+   * @param {{ mapSize: number, splits: number[], every: number[], soft?: number }} o `mapSize` of one cascade; `every`: drawn each
+   *   n-th frame; `soft`: how many cascades, from the near one on, are read with the filter instead of a single comparison
    * @param {number} maxTexture largest texture side of the device
    */
-  configure({ mapSize, splits, every }, maxTexture = 8192) {
+  configure({ mapSize, splits, every, soft = splits.length }, maxTexture = 8192) {
     const count = splits.length;
     const size = Math.min(mapSize, Math.floor(maxTexture / count));
     this.mapSize.set(size, size);
@@ -89,6 +90,7 @@ export class CascadeShadow extends SunLightShadow {
     this.every = every;
     this._frameExtents.set(count, 1);
     this.camera.far = splits[count - 1];
+    this.radius = soft;                                // reaches the shader as `shadowRadius`
     this._radii.fill(0);
     for (let i = 0; i < CASCADES; i++) if (i >= count) this._cascadeData[i].set(0, 0, 0, 0);
     this._stale = true;

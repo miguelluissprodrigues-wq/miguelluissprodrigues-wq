@@ -1,15 +1,19 @@
 /**
  * The façade shader: one material for all walls. Walls are flat quads; bytes in their vertices say how storeys and bays run.
  *
- * `detail`: 0 distant (LOD1), 1 near on Low, 2 near on Medium, 3 near on High and Ultra.
+ * `detail`: 0 distant (LOD1), 1 near on Low, 2 near on Medium, 3 near on High, 4 near on Ultra.
  * From 2: relief in the light, weathering, recessed openings, panes that mirror the houses opposite, shops with rooms.
- * From 3: rooms behind every window, a second read for streaks, number plates.
+ * From 3: relief and streaks at once, rooms behind every window, number plates. 4: rooms and relief further away, finer grazing reads.
+ *
+ * Cost (docs/systems/buildings.md): façades fill the screen in town, so a pixel reads as little as it can. What fills the bay is worked
+ * out first; behind a pane or a door leaf the wall is not read, a pane without a room is not either, and a layer that has shrunk below what
+ * a pixel shows gives way to its mean (`REACH`, `MEANS`) and is no longer read. tests/e2e/buildings.cost.mjs counts the reads.
  *
  * Texture units of its own: `uMatlib` (surfaces, src/gfx/matlib), `uBldPict` (tile designs and rooms), `uBldSigns`, `uEnvMap`.
  */
 import { ACCENTS } from './palette.js';
 import { OPENING, ROOM_GLSL, openingGlsl, SHOP_GLSL, STONE_STYLES } from './openings.js';
-import { ROOM, ROOM_BACK, SIGNS, TILE_DESIGNS, TRADES } from './pictures.js';
+import { ROOM, ROOM_BACK, SIGNS, TILE_DESIGNS, TILE_MEANS, TRADES } from './pictures.js';
 
 /** Bits of `aLook.z` of a wall. */
 export const WALL = { SHOP: 1, GEOMETRY: 2, BLANK: 4, CLOSED: 8, NOCROWN: 16, DADO: 32 };
@@ -19,7 +23,28 @@ float bHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973))
 // Share of a pixel of width w at distance x from the middle that lies in a band of the given half width.
 float bBand(float x, float h, float w) { return clamp((h - abs(x)) / w + 0.5, 0.0, 1.0) * min(1.0, 2.0 * h / w); }
 float bRect(vec2 p, vec2 h, vec2 w) { return bBand(p.x, h.x, w.x) * bBand(p.y, h.y, w.y); }
+// Makes the footprint of a read at most k times longer than wide: on surfaces seen from the side the filter takes that many samples.
+void bLean(inout vec2 x, inout vec2 y, float k) {
+  float a = dot(x, x) + 1e-12, b = dot(y, y) + 1e-12;
+  x *= sqrt(max(1.0, b / (k * k * a)));
+  y *= sqrt(max(1.0, a / (k * k * b)));
+}
 `;
+
+/**
+ * Where layers end, in metres of wall across a pixel, [gone, whole]; a phone held level has about 1.1 mm a pixel for every metre of distance.
+ * grain: plaster and roughcast; blocks: ashlar, rubble, bricks, ribs; tiles, letters; home, shop: rooms; street: houses mirrored in a pane;
+ * front: the furniture in a room; lean: most times a read is longer than wide on a wall seen from the side (samples of the filter).
+ */
+export const REACH = {
+  0: { stains: [0.60, 0.40], letters: [0.16, 0.10], tiles: [0.16, 0.10] },
+  1: { stains: [0.60, 0.40], letters: [0.16, 0.10], tiles: [0.16, 0.10] },
+  2: { stains: [0.60, 0.40], letters: [0.14, 0.09], tiles: [0.14, 0.09], grain: [0.020, 0.012], blocks: [0.13, 0.08], shop: [0.040, 0.030], street: [0.06, 0.04], front: [0.028, 0.020], lean: 2 },
+  3: { stains: [0.60, 0.40], letters: [0.16, 0.10], tiles: [0.16, 0.10], grain: [0.070, 0.045], blocks: [0.17, 0.11], home: [0.030, 0.022], shop: [0.052, 0.040], street: [0.08, 0.05], front: [0.026, 0.018], lean: 4 },
+  4: { stains: [0.60, 0.40], letters: [0.16, 0.10], tiles: [0.16, 0.10], grain: [0.10, 0.07], blocks: [0.22, 0.15], home: [0.050, 0.040], shop: [0.060, 0.050], street: [0.12, 0.08], front: [0.040, 0.030], lean: 8 },
+};
+/** Means of the layers a wall reads (R, G; the slopes of a whole layer are level), measured from the drawn library. */
+export const MEANS = { plaster: [0.497, 0.015], roughcast: [0.442, 0], flaked: [0.482, 0.181], ashlar: [0.448, 0.108], rubble: [0.491, 0.372], ribbed: [0.525, 0.005], concrete: [0.468, 0.129], stains: [0.196, 0.347, 0.003, 0.506] };
 
 const vec = (values) => values.map((v) => (Number.isInteger(v) ? v + '.0' : String(v))).join(', ');
 
@@ -37,6 +62,9 @@ export function wallShader(ctx, tab, tex, detail) {
   const { gfx, world } = ctx;
   const style = world.ids.style;
   const u = gfx.uniforms;
+  const far = REACH[detail];
+  const fade = (name, by = 'bM') => (far[name] ? `smoothstep(${vec(far[name])}, ${by})` : '0.0');
+  const mean = (name) => `vec4(${vec(MEANS[name])}${MEANS[name].length < 4 ? ', 0.5, 0.5' : ''})`;
   const is = (...names) => names.map((n) => `bStyle == ${style[n]}.0`).join(' || ');
   return {
     key: 'buildings.wall' + detail,
@@ -58,12 +86,17 @@ uniform float uNight; uniform samplerCube uEnvMap; uniform vec3 uSunDir; uniform
 uniform sampler2DArray uBldPict; uniform vec4 uKit;
 ${tex.lib.glsl}${HASH}${openingGlsl(style)}${SHOP_GLSL}${ROOM_GLSL}${SIGN_GLSL}
 vec2 bDx; vec2 bDy;                                     // screen derivatives of vB, taken once, before any branch
+vec2 bGx; vec2 bGy;                                     // the same for wall layers and rooms: at most "lean" times longer than wide
+float bM;                                               // metres of wall across a pixel, the longer way
+const vec2 bTileMean[8] = vec2[8](${TILE_MEANS.map((m) => `vec2(${vec(m)})`).join(', ')});
 vec2 bTilt = vec2(0.0);                                 // slope of the wall: along it, upwards
 vec3 bInk(float k) { return k < 0.5 ? vec3(0.030, 0.095, 0.33) : k < 1.5 ? vec3(0.05, 0.19, 0.42) : k < 2.5 ? vec3(0.045, 0.19, 0.12) : k < 3.5 ? vec3(0.42, 0.24, 0.05) : vec3(0.17, 0.08, 0.17); }
 // Glazed tiles, 14 cm: colour, and in w the share of joint. The design is one read; every tile hangs a little differently.
 vec4 bTiles(vec2 p, float design, float inks, float fine) {
   vec2 q = p / 0.28;
-  vec4 t = textureGrad(uBldPict, vec3(q, design), bDx / 0.28, bDy / 0.28);
+  float seen = ${fade('tiles')};
+  vec2 t = bTileMean[int(design + 0.5)];
+  if (seen > 0.0) t = mix(t, textureGrad(uBldPict, vec3(q, design), bGx / 0.28, bGy / 0.28).rg, seen);
   vec2 id = floor(p / 0.14);
   float h = bHash(id + inks);
   vec3 c = mix(vec3(0.70, 0.74, 0.73), bInk(floor(mod(inks, 5.0))), clamp(t.r, 0.0, 1.0) * 0.86);
@@ -91,11 +124,17 @@ vec3 bStreet(vec3 r, vec3 n, vec3 t, float level, float seed, vec3 sky) {
   float roof = 4.6 + 6.5 * h;
   vec2 f = vec2(fract(along), high);
   vec3 paint = mix(vec3(0.72, 0.66, 0.55), h > 0.7 ? vec3(0.62, 0.38, 0.26) : h > 0.45 ? vec3(0.70, 0.56, 0.28) : vec3(0.78, 0.76, 0.70), 0.8);
-  vec2 w = abs(vec2(fract(f.x * 3.0), fract(high / 3.0 + 0.1)) - 0.5);
-  float hole = smoothstep(0.24, 0.18, w.x) * smoothstep(0.30, 0.24, w.y) * step(0.4, high);
+  #if DETAIL > 2
+    vec2 w = abs(vec2(fract(f.x * 3.0), fract(high / 3.0 + 0.1)) - 0.5);
+    float hole = smoothstep(0.24, 0.18, w.x) * smoothstep(0.30, 0.24, w.y) * step(0.4, high);
+  #else
+    float hole = 0.12 * step(0.4, high);                // on Medium the houses opposite have no windows, only their mean
+  #endif
   vec3 light = uSkyColor * 0.75 + uKeyColor * (0.26 * max(dot(uKeyDir, -n), 0.0));
   vec3 house = paint * (1.0 - 0.8 * hole) * light;
+  #if DETAIL > 2
   house += vec3(1.0, 0.62, 0.28) * hole * step(bHash(vec2(id + floor(f.x * 3.0) * 7.0, floor(high / 3.0 + 0.1))), 0.35 * uNight) * 0.4;
+  #endif
   vec3 tiles = vec3(0.40, 0.15, 0.07) * (uSkyColor * 0.8 + uKeyColor * 0.12);
   house = mix(house, tiles, smoothstep(-soft, soft, high - roof));
   float down = max(-r.y, 0.0) * far / max(level + 0.01, 0.4);                       // 1 where the ray meets the road before the houses
@@ -106,7 +145,7 @@ vec3 bStreet(vec3 r, vec3 n, vec3 t, float level, float seed, vec3 sky) {
 }
 // A room seen from a pane. at: x from the middle of the room, y above its floor; rd: along the wall, up, inwards.
 // The back wall is a picture, so is what stands before it; side walls, floor and ceiling are plain. lamp: light of the room.
-vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 dy, vec3 lamp, vec3 day, float cell) {
+vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 dy, vec3 lamp, vec3 day, float cell, float front) {
   rd.xy = mix(rd.xy, vec2(rd.x < 0.0 ? -1e-3 : 1e-3, rd.y < 0.0 ? -1e-3 : 1e-3), step(abs(rd.xy), vec2(1e-3)));
   vec3 to = vec3((sign(rd.x) * size.x - at.x) / rd.x, ((rd.y > 0.0 ? size.y : 0.0) - at.y) / rd.y, size.z / rd.z);
   float t = min(to.x, min(to.y, to.z));
@@ -123,8 +162,8 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   // Furniture on a plane in the room.
   float zf = wide < 3.3 && size.z < 4.5 ? size.z * 0.62 : 1.0;
   vec3 q = vec3(at, 0.0) + rd * (zf / rd.z);
-  if (zf / rd.z < t && q.y < 1.5) {
-    vec4 f = textureGrad(uBldPict, vec3(-flip * q.x / wide + 0.5, ${vec([1 - ROOM_BACK - 0.012])} * clamp(q.y / 1.5, 0.0, 1.0) + 0.004, layer), dx * k, dy * k);
+  if (front > 0.0 && zf / rd.z < t && q.y < 1.5) {
+    vec4 f = textureGrad(uBldPict, vec3(-flip * q.x / wide + 0.5, ${vec([1 - ROOM_BACK - 0.012])} * clamp(q.y / 1.5, 0.0, 1.0) + 0.004, layer), dx * k, dy * k) * front;
     vec3 fl = lamp / (1.0 + 0.55 * dot(q - vec3(0.0, size.y - 0.4, size.z * 0.5), q - vec3(0.0, size.y - 0.4, size.z * 0.5))) + day * exp(-0.5 * zf);
     c = c * (1.0 - f.a) + f.rgb * f.rgb * fl;
   }
@@ -143,8 +182,13 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   float bLow = floor(vMore.z / 16.0);
   bDx = dFdx(vB); bDy = dFdy(vB);
   vec2 bPx = max(abs(bDx) + abs(bDy), vec2(0.002));
-  float bFine = smoothstep(0.35, 0.08, max(bPx.x, bPx.y));        // 1 near, 0 where centimetres are lost
-  float bClose = smoothstep(0.045, 0.012, max(bPx.x, bPx.y));     // 1 where the relief of plaster can be seen
+  bM = max(bPx.x, bPx.y);
+  bGx = bDx; bGy = bDy;
+  #if DETAIL > 1
+    bLean(bGx, bGy, ${vec([far.lean || 1])});
+  #endif
+  float bFine = smoothstep(0.24, 0.08, bM);                      // 1 near, 0 where centimetres are lost
+  float bClose = smoothstep(0.045, 0.012, bM);                   // 1 where the relief of plaster can be seen
   float bUp = (bF - 1.0) * bFh;
   float bK, bY;                                      // storey, height above its floor
   float bH = bFh;                                    // height of the storey
@@ -168,14 +212,34 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   bool bOld = ${is('plain', 'traditional', 'azulejo', 'stone')};
   if (!bOld || bShop) bAge *= 0.7;                    // shops look after their front
 
+  // --- what fills this bay (openings.js), before anything is read: behind a pane or a leaf there is no wall to look at
+  bool bCurtain = (${is('glass')}) && !bBlank && vB.y > 0.0 && bLevel > 0.0;
+  bool bBay = !bCurtain && !bBlank && bN > 0.5 && bCol >= 0.0 && bCol < bN && vB.y > 0.0 && bLevel > 0.0 && bK >= bLow;
+  bool balcony = false, door = false, garage = false, shop = false, entry = false;
+  float period = floor(vMore.y / 16.0), phase = mod(floor(vMore.y / 4.0), 4.0), run = mod(vMore.y, 4.0);
+  float run0 = oRun, runN = oBays, trade = oTrade, sill = 0.0, frame = 0.0, open = 0.0;
+  vec2 size = vec2(1.0), q = vec2(0.0), h = vec2(0.5);
+  if (bBay) {
+    vec4 win = uWindow[int(bStyle + 0.5)];
+    bRule(win.x, win.y, win.z, win.w, bStyle, bSeed, bW, bH, bF, bCol, bK, bLow, vLook.w, bShop ? 0.0 : vMore.w, bTrading ? 1.0 : 0.0, period, phase, run);
+    balcony = oKind == ${OPENING.BALCONY}.0; door = oKind == ${OPENING.DOOR}.0; garage = oKind == ${OPENING.GARAGE}.0; shop = oKind == ${OPENING.SHOP}.0;
+    entry = shop && bCol == oEntry;
+    if (entry) { oH += oSill - 0.02; oSill = 0.02; oW = min(oW, 1.5); }
+    size = vec2(oW, oH);
+    sill = oSill; frame = oFrame;
+    q = vec2(bX, bY - sill - size.y * 0.5);
+    h = size * 0.5;
+    open = bRect(q, h, bPx);
+    // Far away the window is less than a pixel: its share of the bay.
+    open = mix(open, size.x * size.y / (bW * bH), smoothstep(0.35, 0.9, max(bPx.x / bW, bPx.y / bH)));
+  }
+  bool bHid = bCurtain || open > 0.999;               // nothing of the wall in this pixel
+
   // --- the wall itself
   vec2 bP = vec2(vB.x + bSeed * 0.731, bLevel);
-  vec4 bSt = matTexGrad(MAT_STAINS, bP / 11.0, bDx / 11.0, bDy / 11.0);                 // streaks, damp, cracks, fine
-  #if DETAIL > 2
-    vec4 bMac = matTexGrad(MAT_NOISE, bP.yx / 13.0, bDx.yx / 13.0, bDy.yx / 13.0);         // large, large, medium, fine
-  #else
-    vec4 bMac = vec4(0.33 + 0.36 * bSt.g, bSt.a, 0.33 + 0.36 * bSt.g, bSt.a);
-  #endif
+  bool bTiled = (${is('azulejo')}) && bLevel > 0.9 && vB.y > 0.0 && !bBlank;      // tiled fronts; a tiled band around the ground floor of others
+  bool bBandOn = bDado && bLevel < 1.26 && bLevel > -0.6;
+  bool bRead = !bHid;                                 // are the streaks still to be read?
   float bKeep = 1.0;                                  // share of the paint that is dirty like a wall
   #if DETAIL > 1
     float bLayer = MAT_PLASTER, bSpan = 2.4, bDeep = 0.9;
@@ -187,7 +251,13 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
       else if (bAge > 0.42 && bStyle < 0.5) { bLayer = MAT_ROUGHCAST; bSpan = 1.6; }
     } else if (${is('villa')} && mod(bSeed, 3.0) < 1.0) { bLayer = MAT_ROUGHCAST; bSpan = 1.6; }
     if (bLevel < 0.0 && !(${is('glass')}) && mod(bSeed, 3.0) < 1.0) { bLayer = MAT_RUBBLE; bSpan = 2.4; }
-    vec4 bSurf = matTexGrad(bLayer, bP / bSpan, bDx / bSpan, bDy / bSpan);
+    bool bSmooth = bLayer == MAT_PLASTER || bLayer == MAT_ROUGHCAST;
+    vec4 bSurf = bLayer == MAT_FLAKED ? ${mean('flaked')} : bLayer == MAT_ASHLAR ? ${mean('ashlar')} : bLayer == MAT_RUBBLE ? ${mean('rubble')} : bLayer == MAT_ROUGHCAST ? ${mean('roughcast')} : bLayer == MAT_RIBBED ? ${mean('ribbed')} : bLayer == MAT_CONCRETE ? ${mean('concrete')} : ${mean('plaster')};
+    float bSee = bHid || bTiled || bBandOn ? 0.0 : bSmooth ? ${fade('grain')} : ${fade('blocks')};
+    if (bSee > 0.0) bSurf = mix(bSurf, matTexGrad(bLayer, bP / bSpan, bGx / bSpan, bGy / bSpan), bSee);
+    #if DETAIL == 2
+      bRead = bRead && bSee <= 0.0 && !bTiled && !bBandOn;                               // one read a wall: what it is made of near by, its streaks further away
+    #endif
     bTilt = -matSlope(bSurf) * bDeep * bClose;
     float bGrain = bSurf.r - 0.5;
     if (bLayer == MAT_PLASTER) {                     // cracks come with the years
@@ -197,6 +267,15 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   #else
     float bGrain = 0.0;
   #endif
+  vec4 bSt = ${mean('stains')};                       // streaks, damp, cracks, fine
+  {
+    float seen = bRead ? ${fade('stains')} : 0.0;
+    #if DETAIL == 2
+      if (bSmooth) seen *= smoothstep(0.020, 0.030, bM);
+    #endif
+    if (seen > 0.0) bSt = mix(bSt, matTexGrad(MAT_STAINS, bP / 11.0, bGx / 11.0, bGy / 11.0), seen);
+  }
+  vec4 bMac = vec4(0.33 + 0.36 * bSt.g, bSt.a, 0.33 + 0.36 * bSt.g, bSt.a);
   if (${is('stone')}) {
     #if DETAIL > 1
       wall *= 1.0 + 1.0 * bGrain;
@@ -214,7 +293,12 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   #if DETAIL > 1
     if (bLayer == MAT_FLAKED) {                      // plaster comes off low down, under the eave, and where the salt air reaches
       float weak = 0.55 * (bAge - 0.76) / 0.24 + 0.5 * smoothstep(1.7, 0.1, bLevel) + 0.25 * smoothstep(0.9, 0.0, vB.y) + 0.14 * smoothstep(26.0, 6.0, vGfxWorldPos.y);
-      float off = bSurf.g * smoothstep(0.52, 0.58, bMac.r * 0.75 + weak * 0.34);
+      #if DETAIL > 2
+        float patchy = 0.20 + bSt.g;
+      #else
+        float patchy = 0.55 + 0.24 * sin(0.9 * bP.x + 0.5 * bP.y) * sin(1.3 * bP.y - 0.4 * bP.x);      // no second read for where it comes off
+      #endif
+      float off = bSurf.g * smoothstep(0.52, 0.58, patchy * 0.75 + weak * 0.34);
       wall = mix(vTint.rgb * (1.0 + 0.55 * max(bGrain, -0.08)), mix(vec3(0.40, 0.37, 0.32), vec3(0.42, 0.21, 0.13), smoothstep(0.36, 0.52, bSurf.r)) * (0.5 + 1.1 * bSurf.r), off);
       bTilt *= mix(0.3, 1.0, off);
       bKeep = 1.0 - 0.6 * off;
@@ -225,9 +309,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
     if (bLevel < 0.0 && !(${is('glass')})) wall = mod(bSeed, 3.0) < 1.0 ? vec3(0.42, 0.385, 0.32) : wall * 0.93;
   #endif
   // Tiled fronts, with a border under the cornice; a tiled band around the ground floor of others.
-  bool bTiled = (${is('azulejo')}) && bLevel > 0.9 && vB.y > 0.0 && !bBlank;
-  bool bBandOn = bDado && bLevel < 1.26 && bLevel > -0.6;
-  if (bTiled || bBandOn) {
+  if ((bTiled || bBandOn) && !bHid) {
     float inks = floor(bSeed / 6.0), design = mod(bSeed, ${TILE_DESIGNS - 2}.0);
     vec2 p = vec2(vB.x, bLevel);
     float away = bTiled ? vB.y - 0.28 : 1.26 - bLevel;                                 // from the lower edge of the cornice, or the top of the band
@@ -289,7 +371,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   vec3 bBox = vec3(1.5, 2.6, 3.6);                     // half width, height and depth of the room
   float bVeil = 0.0;                                   // net curtain
   vec3 bBoard = vec3(0.0);                             // light of a lettered board
-  if (${is('glass')} && !bBlank && vB.y > 0.0 && bLevel > 0.0) {         // curtain wall
+  if (bCurtain) {                                      // curtain wall
     float slab = bBand(bY - 0.2, 0.32, bPx.y) + bBand(bY - bH, 0.12, bPx.y);
     float post = bBand(abs(bX) - bW * 0.5, 0.045, bPx.x);
     float frame = clamp(max(slab, post), 0.0, 1.0);
@@ -322,21 +404,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
     #endif
     bAt = vec2(vB.x - (group + 0.5) * 4.0 * bW, bY);
     bBox = vec3(2.0 * bW, bH - 0.1, 4.2);
-  } else if (!bBlank && bN > 0.5 && bCol >= 0.0 && bCol < bN && vB.y > 0.0 && bLevel > 0.0 && bK >= bLow) {
-    vec4 win = uWindow[int(bStyle + 0.5)];
-    float period = floor(vMore.y / 16.0), phase = mod(floor(vMore.y / 4.0), 4.0), run = mod(vMore.y, 4.0);
-    bRule(win.x, win.y, win.z, win.w, bStyle, bSeed, bW, bH, bF, bCol, bK, bLow, vLook.w, bShop ? 0.0 : vMore.w, bTrading ? 1.0 : 0.0, period, phase, run);
-    bool balcony = oKind == ${OPENING.BALCONY}.0, door = oKind == ${OPENING.DOOR}.0, garage = oKind == ${OPENING.GARAGE}.0, shop = oKind == ${OPENING.SHOP}.0;
-    float run0 = oRun, runN = oBays, trade = oTrade;
-    bool entry = shop && bCol == oEntry;
-    if (entry) { oH += oSill - 0.02; oSill = 0.02; oW = min(oW, 1.5); }
-    vec2 size = vec2(oW, oH);
-    float sill = oSill, frame = oFrame;
-    vec2 q = vec2(bX, bY - sill - size.y * 0.5);
-    vec2 h = size * 0.5;
-    float open = bRect(q, h, bPx);
-    // Far away the window is less than a pixel: its share of the bay.
-    open = mix(open, size.x * size.y / (bW * bH), smoothstep(0.35, 0.9, max(bPx.x / bW, bPx.y / bH)));
+  } else if (bBay) {
     #if DETAIL > 1
       vec3 centre = vGfxWorldPos - bT * bX;
       bool built = distance(centre.xz, uKit.xz) < uKit.w;                    // surround, sill and shutters stand there as geometry
@@ -394,6 +462,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
     float sunlit = 1.0;
     #if DETAIL > 1
       float depth = entry ? 0.45 : shop ? 0.12 : 0.18;
+      if (bFine > 0.0) {
       float into = max(-dot(bView, bN3), 0.12);
       g += vec2(dot(bView, bT), bView.y) * depth / into * bFine;
       vec2 past = abs(g) - h;
@@ -407,6 +476,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
       if (reveal < 0.5) {                            // things stand in the corner of a reveal: a little dark along its edge
         vec2 c = h - abs(g);
         sunlit *= 1.0 - 0.22 * bFine * smoothstep(0.10, 0.0, min(c.x, c.y));
+      }
       }
     #endif
     if (door && bF < 2.5 || garage || oShut > 0.5) { // leaves: of a door, a garage, closed shutters
@@ -519,9 +589,10 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
       #if DETAIL > 0
         float scale = min(half0 * 0.94 / 256.0, 0.40 / 64.0);                     // metres a pixel of the atlas
         vec2 a = vec2(p.x, -p.y) / scale;
-        if (abs(a.x) < 254.0 && abs(a.y) < 31.0) {
+        float seen = ${fade('letters')};
+        if (seen > 0.0 && abs(a.x) < 254.0 && abs(a.y) < 31.0) {
           vec2 cell = vec2(256.0 + 512.0 * mod(trade, 2.0), 32.0 + 64.0 * floor(trade * 0.5));
-          letters = bSharp(bSignRead(cell + a, vec2(bDx.x, -bDx.y) / scale, vec2(bDy.x, -bDy.y) / scale), bPx.y / scale);
+          letters = bSharp(bSignRead(cell + a, vec2(bDx.x, -bDx.y) / scale, vec2(bDy.x, -bDy.y) / scale), bPx.y / scale) * seen;
         }
       #endif
       wall = mix(wall, ground, board);
@@ -535,7 +606,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
       if (door && frame > 0.0) {                     // number of the house on a glazed tile
         vec2 p = vec2(bX - h.x - frame - 0.2, bY - 1.75);
         float plate = h.x + frame + 0.33 < bW * 0.5 ? bRect(p, vec2(0.11, 0.075), bPx) : 0.0;
-        if (plate > 0.0) {
+        if (plate > 0.0 && bClose > 0.0) {
           float number = 1.0 + floor(bSeed * 0.38), tens = floor(number / 10.0);
           float digits = tens > 0.5 ? 2.0 : 1.0;
           float scale = 0.10 / 104.0;
@@ -554,8 +625,8 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
   float bMean = smoothstep(0.4, 1.0, max(bPx.x / bW, bPx.y / bFh));
   bLit = mix(bLit, ${is('glass')} ? 0.13 * uNight : bTrading ? 0.9 * oOpen * uNight : 0.27 * uNight, bMean);
   #if DETAIL > 1
-    float bSeen = smoothstep(55.0, 42.0, distance(vGfxWorldPos, cameraPosition));   // rooms are drawn nearer than this
-    if (glass > 0.001 && bSeen > 0.0 && bInside > -1.5 && bInside < -0.5) bSeen = 0.0;
+    // Rooms are drawn where a pane is large on the screen, and not in the pixels it shares with its frame.
+    float bSeen = !bHid || glass < 0.001 || (bInside > -1.5 && bInside < -0.5) ? 0.0 : bInside < -1.5 ? ${fade('shop')} : ${fade('home')};
     glassColour *= 1.0 - bSeen;
   #endif
   diffuseColor.rgb = mix(wall, glassColour, glass);
@@ -575,26 +646,31 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
       n = normalize(bN3 + (vec3(bCell, bCell2, fract(bCell * 13.0)) - 0.5) * 0.05);     // no two panes hang quite alike
     #endif
     #if DETAIL > 1
-      if (bOld) n = normalize(n + bT * ((bMac.b - 0.5) * 0.05 * bFine) + vec3(0.0, (bMac.a - 0.5) * 0.04 * bFine, 0.0));      // old glass is not flat
+      if (bOld) n = normalize(n + bT * (0.010 * bFine * sin(4.3 * vB.x + 1.7 * vB.y + bSeed)) + vec3(0.0, 0.008 * bFine * sin(3.1 * vB.y - 1.3 * vB.x + bSeed), 0.0));      // old glass is not flat
     #endif
     vec3 r = reflect(bView, n);
     float f = 0.08 + 0.80 * pow(1.0 - clamp(-dot(bView, n), 0.0, 1.0), 4.0);
     if (${is('glass')}) f = 0.28 + 0.6 * f;
     // Below the horizon a pane shows the street and the houses opposite, not the dark half of the sky cube.
-    vec3 sky = min(textureCube(uEnvMap, vec3(r.x, abs(r.y) * 0.5 + 0.02, r.z)).rgb, vec3(2.2));       // the sun in a pane dazzles, but does not wipe the window out
-    #if DETAIL > 1
-      sky = bStreet(r, bN3, bT, bLevel, bSeed, sky);
+    #if DETAIL == 2
+      vec3 sky = uSkyColor * mix(1.25, 0.8, clamp(r.y, 0.0, 1.0));                     // before a shop with a room: the houses opposite hide nearly all of it
+      if (bSeen < 1.0) sky = mix(min(textureCube(uEnvMap, vec3(r.x, abs(r.y) * 0.5 + 0.02, r.z)).rgb, vec3(2.2)), sky, bSeen);
     #else
-      sky *= mix(vec3(1.0), vec3(0.52, 0.48, 0.42), smoothstep(0.02, -0.12, r.y));
+      vec3 sky = min(textureCube(uEnvMap, vec3(r.x, abs(r.y) * 0.5 + 0.02, r.z)).rgb, vec3(2.2));       // the sun in a pane dazzles, but does not wipe the window out
+    #endif
+    vec3 plainSky = sky * mix(vec3(1.0), vec3(0.52, 0.48, 0.42), smoothstep(0.02, -0.12, r.y));
+    #if DETAIL > 1
+      float street = ${fade('street')};
+      sky = street > 0.0 ? mix(plainSky, bStreet(r, bN3, bT, bLevel, bSeed, sky), street) : plainSky;
+    #else
+      sky = plainSky;
     #endif
     vec3 lamp = mix(vec3(1.0, 0.58, 0.25), vec3(1.0, 0.84, 0.62), fract(bCell * 5.7));
     #if DETAIL > 0
       if (bCell > 0.95 && bInside > -1.5) lamp = vec3(0.35, 0.55, 1.0) * (0.55 + 0.45 * bHash(vec2(floor(uTime * 7.0), bCell * 91.0)));     // a television
     #endif
     vec3 inside = lamp * bLit * mix(0.85, 0.60, bVeil);
-    #if DETAIL == 1 || DETAIL == 0
-      inside *= bInside < -1.5 || bTrading ? 0.26 + 0.50 * smoothstep(0.95, 1.05, bAt.y) * (0.7 + 0.3 * smoothstep(1.2, 2.6, bAt.y)) : 0.55 + 0.45 * clamp(bAt.y / 2.4, 0.0, 1.0);      // a counter; brighter towards the lamp
-    #endif
+    inside *= bInside < -1.5 || bTrading ? 0.26 + 0.50 * smoothstep(0.95, 1.05, bAt.y) * (0.7 + 0.3 * smoothstep(1.2, 2.6, bAt.y)) : 0.55 + 0.45 * clamp(bAt.y / 2.4, 0.0, 1.0);      // a counter; brighter towards the lamp
     #if DETAIL > 1
       if (bSeen > 0.0) {
         vec3 rd = vec3(dot(bView, bT), bView.y, max(-dot(bView, bN3), 0.05));
@@ -607,7 +683,7 @@ vec3 bRoom(vec2 at, vec3 rd, vec3 size, float layer, float wide, vec2 dx, vec2 d
           lamp = mix(lamp, vec3(1.0, 0.90, 0.74), 0.7);
           day *= 1.3;
         }
-        vec3 room = bRoom(bAt, rd, bBox, ${TILE_DESIGNS}.0 + layer, shopRoom || ${is('glass')} ? 3.2 : 2.0 * bBox.x, bDx, bDy, lamp * bLit * (shopRoom ? 2.6 : 2.3), day, shopRoom ? 0.0 : bCell);
+        vec3 room = bRoom(bAt, rd, bBox, ${TILE_DESIGNS}.0 + layer, shopRoom || ${is('glass')} ? 3.2 : 2.0 * bBox.x, bGx, bGy, lamp * bLit * (shopRoom ? 2.6 : 2.3), day, shopRoom ? 0.0 : bCell, ${fade('front')});
         vec3 cloth = vec3(0.62, 0.59, 0.52) * (day * 0.9 + lamp * bLit * 0.8);
         inside = mix(inside, mix(room, cloth, bVeil * 0.85), bSeen);
       }

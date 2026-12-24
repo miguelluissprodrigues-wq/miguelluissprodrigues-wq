@@ -3,6 +3,7 @@
  * entry per class; `classUniforms` packs them into the `uTerClass` uniform array. Runs in Node.
  */
 import { Color } from 'three';
+import { LAYERS } from '../../gfx/matlib/layers.js';
 
 /**
  * a, b: the two tones that large-scale noise mixes (sRGB). c, accent: third tone and its share where the
@@ -71,6 +72,15 @@ export function classUniforms(surface, layer) {
     out[o + 15] = k.soak;
   });
   return out;
+}
+
+/**
+ * Average lightness and mask of the detail layer of each class, by id: what stands for it where it is no longer read.
+ * @returns {Float32Array} 2 numbers a class
+ */
+export function detailMeans(surface) {
+  const mean = Object.fromEntries(LAYERS.filter((l) => l.mean).map((l) => [l.name, l.mean]));
+  return Float32Array.from(surface.flatMap((c) => mean[LOOKS[c.name].detail]));
 }
 
 /** Average colour of a class as the shader paints it, linear. */

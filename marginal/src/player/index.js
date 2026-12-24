@@ -31,6 +31,7 @@ export const HARM = {
   thrownPer: 3.2,
   lie: 0.7, quiet: 1,                       // s on the ground before he gets up; s in which the same car does not hit again
   wake: 4.5,                                // s until he wakes at the hospital, while nobody else sees to it
+  calm: 8, mend: 1, mendTo: 50,             // after so many s without harm, health per s, up to here (GAME_DESIGN 5)
 };
 const EDGE = 4;                             // m inside the world border
 const FAR_RESET = 80;                       // m; a road further off needs a teleport
@@ -53,7 +54,7 @@ export default function create(ctx) {
   let car = null;                            // the vehicle he drives, null on foot
   let mine = null;                           // the last one he drove: kept for him
   let state = 'foot';
-  let health = 100; let armour = 0; let armed = null;
+  let health = 100; let armour = 0; let unhurt = 0; let armed = null;
   let down = null;                           // { t, cause, up } while he lies
   let hop = false;                           // a wish to get out that waits for the vehicle to stop
   let lamps;                                 // undefined: by themselves
@@ -381,6 +382,7 @@ export default function create(ctx) {
    */
   function hurt(amount, { cause = 'other', by = null } = {}) {
     if (!(amount > 0) || (down && health === 0)) return health;
+    unhurt = 0;
     let rest = amount;
     if (armour > 0 && cause !== 'fall') { const take = Math.min(armour, amount * 0.66); armour -= take; rest -= take; }
     health = Math.max(0, health - rest);
@@ -877,6 +879,8 @@ export default function create(ctx) {
 
     fixedUpdate(h) {
       if (!started) return;
+      unhurt += h;
+      if (health > 0 && health < HARM.mendTo && unhurt > HARM.calm) health = Math.min(HARM.mendTo, health + HARM.mend * h);
       if (alarms.size) for (const v of [...alarms.keys()]) if (v !== car) alarmTick(v, h, null);
       if (car && !cabin.busy) { driving(h); if (car) cabin.t = 0; } else walking(h);
       judge();

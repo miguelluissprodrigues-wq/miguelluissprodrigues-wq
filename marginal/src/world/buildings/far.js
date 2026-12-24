@@ -72,6 +72,23 @@ export class FarBuildings {
     this.loading = Promise.resolve();
     this.at = null;
     this.debug = null;
+    // The far field comes after the loading screen; a triangle of no size has its shader compiled with the others behind it.
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(new Float32Array(9), 3));
+    g.setAttribute('normal', new BufferAttribute(new Int8Array(12), 4, true));
+    g.setAttribute('color', new BufferAttribute(new Uint8Array(12), 4, true));
+    g.setAttribute('aTile', new BufferAttribute(new Uint8Array(6), 2));
+    this.first = new Mesh(g, material);
+    this.first.name = 'buildings.far.first';
+    this.first.frustumCulled = false;
+    this.group.add(this.first);
+  }
+
+  _dropFirst() {
+    if (!this.first) return;
+    this.first.geometry.dispose();
+    this.group.remove(this.first);
+    this.first = null;
   }
 
   /** Build all chunks of the tier, nearest first. The old ones stay until their successor is ready. */
@@ -172,6 +189,7 @@ export class FarBuildings {
     const mesh = new Mesh(g, this.material);
     mesh.name = name;
     mesh.receiveShadow = false;
+    this._dropFirst();
     mesh.userData = { parts, records, full: Number.isFinite(this.range) ? g.index.array.slice() : null };
     this.group.add(mesh);
     this.at = null;
@@ -187,6 +205,7 @@ export class FarBuildings {
     const ts = world.tileSize;
     for (const mesh of this.group.children) {
       const { parts, full } = mesh.userData;
+      if (!parts) continue;                           // the triangle that stands in while loading
       const { index } = mesh.geometry;
       let n = 0;
       for (const p of parts) {
@@ -203,7 +222,8 @@ export class FarBuildings {
   }
 
   count() {
-    return { chunks: this.group.children.length, records: this.group.children.reduce((s, m) => s + m.userData.records, 0) };
+    const meshes = this.group.children.filter((m) => m !== this.first);
+    return { chunks: meshes.length, records: meshes.reduce((s, m) => s + m.userData.records, 0) };
   }
 
   dispose() {

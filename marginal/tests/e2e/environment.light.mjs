@@ -16,7 +16,7 @@ const PLACES = {
 };
 const HOURS = [13, 18.5, 21, 23];
 /** Bytes this system and the shadow map may track, MB. */
-const SHARE = { low: 1, medium: 32, high: 45 };
+const SHARE = { low: 3, medium: 21, high: 30 };
 
 /** A white card, half of it under a roof, on the lit material of the tier: the picture has no tone mapping in it. */
 const CARD = `

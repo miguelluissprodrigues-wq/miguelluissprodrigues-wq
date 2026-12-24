@@ -34,22 +34,25 @@ export const BEDS = ['surf', 'lap', 'hum', 'murmur', 'cicadas', 'crickets', 'win
  */
 export function ambienceMix(place, sky, out = {}) {
   const dry = 1 - clamp(sky.rain * 1.4); const breeze = clamp(sky.wind / 11); const open = Math.max(fall(place.sea, 0, 500), clamp(place.height / 150) * 0.7, 0.25);
-  out.surf = (0.14 + 0.86 * clamp(place.exposure)) * (0.55 + 0.45 * breeze) * fall(place.sea, 25, place.exposure > 0.5 ? 800 : 420);
-  out.lap = (1 - 0.75 * clamp(place.exposure)) * fall(place.sea, 4, 75) * 0.7;
+  // In the bay the surf is a murmur from the whole shore, which thins out slowly: never quite gone within some 300 m.
+  out.surf = Math.max((0.14 + 0.86 * clamp(place.exposure)) * (0.55 + 0.45 * breeze) * fall(place.sea, 25, place.exposure > 0.5 ? 800 : 420), 0.12 * (1 - smooth(180, 420, place.sea)));
+  out.lap = (1 - 0.75 * clamp(place.exposure)) * Math.max(fall(place.sea, 4, 75), 0.3 * (1 - smooth(40, 240, place.sea))) * 0.7;
   out.hum = clamp(place.road) * curve(TRAFFIC, sky.hour) * 0.8 + 0.05 * curve(TRAFFIC, sky.hour);
   out.murmur = clamp(place.town) * curve(PEOPLE, sky.hour) * (0.25 + 0.75 * dry) * 0.75;
-  out.cicadas = clamp(place.green * 1.3) * curve(HEAT, sky.hour) * clamp(1.15 - sky.cloud) * smooth(60, 380, place.sea) * dry * (1 - clamp(sky.fog)) * 0.85;
-  out.crickets = clamp(place.green * 1.4) * curve(DARK, sky.hour) * smooth(15, 160, place.sea) * dry * 0.7;
+  // Between houses the insects sit in single gardens and trees: fewer of them, and further off.
+  const insects = 1 - 0.6 * clamp(place.town);
+  out.cicadas = clamp(place.green * 1.3) * insects * curve(HEAT, sky.hour) * clamp(1.15 - sky.cloud) * smooth(60, 380, place.sea) * dry * (1 - clamp(sky.fog)) * 0.85;
+  out.crickets = clamp(place.green * 1.4) * insects * curve(DARK, sky.hour) * smooth(15, 160, place.sea) * dry * 0.7;
   out.wind = breeze * open * 0.6;
   out.pines = clamp(place.forest * 1.4) * clamp(sky.wind / 9) * 0.6;
   out.rain = clamp(sky.rain * 1.15) * 0.8;
   return out;
 }
 
-/** Loudness of a full bed. */
-const LEVEL = { surf: 0.62, lap: 0.34, hum: 0.34, murmur: 0.5, cicadas: 0.34, crickets: 0.42, wind: 0.42, pines: 0.34, rain: 0.6 };
+/** Loudness of a full bed. The open sea and the rain fill the picture; the quiet beds have to be heard on a telephone, too. */
+const LEVEL = { surf: 0.95, lap: 0.62, hum: 0.62, murmur: 0.85, cicadas: 0.58, crickets: 0.7, wind: 0.7, pines: 0.58, rain: 0.9 };
 const PLANTS = ['lawn', 'meadow', 'scrub', 'forest', 'garden', 'golf', 'farmland', 'dune'];
-const RINGS = [6, 14, 28, 50, 85, 140, 220, 330, 480, 700]; const DIRS = 16;
+const RINGS = [6, 14, 28, 50, 85, 110, 140, 180, 220, 270, 330, 400, 480, 580, 700]; const DIRS = 16;
 
 /** What is around a point, from the world data. `look` does a part of the work each call. */
 export class Place {
@@ -72,7 +75,8 @@ export class Place {
       const a = (k + (r % 3) / 3) * (2 * Math.PI / DIRS); const px = x + r * Math.sin(a); const pz = z - r * Math.cos(a);
       if (b && (px < b.xMin || px > b.xMax || pz < b.zMin || pz > b.zMax)) continue;
       if (r < best && world.heightAt(px, pz) < 0) { best = r; this.seaX = px; this.seaZ = pz; }
-      if (r <= 85) { const c = world.coverAt(px, pz); n++; if (this.plants[c]) green++; if (c === this.woods) wood++; }
+      // The cover raster holds natural ground only: in a town it says `garden` under streets and squares. The fine class decides.
+      if (r <= 85) { n++; const c = world.coverAt(px, pz); if (this.plants[c] && this.plants[world.surfaceAt(px, pz)]) { green++; if (c === this.woods) wood++; } }
     }
     this.sea = best; this.green = n ? green / n : 0; this.forest = n ? wood / n : 0; if (best < 1e4) this.exposure = this.ocean?.exposureAt?.(this.seaX, this.seaZ) ?? 0.4;
   }

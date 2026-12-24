@@ -41,7 +41,7 @@ export function bakeImpostors(ctx, rows, leaf, cell) {
       out vec3 vN; out vec3 vUv; out vec4 vC1; out vec4 vC2;
       void main() {
         vN = mat3(viewMatrix) * normalize(mat3(modelMatrix) * normal);
-        vUv = vec3(floraUv, floraCell); vC1 = vec4(aC1.rgb * aC1.rgb, floraShade); vC2 = vec4(aC2.rgb * aC2.rgb, floraFlutter);
+        vUv = vec3(floraUv, floraCell); vC1 = vec4(aC1.rgb * aC1.rgb, floraShade); vC2 = vec4(aC2.rgb * aC2.rgb, floraLayer > 0.5 ? 0.0 : floraFlutter);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: `${head}

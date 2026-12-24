@@ -90,13 +90,13 @@ Consumed: `game:ready`, `game:teleport`, `tile:enter`, `tile:exit`, `quality:cha
   Order: signal; free over yield-to-the-right over give way and roundabout over stop; equal: the right, then who goes straight on; all-way signs: first to arrive.
   Who has waited long is let in. Stretches with parked cars and streets marked `narrow` are gates for one direction at a time; lanes under 2.9 m for one long vehicle.
 - **Rails and bodies.** Outside `real` metres of the player, or without colliders, a vehicle runs on its line and is drawn by the vehicle batch;
-  inside it is a `Vehicle` driven through `setInput`. At most `dynamic` at once, two changes a frame.
+  inside it is a `Vehicle` driven through `setInput`. At most `dynamic` at once, two changes a frame. When all are taken and one comes close to the player, the farthest gives its body up.
 - **Coming and going.** New vehicles start where the camera cannot see: beyond `appear`, outside the view cone or behind buildings; they go beyond 1.25 × `radius`. At junctions
   drivers prefer ways towards the player (× 1.8), so his surroundings stay busy. Nobody plans a way that comes back to the lane he is in: his own followers stand there.
 - **Round an obstacle** (`passing.js`). How far beside his line a driver is depends on where he is, not on time: a profile over metres of way. Before he starts, the whole body is driven
   along that profile in the mind, past every standing thing, with the wheel angle he has; what was tested is what he drives and what he looks out along. He starts when the vehicle in
   front has stood for 4 s (10 s where it may be waiting for its turn at a junction, 6 s for a person), never while it waits at a red lamp or a closed crossing; when it has stood for long he does not
-  stop at all. First choice is the next lane of his road; else past it and back, beside it in his own lane, through a neighbouring or the oncoming one, as far as the kerb and parked
+  stop at all. Nobody changes lanes in front of the player or anybody else who is not ours and comes up in that lane. First choice is the next lane of his road; else past it and back, beside it in his own lane, through a neighbouring or the oncoming one, as far as the kerb and parked
   cars leave room (`Network.room`). Lanes of others are taken only when free; after 5 s of waiting also when those who come have to brake gently, and one of them stops to let him through (reason `let`; at most
   9 s, then not again for 15 s). Too close to turn out: he backs up, and those behind him make room, the last one first. No room at all: he waits, and others avoid that street.
 - **Jams.** Standing 28 s without a lamp or a stop as reason: another way, at this junction or a later one (he keeps his turn); after 55 s (behind somebody: 100 s) go, if unseen.
@@ -108,6 +108,7 @@ Consumed: `game:ready`, `game:teleport`, `tile:enter`, `tile:exit`, `quality:cha
   sleeping body; about to be hit, or with somebody on foot beside it, one becomes a vehicle of the same type, colour, plate and seed.
   A slot in which another vehicle stands stays empty.
   Inside 0.8 × `reach` one comes or goes only where nobody looks: when more slots are taken than the tier draws, up to 10 more stay until then.
+- **Shadows.** Vehicles cast up to 60 m from the camera; a cascade of the sun's shadow that begins there gets none of them.
 - **Train.** Four carriages, cream over cobalt; one every 5 minutes of play each way from 05:24 to 00:54 (game time), 22 s at stations. A pure function of the clock; kinematic bodies within 160 m; windows lit at night.
 
 Nothing is saved: the town fills up again.
@@ -176,6 +177,7 @@ No contact between two of ours and none with the van in these 14 runs. The stree
 
 - Single drivers wait up to about a minute and a half at the busiest junctions; the streets as a whole keep moving. In a Node run one did for 130 s before the last changes.
 - A one-way street with one lane of 4 to 4.5 m is too narrow to pass a van that stands in its middle: those behind it wait as long as it stands there.
+- `spawnScripted` in a car park: a turn between two aisles that is tighter than the vehicle can steer ends wide of the line; a wall can be touched (hatchback at (2595, −195), 5 m/s, once a lap of `traffic.game.mjs`).
 - (2215.4, −370.8): a sign stands in the turn from edge 17234 into 14661. The first two who come touch it, those after them go through it (below). The parapets at the fork (2232, −341) no longer do.
 - A long vehicle turning at the Marginal's signals near (1510, −480) can still brush one that is rolling up to the line beside it (seen once in about 20 runs of five minutes, 0.7 m/s).
 - Slots are few in the centre: 30 to 55 parked vehicles stand within 210 m there, not the 80 of A.8; about 130 at the shopping area by the roundabout.

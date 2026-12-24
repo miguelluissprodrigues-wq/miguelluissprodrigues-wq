@@ -20,24 +20,25 @@ export const TIER_KNOBS = {
   medium: {
     lod0Radius: 300, lod1Radius: 900, terrainStep1: 10, terrainStepFar: 50,
     maxPixelRatio: 1.25, maxPixels: 1.5e6, samples: 0, sceneTarget: true,
-    shadowMapSize: 1536, shadowDistance: 160, spotLights: 2, pointLights: 2,
+    shadowMapSize: 1024, shadowDistance: 160, spotLights: 2, pointLights: 2,
   },
   high: {
     lod0Radius: 350, lod1Radius: 1100, terrainStep1: 10, terrainStepFar: 25,
     maxPixelRatio: 1.5, maxPixels: 2.3e6, samples: 0, sceneTarget: true,
-    shadowMapSize: 1536, shadowDistance: 260, spotLights: 4, pointLights: 4,
+    shadowMapSize: 1024, shadowDistance: 260, spotLights: 4, pointLights: 4,
   },
   ultra: {
     lod0Radius: 500, lod1Radius: 1500, terrainStep1: 10, terrainStepFar: 25,
     maxPixelRatio: 2, maxPixels: 4.2e6, samples: 4, sceneTarget: true,
-    shadowMapSize: 2048, shadowDistance: 320, spotLights: 4, pointLights: 4,
+    shadowMapSize: 1536, shadowDistance: 320, spotLights: 4, pointLights: 4,
   },
 };
 
 /**
  * Phones (docs/PHONE.md §1): the pixel budget of the tier decides alone. The caps of A.3 on the ratio are meant for the
  * large, coarse screens of computers; on a phone they leave most of the budget unused and the picture soft. `ultra` gives its
- * multisampling up for pixels, and keeps the streaming rings of `high`: with its own, memory leaves `PHONE_BUDGETS`.
+ * multisampling up for pixels, and keeps the streaming rings and the reach of the shadows of `high`: with its own, memory leaves
+ * `PHONE_BUDGETS` and the shadow pass its triangles.
  */
 const PHONE_KNOBS = {
   low: { ...TIER_KNOBS.low, maxPixelRatio: 3 },
@@ -45,7 +46,7 @@ const PHONE_KNOBS = {
   high: { ...TIER_KNOBS.high, maxPixelRatio: 3 },
   ultra: {
     ...TIER_KNOBS.ultra, maxPixelRatio: 3, maxPixels: 2.8e6, samples: 0,
-    lod0Radius: TIER_KNOBS.high.lod0Radius, lod1Radius: TIER_KNOBS.high.lod1Radius,
+    lod0Radius: TIER_KNOBS.high.lod0Radius, lod1Radius: TIER_KNOBS.high.lod1Radius, shadowDistance: TIER_KNOBS.high.shadowDistance,
   },
 };
 

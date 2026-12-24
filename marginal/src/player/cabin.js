@@ -25,7 +25,7 @@ const CLIP_IN = 1.7; const CLIP_OUT = 1.5;  // length of `enterCar`, `exitCar`
 const P = { x: 0, y: 0, z: 0 }; const V = { x: 0, y: 0, z: 0 };
 const L = { x: 0, y: 0, z: 0 }; const W = { x: 0, y: 0, z: 0 };
 const qv = new Quaternion(); const qa = new Quaternion(); const qi = new Quaternion();
-const Y = { x: 0, y: 1, z: 0 };
+const Y = { x: 0, y: 1, z: 0 }; const X = { x: 1, y: 0, z: 0 };
 const HIP = 0.93;                           // m, of somebody who stands
 
 /**
@@ -360,10 +360,16 @@ export class Cabin {
     const pit = this.cockpitOf(vehicle.type);
     const { hip, floor, wheel } = pit || { hip: vehicle.seats[0], floor: vehicle.seats[0].y - 0.33, wheel: null };
     this.hip = hip;
-    who.play('drive', {
-      fade, floor: hip.y - floor,
-      ...(wheel ? { wheel: { x: wheel.x - hip.x, y: wheel.y - hip.y, z: wheel.z - hip.z, radius: wheel.radius, tilt: wheel.tilt } } : {}),
-    });
+    const reach = wheel && { x: wheel.x - hip.x, y: wheel.y - hip.y, z: wheel.z - hip.z, radius: wheel.radius, tilt: wheel.tilt };
+    let depth = hip.y - floor;
+    if (vehicle.spec.wheels === 2) {
+      // The clip leans back as in a car; `show` leans him forward about the hip. Grips and foot rests as he sees them from there.
+      const { lean, y, z, foot, back } = RIDE;
+      this.hip = { x: hip.x, y: hip.y, z: hip.z + back }; const c = Math.cos(lean); const n = Math.sin(lean);
+      if (reach) { const up = reach.y + y; const far = reach.z + z - back; reach.y = up * c - far * n; reach.z = up * n + far * c; reach.tilt -= lean; }
+      depth = (depth - foot * n) / c;
+    }
+    who.play('drive', { fade, floor: depth, ...(reach ? { wheel: reach } : {}) });
   }
 
   // ---- out --------------------------------------------------------------------------------
@@ -480,7 +486,7 @@ export class Cabin {
     if (!who || !this.vehicle || !who.object3D.parent || !this.inside && this.phase !== 'pull') return;
     const { position: p, quaternion: q } = who.object3D;
     const { local, vehicle } = this;
-    if (this.phase === 'seated') { p.set(this.hip.x, this.hip.y, this.hip.z); q.identity(); return; }
+    if (this.phase === 'seated') { p.set(this.hip.x, this.hip.y, this.hip.z); if (vehicle.spec.wheels === 2) q.setFromAxisAngle(X, -RIDE.lean); else q.identity(); return; }
     if (this.phase === 'slide' || this.phase === 'move') {
       const a = vehicle.seats[this.door.seat]; const b = this.hip || vehicle.seats[0];
       let k = smooth(0, CABIN.slide, this.t);
@@ -502,8 +508,9 @@ export class Cabin {
     if (bike) {
       // No clip for this: the hip goes over to the saddle. `drive` counts from the hip, standing from the feet.
       const u = smooth(0, 1, inwards); const seat = vehicle.seats[0]; const up = this.phase === 'leave' || this.phase === 'pull' ? 0 : HIP;
-      p.x += (seat.x - p.x) * u; p.z += (seat.z - p.z) * u;
+      p.x += (seat.x - p.x) * u; p.z += (seat.z + RIDE.back - p.z) * u;
       p.y += (seat.y - HIP - p.y) * u + up + 0.14 * Math.sin(Math.PI * u);
+      q.multiply(qa.setFromAxisAngle(X, -RIDE.lean * u));
     }
   }
 }
@@ -511,4 +518,9 @@ export class Cabin {
 const ZERO = Object.freeze({ x: 0, y: 0, z: 0 });
 const IDENTITY = new Quaternion();
 const HOLD = Object.freeze({ throttle: 0, brake: 1, steer: 0, handbrake: 1 });
+/**
+ * A rider: how far he leans forward, rad; how much further than on a steering wheel his fists go; how far ahead of the hip the clip has his
+ * feet, and how far back on the saddle he sits so that they come to the foot rests, m.
+ */
+const RIDE = Object.freeze({ lean: 0.4, y: 0, z: -0.005, foot: 0.68, back: 0.06 });
 const HANDS_OFF = Object.freeze({ horn: false, lights: undefined });

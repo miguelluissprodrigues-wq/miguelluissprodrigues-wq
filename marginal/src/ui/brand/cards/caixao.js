@@ -18,7 +18,7 @@ export default function caixao(pen) {
   const pier = (x, y, w, lit) => pen.p(box(x, 60, w, y - 60), I.deep) + pen.p(box(x, 60, w * 0.2, y - 60), lit) + pen.p(box(x + w * 0.66, 60, w * 0.34, y - 60), I.night) + pen.p(poly([[x - w * 0.6, 130], [x + w * 1.6, 130], [x + w, 200], [x, 200]]), I.deep) + pen.p(poly([[x - w * 0.6, 130], [x - w * 0.36, 130], [x + w * 0.2, 200], [x, 200]]), lit);
   const middle = pen.p('M-60 540Q300 500 640 504T1360 520V760H-60Z', I.navy) + pen.p('M500 506H700L1240 760H60Z', I.night) + pen.p('M596 516h10l-20 40h-16ZM574 580h20l-40 90h-32Z', I.cream, 'opacity=".7"')
     + pier(470, 520, 34, I.plum) + pier(380, 556, 60, I.magenta)
-    + pen.p('M-60-40H1360V88L800 170H440L-60 60Z', I.navy) + pen.p('M-60 60L440 170H800L1360 88V112L800 184H440L-60 86Z', I.magenta) + pen.p('M-60 86L440 184H800L1360 112V122L800 190H440L-60 96Z', I.violet) + pen.l('M60-40L470 168M520-40L590 168M980-40L700 168', I.night, 5)
+    + pen.p('M-60-240H1360V88L800 170H440L-60 60Z', I.navy) + pen.p('M-60 60L440 170H800L1360 88V112L800 184H440L-60 86Z', I.magenta) + pen.p('M-60 86L440 184H800L1360 112V122L800 190H440L-60 96Z', I.violet) + pen.l('M-334-240L470 168M453-240L590 168M1249-240L700 168', I.night, 5)
     + pier(196, 640, 104, I.coral) + pen.solid(box(1130, 60, 170, 620), { base: I.deep, shade: I.night, by: [70, 0], rim: I.teal, edge: [16, 0] }) + pen.p('M1050 108H1360V190L1300 236H1130Z', I.deep) + pen.p('M1050 108L1130 236H1146L1068 108Z', I.teal)
     + pen.p('M880 620L420 760H1360V690Z', I.cream, 'opacity=".12"') + pen.g('translate(985 648) scale(1.24)', pen.e(0, 4, 176, 12, I.black), offroader(pen));
   const s = SKIN.fair;

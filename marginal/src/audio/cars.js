@@ -39,6 +39,11 @@ export function tyreState(vehicle, groupOf, out = {}) {
   out.slideGroup = slideGroup || out.group; return out;
 }
 
+/** Engines that pop when the pedal is let go, and those with a gearbox that whines all the time. */
+const POPS = new Set(['coupe', 'super', 'classic', 'moto']); const WHINES = new Set(['bus', 'scooter', 'minibus']);
+const GEAR_GAIN = { bus: 1.6, van: 1.3, classic: 1.4, pickup: 1.2, moto: 0.9, scooter: 0 }; const SQUEAKS = { van: 0.7, classic: 0.8, minibus: 0.6, pickup: 0.5, tuktuk: 0.6 };
+const CRANK = { starter: 0.46, 'starter.small': 0.32, 'starter.big': 0.66 };
+
 /** A place for one loop that can change its sound: the old one fades while the new one comes. At most one is leaving. */
 class Slot {
   constructor(own, dest) { this.own = own; this.dest = dest; this.name = null; this.now = null; this.old = null; }
@@ -111,13 +116,13 @@ export class OwnCar {
     // --- the engine
     const alive = !s.wrecked && !s.stalled && s.rpm > 0;
     if (!alive) { this.start = 0.5; this.cold = true; }
-    if (alive && this.cold) { this.cold = false; const name = STARTER_OF[cls] || 'starter'; voices.play(name, { bus: 'player', gain: 1 }); this.start = SOUNDS[name] ? { starter: 0.46, 'starter.small': 0.32, 'starter.big': 0.66 }[name] : 0.4; }
+    if (alive && this.cold) { this.cold = false; const name = STARTER_OF[cls] || 'starter'; voices.play(name, { bus: 'player', gain: 1 }); this.start = CRANK[name] ?? 0.4; }
     if (this.start > 0 && alive) this.start -= dt * (Math.abs(s.throttle) > 0.5 ? 1.6 : 1);
     const running = alive && this.start <= 0;
     const shifting = s.gear !== this.gear && this.gear > 0 && s.gear > 0;
     if (shifting) {
       const up = s.gear > this.gear; this.dip = Math.max(this.dip, up ? (vehicle.tuning?.shift || 0.15) : 0.05);
-      voices.play('gear', { gain: ({ bus: 1.6, van: 1.3, classic: 1.4, pickup: 1.2, moto: 0.9, scooter: 0 }[cls] ?? 0.8), pitch: 0.9 + 0.2 * this.random() });
+      voices.play('gear', { gain: GEAR_GAIN[cls] ?? 0.8, pitch: 0.9 + 0.2 * this.random() });
       if (up && this.load > 0.75 && (cls === 'super' || cls === 'coupe' || cls === 'moto')) this._pop(0.8);
       if (up && this.load > 0.6 && (this.engineId === 'busDiesel' || this.engineId === 'vanDiesel')) voices.play('puff', { bus: 'player' });
     }
@@ -128,7 +133,7 @@ export class OwnCar {
     if (spin < 0.25 && this.load < 0.1) rpm *= 1 + 0.012 * Math.sin(now * 5.1) + 0.01 * Math.sin(now * 13.7);
     this.rpm = rpm;
     if (this.layers) {
-      this._turn(rpm, now); layerWeights(this.speeds, rpm, this.weights); this.layers.forEach((l, i) => l.gain.to(this.weights[i], now));
+      this._turn(rpm, now); layerWeights(this.speeds, rpm, this.weights); for (let i = 0; i < this.layers.length; i++) this.layers[i].gain.to(this.weights[i], now);
       loadMix(this.load, this.mix); this.gOn.to(this.mix[0], now); this.gOff.to(this.mix[1], now);
       let p = engineLevel(spin, this.load) * this.engine.loud * 0.78;
       if (spin > 0.985 && this.load > 0.5) p *= (now * 15) % 1 < 0.55 ? 1 : 0.35;              // the limiter cuts in
@@ -139,7 +144,7 @@ export class OwnCar {
       }
       this.gPower.to(running ? p : 0, now, running ? 0.03 : alive ? 0.02 : 0.12);
     }
-    if (running && ['coupe', 'super', 'classic', 'moto'].includes(cls) && this.load < 0.08 && spin > 0.42 && v > 4) {
+    if (running && POPS.has(cls) && this.load < 0.08 && spin > 0.42 && v > 4) {
       this.nextPop -= dt; if (this.nextPop < 0) { this.nextPop = 0.05 + 0.28 * this.random() ** 2; this._pop(0.35 + 0.5 * this.random() * spin); }
     }
 
@@ -157,21 +162,21 @@ export class OwnCar {
 
     // --- kerbs and holes
     this.quietThump -= dt;
-    vehicle.wheels.forEach((w, i) => {
-      const travel = w.travel || 0; const d = dt > 0 ? (travel - this.travel[i]) / dt : 0; this.travel[i] = travel;
+    for (let i = 0; i < vehicle.wheels.length; i++) {
+      const travel = vehicle.wheels[i].travel || 0; const d = dt > 0 ? (travel - this.travel[i]) / dt : 0; this.travel[i] = travel;
       if (d > 0.42 && this.quietThump < 0) { this.quietThump = 0.07; voices.play('thump', { bus: 'player', gain: clamp((d - 0.3) / 1.3, 0.12, 1), pitch: clamp((1500 / vehicle.mass) ** 0.2, 0.7, 1.35) * (0.93 + 0.14 * this.random()) }); }
-    });
+    }
 
     // --- brakes, horn, indicators, gearbox, roof, water
     if (v < 0.7 && Math.abs(this.speed) >= 0.7 && (s.brake > 0.12 || s.gear < 0)) {
       if (cls === 'bus') voices.play('airbrake', { bus: 'player' });
-      else if (this.random() < ({ van: 0.7, classic: 0.8, minibus: 0.6, pickup: 0.5, tuktuk: 0.6 }[cls] ?? 0.22)) voices.play('squeak', { bus: 'player', gain: 0.8 });
+      else if (this.random() < (SQUEAKS[cls] ?? 0.22)) voices.play('squeak', { bus: 'player', gain: 0.8 });
     }
     this.speed = s.speed; this._hold('horn', s.horn ? HORN_OF[cls] || 'horn.car' : null, 1, 1, 0.03);
     const lamps = vehicle.input?.lights; const blinking = lamps && typeof lamps === 'object' && (lamps.left || lamps.right || lamps.hazard);
     if (blinking) { const k = Math.floor((this.blink += dt) * 2.8); if (k !== this.ticked) { this.ticked = k; voices.play(k % 2 ? 'tock' : 'tick'); } } else { this.blink = 0; this.ticked = -1; }
     const siren = lamps && typeof lamps === 'object' && lamps.siren; this._hold('siren', siren ? SIREN_OF(vehicle) : null, 0.7, 1);
-    const whining = s.gear < 0 || cls === 'bus' || cls === 'scooter' || cls === 'minibus';
+    const whining = s.gear < 0 || WHINES.has(cls);
     this._hold('whine', whining && v > 0.4 ? 'whine' : null, (s.gear < 0 ? 0.16 : 0.05) * smooth(0.4, 5, v), s.gear < 0 ? 0.35 + v / 7 : 0.4 + v / 14);
     const roofed = !(vehicle.spec.wheels < 3 || cls === 'classic'); this._hold('roof', roofed && sky.rain > 0.08 ? 'roof' : null, sky.rain * (0.22 + 0.4 * sky.inside), 1);
     if (s.inWater && !this.wet) voices.play('splash', { bus: 'player', gain: clamp(0.35 + v / 14, 0, 1.2) });
@@ -189,7 +194,7 @@ export class OwnCar {
     let h = this.loops[key];
     if (h && h.name !== name) { h.stop(fade); h = this.loops[key] = null; }
     if (name && !h) h = this.loops[key] = this.voices.loop(name, { bus: 'player', gain, pitch, priority: 5 });
-    if (h) h.set({ gain, pitch });
+    if (h) { h.gain = gain; h.pitch = pitch; }
   }
 
   /** Fade out. `dispose` after `until`. */
@@ -226,7 +231,7 @@ class Passing {
     const fx = -2 * (q.x * q.z + q.w * q.y); const fz = -(1 - 2 * (q.x * q.x + q.y * q.y)); const shift = doppler(listener.closing(p.x, p.z, d, fx * v, fz * v));
     const on = engineRuns(this.vehicle); const load = clamp(Math.abs(state.throttle || 0), 0, 1); const spin = state.rpm / spec.redline; layerWeights(this.speeds, state.rpm, this.weights);
     const g = on ? engineLevel(spin, load) * this.e.loud * 1.5 : 0;
-    this.engine.forEach((l, i) => { l.gain.to(this.weights[i] * g, now); l.rate.to(clamp((state.rpm / l.rpm) * shift, 0.3, 3), now); });
+    for (let i = 0; i < this.engine.length; i++) { const l = this.engine[i]; l.gain.to(this.weights[i] * g, now); l.rate.to(clamp((state.rpm / l.rpm) * shift, 0.3, 3), now); }
     if (this.roll) { const a = Math.abs(v); this.roll.gain.to(clamp(0.95 * (a / 22) ** 1.3 * (spec.mass > 3000 ? 1.4 : spec.wheels < 4 ? 0.5 : 1), 0, 1.3), now); this.roll.rate.to((0.7 + a / 45) * shift, now); }
     this.gLevel.to(rolloff(d, 5.5, REACH), now); this.gPan.to(listener.pan(p.x, p.y, p.z, d), now); this.gTone.to(airTone(d * 1.4), now);
   }
@@ -243,7 +248,7 @@ export class OtherCars {
     Object.assign(this, { graph, bank, voices, listener, tier, groupAt }); this.nodes = graph.nodes; this.slots = []; this.wait = 0; this.ranked = []; this.held = new Map(); this.kept = new Set();
   }
 
-  get sources() { return this.slots.reduce((n, s) => n + s.sources, 0); }
+  get sources() { let n = 0; for (const s of this.slots) n += s.sources; return n; }
 
   /** @param {object[]} list vehicles @param {object|null} own the player's: left out @param {boolean} wet */
   update(dt, now, list, own, wet) {
@@ -266,7 +271,7 @@ export class OtherCars {
     let h = this.held.get(v); if (!h) { if (!name) return; this.held.set(v, h = { horn: null, siren: null }); }
     if (h[key] && !name) { h[key].stop(key === 'horn' ? 0.03 : 0.2); h[key] = null; }
     const p = v.object3D.position; if (name && !h[key]) h[key] = this.voices.loop(name, { x: p.x, y: p.y + 1, z: p.z, wet: 0.25 });
-    if (h[key]) { const q = v.object3D.quaternion; const s = v.state.speed; h[key].set({ x: p.x, y: p.y + 1, z: p.z, vx: -2 * (q.x * q.z + q.w * q.y) * s, vz: -(1 - 2 * (q.x * q.x + q.y * q.y)) * s }); }
+    const l = h[key]; if (l) { const q = v.object3D.quaternion; const s = v.state.speed; l.x = p.x; l.y = p.y + 1; l.z = p.z; l.vx = -2 * (q.x * q.z + q.w * q.y) * s; l.vz = -(1 - 2 * (q.x * q.x + q.y * q.y)) * s; }
     if (!h.horn && !h.siren) this.held.delete(v);
   }
 

@@ -8,11 +8,11 @@ function tiles(pen) {
   const id = pen.id + '-tile';
   return `<pattern id="${id}" width="80" height="80" patternUnits="userSpaceOnUse">`
     + pen.p('M40 8l32 32-32 32-32-32ZM40 19l-21 21 21 21 21-21Z', I.cobalt, 'fill-rule="evenodd"') + pen.p('M0 0h18q-2 16-18 18ZM80 0v18q-16-2-18-18ZM0 80v-18q16 2 18 18ZM80 80h-18q2-16 18-18Z', I.cobaltLight)
-    + pen.p('M40 26l4 10 10 4-10 4-4 10-4-10-10-4 10-4Z', I.ochre) + pen.p('M0 0h80v1H1v79H0Z', I.sky) + '</pattern>' + pen.p(box(-60, -40, 1420, 800), `url(#${id})`);
+    + pen.p('M40 26l4 10 10 4-10 4-4 10-4-10-10-4 10-4Z', I.ochre) + pen.p('M0 0h80v1H1v79H0Z', I.sky) + '</pattern>' + pen.p(box(-60, -240, 1420, 1000), `url(#${id})`);
 }
 
 export default function fortunata(pen) {
-  const far = pen.p(box(-60, -40, 1420, 800), I.white) + tiles(pen) + pen.p('M-60-40H200L-60 420Z', I.deep, 'opacity=".22"') + pen.p('M1360 40L1020 760H1360Z', I.deep, 'opacity=".2"');
+  const far = pen.p(box(-60, -240, 1420, 1000), I.white) + tiles(pen) + pen.p('M-60-240H313L-60 420Z', I.deep, 'opacity=".22"') + pen.p('M1360 40L1020 760H1360Z', I.deep, 'opacity=".2"');
   const shutter = (x, k) => pen.g(`translate(${x} 0) scale(${k} 1)`, pen.solid(box(0, 86, 130, 500, 3), { base: I.turquoise, shade: I.tealDark, by: [22, 0], rim: I.teal, edge: [5, 4] },
     pen.l(Array.from({ length: 13 }, (_, i) => `M18 ${116 + i * 16}H110`).join(''), I.tealDark, 5), pen.l(Array.from({ length: 13 }, (_, i) => `M18 ${350 + i * 16}H110`).join(''), I.tealDark, 5)));
   const middle = shutter(516, -1) + shutter(1044, 1)
@@ -44,6 +44,6 @@ export default function fortunata(pen) {
     + note(716, 520, -16, I.pine) + note(748, 512, -4, I.brick) + note(782, 514, 10, I.cobalt) + note(812, 522, 20, I.pine)
     + pen.solid(box(690, 506, 150, 74, 8), { base: I.cobalt, shade: I.deep, by: [44, 0], rim: I.cobaltLight, edge: [5, 4] }, pen.p('M690 520H840V526H690ZM690 562H840V568H690Z', I.ochre), pen.p('M765 528l20 16-20 16-20-16Z', I.cream), pen.p('M765 535l11 9-11 9-11-9Z', I.coral)) + cat;
   const arms = pen.g('translate(772 372) scale(1.2)', sleeve(pen, [[-128, 118, 56], [-142, 156, 50], [-94, 172, 38]], { ...shawl, base: I.plum, shade: I.night }), fist(pen, -72, 156, s, { size: 0.95, rim: I.gold }), sleeve(pen, [[128, 118, 56], [142, 156, 50], [96, 172, 38]], { base: I.night, shade: I.black }), fist(pen, 72, 156, { base: s.shade, shade: I.brick }, { size: 0.95, flip: true }));
-  const light = pen.p('M-60 760L300-40H470L150 760Z', I.gold, 'opacity=".22"') + pot(1130, 760, 1.5, I.magenta);
+  const light = pen.p('M-60 760L390-240H550L150 760Z', I.gold, 'opacity=".22"') + pot(1130, 760, 1.5, I.magenta);
   return { far, middle, figure: pen.clip(box(-60, -60, 1420, 630), figure) + sill + arms, light };
 }

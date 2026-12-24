@@ -46,12 +46,13 @@ export function patchFogChunks() {
   patchLightChunks();
   ShaderChunk.fog_pars_vertex = `
 #ifdef USE_FOG
-  varying vec3 vFogView;
+  varying vec4 vFogView;                 // from the eye, in its space; mean density of the air on the way
+  ${HAZE_GLSL}
 #endif
 `;
   ShaderChunk.fog_vertex = `
 #ifdef USE_FOG
-  vFogView = mvPosition.xyz;
+  vFogView = vec4(mvPosition.xyz, gfxThin(dot(mvPosition.xyz, viewMatrix[1].xyz), cameraPosition.y));
 #endif
   // Vertices within 2 cm of the camera's plane (w = 0): software rasterisers divide by w before they clip, and the
   // triangles there turn flat or jagged. It shows where the camera stands on a node line of the terrain, as at a tile
@@ -62,14 +63,14 @@ export function patchFogChunks() {
 #ifdef USE_FOG
   uniform vec3 fogColor;
   uniform float fogDensity;
-  varying vec3 vFogView;
+  varying vec4 vFogView;
   ${HAZE_GLSL}
 #endif
 `;
   ShaderChunk.tonemapping_fragment = `
 #ifdef USE_FOG
-  vec3 gfxRay = vFogView * mat3(viewMatrix);
-  gl_FragColor.rgb = mix(fogColor + gfxHazeSun(normalize(gfxRay)), gl_FragColor.rgb, gfxAir(gfxRay, cameraPosition.y));
+  float gfxWay = length(vFogView.xyz);
+  gl_FragColor.rgb = mix(fogColor + gfxHazeSun((vFogView.xyz / gfxWay) * mat3(viewMatrix)), gl_FragColor.rgb, gfxThrough(gfxWay, vFogView.w));
 #endif
 ` + ShaderChunk.tonemapping_fragment;
   ShaderChunk.fog_fragment = '';

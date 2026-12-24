@@ -29,7 +29,12 @@ const play = async ({ page, game }) => {
 /** The scripted driver of `vehicles` looks at nobody: these parts have the streets to themselves. Among traffic: traffic.game.mjs. */
 const alone = async (game) => {
   await game.cmd('traffic.force', 0);
-  await game.eval(() => { const { x, z } = window.__game.ctx.stream.focus; window.__game.cmd['traffic.clear'](x, z, 5000); });
+  await game.eval(() => {
+    const { ctx, cmd } = window.__game;
+    const { x, z } = ctx.stream.focus;
+    ctx.systems.traffic.reserve({ x, z, r: 20000 });           // nor does he see who is parked along the way
+    cmd['traffic.clear'](x, z, 5000);
+  });
 };
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 const healthy = async (game) => {

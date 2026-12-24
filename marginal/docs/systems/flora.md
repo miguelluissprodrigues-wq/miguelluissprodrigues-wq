@@ -18,9 +18,9 @@ then `__game.cmd['debugworld.show']('trees', false)`.
 | `press(list \| null)` | up to four things that press the grass down: `{ x, z, r, strength = 1 }`, metres; kept until the next call; `r` > 0, `strength` 0…1. A wrong entry throws `TypeError` or `RangeError` at the call and the former list stays. Free places go to the vehicle the player drives (`followed`), then to the nearest entries of `ctx.systems.vehicles.list` (2.5 m each), so cars need no call; feet do |
 | `typeNames` | the 14 `treeSpecies` in the order of their ids, then the shrubs `lentisk broom hedge oleander pittosporum agave pricklyPear`, the clumps `clumpPine clumpGum clumpOak clumpScrub`, and the dressing `lavender aloe bedWarm bedCool weed litterDry litterViolet hedgeFace hedgeEnd creeperIvy creeperMagenta` |
 
-`count()` → `{ tiles, placed, wild, canopy, far` (instances in the pools)`, dropped` (instances for which a pool had
-no room)`, capacity, near, nearRadius, nearTriangles` (meshes of the usual level chosen for the last frame)`, close, closeRadius, closeTriangles` (the
-level with twigs)`, dress, casters, leafy, shadowTriangles` (in one cascade)`, cover, grass` (tufts)`, bakes, species }`.
+`count()` → `{ tiles, placed, wild, canopy, far` (pictures kept around the camera)`, dropped` (pictures in view that found no
+room)`, capacity: { plants, clumps }, drawn: { plants, clumps, cover }` (pictures and tufts in the mesh of the last frame)`, near, nearRadius, nearTriangles` (meshes of the usual level chosen for the last frame)`, close, closeRadius, closeTriangles` (the
+level with twigs)`, dress, casters, leafy, shadowTriangles` (in the near cascade)`, cover` (tufts around the camera, in view or not)`, grass` (tufts drawn)`, bakes, species }`.
 
 Events consumed: `tile:enter`, `quad:lod`, `tile:exit`, `game:teleport`, `quality:change`. Emits none.
 Hooks: `update` (wind time), `preRender` (choice of meshes, casters, ground cover, grass; also while paused).
@@ -56,9 +56,18 @@ Uses `gfx.tileMask` channel `flora`. Holds the stream (`flora.rebuild`) while it
   overflow. They grow by 0.4 m (`near`) and 0.2 m (`close`) per frame. The level with twigs is drawn front to back.
 - **Hand-over of levels: no screen-door dither.** Every leaf card has a turn (`aCard.w`) and a point it shrinks to (`aCard.xyz`). In the first
   half of a band the cards of the next level grow one after the other, in the second half those of the old one shrink. The last 22 % of
-  `close`, the last 20 % of `near`. Impostors come and go by a soft noise fixed to their own picture. Leaf cards closer than 1.5 m to
+  `close`, the last 13 % of `near`. Impostors come and go by a soft noise fixed to their own picture. Leaf cards closer than 1.5 m to
   the lens shrink away, gone at 0.45 m.
-- **Leaf light** (`LEAF_LIGHT`): `RE_Direct` is wrapped, so that light shining through a leaf is multiplied by the shadow term like the rest;
+- **Only what is in view is drawn, the near before the far.** Pictures (`pictures.js`): the blocks of the tiles are kept in cells of 62 m; when the camera has
+  moved 1.5 m or turned 1.5° (or a tile or a mode has changed), the cells in view are copied anew into the mesh, near ones first; the margin of the choice covers what the view can move
+  meanwhile. Meshes, ground cover: the same by distance. Order of drawing (`ORDER`): after everything solid (`renderOrder` 0) grass, twigs, meshes, cover, pictures, clumps.
+- **Cores.** Every mass of leaves of a crown or a shrub holds eight solid triangles with the leaf texture and no cut-out (`Mesh.core`, cell + 32). They are drawn before the
+  leaves and hide the far half of the crown; then come the cards from the outside inwards (`outsideIn`). The pictures are baked with them.
+- **Pictures of bare stems** are two quads: the crown, and a stem that is only as wide as it is (`widthBelow`): the empty sides are not shaded.
+- **Leaf light** (`leafLight` in `materials.js`): on medium and above plants use the Standard material but not its light: no mirror image, no table of the physical model, one read of the softest
+  level of the sky (at the vertices for pictures and cover), and a lookup of their own in the shadow map (`floraSunShadow`: the finest cascade that holds the point and no other, 1, 2 or 4 comparisons). It reads core's
+  `sunShadowMap`, `sunShadowMatrix`, `sunShadowCascade`, `vSunShadowWorldPosition`, `vSunShadowWorldNormal`; if core renames one, plants fall back to core's filter and `tests/unit/flora.light.test.mjs` fails.
+  `RE_Direct` is ours, so that light shining through a leaf is multiplied by the shadow term like the rest;
   thickness is the B channel of the atlas. The occlusion baked into the vertices darkens sky light fully and sunlight by 30 % of it.
 - **Bark**: an array of five tileable layers (`bark.js`: plates, ridges, mottled, rings, scars), 1.2 m a repeat, with relief. Low takes the bark
   cells of the leaf atlas. The normal frames come from derivatives; there are no tangents.
@@ -72,14 +81,16 @@ Uses `gfx.tileMask` channel `flora`. Holds the stream (`flora.rebuild`) while it
   elevations (6° and 47°), colour (square root) and a two-channel normal, baked once per `init` in one target. Species with a bare
   stem (`split`) give it 30 % of the height of the cell and the crown the rest. The card is lit like everything else; its shadow is looked up
   at the crown's sunny side, not on the card, so that a tree behind a house is in shade. Sways with the wind.
-- **Shadows**: within `leafy.radius` a mesh of its own per tree variant (trunk, limbs, a third of the leaves: up to 400 triangles), and one heap of leaves for all shrubs, stretched to their size; beyond it proxies of 14
+- **Shadows**: in the near cascade and within `leafy.radius` a mesh of its own per tree variant (trunk, limbs, a third of the leaves: up to 400 triangles), and one heap of leaves for all shrubs, stretched to their size; beyond it, and for all trees in the other cascades, proxies of 14
   triangles, within the shadow distance + 20 m, shrubs within 60 m. Instances are there during the shadow pass only, the nearest first. Low: a
   soft leafy stain on the ground under the nearest 60 trees (`blobs`).
 - **Grass** takes its colour from the ground: `ground.js` draws `terrain.surfaceMaterial(name)` from above into a target of 384 × 256 px,
   one field per class, whenever the camera has moved 5 m. Blades are never thinner than 0.75 px, thin out and sink to nothing towards the radius, bend in the
   wind and lie down under vehicles and what `press()` names.
 - **Wind**: `uWind` bends plants by height squared and makes leaves flutter.
-- `preRender` creates no objects of its own unless new cells are planted or more trees than ever before stand within `close`: their records are kept and used again.
+- **No hitch at first sight.** A pool that was never drawn draws one instance of size 0 (`StreamPool.warm`), in the frames core draws behind the loading screen, shadow pass too; after a change of
+  tier in play three pools a frame.
+- `preRender` creates no objects of its own unless new cells are planted or more trees than ever before stand within `close`: the lists of what is in view are kept and used again.
 - Pools are instanced buffer geometries with two vec4 per instance (32 bytes; `scatter.js`), not `InstancedMesh`
   (64 bytes and no room for the mode). They follow DESIGN 7 rule 2: one per (variant or group, LOD), world-global; the impostors take two, `flora.plants` (placed and wild) and `flora.clumps` (ring and far). A vertex of a plant takes 40 bytes. Umbrella pine, plane, jacaranda and eucalyptus have two variants, the others one.
 
@@ -112,12 +123,13 @@ trees, 1.1 to 1.4 m for shrubs), of footprints, barriers, parking slots, props a
 | | low | medium | high | ultra |
 |---|---|---|---|---|
 | leaf / impostor cell, bark layer (px) | 128 / 96, none | 256 / 128, 256 | = | = |
-| leaf normals | no | yes | yes | yes |
-| `near` (m), `nearTriangles` | 48, 30 k | 65, 320 k | 95, 650 k | 130, 1.1 M |
-| `close` (m), `closeTriangles` | none | 15, 60 k | 28, 190 k | 40, 300 k |
+| `taps`: comparisons of a shadow lookup | none | 1 | 4 (pictures and cover 2) | = high |
+| `fine`: relief and gloss of leaves within 22 m, normals of the pictures | pictures only | no | yes | yes |
+| `near` (m), `nearTriangles` | 48, 30 k | 56, 150 k | 72, 300 k | 130, 1.1 M |
+| `close` (m), `closeTriangles` | none | 14, 40 k | 24, 120 k | 40, 300 k |
 | `wild`, `canopy` density | 0.45, 0.55 | 0.75, 0.8 | 1, 1 | 1.1, 1 |
 | `far`, `farScrub` clump spacing (m) | 75, none | 50, 40 | 40, 30 | 40, 30 |
-| `casters`; `leafy` radius (m), triangles | none; `blobs` 60 | 1200; 25, 8 k | 2000; 45, 18 k | 2800; 60, 24 k |
+| `casters`; `leafy` radius (m), triangles | none; `blobs` 60 | 1200; 25, 8 k | 2000; 36, 14 k | 2800; 60, 24 k |
 | ground cover: radius (m), tufts per 100 m² | 30, 16 | 34, 49 | 55, 100 | 70, 144 |
 | grass: radius (m), tufts per m² | none | 11, 11 | 18, 24 | 26, 24 |
 | `dress`: radius (m), density of beds, weeds and litter | 26, 0 | 32, 0.6 | 45, 1 | 60, 1 |
@@ -125,28 +137,73 @@ trees, 1.1 to 1.4 m for shrubs), of footprints, barriers, parking slots, props a
 
 On a phone (`config.phone`) ultra has the numbers of high: DESIGN A.7 keeps its triangles and calls there.
 
-Medium, high and ultra share textures and meshes: only the pools are rebuilt between them.
+Medium, high and ultra share textures, meshes and programs: only the pools are rebuilt between them. `taps` and `fine` are uniforms (`uFloraTaps`, `uFloraFine`).
 
-## Measured (23 December)
+## What a pixel pays
 
-`tests/e2e/flora.views.mjs`, 1280 × 720, real world, with sky, ground, sea, buildings, streets and one car. Share of flora: main calls + shadow calls,
-main triangles, triangles in one of the three cascades:
+Texture reads of a pixel that is kept, worst case, the shadow lookup counted; in brackets reads per vertex, core's cloud shade counted. A pixel that is cut away pays one read (a leaf or a picture), before and after.
+Before = the build the owner called slow (24 December, with core's nine comparisons, two cascades in the band between them).
 
-| view | low | medium | high | ultra |
-|---|---|---|---|---|
-| avenue | 12 + 0, 26 k, 0 | 17 + 19, 96 k, 7 k | 24 + 33, 206 k, 21 k | 29 + 33, 521 k, 30 k |
-| palms | 12 + 0, 18 k, 0 | 14 + 6, 66 k, 3 k | 20 + 35, 165 k, 8 k | 22 + 39, 329 k, 11 k |
-| wood | 12 + 0, 34 k, 0 | 15 + 12, 194 k, 22 k | 16 + 21, 469 k, 43 k | 16 + 21, 899 k, 58 k |
-| lawn | 9 + 0, 20 k, 0 | 8 + 8, 88 k, 3 k | 11 + 16, 192 k, 8 k | |
-| villa | 14 + 0, 26 k, 0 | | 27 + 29, 157 k, 21 k | |
+| material | high before | high | medium before | medium | low before and after |
+|---|---|---|---|---|---|
+| leaves (`mesh`) | 2 + 18 + 3 = 23 (1) | 2 + 4 + 1 = 7 (1); from 22 m on 6 | 23 (1) | 1 + 1 + 1 = 3 (1) | 1 |
+| bark (`mesh`) | 1 + 18 + 3 = 22 (1) | 1 + 4 + 1 = 6 (1) | 22 (1) | 1 + 1 + 1 = 3 (1) | 1 |
+| pictures (`impostor`) | 2 + 18 + 3 = 23 (2) | 2 + 2 = 4 (2) | 23 (2) | 1 + 1 = 2 (2) | 2 |
+| `cover` | 1 + 18 + 3 = 22 (1) | 1 + 2 = 3 (2) | 22 (1) | 1 + 1 = 2 (2) | 1 |
+| `grass` | 1 + 18 + 3 = 22 (1) | 4 + 1 = 5 (2) | 22 (1) | 1 + 1 = 2 (2) | not drawn |
+| `blob` | not drawn | | | | 1 |
 
-Before this pass, High: avenue 13 + 2 calls, 148 k, 39 k; wood 11 + 2, 303 k, 72 k; Low: avenue 7 calls, 16 k; wood 10, 28 k.
+Ultra pays what high pays. Besides the reads the pixel lost: the physical model for every lamp and the sun (kept for the gloss of the sun on near leaves on high), the second and third cascade, the mask of the tiles.
+Medium pays 43, 50, 50, 67 and 40 % of high: `cover` is above the 60 % asked for, on 0 to 2 % of the picture there.
 
-Tracked memory (MB): leaves 10.7 + normals 5.3, bark 1.7, impostors 18.0, meshes 5.9, ground colours 0.4: 42 on medium, high and ultra. Low: leaves 2.7, impostors 10.1,
-meshes 0.5: 13. Instance buffers are not tracked. Texture units on High, those of core counted: meshes 7, impostors 7, cover 5, grass 5, casters 1; on Low 3 at most.
+What each knob buys, for the pace keeper (high, view `wood` unless named):
 
-Hooks of flora: 0.01 to 0.43 ms per frame, smoothed, camera at rest (`flora.look`); while it moves the casters (every 5 m), the ground colours (every 5 m) and new cells come on top, not measured
-apart. No GPU time has been measured: there is no GPU where the game is built.
+| knob | saves |
+|---|---|
+| `taps` 4 → 1 | 3 reads a pixel of leaves, bark, grass; 1 of pictures and cover |
+| `fine` off | 1 read on leaves nearer than 22 m and on pictures, and the gloss |
+| `close` 24 m → 0 | up to 49 k triangles, 3 to 7 calls |
+| `near` 72 → 56 m | about 25 k triangles; meshes with 3 layers of leaves become pictures with one |
+| `grass` off | 63 k triangles (`lawn` 111 k), 1 call |
+| `cover` 55 → 34 m | about 4 k triangles, 0.1 layers |
+| `leafy` off | 1 to 12 calls of the shadow pass, 11 k triangles in the near cascade |
+| `casters` 2000 → 1200 | 11 k triangles in every cascade |
+| `dress` density 0 | up to 4 calls, 10 k triangles (`hedge`) |
+
+### Overdraw
+
+`FLORA_OVERDRAW=1 FLORA_SIZE=640x360` of `flora.views`, terrain and flora alone: layers on the pixels where they are, and pictures of the count (`tests/out/flora/odf-*-{runs,kept,cut}.png`, 25 grey levels a layer).
+`cut`: cut-out leaves that stay; `kept`: with wood, grass and cores; `runs`: how often a shader runs, with the parts it cuts away (an upper bound: a piece of 20 triangles does not hide itself).
+
+@@OVERDRAW@@
+
+So no pixel holds more than two cut-out layers on average, but the shader still runs three to five times where crowns stand; half of those runs end after one read. Before the order of drawing, the cores, the
+narrow stems and the shorter `near` it ran 4.5 to more than 6.3 times.
+
+## Measured (24 December, after the cost pass)
+
+`tests/e2e/flora.views.mjs`, 1280 × 720 (phone: 932 × 430), real world, with sky, ground, sea, buildings, streets and one car. Share of flora: main calls + shadow calls,
+main triangles, triangles in the near cascade:
+
+@@TABLE@@
+
+High before this pass (the slow build): avenue 18 + 30, 228 k, 21 k; hedge 27 + 43, 344 k, 28 k; wood 12 + 18, 496 k, 43 k; shade 26 + 44, 326 k, 23 k; lawn 8 + 15, 235 k, 8 k.
+On 23 December (the fast build): avenue 13 + 2, 148 k, 39 k; wood 11 + 2, 303 k, 72 k; lawn 10 + 2, 142 k, 14 k. So the triangles, main and shadow, are below those of the fast build; the calls are not:
+the shadow pass has 6 to 13 more on average (up to 18), all but three of them in the near cascade: one a tree species that stands within 36 m, for the shadow of its own leaves on road and car. The main pass has up to 12 more in garden streets, for hedges, beds, creepers and trees with twigs.
+
+Tracked memory (MB): leaves 10.7 + normals 5.3, bark 1.7, impostors 18.0, meshes 5.4, ground colours 0.4: 42 on medium, high and ultra. Low: leaves 2.7, impostors 10.1,
+meshes 0.5: 13. Texture units on High, those of core counted, in the fragment shader: meshes 5, impostors 3, cover 2, grass 2.
+
+Hooks of flora on the loaded build machine, camera moving 0.4 m and turning 1° a frame: median 0.4 ms. Every 5 m the casters and the colours of the ground come on top. In play the jobs of tiles and quadrants run in slices of 0.06 and 0.2 ms on average;
+28 of 11 449 and 34 of 2 345 took more than 4 ms with the machine twice overloaded. The jobs of the loading screen are coarser: a cell of the leaf atlas or a tree with twigs is made in one piece, 5 to 50 ms there. They run at `init` only (start, and a change to or from Low).
+No GPU time has been measured: there is no GPU where the game is built.
+
+### What was given up
+
+- The mirror image of the sky on leaves (a faint even sheen is left), and the softer edge of shadows on plants; on medium the relief of leaves and the normals of pictures.
+- Trees become pictures from 72 m on instead of 95 m, lose their twigs at 24 m instead of 28 m; the usual level has 60 % of the cards.
+- The middle of a crown is closed: less sky shows through than before.
+- In the second and third cascade (from about 18 m on) trees throw the shadow of a proxy, not of their leaves.
 
 ## Known limits
 
@@ -158,7 +215,7 @@ apart. No GPU time has been measured: there is no GPU where the game is built.
 - Leaf cells are 256 px: from 2 m the edges of leaves are soft. 512 px would take 48 MB more.
 - Seen from right below, the pads of pine needles are still recognisable as cards.
 - The floor of a wood is the painted ground of `terrain` with thin grass: no needles, cones or fallen twigs.
-- Every leafy shadow mesh is a draw call per tree variant and cascade: @@SHADOW@@ shadow calls in a garden street with many species.
+- Every leafy shadow mesh is a draw call per tree variant and cascade: and drawn in the near cascade only: up to 20 shadow calls in a garden street with many species.
 - Creepers are the same three curtains side by side; they do not climb walls of buildings.
 - Meshes are culled for `ctx.camera`. Another camera (`requestSceneRender`) sees impostors only beyond the mesh radius and near
   plants only where the main camera sees them.
@@ -167,11 +224,10 @@ apart. No GPU time has been measured: there is no GPU where the game is built.
 - There are no potted plants at doors (flora does not know the doors) and no `flora.hedge(segment)`: hedges are dressed from the tile data without a call.
 - From within half a metre the leaves of a hedge show as flat cards.
 - Hedge barriers belong to `streets`; flora puts leaves on them within `dress.radius`.
-- Triangle counts of ground cover include empty slots.
 
 ## Tests
 
-`tests/unit/flora.{slots,plants,scatter,walls,press,system}.test.mjs` (`walls`: hedge leaves and gates against what `streets` builds); `node tests/e2e/run.mjs flora`: `world` (positions, hand-over after every
+`tests/unit/flora.{slots,plants,pools,pictures,light,scatter,walls,press,system}.test.mjs` (`slots.js` is used by `streets` only) (`walls`: hedge leaves and gates against what `streets` builds); `node tests/e2e/run.mjs flora`: `world` (positions, hand-over after every
 slice, leaks, tiers, one bake, commands), `rebuild` (changes in mid-build), `sheet` (contact sheet, and six trees from close by), `handover` (the area and brightness of a
 crown while its level changes, on pixels), `views` (sixteen places of the real world with everything around them, budgets per tier, at most 30 calls; `FLORA_VIEWS`, `FLORA_TIER`, `FLORA_SIZE`,
 `FLORA_NAME`; `FLORA_PHONE=1` with `FLORA_TIER=ultra`: as a phone draws it, with the triangles of the whole frame), `look` (fixture and real world, Low and High; about 20 minutes on the loaded build machine). Pictures: `tests/out/flora/`.

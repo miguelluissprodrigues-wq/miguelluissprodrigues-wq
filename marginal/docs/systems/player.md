@@ -26,7 +26,7 @@ Alone: `tests/harness/index.html?sys=physics,debugworld,vehicles,characters,play
 | `phase` | on foot in detail: `'ground' 'air' 'swim' 'climb' 'thrown'` |
 | `vehicle` | the Vehicle he drives; null on foot **and until he sits**. `lastVehicle`: the one before, while it exists |
 | `character`, `body` | his Character (preset `tico`), or null; the capsule, null in a vehicle |
-| `health`, `armour` | 0…100 |
+| `health`, `armour` | 0…100. After 8 s without harm health below 50 comes back by 1 a second, up to 50, without an event: read it every frame |
 | `hurt(amount, { cause, by })` → health | armour takes two thirds, except of a `'fall'`. At 0: `player:down` |
 | `heal(amount = 100)`, `addArmour(amount = 100)` | → the new value; `heal` does nothing at 0 health |
 | `knockDown({ x, z }, { speed = 3.5, up = 1.2, damage = 0, cause, by })` → boolean | falls that way, slides, lies, gets up after about 0.7 s of rest + 1.25 s. In a vehicle: false. In the water only the damage counts |
@@ -108,6 +108,7 @@ Gravity on foot is 14 m/s²: with 9.81 a jump of this height hangs in the air. `
 - **The driver pulled out** stumbles aside, then runs (65 %) or walks; as a person of `peds` when it exists (`spawnScripted`, `runTo`, `release`), else here, until 55 m away.
 - **Out**: below 1.3 m/s by the door where there is room, away from traffic that comes within 1.6 s (either door, behind, in front); below 4.2 m/s he runs on; above that he rolls, with 1.5 health per m/s
   beyond 7. Walled in on both sides: the vehicle brakes first.
+- **On two wheels** he leans 0.4 rad forward about the hip and sits 6 cm further back than the seat point (`RIDE` in `cabin.js`), so that his fists reach the grips; the `drive` clip alone leans back as in a car.
 - **Thrown off** two wheels when they fall or lose more than 5 m/s in a tick. **Sinking**: he comes up after 1.1 s. **On its roof or side**: he can get out, and `interact` puts it back on the road.
 - **Run over**: 1.55 · (closing speed − 2)^1.5 health: 30 km/h 25, 50 km/h 64, 70 km/h all. Below 2 m/s it pushes him aside.
 - `driveInput` is the one mapping of the pedals. `SteerAssist`, keyboard and three wheels or more only: beyond a slide of 0.1 rad it gives way to the slide by up to 0.4 of the wheel, never with the handbrake.
@@ -158,6 +159,7 @@ high +2 main calls and 0.5 MB (167 calls, 1.04 M + 237 k, 416 MB in all; the tra
 - Doors do not open in the picture: the models have none.
 - He walks through pedestrians (the controller does not see characters); they step aside.
 - Posts and trunks are avoided, not faded: neither `streets` nor `flora` can fade one.
+- The `drive` clip has no setting for how far ahead the feet are: on the scooter his toes come through the foot of the shield.
 - While aiming he walks sideways with the clip for walking ahead.
 - Head lamps and radio have no button in the touch layouts, nor has the camera on foot.
 - He does not ride along on top of a moving vehicle.
@@ -165,4 +167,5 @@ high +2 main calls and 0.5 MB (167 calls, 1.04 M + 237 k, 416 MB in all; the tra
 ## Tests
 
 `tests/unit/player.{walker,vehicle,logic}.test.mjs`; rig `tests/lib/player-rig.mjs` (`playerRig`: real physics, vehicles and player, input set by the test). `tests/e2e/player.town.mjs` (fixture, keyboard), `player.phone.mjs` (thumbs, both layouts),
-`player.data.mjs` (real town with traffic; parts `street oldtown views`). Pictures: `tests/out/player/`.
+`player.data.mjs` (real town with traffic; parts `street oldtown views`), `player.frames.mjs` (the chase camera on seven types at 0, 60 and 150 km/h or 95 % of the top speed, him in the seat of seven, the camera under the footbridge;
+parts `speed seat bridge`), `player.game.mjs` (`index.html`: title, menu, save). Pictures: `tests/out/player/`.

@@ -2,7 +2,6 @@
 import {
   BufferAttribute, BufferGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh,
 } from 'three';
-import { SlotAllocator } from './slots.js';
 
 /** Metres and repeats that the packed attributes `aCard` and `uv` of a plant can span. */
 export const CARD_RANGE = 8;
@@ -27,93 +26,13 @@ function meshOf(name, geometry, material, receive) {
   m.matrixAutoUpdate = false;
   m.castShadow = false;
   m.receiveShadow = receive;
-  m.visible = false;
   return m;
 }
 
-/** Instances that stay for as long as their quadrant does: blocks own ranges of slots. */
-export class BlockPool {
-  constructor(name, source, material, capacity, { receive = false } = {}) {
-    this.slots = new SlotAllocator(capacity);
-    this.geometry = instanced(source, capacity);
-    this.mesh = meshOf(name, this.geometry, material, receive);
-  }
-
-  /** @returns {{ start: number, count: number }} handle for `remove` */
-  add(block) {
-    const range = this.slots.alloc(block.n);
-    if (range.count) {
-      this._write('iA', block.a.subarray(0, 4 * range.count), range);
-      this._write('iB', block.b.subarray(0, 4 * range.count), range);
-    }
-    this._count();
-    return range;
-  }
-
-  /** Change component 3 of iB (the mode) of a range. */
-  setMode(range, mode) {
-    if (!range.count) return;
-    const { array } = this.geometry.attributes.iB;
-    for (let i = range.start; i < range.start + range.count; i++) array[4 * i + 3] = mode;
-    this._mark('iB', range);
-  }
-
-  remove(range) {
-    if (!range.count) return;
-    this.geometry.attributes.iA.array.fill(0, 4 * range.start, 4 * (range.start + range.count));
-    this._mark('iA', range);                       // scale 0: draws nothing
-    this.slots.release(range);
-    this._count();
-  }
-
-  _write(name, values, range) {
-    this.geometry.attributes[name].array.set(values, 4 * range.start);
-    this._mark(name, range);
-  }
-
-  _mark(name, { start, count }) {
-    const a = this.geometry.attributes[name];
-    a.addUpdateRange(4 * start, 4 * count);
-    a.needsUpdate = true;
-  }
-
-  _count() {
-    this.geometry.instanceCount = this.slots.top;
-    this.mesh.visible = this.slots.used > 0;
-  }
-
-  dispose() {
-    this.mesh.removeFromParent();
-    this.geometry.dispose();
-  }
-}
-
-/** One of several kinds of blocks in the same `BlockPool`, counted by itself: one draw call for all of them. */
-export class PoolShare {
-  constructor(pool) {
-    this.pool = pool;
-    /** Of this kind alone, but for the capacity, which all share. */
-    this.slots = { used: 0, dropped: 0, capacity: pool.slots.capacity };
-  }
-
-  add(block) {
-    const range = this.pool.add(block);
-    this.slots.used += range.count;
-    this.slots.dropped += block.n - range.count;
-    return range;
-  }
-
-  setMode(range, mode) {
-    this.pool.setMode(range, mode);
-  }
-
-  remove(range) {
-    this.pool.remove(range);
-    this.slots.used -= range.count;
-  }
-}
-
-/** Instances written anew whenever the camera moves. */
+/**
+ * Instances written anew whenever the camera moves. Until it has been drawn once, a pool with nothing in it draws one instance of size 0:
+ * core draws two frames behind the loading screen, and so every program is compiled and every buffer uploaded there, not at first sight.
+ */
 export class StreamPool {
   constructor(name, source, material, capacity, { receive = true } = {}) {
     this.capacity = capacity;
@@ -123,6 +42,18 @@ export class StreamPool {
     this.b = this.geometry.attributes.iB.array;
     this.n = 0;
     this.range = { start: 0, count: 0 };           // of both attributes, written every frame
+    /** Set by the owner: the shadow pass sets `instanceCount` for itself. */
+    this.shadowOnly = false;
+    this.mesh.onAfterRender = () => { this.cold = false; };
+    this.warm();
+  }
+
+  /** Draw something, if only one instance of size 0, in the next frame. */
+  warm(on = true) {
+    this.cold = on;
+    if (on && !this.n) this.a[3] = 0;
+    if (!this.n) this.geometry.instanceCount = on && !this.shadowOnly ? 1 : 0;
+    this.mesh.visible = on || this.n > 0;
   }
 
   begin() {
@@ -140,7 +71,7 @@ export class StreamPool {
     return true;
   }
 
-  /** @param {boolean} [show] false: only `instanceCount` of the shadow pass uses the data */
+  /** @param {boolean} [show] false: only the shadow pass uses the data and sets `instanceCount` itself */
   end(show = true) {
     if (this.n) {
       const { iA, iB } = this.geometry.attributes;
@@ -152,8 +83,9 @@ export class StreamPool {
       iA.needsUpdate = true;
       iB.needsUpdate = true;
     }
-    this.geometry.instanceCount = show ? this.n : 0;
-    this.mesh.visible = this.n > 0;
+    if (!this.n && this.cold) this.a[3] = 0;
+    this.geometry.instanceCount = show ? this.n || (this.cold ? 1 : 0) : 0;
+    this.mesh.visible = this.n > 0 || this.cold;
   }
 
   dispose() {
@@ -212,9 +144,9 @@ function simple(position, uv, index, extra = {}) {
   return g;
 }
 
-/** Card of an impostor: corners −1…1 and a row at 0 between them, which the shader puts where the stem ends. */
+/** Card of an impostor: the crown above, the stem below it, corners −1…1; y = 0 where the shader lets the stem end, z = 1 on the stem, which it makes as narrow as that is. */
 export function impostorGeometry() {
-  return simple([-1, -1, 0, 1, -1, 0, -1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], [0, 0, 1, 0, 0, 0.5, 1, 0.5, 0, 1, 1, 1], [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4]);
+  return simple([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0, -1, -1, 1, 1, -1, 1, 1, 0, 1, -1, 0, 1], [0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1], [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
 }
 
 /** Tuft of grass: `blades` blades of three triangles; position = side, share of the height, 0; aBlade = x, z, compass, height. */

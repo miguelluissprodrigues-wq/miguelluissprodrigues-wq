@@ -16,14 +16,18 @@ export const hazeUniform = { value: new Float32Array(12) };
 /** Declarations and functions; `ray` runs from the eye to the point, `eyeY` is the height of the eye. */
 export const HAZE_GLSL = `
 uniform vec4 uGfxHaze[3];
-// What the air lets through, by colour.
-vec3 gfxAir(vec3 ray, float eyeY) {
-  float d = length(ray);
+// Mean density of the air along a ray that rises by \`rise\` metres; smooth enough to be worked out at the vertices.
+float gfxThin(float rise, float eyeY) {
   float a = max(eyeY, 0.0) * uGfxHaze[1].w;
-  float b = max(ray.y * uGfxHaze[1].w, -a);
-  float thin = exp(-a) * (abs(b) < 0.01 ? 1.0 - 0.5 * b : (1.0 - exp(-b)) / b);
+  float b = max(rise * uGfxHaze[1].w, -a);
+  return exp(-a) * (abs(b) < 0.01 ? 1.0 - 0.5 * b : (1.0 - exp(-b)) / b);
+}
+// What passes over \`d\` metres of it, by colour.
+vec3 gfxThrough(float d, float thin) {
   return exp(-uGfxHaze[2].rgb * (d * thin) - uGfxHaze[2].w * d * d * min(1.0, 0.15 + thin));
 }
+// What the air lets through, by colour.
+vec3 gfxAir(vec3 ray, float eyeY) { return gfxThrough(length(ray), gfxThin(ray.y, eyeY)); }
 // Light the haze throws towards the eye besides the fog colour; \`dir\` is the unit view direction.
 vec3 gfxHazeSun(vec3 dir) {
   float c = max(dot(dir, uGfxHaze[1].xyz), 0.0);

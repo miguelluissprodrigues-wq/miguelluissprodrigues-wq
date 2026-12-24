@@ -115,7 +115,7 @@ const KINDS = {
 };
 
 /**
- * Generator: paint all layers; yields every 64 rows.
+ * Generator: paint all layers; yields every 16 rows.
  * @param {number} res pixels of a side, a power of two
  * @returns {Generator<void, Uint8Array>} res · res · 4 · BARKS.length bytes
  */
@@ -135,7 +135,7 @@ export function* barkJob(res) {
         out[base + 4 * k] = byte(shade);
         out[base + 4 * k + 1] = byte(mask);
       }
-      if (j % 64 === 63) yield;
+      if (j % 16 === 15) yield;
     }
     const slope = (deep * res) / 512;
     for (let j = 0; j < res; j++) {
@@ -149,7 +149,7 @@ export function* barkJob(res) {
         out[o + 2] = 128 - 127 * dx * n;
         out[o + 3] = 128 - 127 * dy * n;
       }
-      if (j % 128 === 127) yield;
+      if (j % 32 === 31) yield;
     }
   }
   return out;

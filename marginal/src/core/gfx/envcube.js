@@ -3,7 +3,8 @@
  *
  * Low: a cube of 64 px with 8 bits. Above: a cube of 256 px is painted, and three's prefilter makes the mip levels of a
  * second one for rising roughness (level 0 is the sharp picture). That second cube is both `scene.environment` and `uEnvMap`.
- * There are two of it, one in use and one being made, so that a capture may take its time: a face a frame, then a level a frame.
+ * There are two of it, one in use and one being made, so that a capture may take its time: a face a frame, then the levels, the
+ * largest filtered one face by face. No step reads more than 1.2 million texels.
  *
  * Core fills it with a plain gradient sky; the environment system calls `ctx.gfx.captureEnvironment(object)` with its own.
  */
@@ -27,15 +28,44 @@ function cube(name, low) {
   return target;
 }
 
-/** three's prefilter, reading the painted cube itself instead of a copy, and able to make a single level. */
+/** Reads of the filter for one texel; three takes 256. The mip level it reads grows to match: `lodBias`. */
+const SAMPLES = 48;
+const FACES = [0, 1, 2, 3, 4, 5];
+
+/** three's prefilter, reading the painted cube itself instead of a copy, with fewer reads, and able to make a single level or face. */
 class Prefilter extends PMREMGenerator {
   constructor(renderer) {
     super(renderer);
     this._only = -1;
+    this._face = -1;
   }
 
   _renderCube(target, lod, material) {
-    if (this._only < 0 || lod === this._only) super._renderCube(target, lod, material);
+    if (this._only >= 0 && lod !== this._only) return;
+    if (material === this._ggxMaterial) this._thin(material);
+    if (this._face < 0) {
+      super._renderCube(target, lod, material);
+      return;
+    }
+    const { _renderer: renderer, _boxMesh: box, _cubeCamera: cameras } = this;
+    const size = target.width >> lod;
+    box.material = material;
+    target.viewport.set(0, 0, size, size);
+    renderer.setRenderTarget(target, this._face, lod);
+    renderer.render(box, cameras.children[this._face]);
+    renderer.setRenderTarget(null);
+    target.viewport.set(0, 0, target.width, target.height);
+  }
+
+  _thin(material) {
+    const many = '#define GGX_SAMPLES 256u';
+    if (material.fragmentShader.includes(many)) {
+      material.fragmentShader = material.fragmentShader.replace(many, `#define GGX_SAMPLES ${SAMPLES}u`);
+      material.needsUpdate = true;
+    } else if (!material.fragmentShader.includes(`GGX_SAMPLES ${SAMPLES}u`)) {
+      throw new Error("three's prefilter has changed");
+    }
+    if (material.uniforms.roughness.value > 0) material.uniforms.lodBias.value += 0.5 * Math.log2(256 / SAMPLES);
   }
 
   allocate(size) {
@@ -43,15 +73,19 @@ class Prefilter extends PMREMGenerator {
     return this._allocateTarget();
   }
 
-  /** Make level `lod` of `into`, all with -1. */
-  level(source, into, lod) {
+  /** Make level `lod` of `into`, all with -1; of it only `face`, if given. */
+  level(source, into, lod, face = -1) {
     this._cubeSize = source.width;
     this._sourceTarget = source;
     this._only = lod;
+    this._face = face;
     this._applyPMREM(into);
     this._sourceTarget = null;                         // ours: not disposed with the generator
   }
 }
+
+/** The levels of a stepped capture: `[level, face]`, all faces with -1. Levels 1 and 3 are most of the work. */
+const LEVELS = [[0, -1], ...FACES.map((face) => [1, face]), [2, -1], ...FACES.map((face) => [3, face]), [4, -1], [5, -1]];
 
 /** `texture` is in use; a capture in steps goes into a second cube and changes places with it. */
 export class EnvironmentCube {
@@ -93,7 +127,7 @@ export class EnvironmentCube {
     this.prefiltered = null;
   }
 
-  /** Start a capture that `step` carries out, one cube face or one level a frame. The object stays borrowable. */
+  /** Start a capture that `step` carries out, a cube face or a part of the levels a frame. The object stays borrowable. */
   begin(object) {
     if (!this.camera.coordinateSystem) {               // the cameras are set up by a first capture
       this.capture(object);
@@ -125,8 +159,8 @@ export class EnvironmentCube {
       if (!low || step < 5) return false;
       [this.target, this._back] = [this._back, this.target];
     } else {
-      this._prefilter().level(this.target, this._back, step - 6);
-      if (step - 6 < this._back.texture.mipmaps.length - 1) return false;
+      this._prefilter().level(this.target, this._back, ...LEVELS[step - 6]);
+      if (step - 6 < LEVELS.length - 1) return false;
       [this.prefiltered, this._back] = [this._back, this.prefiltered];
     }
     this._run = null;

@@ -17,11 +17,11 @@ await run({ task: 'flora.world', sys: 'physics,debugworld,flora', at: HOME.join(
   // --- every tree of the data stands at its place
   const missing = await game.eval(() => {
     const { ctx } = window.__game;
-    const pool = ctx.scene.getObjectByName('flora.plants').geometry;
-    const { iA, iB } = pool.attributes;
+    const { blocks } = ctx.scene.getObjectByName('flora.plants').userData;
     const seen = new Set();
-    for (let i = 0; i < pool.instanceCount; i++) {
-      if (iA.array[4 * i + 3] > 0) seen.add([0, 1, 2, 3].map((k) => iA.array[4 * i + k].toFixed(2)).join() + iB.array[4 * i + 3]);
+    for (const { block: { a, n }, mode } of blocks) {
+      // Wild plants share the mesh: mode 0 marks those of the data.
+      if (mode === 0) for (let i = 0; i < n; i++) seen.add([0, 1, 2, 3].map((k) => a[4 * i + k].toFixed(2)).join() + 0);
     }
     let n = 0;
     const bad = [];

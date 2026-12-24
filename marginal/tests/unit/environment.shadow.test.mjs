@@ -88,14 +88,14 @@ test('texels: fine near the camera, and steady', () => {
   const { shadow, view } = setup('high');
   shadow.prepare(sun, view, false);
   const [near, middle, far] = shadow.texels;
-  assert.ok(near < 0.04 && middle < 0.14 && far < 0.56, String(shadow.texels));
+  assert.ok(near < 0.054 && middle < 0.2 && far < 0.8, String(shadow.texels));
   for (let i = 0; i < 20; i++) {
     view.rotation.y += 0.13;
     view.updateMatrixWorld();
     shadow.prepare(sun, view, false);
     assert.deepEqual(shadow.texels, [near, middle, far]);
   }
-  assert.equal(shadow.bytes, 1536 * 3 * 1536 * 3);
+  assert.equal(shadow.bytes, 1024 * 3 * 1024 * 3);
   shadow.configure(SHADOWS.high, 4096);
   assert.ok(shadow.mapSize.x * 3 <= 4096, 'a small device');
 });
@@ -141,10 +141,25 @@ test('the chunks: haze and cloud shade reach every lit material, by reference', 
     assert.equal(ShaderLib[name].uniforms.uGfxHaze.value, hazeUniform.value, name);
     assert.equal(ShaderLib[name].uniforms.uGfxClouds.value.clone(), cloudPicture);
   }
-  assert.equal(ShaderChunk.lights_fragment_begin.split('if ( directLight.visible )').length, 5);
+  assert.equal(ShaderChunk.lights_fragment_begin.split('if ( directLight.visible ) { RE_Direct(').length, 5);
+  for (const lamp of ['point', 'spot']) assert.ok(ShaderChunk.lights_fragment_begin.includes(`directLight.visible = ${lamp}Light.color != vec3( 0.0 );`), 'lamps that are out');
   assert.ok(ShaderChunk.lights_fragment_maps.includes('#include <gfx_surround_fragment>'));
   const other = new ShaderMaterial({ fragmentShader: `${ShaderChunk.fog_pars_fragment} void main() {}` });
   const shader = { uniforms: other.uniforms, vertexShader: other.vertexShader, fragmentShader: other.fragmentShader };
   other.onBeforeCompile(shader);
   assert.equal(shader.uniforms.uGfxHaze, hazeUniform);
+});
+
+test('what a pixel pays for light: four comparisons a cascade, two cascades at most, one read for matt surfaces', () => {
+  patchFogChunks();
+  const pars = ShaderChunk.shadowmap_pars_fragment;
+  const filter = pars.slice(pars.indexOf('float gfxSoftShadow('), pars.indexOf('float getSunShadow('));
+  assert.equal(filter.split('texture( shadowMap').length - 1, 4);
+  const choice = pars.slice(pars.indexOf('float getSunShadow('), pars.indexOf('#if NUM_POINT_LIGHT_SHADOWS > 0', pars.indexOf('float getSunShadow(')));
+  assert.equal(choice.split('gfxSoftShadow(').length - 1, 1);
+  assert.ok(choice.includes('if ( rest < 1.0 ) share = 1.0;'), 'the second cascade is the last');
+  assert.ok(ShaderChunk.lights_fragment_maps.includes('if ( material.roughness > 0.8 ) iblRadiance = iblIrradiance'));
+  assert.deepEqual(['medium', 'high', 'ultra'].map((t) => SHADOWS[t].soft), [1, 3, 3]);
+  const { shadow } = setup('medium');
+  assert.equal(shadow.radius, 1, 'reaches the shader as shadowRadius');
 });

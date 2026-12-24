@@ -249,7 +249,7 @@ export class Gfx {
    * Refresh `uEnvMap` and, on medium and above, `scene.environment` from a sky.
    * @param {import('three').Object3D} sky a dome or group around the origin, drawn alone;
    *   its materials must output linear colour. Costs one cube render (64 px on Low, 256 above) and a prefilter.
-   * @param {{ stepped?: boolean }} [o] `stepped`: spread over twelve frames, one face a frame and then one level of roughness;
+   * @param {{ stepped?: boolean }} [o] `stepped`: spread over 22 frames, one face a frame and then the levels of roughness;
    *   the old picture stays in use until the new one is complete. The sky must stay drawable for that long.
    */
   captureEnvironment(sky, { stepped = false } = {}) {
@@ -356,9 +356,12 @@ export class Gfx {
 
   /**
    * Cascades of the key light's shadow: `mapSize` of one, `splits` (their ends in metres), `every` (drawn each n-th frame).
-   * Makes the depth atlas anew when its size changes. See `shadows.js`.
+   * None ends beyond the tier's `shadowDistance`: casters are gathered no further. Makes the depth atlas anew when its size changes.
+   * See `shadows.js`.
    */
-  setShadow(o) {
+  setShadow({ splits, ...o }) {
+    const reach = this.ctx.config.knobs.shadowDistance;
+    o.splits = splits.map((end) => Math.min(end, reach));
     const { shadow } = this.lights.sun;
     shadow.configure(o, this.renderer.capabilities.maxTextureSize);
     const { map } = shadow;

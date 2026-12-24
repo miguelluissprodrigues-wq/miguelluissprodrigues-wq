@@ -18,10 +18,17 @@ const part = async (name, fn) => { if (!only || only === name) await fn(); };
 const options = { task: 'phone.drive', page: 'index', world: 'data' };
 const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
+/** Starts on empty streets: these thumbs look at nobody (among traffic: traffic.game.mjs). */
 const play = async ({ page, game, touch }) => {
   await touch.tap('#card-menu li:first-child button');
   await page.waitForSelector('#card', { state: 'hidden' });
   assert.equal(await game.eval(() => window.__game.ctx.game.phase), 'play');
+  await game.eval(() => {
+    const { cmd, ctx: { stream: { focus }, systems: { traffic } } } = window.__game;
+    cmd['traffic.force'](0);
+    traffic.reserve({ x: focus.x, z: focus.z, r: 20000 });      // and nobody parks
+    cmd['traffic.clear'](focus.x, focus.z, 5000);
+  });
   await game.step(20);
   await game.settle();
 };

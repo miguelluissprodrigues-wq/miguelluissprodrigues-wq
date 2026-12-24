@@ -24,20 +24,20 @@ import { SHADOWS, shadowFor, shadowStep } from './shadows.js';
 import { KINDS, LOOKS, VERSION, Weather } from './weather.js';
 
 /**
- * cloudSteps: slices through the cumulus layer where it is marched in the sky itself (Low); panorama: size of the painted
- * clouds and their slices, null to march; cloudShade: strength of their shadows on the land; dither: grain against bands on
- * an 8-bit canvas; captureEvery: least number of frames between two environment captures; shadow: cascades of the key light's
+ * detail: finer layers of the sky, 0…2 (`uDetail` in dome.js); clouds: size of the painted clouds, strides through the layer
+ * and frames to paint them in; cloudShade: strength of their shadows on the land; dither: grain against bands on an 8-bit
+ * canvas; captureEvery: least number of frames between two environment captures; shadow: cascades of the key light's
  * shadow, null for none.
  */
 const KNOBS = {
-  low: { cloudSteps: 7, panorama: null, cloudShade: 0, dither: 0.006, captureEvery: 60, shadow: SHADOWS.low },
-  medium: { cloudSteps: 7, panorama: { size: [1024, 256], steps: 32 }, cloudShade: 0.72, dither: 0.004, captureEvery: 40, shadow: SHADOWS.medium },
-  high: { cloudSteps: 7, panorama: { size: [2048, 512], steps: 48 }, cloudShade: 0.72, dither: 0.004, captureEvery: 30, shadow: SHADOWS.high },
-  ultra: { cloudSteps: 7, panorama: { size: [2048, 512], steps: 64 }, cloudShade: 0.72, dither: 0.004, captureEvery: 30, shadow: SHADOWS.ultra },
+  low: { detail: 0, clouds: { size: [1024, 256], steps: 20, strips: 64 }, cloudShade: 0, dither: 0.006, captureEvery: 60, shadow: SHADOWS.low },
+  medium: { detail: 1, clouds: { size: [1024, 256], steps: 28, strips: 64 }, cloudShade: 0.72, dither: 0.004, captureEvery: 60, shadow: SHADOWS.medium },
+  high: { detail: 2, clouds: { size: [2048, 512], steps: 36, strips: 128 }, cloudShade: 0.72, dither: 0.004, captureEvery: 60, shadow: SHADOWS.high },
+  ultra: { detail: 2, clouds: { size: [2048, 512], steps: 48, strips: 128 }, cloudShade: 0.72, dither: 0.004, captureEvery: 60, shadow: SHADOWS.ultra },
 };
 const START = { clock: 18.5, day: 1 };                // a new game: a clear evening
 /** Captures: the sun has moved this far (radians), or the sky's light changed by this share. */
-const CAPTURE_ANGLE = Math.PI / 180;
+const CAPTURE_ANGLE = 2 * Math.PI / 180;
 const CAPTURE_LIGHT = 0.05;
 /** … or, with clouds in it, they or the camera have moved this many metres. */
 const CAPTURE_MOVE = 400;
@@ -67,7 +67,6 @@ export default function create(ctx) {
   const seen = { ...LOOKS.clear, pale: 0, above: 0 };
   let dome = null;
   let panorama = null;
-  let solid = null;
   let knobs = KNOBS[ctx.config.quality];
   let previousBackground = null;
   let rate = 1;
@@ -148,6 +147,7 @@ export default function create(ctx) {
     target.offsetTexels = shadow.offset;
   }
 
+  /** Between Medium, High and Ultra play goes on, and nothing is painted at once; to and from Low all systems start again. */
   function applyTier() {
     const { quality } = ctx.config;
     knobs = KNOBS[quality];
@@ -155,39 +155,18 @@ export default function create(ctx) {
     if (knobs.shadow) gfx.setShadow(knobs.shadow);
     else gfx.lights.sun.castShadow = false;
     applyShadow();
-    dome.setSteps(knobs.cloudSteps);
+    dome.uniforms.uDetail.value = knobs.detail;
     dome.uniforms.uDither.value = knobs.dither;
-    applyPanorama();
-    force = true;
-  }
-
-  /** The painted clouds, made when a tier first needs them. */
-  function applyPanorama() {
-    const { gfx } = ctx;
-    if (knobs.panorama) {
-      if (!solid) {
-        const job = buildSolidNoise();
-        let r = job.next();
-        while (!r.done) r = job.next();
-        solid = r.value;
-      }
-      if (!panorama) panorama = new CloudPanorama(gfx.renderer, cloudPicture, solid);
-      panorama.configure(knobs.panorama);
-      gfx.track('environment.clouds', panorama.bytes);
-    } else if (panorama) {
-      panorama.dispose();
-      panorama = null;
-      gfx.untrack('environment.clouds');
-    }
-    dome.setPanorama(panorama && panorama.uniforms);
+    panorama.configure(knobs.clouds);
+    gfx.track('environment.clouds', panorama.bytes);
   }
 
   /** One strip of the clouds, all of them after a jump of clock or weather. */
   function paint() {
-    if (!panorama) return;
     const { x, z } = ctx.camera.position;
     const { cumulus, lid } = weather.now;
     panorama.update(x + drift.x, z + drift.y, env.sunIntensity > 0 ? env.sunDir : env.moonDir, lid > 0.98 ? 0 : cumulus, force);
+    dome.uniforms.uCumulus.value = panorama.ready ? hour.look.cumulus : 0;
   }
 
   // --- time and weather ----------------------------------------------------------------------
@@ -226,7 +205,7 @@ export default function create(ctx) {
   /** How high the land, and what stands on it, closes the view round the camera: sines of elevation. */
   function measureSkyline() {
     const { world, camera } = ctx;
-    if (!panorama || !world) return;
+    if (!world) return;
     const { x, y, z } = camera.position;
     for (let i = 0; i < SKYLINE; i++) {
       const a = (i / SKYLINE) * 2 * Math.PI;
@@ -247,10 +226,10 @@ export default function create(ctx) {
     const angle = captured.dir.distanceTo(env.sunDir);
     const level = Math.max(captured.light, light, 1e-6);
     // By night the sun moves on unseen: only the light of the sky counts.
-    const moved = angle > (env.night < 1 ? CAPTURE_ANGLE : 12 * CAPTURE_ANGLE);
+    const moved = angle > (env.night < 1 ? CAPTURE_ANGLE : 6 * CAPTURE_ANGLE);
     const { x, z } = ctx.camera.position;
-    const slid = !!panorama && (Math.hypot(captured.at.x - x, captured.at.y - z) > CAPTURE_MOVE
-      || (weather.now.cumulus > 0.05 && captured.drift.distanceTo(drift) > CAPTURE_MOVE));
+    const slid = Math.hypot(captured.at.x - x, captured.at.y - z) > CAPTURE_MOVE
+      || (weather.now.cumulus > 0.05 && captured.drift.distanceTo(drift) > CAPTURE_MOVE);
     if (!force && !moved && !slid && Math.abs(light - captured.light) < CAPTURE_LIGHT * level) return;
     const stepped = !force;                          // after a jump of clock or weather all at once
     force = false;
@@ -280,13 +259,13 @@ export default function create(ctx) {
       const job = (fn, label) => ctx.scheduler.add(fn, { priority: 1, label });
       const [tables, noise, lumps] = await Promise.all([
         job(buildAtmosphere, 'environment.sky'), job(() => buildCloudNoise(), 'environment.clouds'),
-        knobs.panorama && !solid ? job(() => buildSolidNoise(), 'environment.solid') : solid,
+        job(() => buildSolidNoise(), 'environment.solid'),
       ]);
-      solid = lumps;
       hour.atmosphere = tables;
       cloudPicture.image.data.set(noise);
       cloudPicture.needsUpdate = true;
-      dome = new Dome(ctx.gfx, tables, cloudPicture, { steps: knobs.cloudSteps });
+      panorama = new CloudPanorama(ctx.gfx.renderer, cloudPicture, lumps);
+      dome = new Dome(ctx.gfx, tables, cloudPicture, panorama.uniforms);
       root.add(dome.stars, dome.sky);
       ctx.scene.add(root);
       previousBackground = ctx.scene.background;
@@ -295,8 +274,9 @@ export default function create(ctx) {
       applyTier();
       refresh();
       applyShadow();
+      panorama.warm();                               // this and the capture compile their programs behind the loading screen
       paint();
-      capture();                                     // compiles its programs behind the loading screen
+      capture();
       ctx.events.on('quality:change', applyTier);
 
       const { debug } = ctx;
@@ -432,11 +412,9 @@ export default function create(ctx) {
     dispose() {
       ctx.scene.remove(root);
       if (previousBackground) ctx.scene.background = previousBackground;
-      if (panorama) {
-        panorama.dispose();
-        panorama = null;
-        ctx.gfx.untrack('environment.clouds');
-      }
+      if (panorama) panorama.dispose();
+      panorama = null;
+      ctx.gfx.untrack('environment.clouds');
       cloudUniforms.uGfxCloud.value.fill(0);
       if (dome) dome.dispose();
       dome = null;

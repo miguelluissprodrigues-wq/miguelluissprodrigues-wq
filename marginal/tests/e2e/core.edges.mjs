@@ -49,9 +49,9 @@ await run({ task: 'core.edges', page: 'index', manifest: [] }, async ({ page, ga
     pointer.requestLock = original;
     return { lock, phase, paused, lang, after: [ctx.time.paused, ctx.i18n.lang, ctx.input.context] };
   }, code);
-  await press('ArrowDown');
+  await press('ArrowUp');                          // round to the last entry, the language
   assert.deepEqual(await press('Space'), { lock: null, phase: 'title', paused: true, lang: 'pt', after: [true, 'pt', 'menu'] });
-  await press('ArrowUp');
+  await press('ArrowDown');
   assert.deepEqual(await press('Enter'), { lock: true, phase: 'play', paused: false, lang: 'pt', after: [false, 'pt', 'foot'] });
   await press('KeyP');
   assert.deepEqual(await press('KeyP'), { lock: true, phase: 'play', paused: false, lang: 'pt', after: [false, 'pt', 'foot'] });

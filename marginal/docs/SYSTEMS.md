@@ -80,27 +80,30 @@ Still open: the published page in Chrome, Safari and Firefox, and on a phone (ne
 
 ## State of the build
 
-Wave 2, free-drive build, 2026-12-23, on `data/` build `5d4c8a7414eb0ff4`.
+Free drive among traffic, 2026-12-24, twelve systems, on `data/` build `5d4c8a7414eb0ff4`.
 
-**Works**, tested through `index.html` on the real world: all four tiers; an 8.1 km lap (station, Marginal, São João, Estoril and back), driven
-twice by the scripted driver with streaming: no fall, no frozen quadrant, the same number of geometries, textures and colliders after each
-lap; all 19 vehicles drive 200 m; a day in time-lapse; vehicle, place, clock and weather kept over a reload; keyboard, touch and gamepad.
+**Works**, tested through `index.html` on the real world:
 
-**Measured**, 1280 × 720, `tests/e2e/game.freedrive.mjs` part `spots`; noon and 23:30 differ by one main call. Budget (A.7): High 450 + 200 + 25
-calls, 2.2 M + 350 k triangles, 450 MB; Low 150 calls, 400 k, 160 MB.
+- `tests/e2e/traffic.game.mjs`: the 8.1 km lap (station, Marginal, São João, Estoril and back) with a driver at the wheel of the player's car, in the traffic of 17:30,
+  twice round on Low (reference phone) and on High. No console error, nobody of the traffic drove into the player or into another, nobody came or went in view, nobody on
+  rails was near the player's car, no geometries, textures or vehicles left over. Longest stand in view 45 s, at a lamp. Vehicles at once: 22 on Low (14 real), 64 on High (40 real).
+- The player's car left standing in a lane: they brake, go round it (Marginal: 51 past in 150 s on High), and wait behind it at 15 km/h. Parked cars are solid and move when they are hit.
+- All 19 vehicles drive; two-wheelers go back at walking pace; vehicle, place, clock and weather are kept over a reload; keyboard, touch and gamepad.
+- Kerbs are lowered at marked crossings; columns under bridges, railway masts and the floor of island platforms are solid.
 
-| place | tier | calls main + shadow + post | triangles main + shadow (the larger hour) | `gpuMB` |
-|---|---|---|---|---|
-| old town of Cascais | high | 78 + 62 + 22 | 1.25 M + 307 k | 400 |
-| Marginal, Estoril seafront | high | 64 + 71 + 22 | 797 k + 187 k | 399 |
-| hills above the circuit | high | 69 + 50 + 22 | 1.26 M + 226 k | 404 |
-| old town of Cascais | low | 50 + 0 + 0 | 148 k + 0 k | 128 |
-| Marginal, Estoril seafront | low | 47 + 0 + 0 | 121 k + 0 k | 129 |
-| hills above the circuit | low | 34 + 0 + 0 | 139 k + 0 k | 130 |
+**Vehicles in view** up to 200 m, moving, mean of 30 s (the High figure of `systems/traffic.md` in brackets):
 
-- Start on the other tiers: medium 71 + 52 + 22 calls, 643 k + 160 k triangles, 293 MB; ultra 94 + 63 + 22, 1.77 M + 372 k, 543 MB.
-- **High at 1920 × 1080 is at 440 to 443 MB of 450** (13 MB of it staging canvases that go after some idle seconds). `streets`, `landmarks` and `fx` have
-  next to nothing to spend: about 64 MB are the shadow maps, 72 MB post and scene targets.
+| | Marginal 18:30 | Estoril signals 18:00 | roundabout 17:36 | old town 11:00 | station 18:30 | A5 08:30 | Marginal 23:30 |
+|---|---|---|---|---|---|---|---|
+| high | 16.5 (16.0) | 18.3 (20.3) | 14.8 (11.5) | 6.8 (4.4) | 3.4 (2.3) | 10.0 (12.3) | 2.3 |
+| low | 8.4 | 14.8 | 9.4 | 1.6 | 1.7 | 2.7 | 0.4 |
+
+High has up to 64 driving vehicles, of which at most 40 are dynamic bodies; the others run on rails (DESIGN A.8).
+
+**Measured** in the lap, heaviest frame: Low 62 calls, 175 k triangles, 123 MB; High (1280 × 720) 104 + 78 + 22 calls, 1.37 M + 216 k triangles, 449 MB. Per tier and place: "Phone budgets" below.
+
+From the free-drive build of 23 December, not measured again:
+
 - CPU per frame, all systems' hooks, camera at rest: 0.6 to 1.4 ms on High, 0.3 to 1.0 ms on Low, on a busy machine without a GPU.
 - Streaming, scripted drive along the Marginal, asked for 120 km/h (104 reached, bends slow it), 9000 frames with 4 ms for jobs, on a loaded 4-core
   machine with software GL: no frame waited for colliders. Time in jobs per frame, High / Low: 95 % below 7.0 / 5.5 ms, 99 % below 14 / 12.5 ms,
@@ -111,28 +114,27 @@ calls, 2.2 M + 350 k triangles, 450 MB; Low 150 calls, 400 k, 160 MB.
   machines). Transfer until playable, gzip: 9.2 MB on High, 8.7 on Low. The 8 MB of A.10 are for boot steps 1 to 4; this figure includes 2.1 MB that DESIGN 4.10
   wants after play starts: overview, backdrop and `paths.json` are requested during boot. Remedy: ask for them once `stream.playable` is true.
 
-**What hurts the picture**, worst first (12 places, noon, golden hour, night, from the car and from 150 m up; `tests/out/game/`):
+**What hurts the picture**, worst first (seven places by day, six at 23:30, High and Low):
 
-1. Night streets are dark: lamps, signals and signs give no light. Everywhere, most in the old town. `streets`, `fx`.
-2. Boca do Inferno and the capes are smooth mounds without cliffs, cave or arch, walls stand free on the rock. Height data; `landmarks`.
-3. Empty streets: no traffic, no walkers beyond the start. Wave 3.
-4. Bridges, walls, kerbs and marks are a sketch, end at the LOD0 ring, and fences are opaque dark panels (circuit, citadel). `streets`.
-5. Venues and landmarks are missing up close (citadel, lighthouses, casino). `landmarks`.
-6. From above, the sea in the bay, at the marina and at Boca has large dark blotches and a murky brown rim along rock. `ocean`.
-7. Beyond the LOD0 ring pavements and road edges are soft or beaded; scrub ends at the ring (Guincho). `terrain`, `flora`.
-8. Large flat grey roofs and pale empty plazas (old town, marina, circuit). `buildings`, map data.
-9. Shadows of palms and small trees are star-shaped blots (Birre, gardens). `flora`.
-10. Low: no light from headlamps at night, so the road ahead is dark. `vehiclevisual`, by design of the tier.
+1. Night away from the lamps is very dark: the marina, Birre and the A5 have no or one lamp within 60 m in the map, so only the car's own lights are there, and on Low their pool is faint. Under
+   the lamps (station, old town, Marginal) the light is good on High; on Low the pools lie on the ground only, walls and cars stay dark. Map data, car look pass.
+2. Boca do Inferno and the capes are smooth mounds without cliffs, cave or arch. Height data; `landmarks`.
+3. Nobody walks beyond the few people at the start. `peds`.
+4. Venues and landmarks are missing up close (citadel, lighthouses, casino). `landmarks`.
+5. The far carriageway of the A5 is bare in places on Low: 22 vehicles do not fill a motorway.
+6. Double lines and edge lines have visible corners in bends (Estoril signals). `streets`.
+7. Large pale plain walls and flat roofs beside the railway. `buildings`, map data.
 
 **Known defects and gaps**
 
 - No frame rate has been measured on a real GPU or phone; Safari and Firefox are untested.
-- The scripted driver scrapes the bridge parapet near (2230, −340).
+- Drivers under orders (`spawnScripted`) turn in car parks wider than the aisle and can touch a wall: at (2595, −195) once a lap, 5 m/s.
+- For the map: a building reaches into the carriageway at (190, 9) and near (2042, −475), a sign stands in the turn at (2215, −371).
 - The chase camera respects buildings, decks and ground only; trees, poles and garden walls can hide the car.
 - 512² LOD1 ground maps were not done: about 17 MB that High does not have at 1080p.
 - The map has slivers of a third class a few centimetres wide between road and lawn (plaza at 1235.4, −484.9, 4 to 5 cm); the ground maps draw
   them about twice as wide.
-- Vehicles drive through people; nothing reports it (the next wave tests that itself).
+- Vehicles drive through the people of free drive; `player` and `peds` report such hits themselves.
 - Limits of each system: the last sections of its document.
 
 **For the next wave**
@@ -165,8 +167,8 @@ Where the real APIs differ from DESIGN, or help:
 
 ## Phone budgets
 
-Measured 2026-12-23, 20:32 to 21:33 UTC, on `data/` build `5d4c8a7414eb0ff4` and a copy of the tree of 20:30 with eleven systems: the free-drive build with `streets`; no
-traffic, `landmarks`, sound or people of wave 3. `tests/e2e/phoneperf.budget.mjs` prints these numbers and, after each, the share of every limit that is used; it fails when a tier
+Measured 2026-12-24, 06:55 to 07:20 UTC, on `data/` build `5d4c8a7414eb0ff4` and a copy of the tree of 06:52 with twelve systems: `streets` and `traffic` are in; no
+`player`, `landmarks`, sound or people of wave 3. `tests/e2e/phoneperf.budget.mjs` prints these numbers and, after each, the share of every limit that is used; it fails when a tier
 leaves its budget (docs/PHONE.md §1; the memory limits stand in `PHONE_BUDGETS` of `src/core/config.js`).
 
 | tier | calls main + shadow + post | triangles main + shadow | `gpuMB` | in all, MB |
@@ -174,18 +176,28 @@ leaves its budget (docs/PHONE.md §1; the memory limits stand in `PHONE_BUDGETS`
 | low | 150 for the frame | 400 k for the frame | 160 | 550 |
 | medium | 450 + 200 + 25 | 2.2 M + 350 k | 400 | 850 |
 | high | 450 + 200 + 25 | 2.2 M + 350 k | 600 | 1,000 |
-| ultra | 450 + 200 + 25 | 2.2 M + 400 k | 680 | 1,100 |
+| ultra | 450 + 200 + 25 | 2.2 M + 350 k | 680 | 1,100 |
 
 **Headroom**, most used share of each limit over the six places:
 
 | tier | calls | triangles | `gpuMB` | in all |
 |---|---|---|---|---|
-| low | 39 % | 45 % | 78 % | 56 % |
-| medium | 17 % main, 19 % shadow | 44 % main, 44 % shadow | **94 %** | 81 % |
-| high | 21 %, 44 % | 74 %, **99 %** (old town, on its side) | 82 % | 86 % |
-| ultra | 23 %, 51 % | **98 %** (marina, on its side), 97 % | 82 % | 87 % |
+| low | 43 % (Marginal) | 44 % (marina) | 80 % (Marginal) | 59 % (A5) |
+| medium | 20 % main (station), 20 % shadow (marina) | 46 % main, 56 % shadow (marina) | **94 %** (Marginal) | 84 % (A5) |
+| high | 23 % (station), 30 % (marina) | 74 %, 90 % (marina) | 82 % (Birre) | 88 % (Birre) |
+| ultra | 29 % (station), 31 % (Marginal) | **92 %**, 90 % (marina) | 81 % (Birre) | 89 % (Birre) |
 
-What is left: Low 35 MB, medium 23 MB, high 108 MB, ultra 122 MB of `gpuMB`. **The shadow pass of high is full**, and so are the triangles of ultra.
+What is left at the worst place:
+
+| tier | calls | triangles | `gpuMB` | in all, MB |
+|---|---|---|---|---|
+| low | 85 | 223 k | 32 | 223 |
+| medium | 360 main, 160 shadow | 1.18 M main, 153 k shadow | 23 | 135 |
+| high | 348, 141 | 574 k, 36 k | 111 | 121 |
+| ultra | 318, 139 | 176 k, 36 k | 127 | 121 |
+
+The post stage uses 22 of its 25 calls on every tier but Low. **Tightest: the shadow pass of high and ultra at the marina, and the memory of medium.** Parked and driving cars were most of that
+shadow pass (381 k triangles there before): they no longer go into the last cascade, which begins where their shadows end (`spareFar` in `src/ai/traffic/index.js`).
 
 **How measured.** Chromium with software rendering, the reference phone as a profile (430 × 932, ratio 3, the pixels a phone gets). Calls, triangles and `gpuMB`: the
 largest of 13:00, 23:30 (upright) and 23:30 on its side. Drive: 25 s by the scripted driver, asked for 90 km/h (top speed reached; bends slow it), calls and
@@ -194,35 +206,35 @@ triangles of all stages but the shadow pass. JavaScript memory after a garbage c
 
 | tier | place | calls main + shadow + post | triangles, k, main + shadow | drive: km/h: calls, k triangles | `gpuMB` | heap + buffers + WASM, MB | in all, MB | textures, geometries | slices over 50 ms, longest |
 |---|---|---|---|---|---|---|---|---|---|
-| low | station forecourt | 53 + 0 + 0 | 181 + 0 | 68: 47, 162 | 124 | 28 + 110 + 30 | 292 | 67, 60 | 0, 9 |
-| low | old town | 52 + 0 + 0 | 144 + 0 | 65: 46, 161 | 124 | 29 + 112 + 31 | 296 | 66, 80 | 0, 18 |
-| low | marina | 48 + 0 + 0 | 179 + 0 | 74: 47, 153 | 124 | 29 + 113 + 31 | 297 | 66, 93 | 0, 11 |
-| low | Marginal, Estoril | 58 + 0 + 0 | 119 + 0 | 88: 46, 126 | 124 | 30 + 116 + 31 | 301 | 69, 103 | 0, 12 |
-| low | Birre | 41 + 0 + 0 | 176 + 0 | 58: 38, 160 | 124 | 32 + 121 + 31 | 308 | 69, 107 | 0, 8 |
-| low | A5, west end | 42 + 0 + 0 | 124 + 0 | 88: 42, 131 | 124 | 32 + 123 + 31 | 309 | 69, 111 | 0, 14 |
-| medium | station forecourt | 76 + 25 + 22 | 762 + 116 | 68: 106, 728 | 376 | 33 + 232 + 34 | 676 | 104, 93 | 0, 7 |
-| medium | old town | 73 + 24 + 22 | 804 + 152 | 65: 108, 793 | 375 | 34 + 233 + 38 | 680 | 106, 130 | 0, 21 |
-| medium | marina | 77 + 38 + 22 | 966 + 120 | 74: 120, 808 | 377 | 35 + 235 + 38 | 684 | 104, 165 | 0, 37 |
-| medium | Marginal, Estoril | 74 + 20 + 22 | 668 + 52 | 88: 101, 595 | 376 | 32 + 239 + 38 | 685 | 106, 182 | 0, 38 |
-| medium | Birre | 63 + 30 + 22 | 739 + 127 | 58: 103, 634 | 377 | 33 + 242 + 38 | 690 | 107, 193 | 0, 16 |
-| medium | A5, west end | 58 + 14 + 22 | 819 + 51 | 88: 98, 718 | 375 | 32 + 244 + 38 | 690 | 104, 189 | 0, 26 |
-| high | station forecourt | 89 + 46 + 22 | 1354 + 269 | 68: 149, 1348 | 490 | 35 + 281 + 37 | 842 | 112, 106 | 0, 13 |
-| high | old town | 84 + 48 + 22 | 1346 + 348 | 65: 156, 1365 | 488 | 32 + 284 + 39 | 843 | 109, 145 | 0, 17 |
-| high | marina | 94 + 87 + 22 | 1626 + 305 | 74: 182, 1397 | 490 | 32 + 283 + 39 | 844 | 105, 182 | 0, 17 |
-| high | Marginal, Estoril | 83 + 57 + 22 | 1090 + 154 | 88: 156, 1062 | 489 | 33 + 285 + 39 | 846 | 108, 191 | 0, 21 |
-| high | Birre | 72 + 66 + 22 | 1319 + 298 | 58: 150, 1240 | 492 | 35 + 292 + 39 | 857 | 112, 212 | 0, 17 |
-| high | A5, west end | 64 + 45 + 22 | 1307 + 145 | 88: 136, 1264 | 488 | 34 + 291 + 39 | 852 | 105, 204 | 0, 8 |
-| ultra | station forecourt | 97 + 59 + 22 | 1815 + 296 | 68: 159, 1761 | 555 | 37 + 310 + 45 | 947 | 113, 117 | 0, 17 |
-| ultra | old town | 93 + 54 + 22 | 1713 + 359 | 65: 172, 1685 | 554 | 38 + 312 + 45 | 948 | 110, 152 | 0, 13 |
-| ultra | marina | 102 + 102 + 22 | 2167 + 389 | 74: 207, 1886 | 556 | 38 + 310 + 45 | 949 | 105, 193 | 0, 18 |
-| ultra | Marginal, Estoril | 92 + 60 + 22 | 1529 + 181 | 88: 175, 1459 | 555 | 38 + 311 + 45 | 948 | 113, 204 | 0, 14 |
-| ultra | Birre | 83 + 72 + 22 | 1843 + 344 | 58: 175, 1684 | 558 | 40 + 318 + 45 | 960 | 113, 219 | 0, 17 |
-| ultra | A5, west end | 77 + 45 + 22 | 1744 + 183 | 88: 163, 1709 | 553 | 39 + 317 + 45 | 953 | 105, 210 | 0, 15 |
+| low | station forecourt | 56 + 0 + 0 | 174 + 0 | 68: 53, 153 | 127 | 32 + 114 + 30 | 304 | 71, 89 | 0, 16 |
+| low | old town | 57 + 0 + 0 | 138 + 0 | 65: 49, 146 | 127 | 34 + 116 + 31 | 308 | 70, 106 | 0, 16 |
+| low | marina | 54 + 0 + 0 | 177 + 0 | 74: 51, 140 | 128 | 35 + 117 + 31 | 311 | 70, 114 | 0, 16 |
+| low | Marginal, Estoril | 65 + 0 + 0 | 112 + 0 | 88: 54, 117 | 128 | 37 + 120 + 31 | 316 | 73, 122 | 0, 23 |
+| low | Birre | 47 + 0 + 0 | 163 + 0 | 58: 43, 140 | 128 | 40 + 125 + 31 | 324 | 73, 126 | 0, 13 |
+| low | A5, west end | 43 + 0 + 0 | 99 + 0 | 88: 44, 102 | 128 | 41 + 127 + 31 | 327 | 73, 129 | 0, 13 |
+| medium | station forecourt | 88 + 23 + 22 | 770 + 120 | 68: 118, 770 | 370 | 39 + 238 + 34 | 680 | 108, 155 | 0, 13 |
+| medium | old town | 78 + 26 + 22 | 809 + 163 | 65: 117, 779 | 370 | 40 + 238 + 38 | 687 | 110, 187 | 0, 12 |
+| medium | marina | 88 + 39 + 22 | 1015 + 197 | 65: 135, 829 | 377 | 43 + 242 + 38 | 700 | 108, 197 | 0, 8 |
+| medium | Marginal, Estoril | 87 + 32 + 22 | 678 + 76 | 88: 137, 603 | 377 | 45 + 246 + 38 | 706 | 110, 211 | 0, 13 |
+| medium | Birre | 83 + 34 + 22 | 794 + 160 | 58: 125, 678 | 377 | 48 + 250 + 38 | 713 | 111, 212 | 0, 9 |
+| medium | A5, west end | 60 + 12 + 22 | 759 + 50 | 88: 96, 644 | 377 | 49 + 251 + 38 | 715 | 108, 217 | 0, 9 |
+| high | station forecourt | 102 + 41 + 22 | 1303 + 219 | 68: 150, 1295 | 483 | 41 + 289 + 37 | 849 | 116, 170 | 0, 40 |
+| high | old town | 91 + 44 + 22 | 1353 + 280 | 65: 158, 1366 | 484 | 45 + 292 + 39 | 860 | 113, 198 | 0, 12 |
+| high | marina | 101 + 59 + 22 | 1626 + 314 | 74: 166, 1384 | 486 | 46 + 291 + 39 | 862 | 109, 203 | 0, 11 |
+| high | Marginal, Estoril | 101 + 54 + 22 | 1029 + 158 | 88: 190, 1166 | 488 | 49 + 295 + 39 | 870 | 112, 221 | 0, 14 |
+| high | Birre | 91 + 50 + 22 | 1406 + 293 | 58: 163, 1300 | 489 | 49 + 301 + 39 | 879 | 116, 230 | 0, 18 |
+| high | A5, west end | 66 + 30 + 22 | 1180 + 134 | 88: 127, 1110 | 488 | 50 + 301 + 39 | 878 | 109, 235 | 0, 20 |
+| ultra | station forecourt | 132 + 53 + 22 | 1624 + 240 | 68: 177, 1577 | 543 | 44 + 316 + 45 | 948 | 117, 177 | 0, 21 |
+| ultra | old town | 103 + 43 + 22 | 1681 + 272 | 58: 170, 1602 | 545 | 47 + 318 + 45 | 954 | 114, 202 | 0, 7 |
+| ultra | marina | 113 + 57 + 22 | 2024 + 314 | 74: 178, 1789 | 548 | 49 + 317 + 45 | 959 | 109, 208 | 0, 22 |
+| ultra | Marginal, Estoril | 122 + 61 + 22 | 1354 + 182 | 88: 194, 1422 | 552 | 50 + 320 + 45 | 966 | 117, 233 | 0, 10 |
+| ultra | Birre | 101 + 54 + 22 | 1697 + 311 | 58: 157, 1562 | 553 | 55 + 326 + 45 | 979 | 117, 230 | 0, 8 |
+| ultra | A5, west end | 84 + 31 + 22 | 1490 + 141 | 88: 136, 1368 | 551 | 57 + 325 + 45 | 978 | 109, 233 | 0, 13 |
 
-- Before first play (as plain modules, without the libraries, 2.0 MB): low 253 requests, 11.4 MB, 6.6 MB gzipped; medium 262, 12.0, 6.8; high 268, 12.6, 7.0; ultra 281, 13.9, 7.5. Limit 14.
-- **Two laps of 8.1 km**: Low 25.0 → 25.5 MB heap, 108.1 → 108.1 buffers, 32.8 → 32.8 WASM, 115.4 → 115.4 `gpuMB`; high 25.2 → 25.9, 245.9 → 246.5, 41.2 → 41.5,
+- Before first play (as plain modules, without the libraries, 2.0 MB): low 270 requests, 11.7 MB, 6.7 MB gzipped; medium 279, 12.3, 6.9; high 285, 12.9, 7.1; ultra 298, 14.2, 7.6. Limit 14.
+- Before `traffic` (23 December). **Two laps of 8.1 km**: Low 25.0 → 25.5 MB heap, 108.1 → 108.1 buffers, 32.8 → 32.8 WASM, 115.4 → 115.4 `gpuMB`; high 25.2 → 25.9, 245.9 → 246.5, 41.2 → 41.5,
   404.7 → 404.7. Textures, geometries and programs do not grow.
-- **Without `WEBGL_multi_draw`** (Firefox): at most 94 calls on Low, 503 on high (189 main, 119 shadow, 22 post, 173 for the reflections of the followed car). It runs; Low needs no merged path.
+- Before `traffic`. **Without `WEBGL_multi_draw`** (Firefox): at most 94 calls on Low, 503 on high (189 main, 119 shadow, 22 post, 173 for the reflections of the followed car). It runs; Low needs no merged path.
 - **Every system built again** (quality across Low, a lost context): WebGL holds the same number of bytes after the third low → high → low as after the first (`phoneperf.leak.mjs`,
   part `tiers`). `gpuMB` counts only what the scene shows and cannot see a leak of this kind.
 - CPU per frame of all systems' hooks at rest: under 2 ms on every tier on the test machine. This says nothing about a phone.

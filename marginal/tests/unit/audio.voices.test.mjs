@@ -7,6 +7,7 @@ import { OtherCars, OwnCar, engineLevel, loadMix, tyreState, engineRuns } from '
 import { TIERS, impactSound, volume } from '../../src/audio/index.js';
 import { Beds } from '../../src/audio/ambience.js';
 import { Steps, stepSound, struck } from '../../src/audio/steps.js';
+import { Town } from '../../src/audio/town.js';
 import { playNoise, playTone } from '../../src/audio/synth/notes.js';
 import { createDelay } from '../../src/audio/synth/space.js';
 import { Glide, Nodes } from '../../src/audio/synth/nodes.js';
@@ -201,6 +202,25 @@ test('steps: once per foot, by the ground', () => {
   const who = { key: {}, x: 0, y: 0, z: 0, speed: 1.4, character: { anim: { phase: 0, clip: null, frozen: false } } };
   for (let i = 0; i < 600; i++) { who.character.anim.phase = (who.character.anim.phase + 1.4 / 1.38 / 60) % 1; steps.update(1 / 60, who, null); }
   assert.ok(played.length >= 19 && played.length <= 21, String(played.length)); assert.ok(played.every((n) => n === 'step.hard'));
+});
+
+test('the player lands once, on the ground or in the water, and is heard swimming', () => {
+  const played = []; const steps = new Steps({ voices: { play: (n, o) => played.push([n, o.gain]) }, listener: new Listener(), surfaceAt: () => 'gravel', tier: TIERS.high, random: () => 0.9 }); const names = () => played.splice(0).map(([n]) => n);
+  const who = { key: {}, x: 0, y: 0, z: 0, speed: 0, character: { anim: { phase: 0, clip: null, frozen: false } } }; const { anim } = who.character; const run = (seconds, clip) => { anim.clip = clip ? { name: clip } : null; for (let i = 0; i < seconds * 60; i++) steps.update(1 / 60, who, null); };
+  run(0.2, 'jump'); assert.deepEqual(names(), ['cloth']); steps.land(0, 0, 0, 4.2, false); const [[, soft]] = played; run(0.5, 'land'); assert.deepEqual(names(), ['land', 'step.gravel'], 'event and clip are one landing');
+  steps.land(0, 0, 0, 9, false); assert.ok(played[0][1] > 1.3 * soft, 'harder from higher up'); run(0.4, null); assert.deepEqual(names(), ['land', 'step.gravel'], 'without a clip, too');
+  run(0.3, 'land'); assert.deepEqual(names(), ['land'], 'a clip without an event: down from a wall'); steps.land(0, 0, 0, 5, true); assert.deepEqual(names(), ['splash']);
+  who.speed = 1.5; run(6, 'swim'); const n = names(); assert.ok(n.length >= 7 && n.length <= 9 && n.every((x) => x === 'stroke'), n.join(' ')); who.speed = 0; run(4, 'tread'); assert.ok(names().length >= 4);
+});
+
+test('bells: a new hour or a clock that was set ends the strokes of the last one', () => {
+  const world = { places: { facilities: { count: 2, kind: [7, 7], xz: [50, 0, 0, 90], y: [0, 0] } }, ids: { facilityKind: { church: 7 } } }; let rung = 0;
+  const town = new Town({ ctx: { world, systems: {} }, voices: { play: () => rung++ }, listener: new Listener() }); const run = (s) => { for (let i = 0; i < s * 60; i++) town.update(1 / 60); };
+  town.hour(12); run(30); assert.equal(rung, 24); town.hour(12); run(6); rung = 0; town.hour(13); run(30); assert.equal(rung, 2); town.hour(11); town.hush(); run(30); assert.equal(rung, 2);
+});
+
+test('loops are changed on the handle, without an object, or with set', () => {
+  const { voices } = desk(4); const h = voices.loop('siren.glide', { x: 5, y: 0, z: 0 }); h.gain = 0.5; h.x = 7; voices.update(); assert.equal(voices.voices[0].x, 7); h.set({ gain: 0.25, y: undefined }); assert.deepEqual([h.gain, h.x, h.y], [0.25, 7, 0]);
 });
 
 test('notes of the toolkit take themselves apart', () => {

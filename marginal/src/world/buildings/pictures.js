@@ -7,6 +7,8 @@
 /** Tile designs. One repeat is two by two tiles (28 cm): red = first ink, green = second ink, on white glaze (black). */
 export const TILE_PAINTERS = [];
 export const TILE_DESIGNS = 8;                      // the last two are border courses
+/** Means of the two channels of each design: what the façade shader paints where the tiles are smaller than a pixel. Measured from the drawings; measure again when one changes. */
+export const TILE_MEANS = [[0.18, 0.027], [0.23, 0.044], [0.22, 0.015], [0.342, 0.101], [0.141, 0.03], [0.327, 0.027], [0.29, 0.077], [0.241, 0.022]];
 
 /** Draw `f(g)` in the four mirrored quarters of the repeat; f draws in 0…1, 0…1 from the middle outwards. */
 function quarters(g, size, f) {

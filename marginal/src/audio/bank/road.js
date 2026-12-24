@@ -1,5 +1,5 @@
 /** Sounds of vehicles besides the engine: tyres, wind, horns, doors, warning tones, sirens, blows. Table format: `./index.js`. */
-import { TAU, add, bipolar, envelope, fade, filter, level, loopify, noise, peakTo, resonate, samples, saturate, smooth, strike, sweep, tone, uniform } from '../synth/dsp.js';
+import { TAU, add, bipolar, envelope, fade, filter, level, loopify, noise, peakTo, resonate, samples, saturate, smooth, strike, sweep, tone, uniform, worked, SINE } from '../synth/dsp.js';
 
 const mono = (seconds, sr) => new Float32Array(samples(seconds, sr));
 
@@ -140,9 +140,10 @@ function* sirenSteps(sr) {
 }
 /** Tone whose phase comes out whole at the end of the array: a loop. */
 export function* phased(b, sr, f, partials, gain = 0.5) {
-  let turns = 0; for (let i = 0; i < b.length; i++) turns += f(i / sr) / sr; yield;
+  let turns = 0; for (let i = 0; i < b.length; i++) { turns += f(i / sr) / sr; if (i % 4096 === 4095) yield worked(4096); }
+  yield;
   const k = Math.round(turns) / turns; let ph = 0;
-  for (let i = 0; i < b.length; i++) { ph += (f(i / sr) * k) / sr; let v = 0; for (const [m, g] of partials) v += g * Math.sin(TAU * m * ph); b[i] += gain * v; if (i % 4096 === 4095) yield; }
+  for (let i = 0; i < b.length; i++) { ph += (f(i / sr) * k) / sr; let v = 0; for (const [m, g] of partials) v += g * Math.sin(TAU * m * ph); b[i] += gain * v; if (i % 4096 === 4095) yield worked(4096 * partials.length * SINE); }
   return b;
 }
 

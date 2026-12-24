@@ -2,9 +2,9 @@
 import { INK } from './palette.js';
 import { box, limb, poly, soft } from './draw.js';
 
-/** Sky in flat bands from the top: `[y, colour]`, each with a softly waved upper edge. */
+/** Sky in flat bands from the top (and 240 over it, for upright screens): `[y, colour]`, each with a softly waved upper edge. */
 export function sky(pen, bands) {
-  return bands.map(([y, fill], i) => (i ? pen.p(`M-60 ${y}q170-22 340-4t340 2 340-6 400 4V760H-60Z`, fill) : pen.p(box(-60, -40, 1400, 800), fill))).join('');
+  return bands.map(([y, fill], i) => (i ? pen.p(`M-60 ${y}q170-22 340-4t340 2 340-6 400 4V760H-60Z`, fill) : pen.p(box(-60, -240, 1400, 1000), fill))).join('');
 }
 
 /** Sun with a ring of glow. */

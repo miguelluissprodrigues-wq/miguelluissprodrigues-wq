@@ -2988,8 +2988,7 @@ far buildings 40 k, flora 40 k, streets 25 k, vehicles 50 k, characters 20 k, ot
 10 k.
 
 Medium must stay within the High budgets; ultra has no budget of its own on a computer.
-On a phone, `medium`, `high` and `ultra` keep the draw calls and triangles of High (`ultra`
-400 k in the shadow pass), and memory has limits of its own (`gpuMB` / heap, array buffers, WASM memory and `gpuMB`
+On a phone, `medium`, `high` and `ultra` keep the draw calls and triangles of High, and memory has limits of its own (`gpuMB` / heap, array buffers, WASM memory and `gpuMB`
 together): low 160 / 550 MB, medium 400 / 850, high 600 / 1,000, ultra 680 / 1,100. On
 every phone tier at most 14 MB are transferred before first play, the libraries not
 counted (`docs/PHONE.md` §1).

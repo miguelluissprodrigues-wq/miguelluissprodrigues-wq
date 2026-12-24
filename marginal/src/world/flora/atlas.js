@@ -432,7 +432,7 @@ function coverage(data, width, x0, y0, n, scale) {
   return hit / (n * n);
 }
 
-function halve(level) {
+function* halve(level) {
   const w = level.width >> 1;
   const h = level.height >> 1;
   const out = new Uint8Array(4 * w * h);
@@ -464,12 +464,13 @@ function halve(level) {
         flat[o / 2 + 1] = ny / s;
       }
     }
+    if (j % 16 === 15) yield;
   }
   return { data: out, width: w, height: h, normal: flat };
 }
 
 /**
- * Generator: paint the atlas; yields after every cell and level.
+ * Generator: paint the atlas; yields several times in a cell and a level.
  * @param {number} res pixels of a cell's side, a power of two
  * @returns {Generator<void, { data: Uint8Array, width: number, height: number, normal: Uint8Array }[]>} mip levels,
  *   the last one with cells of 8 pixels; `normal`: two bytes per pixel, null without `normals`
@@ -482,7 +483,9 @@ export function* leafAtlasJob(res, normals = true) {
   const wanted = [];
   for (let id = 0; id < CELLS.length; id++) {
     const c = new Cell(res, 7919 * (id + 1));
+    yield;
     PAINT[CELLS[id]](c);
+    yield;
     let shade = 0; let mask = 0; let thin = 0; let sum = 0;
     for (let k = 0; k < res * res; k++) {
       shade += c.shade[k] * c.alpha[k];
@@ -507,13 +510,14 @@ export function* leafAtlasJob(res, normals = true) {
           base.normal[o / 2 + 1] = byte(c.ny[k]);
         }
       }
+      if (j % 64 === 63) yield;
     }
     wanted.push(coverage(base.data, width, x0, y0, res, 1));
     yield;
   }
   const levels = [base];
   for (let n = res >> 1; n >= 8; n >>= 1) {
-    const level = halve(levels[levels.length - 1]);
+    const level = yield* halve(levels[levels.length - 1]);
     levels.push(level);
     yield;
   }
@@ -537,6 +541,7 @@ export function* leafAtlasJob(res, normals = true) {
           level.data[o] = Math.min(255, level.data[o] * hi);
         }
       }
+      if (l < 3 || id % 4 === 3) yield;
     }
     yield;
   }

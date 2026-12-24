@@ -544,16 +544,17 @@ vec3 decTilt;`,
   if (kind == ${KIND.trench}) {
     // New asphalt with a seam of tar around it; it has sunk a little.
     vec4 t = matTexGrad(MAT_ASPHALT, wp / 1.7 + seed, dFdx(wp) / 1.7, dFdy(wp) / 1.7);
-    vec4 m = matTexGrad(MAT_NOISE, wp / 9.0, dFdx(wp) / 9.0, dFdy(wp) / 9.0);
+    // A wavering edge and patches of tone without a second read.
+    vec2 m = 0.5 + 0.25 * vec2(sin(wp.x * 5.1 + 2.0 * sin(wp.y * 3.7)) + sin(wp.y * 11.3 + wp.x * 4.0), sin(wp.x * 1.1 + 1.7 * sin(wp.y * 0.9)) + sin(wp.y * 1.7));
     int open_ = int(vDecKind.w + 0.5);
     vec2 rim = half_ - abs(at);
     if ((open_ & 1) != 0 && at.x < 0.0 || (open_ & 2) != 0 && at.x > 0.0) rim.x = 9.0;
-    float edge = min(rim.x, rim.y) - 0.035 * m.a;
+    float edge = min(rim.x, rim.y) - 0.035 * m.x;
     float w = max(px, 0.012);
     alpha = smoothstep(-w, w, edge) * 0.96;
     float seam = smoothstep(0.05 + w, 0.02, edge) * smoothstep(0.25, 0.05, px);
     float age = fract(seed * 7.3);
-    c = mix(vec3(0.034, 0.034, 0.036), vec3(0.105, 0.105, 0.104), age) * (0.75 + 0.5 * m.b);
+    c = mix(vec3(0.034, 0.034, 0.036), vec3(0.105, 0.105, 0.104), age) * (0.75 + 0.5 * m.y);
     c *= 1.0 + 0.75 * (t.r - 0.5);
     c = mix(c, vec3(0.014), seam * (0.9 - 0.5 * age));
     rough = 0.92 - 0.3 * seam;
@@ -619,6 +620,21 @@ function* paced(job) {
   }
 }
 
+/** Gives an empty batch its attributes with a triangle of no size: only then does `gfx.compile` make the program the decals are drawn with. */
+function prime(batch) {
+  const attribute = (array, itemSize, normalized = false) => ({ array, itemSize, normalized });
+  const job = batch.addSteps({
+    vertices: 3, index: new Uint16Array([0, 1, 2]), box: [0, 0, 0, 0, 0, 0],
+    attributes: {
+      position: attribute(new Float32Array(9), 3), normal: attribute(new Int8Array(12), 4, true),
+      aBox: attribute(new Float32Array(12), 4), aKind: attribute(new Uint8Array(12), 4),
+    },
+  });
+  let step;
+  do step = job.next(); while (!step.done);
+  batch.remove(step.value);
+}
+
 /** The decals of the shown LOD0 quadrants. */
 export class Decals {
   /** @param {object} ctx @param {object} lib material library @param {keyof LEVELS} level @param {import('three').Object3D} root */
@@ -631,6 +647,7 @@ export class Decals {
     const batch = (name, order, own, room) => {
       const b = new Batch(name, this.material, room);
       b.mesh.renderOrder = order;
+      prime(b);
       root.add(b.mesh);
       return { batch: b, kinds: own };
     };
@@ -642,8 +659,12 @@ export class Decals {
     this.ids = new Map();                           // 'tile.q' → ids in the two batches
   }
 
+  get meshes() {
+    return this.parts.map(({ batch }) => batch.mesh);
+  }
+
   set visible(on) {
-    for (const { batch } of this.parts) batch.mesh.visible = on;
+    for (const mesh of this.meshes) mesh.visible = on;
   }
 
   /** Scheduler job: the decals of one quadrant. */

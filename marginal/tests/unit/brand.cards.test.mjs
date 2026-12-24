@@ -52,7 +52,7 @@ test('the figure stays in the picture at the three sizes', () => {
     for (const { id, focus } of CARDS) {
       const fx = Number(cardStyle(id).split(':')[1]);
       const tall = h > w;
-      const k = tall ? h / 720 : Math.max(w / 1280, h / 720);
+      const k = tall ? (h * 0.76) / 720 : Math.max(w / 1280, h / 720);
       const left = tall ? w / 2 - fx * 1280 * k : (w - 1280 * k) / 2;
       const head = [left + (focus - 65) * k, left + (focus + 65) * k];
       assert.ok(head[0] > 0 && head[1] < w, `${id} at ${w} × ${h}`);
@@ -83,6 +83,8 @@ test('the lockup: same shape at every size, the small form under 64 px', () => {
   assert.equal(box(lockup({ height: 64 })), box(lockup({ height: 220 })));
   assert.equal(box(lockup({ height: 28 })), box(lockup({ height: 63 })));
   assert.notEqual(box(lockup({ height: 28 })), box(lockup({ height: 220 })));
+  assert.throws(() => lockup({ tone: 'bogus' }), RangeError);
+  for (const height of [-5, NaN, Infinity]) assert.throws(() => lockup({ height }), RangeError);
   assert.equal(lockup({ id: 'x' }), lockup({ id: 'x' }));
   sound(lockup() + lockup(), 'two on one page');
 });

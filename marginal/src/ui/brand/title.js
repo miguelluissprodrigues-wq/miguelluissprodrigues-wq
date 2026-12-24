@@ -36,6 +36,9 @@ export class TitleScreen {
     this._stamp = card.querySelector('.stamp');
     this._tip = document.getElementById('card-tip');
     this._first = this._deck.innerHTML;
+    this._menu = document.getElementById('card-menu');
+    this._spent = [];                              // entries of the menu that was on show when the game was revealed
+    this._gone = 0;
     this._timer = 0;
     this._old = 0;
     this._page = null;
@@ -51,7 +54,7 @@ export class TitleScreen {
   start() {
     if (this.running) return;
     this.running = true;
-    clearTimeout(this._gone);
+    if (this._gone) this._clear();
     if (!this._deck.firstElementChild) {
       this._deck.innerHTML = this._first;
       this.index = 0;
@@ -66,7 +69,17 @@ export class TitleScreen {
     this.running = false;
     clearTimeout(this._timer);
     this.closePage();
-    this._gone = setTimeout(() => { this._deck.textContent = ''; }, SLIDE);
+    this._spent = [...this._menu.children];
+    this._gone = setTimeout(() => this._clear(), SLIDE);
+  }
+
+  /** What the last showing left behind: its pictures and its dead menu. A menu drawn since then stays. */
+  _clear() {
+    clearTimeout(this._gone);
+    this._gone = 0;
+    this._deck.textContent = '';
+    for (const e of this._spent) e.remove();
+    this._spent = [];
   }
 
   _wait() {

@@ -74,10 +74,12 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
   - Id texture 256² RGBA8 per quadrant or tile (1 m and 2 m cells, 3 cells of gutter). R packs one class per hard family, G the
     natural class (5 bits) and the family of the cell (3 bits). Each family holds the class of its nearest cell, because edges cross
     cells whose centre lies on the other side.
-    B and A come from `facts.js`: B = style (4 bits) and direction (4 bits) of paving; A = calm (1 bit), nearness of a house wall
-    (3 bits, to 2.1 m), how likely water stands (4 bits, from the curvature and slope of the height field).
+    B comes from `facts.js`: style (4 bits) and direction (4 bits) of paving. A says what lies **beside** the cell, so that one read gives both sides of a border: bits 0 to 3
+    another natural class next to it (`naturalCodes`) and bits 4 to 6 its sides (`packSides`); on roads and hardscape the code of another class of the same family. Bit 7: calm.
+  - Facts texture 256² RGBA4, filtered, one layer beside each id layer: R nearness of a house wall (to 2.1 m), G how likely water stands (from the curvature and slope of the
+    height field), B 0 on plazas without a drawing, A nearness of the edge of the road or paving (1.5 cells). One read instead of four cells mixed in the shader.
 - **Calm cells** have one class and one pattern for 4 cells around (natural ground, sand) or 2 (roads, paving), polygon outlines included. There
-  the shader takes the class from one cell and skips the borders: 11 to 13 texture reads less than elsewhere.
+  the shader takes the class from one cell and skips the borders, the coverage (roads keep it for the wheel tracks) and, on natural ground, the facts. Natural cells beside a wall are never calm.
 - **Calçada.** Plaza cells within the radius of a place of `patternPlaces` (squares, stations, beaches, casino, market, forts, hotels, churches) and within 45 m of
   the sea below 14 m are laid in a pattern: waves, bands, grid, compass, scales, along the nearest street (promenades: one direction for the
   whole coast). Whole stones are black or white (`matSettCentre`) while a stone covers more than about two pixels; only where a pattern fades out at its rim are they grey. All other plazas
@@ -100,17 +102,18 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
   water is mixed into the ground.
 - Sand, rock and dune are wet up to `ocean.runUp` × the exposure of the place (`ocean.shoreMap`), fading out over another 0.25 m,
   whatever polygon they belong to; without `ocean` up to 0.12 m.
-- Slopes steeper than about 45° of natural classes, and of about 25° of `rock`, turn into bedded limestone, projected from two sides and blended (Low: from one side, plain
+- Slopes steeper than about 45° of natural classes, and of about 25° of `rock`, turn into bedded limestone, projected from two sides and blended where they meet (medium: from the nearer side only; Low too, plain
   rock with a faint shade every 1.6 m, as it has no `strata`).
   Above the reach of the waves (`ocean.shoreMap`) rock has a wet foot and a dark belt 1.7 m high. Both go on below the water line, where the rock shows between the waves.
 - Natural ground meets roads and paving in a strip of about 10 cm, other natural ground in 25 cm; in it the lighter grains lie on top.
-- Sand: trampled away from the water, a line of weed and shells at 0.4 and 0.95 m above the wet strip.
+- The tone of the ground over some hundred metres and the reach of the waves are worked out at the vertices.
+- Sand: trampled away from the water (high, ultra), a line of weed and shells at 0.4 and 0.95 m above the wet strip.
 - Roughness grows where the relief is smaller than a pixel (`matRough`), so that wet stone does not sparkle.
 - From 0.35 to 0.95 of the LOD1 radius the colour fades into the overview picture. LOD1 and far triangles stand above the water
   over cells that are sea in the picture, so at load the colours of the nearest land are drawn out over the sea there (by the
   cover class of the nodes, some hundred metres far). Pools and streams more than two texels from the sea keep their blue.
 - A quadrant that finds no free layer of its map size takes the other one and is looked at again as soon as a layer is given back.
-- Samplers of its own in the near material: coverage ×2, ids, `uMatlib`, overview, shore = 6 (Low: and `uEnvMap`); with the shadow atlas and the
+- Samplers of its own in the near material: coverage ×2, ids, facts, `uMatlib`, overview = 6 in the fragment shader (Low: and `uEnvMap`), the shore in the vertex shader; with the shadow atlas and the
   environment map of the scene 8 of 16 in the fragment shader. The decal material has 1 of its own.
 
 ## Knobs per tier
@@ -118,14 +121,16 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 | | low | medium | high | ultra |
 |---|---|---|---|---|
 | 1024² maps up to (+20 m hysteresis) | 100 m | 100 m | 150 m | 150 m |
-| normals, second octave, grime | no | yes | yes | yes |
+| normals | no | yes | yes | yes |
+| `rich`: second octave, trodden sand, ragged sand borders, cliffs from two sides with grain, walls on grass | no | no | yes | yes |
+| `stones`: patterns of whole stones | no | yes | yes | yes |
 | pools on wet ground | yes, mirror the sky cube | yes | yes | yes |
 | rings of drops | no | no | yes | yes |
 | decals | covers, gullies, 60 % of trenches; to 60 m | all kinds, 55 % | all | all |
-| anisotropy of maps and layers | 4, 2 | 8 | 8 | 8 |
+| anisotropy of maps and layers | 4, 2 | 4 | 4 | 8 |
 | overview picture, scale | 0.5 | 0.8 | 0.8 | 1 |
 | backdrop spacing | 250 m | 250 m | 125 m | 125 m |
-| map and id memory reserved | 41 MB | 52 MB | 76 MB | 103 MB |
+| map, id and facts memory reserved | 44 MB | 57 MB | 82 MB | about 111 MB |
 
 Maps are reserved for the largest ring at `init`; staging strips (1.4 MB at 1024²) come on demand and are freed after 240 idle frames. The
 material library (`docs/systems/matlib.md`, 33.3 MB, Low 5.0) is one copy shared with `buildings`. All world systems at the square of Cascais, High at 1280 × 720:
@@ -134,6 +139,49 @@ material library (`docs/systems/matlib.md`, 33.3 MB, Low 5.0) is one copy shared
 Streaming: no step costs more than 2 ms by itself. `terrain.slices` measures every step of the maps, ids, patches and decals of the two densest tiles as the best
 of nine runs, so that the load of the machine does not count (`Painter.each`, `Facts.each`: yield after every step). `LEVELS` in `decals.js` reserves the batches from the
 densest ring of the real town; `tests/unit/terrain.decals.test.mjs` fails when the data outgrow them.
+
+## What a pixel pays
+
+Texture reads of a pixel of ground, counted while drawing (`terrain.reads`: eight places of the real town, dry and in rain). "Own" is the code of this
+system, the rest is the light: at most 4 shadow comparisons, 4 more in the band between two cascades (medium: 1 more), two looks at the captured sky and one at three's table of reflectance.
+
+| | low | medium | high |
+|---|---|---|---|
+| worst pixel before, all (own) | 21 (21) | 32 (26) | 35 (26) |
+| worst pixel now, all (own) | 6 (6) | 13 (6) | 18 (8) |
+| budget | 8 | 13 | 22 |
+| average by place before, all (own) | 6.3 to 10.3 where counted | 15.0 to 19.8 (9.8 to 13.9) | 15.6 to 19.8 (9.8 to 14.0) |
+| average by place now, all (own) | 3.1 to 4.2 | 8.1 to 11.4 (3.1 to 4.6) | 10.0 to 11.5 (4.3 to 5.5) |
+
+Both rows are counted with today's light. With the shadow filter of nine comparisons that the ground pass was first published with, the worst pixel read ten more on High (worked out, not counted).
+Medium's worst pixel costs 72 % of High's and its average about 90 %, **not the 60 % asked for**: most of what is left on both is the light. Together with its smaller picture (1.5 against 2.3 megapixels) Medium
+reads about 60 % of what High reads in a frame. Ultra runs High's code.
+
+What a pixel of a kind reads by itself, worked out from the code (High / Medium / Low): inside natural ground 4 / 3 / 3 (noise, id, layer, on High a second octave), road 6 / 5 / 5, paving 4 / 4 / 4, a square of whole stones 5 / 5 / 4, a border up to 8 / 5 / 5,
+a border on a rocky slope up to 10 / 6 / 6 (with all of the light 21 on High; 8 is the most that was met). The vertex shader of the near ground reads the shore once, below 6 m only.
+Beyond 80 to 100 % of the distance where the overview picture sets in, and where a pixel spans more than 5 m, the average of a layer (`mean` in `matlib/layers.js`) stands for it.
+
+Decals lie 1.0 to 1.5 deep where they lie at all, over at most 4 % of the picture (`tests/out/terrain/overdraw-*`), and read one layer each.
+Draw calls and triangles did not change in this round: at most 7 calls and 415,000 triangles on High with the ground alone. Six megabytes were added on High (facts).
+
+What was given up for it: the finest noise of ragged borders (12 cm grains; borders now waver in 35 cm steps), the second octave and the setts within a border strip or
+on a slope, the second octave on sand, the weed's own texture in the tide line, the grain of rock where two sides of a cliff meet, eight-fold anisotropy below ultra.
+
+Knobs that can be shed one by one (`KNOBS` in `index.js`; reads per pixel where they act):
+
+| knob | saves |
+|---|---|
+| `rich: false` | 1 read on roads, natural ground and trodden sand, 1 on sand borders, up to 2 on cliffs, 1 on natural borders |
+| `stones: false` | 1 read on patterned squares within some 25 m |
+| `rings: false` | no read; three rounds of hashing per pixel of a pool in rain, within 30 m |
+| `relief` (metres) | no read; normals fade out nearer |
+| `decals: 'half'` / `'few'` | 45 % of the decal triangles / all but covers, gullies and trenches; each decal pixel is a blended layer of 1 read of its own and the light |
+| `near1024: 100` | 16 MB; softer kerb lines from 100 to 150 m |
+| anisotropy 4 → 2 (`matlib/index.js`, `painter.js`) | up to half of the texel fetches of grazing ground |
+| `lod0Radius`, `lod1Radius` (core) | triangles, map memory |
+
+Programs: all are made in `init` or, after a change of tier, in `rebuild`, and compiled (`gfx.compile`) before the ground that uses them is shown; the far field covers it meanwhile. Far terrain and backdrop keep their
+programs over every change but one across Low; high and ultra share the near ones.
 
 ## Known limits
 
@@ -148,7 +196,8 @@ densest ring of the real town; `tests/unit/terrain.decals.test.mjs` fails when t
 - LOD1 maps have 2 m texels (512² ones for the tiles of the LOD0 ring would take some 17 MB, which High has not to spare at 1080p): beyond the LOD0 ring pavement edges are soft and a little beaded, most visible on Low.
 - Patterns are projected from above: they stretch on steep paved banks.
 - The maps and the overview are render targets: after a lost WebGL context they are empty until they are rebuilt.
-- No frame rate and no canvas time were measured on a real GPU.
+- No frame rate and no canvas time were measured on a real GPU: the cost is counted, not timed.
+- Between two natural classes the border follows the 1 m cells, moved by noise; a strip one cell wide has its soft edge on one side only.
 - Peaks of up to a few metres show at LOD1 and far where the coarser grid cuts banks and breakwaters.
 
 ## Tests
@@ -156,5 +205,5 @@ densest ring of the real town; `tests/unit/terrain.decals.test.mjs` fails when t
 `tests/unit/terrain.{grid,maps,decals}.test.mjs` (calm cells, hollows; no decal under a pavement, grates at the kerb, room of the batches), `tests/unit/matlib.layers.test.mjs`; `node tests/e2e/run.mjs terrain`: `stream` (S5 after every scheduler slice, holes by ray
 march at four heights, mesh = collider, painted class = `surfaceAt`, leaks, tiers, disposal), `edges` (a line across a
 road's border changes class once, no sea-blue ground above the water, map sizes after hops), `look` (pictures, budgets,
-`surfaceLook`, real world when `data/` exists), `slices` (streaming steps against 2 ms, real world), `town` (with `buildings` and `streets`: one library,
+`surfaceLook`, real world when `data/` exists), `slices` (streaming steps against 2 ms, real world), `reads` (counts every texture read of every pixel at eight places against the budget, and how deep the decals lie; `TERRAIN_BASE` counts another copy), `town` (with `buildings` and `streets`: one library,
 decals that show on pavements and in gutters, no growth of the batches). Pictures: `tests/out/terrain/`.

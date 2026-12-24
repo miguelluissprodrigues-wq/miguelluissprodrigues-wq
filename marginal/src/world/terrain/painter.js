@@ -50,7 +50,7 @@ export class MapStore {
     this.pool = new Pool(layers);
     this.target = new WebGLArrayRenderTarget(size, size, layers, {
       depthBuffer: false, generateMipmaps: false, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
-      wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, anisotropy: ctx.config.quality === 'low' ? 4 : 8, colorSpace: NoColorSpace,
+      wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, anisotropy: ctx.config.quality === 'ultra' ? 8 : 4, colorSpace: NoColorSpace,
     });
     // Tells three to allocate every level; they are drawn one by one, so that one layer costs one layer.
     this.target.texture.mipmaps = Array.from({ length: this.levels }, () => ({}));

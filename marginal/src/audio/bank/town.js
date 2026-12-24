@@ -6,9 +6,11 @@ const mono = (seconds, sr) => new Float32Array(samples(seconds, sr));
 const shot = (o) => ({ sr: 32000, bus: 'world', gain: 1, ref: 4, max: 60, priority: 1, ...o });
 const loop = (o) => ({ sr: 24000, loop: true, bus: 'world', gain: 1, ref: 6, max: 120, priority: 1, ...o });
 
-/** A step: heel, then sole. `knock` partials of the heel, `rub` band of the sole, `crumbs` grains. */
-const step = ({ knock = [], rub = [1800, 0.8], rubbing = 0.4, gap = 0.055, crumbs = 0, f = [1500, 5000], seconds = 0.26, low = 9000 }) => function* (sr, seed) {
-  const b = mono(seconds, sr); const r = uniform(seed); const v = 0.9 + 0.2 * r();
+/** A step: heel, then sole. `knock` partials of the heel, `rub` band of the sole, `crumbs` grains, `vary`: how far the takes lie apart, share. */
+const step = ({ knock = [], rub = [1800, 0.8], rubbing = 0.4, gap = 0.055, crumbs = 0, f = [1500, 5000], seconds = 0.26, low = 9000, vary = 0 }) => function* (sr, seed) {
+  const b = mono(seconds, sr); const r = uniform(seed); const v = 0.9 + 0.2 * r(); const off = () => (vary ? 1 + vary * (2 * r() - 1) : 1);
+  // Another board, another place on the sole: each take has its own partials, its own time between heel and sole, its own rub.
+  if (vary) { knock = knock.map(([hz, g, t]) => [hz * off(), g * off(), t * off()]); gap *= off(); rub = [rub[0] * off(), rub[1]]; rubbing *= off(); }
   yield* strike(b, sr, knock.map(([hz, g, t]) => [hz * v, g, t]), 0.002);
   yield* strike(b, sr, knock.map(([hz, g, t]) => [hz * v * 1.18, g * 0.5, t * 0.8]), gap);
   const n = mono(seconds, sr); yield* noise(n, seed + 1, 1); yield* filter(n, sr, 'bandpass', rub[0] * v, rub[1]);
@@ -37,7 +39,7 @@ const cry = (f0, from, to, seconds) => function* (sr, seed) {
   const r = uniform(seed); const k = 0.94 + 0.12 * r(); const b = mono(seconds, sr);
   yield* tone(b, sr, { f: (t) => f0 * k * (0.86 + 0.34 * Math.sin(Math.PI * Math.min(1, (t / seconds) * 1.15))) * (1 + 0.012 * Math.sin(TAU * 6 * t)), partials: Array.from({ length: 16 }, (_, i) => [i + 1, 1 / (i + 1) ** 0.7]) });
   yield* noise(b, seed, 0.25); const out = mono(seconds, sr);
-  for (let i = 0; i < 3; i++) { const p = Float32Array.from(b); yield* sweep(p, sr, (t) => from[i] + (to[i] - from[i]) * smooth(0.25, 0.8, t / seconds), 7 - i); add(out, p, [1, 0.75, 0.35][i]); }
+  for (let i = 0; i < 3; i++) { const p = b.slice(); yield* sweep(p, sr, (t) => from[i] + (to[i] - from[i]) * smooth(0.25, 0.8, t / seconds), 7 - i); add(out, p, [1, 0.75, 0.35][i]); }
   yield* envelope(out, sr, (t) => smooth(0, 0.035, t) * (1 - smooth(seconds * 0.62, seconds, t))); peakTo([out], 0.75); fade(out, sr); return [out];
 };
 
@@ -55,12 +57,12 @@ function* murmur(sr, seed) {
     let i = 0; const cur = (at) => { while (i + 1 < syl.length && syl[i + 1][0] <= at) i++; const s = syl[i]; return s && at >= s[0] && at < s[0] + s[1] ? s : null; };
     yield* tone(line, sr, { f: (at) => f0 * (cur(at)?.[3] ?? 1), a: (at) => { const s = cur(at); return s ? s[2] * Math.sin(Math.PI * (at - s[0]) / s[1]) : 0; }, partials: [[1, 1], [2, 0.8], [3, 0.65], [4, 0.5], [6, 0.45], [9, 0.3]] });
     const o = mono(seconds, sr); const vowel = drift(seed + v, 0.17, 0, 1);
-    const p1 = Float32Array.from(line); yield* sweep(p1, sr, (at) => 330 + 420 * vowel(at), 4); add(o, p1);
-    const p2 = Float32Array.from(line); yield* sweep(p2, sr, (at) => 950 + 1100 * vowel(at + 3), 5); add(o, p2, 0.8);
-    const pan = 0.15 + 0.7 * r(); const g = 0.35 + 0.65 * r(); add(out[0], o, g * (1 - pan)); add(out[1], o, g * pan);
+    const p1 = line.slice(); yield* sweep(p1, sr, (at) => 330 + 420 * vowel(at), 4); add(o, p1); yield;
+    const p2 = line; yield* sweep(p2, sr, (at) => 950 + 1100 * vowel(at + 3), 5); add(o, p2, 0.8); yield;
+    const pan = 0.15 + 0.7 * r(); const g = 0.35 + 0.65 * r(); add(out[0], o, g * (1 - pan)); yield; add(out[1], o, g * pan);
     yield;
   }
-  for (const [i, b] of out.entries()) { yield* filter(b, sr, 'lowpass', 2300, 0.7); const air = yield* band(seconds, sr, seed + 50 + i, { low: 180, high: 1100, soft: 0.2 }); add(b, air, 0.06); fade(b, sr, 0.05, 0.05); }
+  for (const [i, b] of out.entries()) { yield* filter(b, sr, 'lowpass', 2300, 0.7); const air = yield* band(seconds, sr, seed + 50 + i, { low: 180, high: 1100, soft: 0.2 }); add(b, air, 0.06); fade(b, sr, 0.05, 0.05); yield; }
   yield* level(out, 0.13); return out;
 }
 
@@ -89,8 +91,10 @@ export const TOWN = {
   'step.sand': foot(step({ knock: [[95, 0.5, 0.04]], rub: [950, 0.6], rubbing: 1.4, gap: 0.08, crumbs: 500, f: [900, 3000], seconds: 0.34, low: 3000 }), 0.46),
   'step.grass': foot(step({ knock: [[110, 0.7, 0.04]], rub: [2600, 0.5], rubbing: 0.9, gap: 0.07, crumbs: 160, f: [1800, 5200], seconds: 0.3 }), 0.42),
   'step.gravel': foot(step({ knock: [[140, 0.6, 0.03]], rub: [1900, 0.6], rubbing: 0.7, gap: 0.07, crumbs: 900, f: [900, 4200], seconds: 0.34 }), 0.52),
-  'step.wood': foot(step({ knock: [[98, 1, 0.1], [205, 0.9, 0.08], [365, 0.6, 0.05], [820, 0.3, 0.02]], rub: [1300, 0.8], rubbing: 0.3 }), 0.7),
+  'step.wood': foot(step({ knock: [[98, 1, 0.1], [205, 0.9, 0.08], [365, 0.6, 0.05], [820, 0.3, 0.02]], rub: [1300, 0.8], rubbing: 0.55, vary: 0.35 }), 0.7),
   'step.water': foot(function* (sr, seed) { const b = mono(0.5, sr); yield* noise(b, seed, 1); yield* sweep(b, sr, (t) => 900 + 1900 * Math.exp(-t * 14), 1.1); yield* envelope(b, sr, (t) => smooth(0, 0.02, t) * Math.exp(-t * 11)); add(b, yield* grains(0.5, sr, seed + 1, { rate: 120, len: 0.014, f: [600, 2200], wrap: false }), 0.35); yield* envelope(b, sr, (t) => 1 - smooth(0.3, 0.5, t)); peakTo([b], 0.7); fade(b, sr); return [b]; }, 0.4),
+  /** An arm that goes through the water beside the head. */
+  stroke: shot({ variants: 4, ref: 3, max: 30, jitter: 0.09, gain: 0.45, make: function* (sr, seed) { const r = uniform(seed); const at = 0.1 + 0.1 * r(); const low = 500 + 300 * r(); const b = mono(0.7, sr); yield* noise(b, seed, 1); yield* sweep(b, sr, (t) => low + 1100 * smooth(0, at, t) * Math.exp(-t * 4), 1); yield* envelope(b, sr, (t) => smooth(0, at, t) * Math.exp(-Math.max(0, t - at) * 6)); add(b, yield* grains(0.7, sr, seed + 1, { rate: 90, len: 0.016, f: [450, 1700], wrap: false }), 0.3); yield* envelope(b, sr, (t) => smooth(0, 0.05, t) * (1 - smooth(0.4, 0.7, t))); peakTo([b], 0.6); fade(b, sr); return [b]; } }),
   cloth: shot({ variants: 3, make: function* (sr, s) { const b = mono(0.3, sr); yield* noise(b, s, 1, 'pink'); yield* filter(b, sr, 'bandpass', 2400, 0.6); yield* envelope(b, sr, (t) => Math.sin(Math.PI * Math.min(1, t / 0.28)) ** 2 * (0.7 + 0.3 * Math.sin(TAU * 19 * t))); peakTo([b], 0.4); fade(b, sr); return [b]; }, gain: 0.22, max: 12 }),
   land: shot({ variants: 2, make: step({ knock: [[72, 1.6, 0.09], [150, 1, 0.06], [400, 0.5, 0.03]], rub: [1500, 0.6], rubbing: 0.8, gap: 0.03, seconds: 0.32 }), gain: 0.5, max: 30 }),
   punch: shot({ variants: 2, make: function* (sr, s) { const b = mono(0.22, sr); yield* tone(b, sr, { f: (t) => 95 + 130 * Math.exp(-t * 55), a: (t) => 0.7 * Math.exp(-t * 32), partials: [[1, 1], [3.3, 0.6]] }); const n = mono(0.22, sr); yield* noise(n, s, 1); yield* filter(n, sr, 'bandpass', 1100, 0.7); yield* envelope(n, sr, (t) => Math.exp(-t * 70)); add(b, n, 2.6); peakTo([b], 0.8); fade(b, sr, 0.0005, 0.03); return [b]; }, gain: 0.6, max: 40, priority: 3 }),

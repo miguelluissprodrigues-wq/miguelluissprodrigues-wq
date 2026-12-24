@@ -175,6 +175,16 @@ function laneFree(sim, a, lane, u0, u1, along, nose, seconds, firm) {
       }
     }
   }
+  if (!along) return true;                             // who comes the other way: see `collect`
+  for (const o of sim.obstacles) {                     // the player and others who are none of ours: they need not brake for him
+    const v = hyp(o.vx, o.vz);
+    if (o.agent || o.person || v <= 0.5) continue;
+    lane.track.project(o.x, o.z, nose, 60, F);
+    if (Math.abs(F[1]) > o.hw + a.hw + 0.3 || o.vx * F[2] + o.vz * F[3] < 0.5 * v) continue;
+    const front = F[0] + o.hl;
+    if (F[0] - o.hl > u1 || (F[0] - o.hl > nose + 2 + a.v && v > 2)) continue;
+    if (u0 - front < 3 + v * 1.1 + Math.max(0, v - Math.max(a.v, 3)) * 3) return false;
+  }
   return true;
 }
 

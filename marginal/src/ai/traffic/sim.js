@@ -25,6 +25,8 @@ const LINE = 0.35;                     // m between a stopping front bumper and 
 const HARD = 7.5;                      // m/s²
 const LOOK = 70;                       // m of way that is always decided
 const ROOM = 0.9;                      // m of slack behind a junction
+const BEYOND_RAILS = 5.5;              // m from the middle of a level crossing to where a vehicle may stand
+const ROUND = 25;                       // s at a line, after which only the first of two lamps in a row counts
 const PATIENCE = 7;                    // s after which the right of way counts less than who came first
 const STUCK = 28;                      // s
 const CROSS = 2.7;                     // m from the middle of a crossing to where a driver waits
@@ -648,7 +650,7 @@ export class Sim {
       if (g.ok) {
         if (a.v < 0.3 && d > 1.5 && a.still > 1.5) { this._giveBack(a, i); return; }    // stands behind somebody: others may go
         // A lamp that turned amber: whoever can still stop does.
-        if (g.kind === 'move' && g.seg.sig >= 0 && d > 0.3 && this._lamp(g.seg.sig) !== 'green' && (a.v * a.v) / (2 * 2.6) < d - LINE) this._giveBack(a, i);
+        if (g.kind === 'move' && g.seg.sig >= 0 && !g.late && d > 0.3 && this._lamp(g.seg.sig) !== 'green' && (a.v * a.v) / (2 * 2.6) < d - LINE) this._giveBack(a, i);
         else continue;
       }
       const reach = (a.v * a.v) / (2 * a.brake * 0.72) + 7 + a.v * 0.9;
@@ -703,14 +705,17 @@ export class Sim {
       if (last - i > 9) break;
     }
     AFTER.length = 0;
+    // Two junctions with no room to stand between them and lamps that are never green together: who has waited a round goes by the first.
+    const late = g.came >= 0 && this.time - g.came > ROUND;
     for (let k = i; k <= last; k++) {
-      const no = this._refuse(a, a.gates[k], k === i);
+      const no = this._refuse(a, a.gates[k], k === i, late);
       if (no) { g.deny = no; g.by = a.gates[k].by; return false; }
     }
     if (!this._room(a, end, a.gates[last + 1])) { g.deny = 'room'; return false; }
     for (let k = i; k <= last; k++) {
       const gate = a.gates[k];
       gate.ok = true;
+      gate.late = late && k > i;
       gate.deny = '';
       this._unqueue(gate);
       const hold = { agent: a, gate };
@@ -722,10 +727,10 @@ export class Sim {
   }
 
   /** '' or the reason why this gate stays shut. */
-  _refuse(a, g, first) {
+  _refuse(a, g, first, late = false) {
     if (g.kind === 'zone') return this._refuseZone(a, g);
     const { seg } = g;
-    if (seg.sig >= 0 && this._lamp(seg.sig) !== 'green') return 'signal';
+    if (seg.sig >= 0 && (first || !late) && this._lamp(seg.sig) !== 'green') return 'signal';
     if (first && seg.control === this.control.stop && !g.stopped && !(a.panic > 0)) return 'stop';
     for (const c of seg.stops) {
       if (c.signal >= 0 && this.signals.state(c.signal, 0) !== 'green') return 'signal';
@@ -812,7 +817,7 @@ export class Sim {
     if (deny === 'swept' && first.by === a.id) return false;                    // he waits for me to clear the line
     const mine = g.came >= 0 ? this.time - g.came : -1;
     const his = w.came >= 0 ? this.time - w.came : -1;
-    if (o.halt > 0 || o.dwell > 0 || (o.v < 0.5 && (deny === 'room' || deny === 'zone' || deny === 'crossing' || deny === 'signal' || o.reason === 'obstacle'))) return false;
+    if (o.halt > 0 || o.dwell > 0 || (o.v < 0.5 && (deny === 'behind' || deny === 'room' || deny === 'zone' || deny === 'crossing' || deny === 'signal' || o.reason === 'obstacle'))) return false;
     if (o.finish < w.d) return false;
     if (A.cluster.allWay) {
       if (his < 0) return false;
@@ -846,9 +851,11 @@ export class Sim {
   }
 
   _refuseZone(a, g) {
-    for (const h of g.zone.holders) if (h.gate.dir !== g.dir) return 'zone';
+    g.by = 0;
+    for (const h of g.zone.holders) if (h.gate.dir !== g.dir) { g.by = h.agent.id; return 'zone'; }
     for (const w of g.zone.waiting) {
       if (w.dir === g.dir || w.ok || w.came < 0) continue;
+      if ((w.deny === 'busy' || w.deny === 'zone') && w.by === a.id && w.agent.v < 0.3) continue;         // he waits for me to be gone: from a junction, or a stretch that I still hold
       if (this.time - w.came > 5 && (g.came < 0 || w.came < g.came) && shut(w.agent) === w && w.deny !== 'room') return 'zone';
     }
     return '';
@@ -896,6 +903,8 @@ export class Sim {
       }
       if (d < -0.8) continue;
       const { c } = s;
+      // Nobody stands on the rails: only when there is room behind them.
+      if (c.rail && a.ahead && a.ahead.agent.v < 5 && a.ahead.gap < s.at - a.X + BEYOND_RAILS + a.L && (a.v * a.v) / 6.4 < d + 0.6) { limit(this.halt(a, d), 'room'); continue; }
       if (!this._shut(c)) continue;
       const hard = c.rail || c.signal >= 0 ? 3.2 : 6;
       if ((a.v * a.v) / (2 * hard) > d + 0.6) continue;                          // too late to stop

@@ -99,6 +99,14 @@ await run({ task: 'player.town', sys: SYS, at: 'spawn.default', quality: 'medium
   s = await state(game);
   assert.deepEqual([s.state, s.vehicle, s.last?.id], ['foot', null, id]);
   assert.equal(await game.eval(() => window.__game.ctx.input.context), 'foot');
+  // Beside the car he has just left he is in the picture, from every side.
+  for (let k = 0; k < 8; k++) {
+    await game.cmd('player.look', s.heading + (k * Math.PI) / 4, -0.12); await game.step(25);
+    const c = await camera(game);
+    assert.ok(c.distance > 1 && !c.hidden, `looks ${k * 45}° from ahead: ${JSON.stringify(c)}`);
+    assert.ok(await game.eval(() => { const { ctx } = window.__game; const c2 = ctx.camera.position; const o = ctx.systems.player.lastVehicle.object3D; const l = o.worldToLocal(c2.clone()); return ctx.systems.player.character.object3D.visible && !(Math.abs(l.x) < 0.85 && Math.abs(l.z) < 2 && l.y < 1.45); }), 'drawn, and the camera not in the car: ' + k);
+    if (k === 0) { await game.render(); await shot('6-out'); }
+  }
   const feet = [];
   for (let i = 0; i < 3; i++) { await page.keyboard.press('KeyV'); await game.step(45); feet.push((await state(game)).views.foot); }
   assert.deepEqual(feet, ['wide', 'first', 'near']);

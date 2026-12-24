@@ -21,6 +21,14 @@ import { CASCADES } from './lightchunks.js';
 const PLACES = [[0], [0], [0, 1], [1, 0, 2]];
 /** A cascade that is held for some frames is this much larger, to hold the view as it moves. */
 const SPARE = 0.07;
+/**
+ * A camera that opens with speed changes the size of the slices in every frame, and each new size of a cascade shifts all its
+ * shadow edges. So a cascade that has become too small grows by this much more than it must, and one shrinks only when it is
+ * larger than needed by `LOOSE`; it then keeps `SLACK`, so that the next small change is free.
+ */
+const GROWTH = 0.07;
+const LOOSE = 0.16;
+const SLACK = 0.03;
 /** Depths are measured from planes that move in steps of this many metres. */
 const DEPTH_STEP = 32;
 
@@ -81,6 +89,7 @@ export class CascadeShadow extends SunLightShadow {
     this.every = every;
     this._frameExtents.set(count, 1);
     this.camera.far = splits[count - 1];
+    this._radii.fill(0);
     for (let i = 0; i < CASCADES; i++) if (i >= count) this._cascadeData[i].set(0, 0, 0, 0);
     this._stale = true;
   }
@@ -187,13 +196,15 @@ export class CascadeShadow extends SunLightShadow {
       const centre = corner.set(0, 0, 0);
       const a = (Math.max(i ? this.splits[i - 1] * 0.9 : 0, view.near) - view.near) / (end - view.near);
       const b = (Math.min(this.splits[i], end) - view.near) / (end - view.near);
-      let radius = this._sphere(a, b, centre) * (this.every[i] > 1 ? 1 + SPARE : 1);
-      // The size of a texel must not flicker with the last digits.
-      if (Math.abs(this._radii[i] - radius) < radius * 0.01) radius = this._radii[i];
+      const needed = this._sphere(a, b, centre);
+      let radius = this._radii[i];
       const held = this._centers[i];
-      const spare = this.every[i] > 1 ? radius * SPARE : 0;
-      const lost = Math.abs(held.x - centre.x) > spare || Math.abs(held.y - centre.y) > spare || this._radii[i] !== radius;
+      const lost = Math.max(Math.abs(held.x - centre.x), Math.abs(held.y - centre.y)) + needed > radius * (1 + 1e-6);
       if (!(all || beat[i] || lost)) continue;
+      const wanted = needed * (this.every[i] > 1 ? 1 + SPARE : 1);
+      if (!radius) radius = wanted;
+      else if (wanted > radius * (1 + 1e-4)) radius = wanted * (1 + GROWTH);
+      else if (wanted * (1 + LOOSE) < radius) radius = wanted * (1 + SLACK);
       this._place(i, centre, radius, top, bottom, reversed);
       this._faces.push(i);
       const place = PLACES[count][i];

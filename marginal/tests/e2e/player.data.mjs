@@ -57,23 +57,33 @@ if (part('street')) await run({ task: 'player.data', sys: SYS, at: 'spawn.defaul
   assert.deepEqual(await game.eval(() => [window.crimes.includes('carjack'), window.jacked.agent, window.jacked.owner]), [true, null, 'player']);
   assert.ok(await game.eval(() => window.__game.ctx.systems.traffic.stats().cars > 5), 'the others drive on');
 
-  // From the station to the bay with the scripted driver.
+  // From the station to the bay with the scripted driver. He heeds no lamp and nobody else, so the streets are emptied first.
+  await game.eval(() => { const { traffic, player } = window.__game.ctx.systems; const p = player.position; traffic.density(0); traffic.clearArea(p.x, p.z, 700); });
   const goal = await game.eval(() => { const { ctx, cmd } = window.__game; const a = ctx.world.anchor('activity.taxi_bay'); return cmd['vehicles.driveTo'](window.jacked.id, a.x, a.z, { speed: 38 }) && { x: a.x, z: a.z }; });
   assert.ok(goal, 'a way to the bay');
   let hidden = 0; let looks = 0; let inside = 0; let worst = 0; let last = null;
-  for (let i = 0; i < 90; i++) {
-    await game.step(8);
+  let left = Infinity;
+  for (let i = 0; i < 330 && left > 30; i++) {
+    if (i % 3 === 2) await game.settle();                                        // a test page builds the town only when asked
+    await game.step(40);
     const c = await camera(game); looks++; if (c.hidden) hidden++; if (c.inside) inside++;
     if (last) worst = Math.max(worst, Math.hypot(c.x - last.x, c.y - last.y, c.z - last.z));
     last = c;
     if (i === 45) { await game.render(); await shot('data-3-way'); }
     const s = await state(game);
-    if (!s.vehicle || Math.hypot(s.x - goal.x, s.z - goal.z) < 25) break;
+    assert.ok(s.vehicle);
+    left = Math.hypot(s.x - goal.x, s.z - goal.z);
   }
   const ms = await game.eval(() => window.__game.stats().ms);
-  console.log(`way: hidden ${hidden}, inside ${inside} of ${looks} looks, camera at most ${worst.toFixed(2)} m in 8 ticks; ms ${JSON.stringify(ms)}`);
+  console.log(`way: hidden ${hidden}, inside ${inside} of ${looks} looks, camera at most ${worst.toFixed(2)} m in 40 ticks; ms ${JSON.stringify(ms)}`);
+  assert.ok(left <= 30, `still ${left} m from the bay`);
   assert.equal(inside, 0);
   assert.ok(hidden <= looks * 0.08);
+  await game.cmd('vehicles.drive', await game.eval(() => window.jacked.id), { brake: 1 }, 2);
+  await game.step(125);
+  await page.keyboard.press('KeyF'); await game.step(80);
+  assert.equal((await state(game)).state, 'foot');
+  await game.render(); await shot('data-7-bay');
 });
 
 if (part('oldtown')) await run({ task: 'player.data', sys: SYS.replace(',traffic', ''), at: 'meet.oldtown_square', world: 'data', quality: 'medium', time: 11, viewport: { width: 960, height: 540 } }, async ({ game, shot }) => {

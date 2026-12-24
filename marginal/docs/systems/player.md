@@ -116,7 +116,7 @@ Gravity on foot is 14 m/s²: with 9.81 a jump of this height hangs in the air. `
 ## Cameras
 
 `cameraNext` cycles; both choices are saved. All are cast free with a ball a little larger than the near plane, stay 0.35 m above ground and sea, ease in when the casts 17° to each side are blocked, are in front of a wall at once and go out slowly.
-From one to another 0.55 s, except to and from the roadside. Angles pass through `gfx.fovFor`.
+On foot a standing vehicle higher than 1.75 m brings the camera closer, with his back against it into his head (he is not drawn then); over lower ones it rises. With something at his right it looks over his left shoulder. From one to another 0.55 s, except to and from the roadside and out of a bus or minibus. Angles pass through `gfx.fovFor`.
 
 - **On foot**: 3.1 m or 5.2 m behind, over the right shoulder; aiming 1.55 m. While the pointer is not locked (touch, pad, drag mode) the view comes round behind him as he goes.
 - **Chase**: 2.6 m + 1.2 × length; from 6 to 40 m/s up to 24 % further and 8° wider; looks into the bend and along a slide, takes up half the slope, shows the ground when reversing, swings back 2 s after a look-drag. `lookBack` turns it.

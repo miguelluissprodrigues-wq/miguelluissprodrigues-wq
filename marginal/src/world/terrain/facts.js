@@ -116,7 +116,7 @@ const NONE = 0xffff;
 const REACH = 2.1;
 
 /** Two passes over a grid that carry the nearest label along (steps of 2 and 3 for straight and slanting). */
-function spreadLabels(label, dist, n) {
+function spreadOn(label, dist, n) {
   for (let j = 0, p = 0; j < n; j++) {
     for (let i = 0; i < n; i++, p++) {
       let best = dist[p];
@@ -132,6 +132,10 @@ function spreadLabels(label, dist, n) {
       label[p] = label[from];
     }
   }
+}
+
+/** The second half: towards the first cell. */
+function spreadBack(label, dist, n) {
   for (let j = n - 1, p = n * n - 1; j >= 0; j--) {
     for (let i = n - 1; i >= 0; i--, p--) {
       let best = dist[p];
@@ -159,6 +163,8 @@ export class Facts {
     this.label = new Uint16Array(cells);            // nearest building part
     this.dist = new Uint16Array(cells);
     this.wall = new Uint8Array(cells);
+    /** For measuring: yield after every step of the loops that otherwise go on for a millisecond. */
+    this.each = false;
   }
 }
 
@@ -322,7 +328,7 @@ function writeRow(f, j, what, low, out, wz, cell, wx) {
 }
 
 /**
- * Generator: fills bytes B and A of `out` (4 bytes a cell, R and G are left alone).
+ * Generator (it yields `true` where it looks at the clock): fills bytes B and A of `out` (4 bytes a cell, R and G are left alone).
  * @param {object} world
  * @param {object} tile stream tile
  * @param {{ x0: number, z0: number, cell: number, gutter: number }} grid west and north edge of the square, metres a cell
@@ -338,7 +344,7 @@ export function* fillFacts(world, tile, grid, f, what, out) {
   const wz = z0 + (0.5 - gutter) * cell;
   const extent = n * cell;
   let t = performance.now();
-  const due = () => performance.now() - t > 1;
+  const due = () => f.each || performance.now() - t > 1;
 
   label.fill(NONE);
   dist.fill(NONE - 8);
@@ -347,12 +353,14 @@ export function* fillFacts(world, tile, grid, f, what, out) {
   for (let i = 0; b && i < b.count; i++) {
     markWalls(b, i, f, wx, wz, cell);
     if (i % 16 === 15 && due()) {
-      yield;
+      yield true;
       t = performance.now();
     }
   }
   yield;
-  spreadLabels(label, dist, n);
+  spreadOn(label, dist, n);
+  yield;
+  spreadBack(label, dist, n);
   yield;
 
   const half = extent / 2;
@@ -364,7 +372,7 @@ export function* fillFacts(world, tile, grid, f, what, out) {
   for (let j = 0; j < n; j++) {
     styleRow(world, f, j, what, places, coast, b, houses, wx, wz, cell);
     if (due()) {
-      yield;
+      yield true;
       t = performance.now();
     }
   }
@@ -378,19 +386,25 @@ export function* fillFacts(world, tile, grid, f, what, out) {
     if (s.bbox[o] > wx + extent || s.bbox[o + 2] < wx || s.bbox[o + 1] > wz + extent || s.bbox[o + 3] < wz) continue;
     markOutline(s, p, f, wx, wz, cell);
     if (due()) {
-      yield;
+      yield true;
       t = performance.now();
     }
   }
   yield;
-  spreadLabels(label, dist, n);                     // the labels are not needed any more
+  spreadOn(label, dist, n);                         // the labels are not needed any more
+  yield;
+  spreadBack(label, dist, n);
   yield;
   t = performance.now();
   const low = hollows(world, wx, wz, extent);
+  if (due()) {
+    yield true;
+    t = performance.now();
+  }
   for (let j = 0; j < n; j++) {
     writeRow(f, j, what, low, out, wz, cell, wx);
     if (due()) {
-      yield;
+      yield true;
       t = performance.now();
     }
   }
@@ -414,7 +428,9 @@ function seaDistance(world, wx, wz, extent, sea) {
     }
   }
   if (!any) return null;
-  spreadLabels(new Uint16Array(m * m), dist, m);
+  const none = new Uint16Array(m * m);
+  spreadOn(none, dist, m);
+  spreadBack(none, dist, m);
   return (x, z) => bilinear(dist, m, (x - xMin) / g - i0, (z - zMin) / g - j0) * (g / 2);
 }
 

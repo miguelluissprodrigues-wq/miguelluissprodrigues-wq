@@ -150,10 +150,14 @@ Birre), `tests/e2e/buildings.data.mjs`. `gpuMB` includes core's own targets (78 
 
 | tier | main calls | main triangles | shadow triangles | `gpuMB` |
 |---|---|---|---|---|
-| low | 11 | 130 000, far boxes included (A.7: 125 k + 40 k) | none | 34 |
+| low | 11 | 130 500, far boxes included (A.7: 125 k + 40 k) | none | 34 |
 | medium | 22 | 608 000 | 155 000 | 143 |
-| high | 25 (A.7: 30) | 721 000 | 233 000 (of 350 000 for everyone) | 197 |
+| high | 25 (A.7: 30) | 723 000 | 206 000 (of 350 000 for everyone; all cascades) | 182 |
 | ultra | 25 | 1 042 000 | 336 000 | 286 |
+
+That is the system alone. The shadow map of the whole picture, with environment, post, terrain, ocean, vegetation and streets, all three cascades drawn in one frame
+(`tests/e2e/buildings.shadow.mjs`; High, four places, 17:00 and 20:00, four directions): highest 308 000 triangles in a street in Parede at 20:00, 249 000 of them buildings; before the
+lighter third cascade it was 391 000. A frame in which only the due cascades are drawn has about 210 000 there. Traffic and people are not in these figures: 42 000 are left for them.
 
 Of the own memory the pictures take 5.3 MB, the sign atlas 2 MB. The buffers shrank by about 30 MB on High (16-bit positions, first sizes measured again over the
 whole map with a 125 m grid of places). The kit: 230 to 970 surrounds, up to 430 pairs of shutters, 10 000 to 42 000 triangles, 3 main calls, 2 calls for
@@ -178,6 +182,8 @@ hand-off, teleports, tiers, commands, disposal), `look` (pictures of the fixture
 - Growing a batch is one slice (copy of all its buffers), up to 15 ms. With the capacities above it no longer happens on the real world.
 - 989 of 60 122 buildings with windows have no door: 565 have no free wall wide enough, the rest no wall where the
   ground and the neighbours allow one.
+- The painted plinth of a house whose ground falls away more than 0.6 m below its floor ends in mid-wall.
+- Steps are drawn only: physics does not know them, as it does not know the paving.
 - Doors do not know the trees or garden walls before them. Balconies and doors know the buildings of a neighbouring
   tile only when it is loaded.
 - 2 of 19 471 balcony panels still touch another building (`23_1` #41, `20_10` #8). Painted balconies (low, medium,

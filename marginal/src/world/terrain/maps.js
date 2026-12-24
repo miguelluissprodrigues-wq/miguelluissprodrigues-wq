@@ -217,10 +217,8 @@ function familyPass(own, kind, f, out) {
   for (let p = 0; p < cells; p++) out[4 * p] = (f ? out[4 * p] : 0) | bits[value[p]];
 }
 
-/** Natural class and family of the cell in byte G. */
-function naturalPass(world, tile, own, kind, local, localZ, out) {
-  const n = ID_SIZE;
-  const { value, dist } = scratch;
+/** Nearest natural class of every cell into two buffers of the job. */
+function nearestNatural(own, kind, value, dist) {
   let known = 0;
   for (let p = 0; p < cells; p++) {
     const natural = kind.family[own[p]] === 255;
@@ -228,7 +226,12 @@ function naturalPass(world, tile, own, kind, local, localZ, out) {
     dist[p] = natural ? 0 : FAR;
     if (natural) known++;
   }
-  if (known && known < cells) spread(value, dist, n);
+  if (known && known < cells) spread(value, dist, ID_SIZE);
+}
+
+/** Natural class and family of the cell in byte G. */
+function naturalPass(world, tile, { own, style: value, wall: dist }, kind, local, localZ, out) {
+  const n = ID_SIZE;
   for (let j = 0, p = 0; j < n; j++) {
     for (let i = 0; i < n; i++, p++) {
       let c = value[p];
@@ -263,7 +266,9 @@ export function* fillIds(world, tile, x0, z0, span, table, out, facts, places) {
     familyPass(own, kind, f, out);
     yield;
   }
-  naturalPass(world, tile, own, kind, local, localZ, out);
+  nearestNatural(own, kind, facts.style, facts.wall);      // free until the facts are filled
+  yield;
+  naturalPass(world, tile, facts, kind, local, localZ, out);
   yield;
   const { surface } = world.ids;
   const natural = kind.family.map((f) => (f === 255 || f === 3 ? 1 : 0));

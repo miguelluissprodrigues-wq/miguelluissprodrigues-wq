@@ -11,7 +11,7 @@ import {
   RGBAFormat, ShaderMaterial, SrcAlphaFactor, Vector2, Vector3, ZeroFactor,
 } from 'three';
 import { NX, NY, NZ } from './atmosphere.js';
-import { BASE, CLOUD_TILE, DEPTH, PANORAMA_GLSL } from './clouds.js';
+import { BASE, CLOUD_TILE, CRUMBS, DEPTH, PANORAMA_GLSL } from './clouds.js';
 import { SIZE } from './noise.js';
 import { starField } from './stars.js';
 
@@ -89,20 +89,44 @@ vec2 inside(vec3 d, vec3 at, float hn, float gap, vec2 toSun) {
 
 #ifdef PANORAMA
 uniform sampler2D uPanorama;
+uniform sampler3D uSolid;
 uniform vec2 uPanoramaAt;
 ${PANORAMA_GLSL}
 /** The painted heaps, slid to where wind and camera have taken them, each at its own height. */
 vec4 cumulus(vec3 d, float cosSun) {
   vec2 moved = uCamPos.xz + uDrift - uPanoramaAt;
   float t = shell(d.y, ${BASE + DEPTH * 0.4}.0);
-  // Finer crumbs than the picture holds, where a cloud is thin; read at one height, or they would dance with the next line.
-  float crumbs = noiseAt(uCamPos.xz + uDrift + d.xz * t, 1500.0, t * uPixel * 1.5).g - 0.5;
-  float hn = textureLod(uPanorama, panoramaAt(normalize(d * t + vec3(moved.x, 0.0, moved.y))), 0.0).a;
-  t = shell(d.y, ${BASE}.0 + ${DEPTH}.0 * hn);
+  // The height of what is seen here, taken over a few texels: where it jumps, the crumbs below would be drawn out into lines.
+  // Eight bits of a thin veil say little about it: it tends to 0.4 there.
+  vec2 uv = panoramaAt(normalize(d * t + vec3(moved.x, 0.0, moved.y)));
+  vec2 texel = 2.0 / vec2(textureSize(uPanorama, 0));
+  vec2 seen = textureLod(uPanorama, uv + texel, 0.0).ba + textureLod(uPanorama, uv - texel, 0.0).ba
+    + textureLod(uPanorama, uv + vec2(texel.x, -texel.y), 0.0).ba + textureLod(uPanorama, uv + vec2(-texel.x, texel.y), 0.0).ba;
+  float high = ${BASE}.0 + ${DEPTH}.0 * min((seen.y + 0.032) / (seen.x + 0.08), 1.0);
+  t = shell(d.y, high);
+  // Metres that a pixel covers there, more where the surface runs away from the eye.
+  float cover = max(t * uPixel, fwidth(t));
   vec4 heap = textureLod(uPanorama, panoramaAt(normalize(d * t + vec3(moved.x, 0.0, moved.y))), 0.0);
-  float edge = heap.b * (1.0 - heap.b) * 4.0;
-  float a = clamp(heap.b + edge * crumbs * 0.3 * smoothstep(0.05, 0.4, heap.b), 0.0, 1.0);
-  float k = a / max(heap.b, 0.004);
+  if (heap.b < 0.004) return vec4(0.0, 0.0, 0.0, 1.0);
+  // Pixels in a texel: 1.9 in a picture 720 high, 2.7 to 4 on the phone.
+  float many = 6.2831853 / float(textureSize(uPanorama, 0).x) / uPixel;
+  float firm = clamp((many - 1.95) / 1.4, 0.0, 1.0);
+  // The picture is coarser than the screen. Solid crumbs that stay with the cloud make its edge firm and ragged and give the
+  // sunlit flanks relief; where a pixel is too large to show them they fade, or they would sparkle, and
+  // where a texel is no larger than a pixel nothing is sharpened.
+  float show = firm * (1.0 - smoothstep(3.0, 14.0, cover));
+  float crumb = 0.0; float relief = 0.0;
+  if (show > 0.0) {
+    vec3 at = vec3(uCamPos.x + uDrift.x + d.x * t, high, uCamPos.z + uDrift.y + d.z * t) / ${CRUMBS}.0;
+    crumb = (textureLod(uSolid, at, 0.0).r - 0.48) * show;
+    relief = crumb - (textureLod(uSolid, at + uSunDir * 0.06, 0.0).r - 0.48) * show;
+  }
+  float edge = min(heap.b * (1.0 - heap.b) * 5.0, 1.0);
+  float a = clamp((heap.b + crumb * 1.2 * edge - 0.42) * (1.0 + 1.9 * firm) + 0.42 + 0.08 * firm, 0.0, 1.0);
+  // The outermost texels hold too little to know their height.
+  a *= mix(1.0, smoothstep(0.1, 0.36, heap.b), firm);
+  float lit = heap.r / heap.b;
+  float k = a / heap.b * (1.0 + (relief * 0.7 + crumb * 0.12) * (0.12 + 0.88 * smoothstep(0.1, 0.6, lit)));
   float silver = pow(max(cosSun, 0.0), 10.0) * (1.0 - a * 0.7);
   vec3 c = (uCloudLight * heap.r * (1.15 + 1.9 * silver) + uCloudShade * heap.g * 1.05) * k;
   // Air in front of the far ones.

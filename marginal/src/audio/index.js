@@ -8,7 +8,7 @@
  * `player:enterVehicle`, `player:exitVehicle`, `traffic:horn`, `time:hour`, `ui:notify`, `money:change`, `heat:change`.
  * Hooks: `frame` only. Knobs per tier: `TIERS`.
  */
-import { Bank, FIRST, SOUNDS } from './bank/index.js';
+import { Bank, FIRST, NEXT, SOUNDS } from './bank/index.js';
 import { ambienceMix, Beds, Moments, Place } from './ambience.js';
 import { DOOR_OF, GROUND, OtherCars, OwnCar } from './cars.js';
 import { ENGINE_OF, layerSpeeds } from './bank/engines.js';
@@ -274,7 +274,7 @@ export default function create(ctx) {
       bank = shared.bank; const run = (fn, priority, label) => ctx.scheduler.add(fn, { priority, label });
       if (able) {
         if (bank) bank.use(run); else bank = shared.bank = new Bank(run);
-        for (const n of FIRST) bank.want(n, 0, 3);
+        for (const n of [...FIRST, ...NEXT]) bank.want(n, 0, 3);
         const wake = () => unlock(); for (const type of ['pointerup', 'touchend', 'click', 'keydown']) { window.addEventListener(type, wake, { capture: true, passive: true }); off.push(() => window.removeEventListener(type, wake, { capture: true })); }
         const listen = (target, type, fn, o) => { target.addEventListener(type, fn, o); off.push(() => target.removeEventListener(type, fn, o)); };
         listen(document, 'visibilitychange', () => { if (document.visibilityState === 'visible') { lastTime = -1; stuck = 0; } });
@@ -282,7 +282,7 @@ export default function create(ctx) {
         // Until `ui` exists the menus are core's: give their buttons a voice.
         const app = document.getElementById('app') || document;
         const say = (name) => { if (ctx.systems.ui || !ctx.debug) return; if (system.running) voices.play(name); else if (shared.context) shared.context.resume().then(() => voices?.play(name)).catch(() => {}); };
-        listen(app, 'click', (e) => { const b = e.target?.closest?.('button'); if (b && !b.closest('[data-touch]')) say(/back|bar|close/.test(b.className) ? 'ui.back' : 'ui.confirm'); });
+        listen(app, 'click', (e) => { const b = e.target?.closest?.('button'); if (b && !b.closest('#touch')) say(/back|bar|close/.test(b.className) ? 'ui.back' : 'ui.confirm'); });
         listen(app, 'focusin', (e) => { if (ctx.time.paused && e.target?.closest?.('button,[role=slider]')) say('ui.move'); });
         if (shared.context && shared.context.state !== 'closed') { system.wanted = true; buildUp(); shared.context.addEventListener?.('statechange', onState); }
       }

@@ -100,6 +100,41 @@ test('texels: fine near the camera, and steady', () => {
   assert.ok(shadow.mapSize.x * 3 <= 4096, 'a small device');
 });
 
+test('a camera that opens and closes with speed: few sizes of texel, no cascade off its turn, nothing left out', () => {
+  const { shadow, view } = setup('high');
+  const { splits } = SHADOWS.high;
+  const drawn = [0, 0, 0];
+  const sizes = [new Set(), new Set(), new Set()];
+  const p = new Vector4();
+  for (let n = 0; n < 600; n++) {
+    view.fov = 60 + 8 * Math.sin((n / 300) * 2 * Math.PI);  // twice there and back in ten seconds
+    view.position.z -= 0.5;
+    view.updateProjectionMatrix();
+    view.updateMatrixWorld();
+    shadow.prepare(sun, view, false);
+    for (const i of faces(shadow)) drawn[i]++;
+    shadow.texels.forEach((t, i) => sizes[i].add(t));
+    for (let i = 0; i < 3; i++) {
+      const depth = splits[i] * 0.97;
+      const h = Math.tan((view.fov * Math.PI) / 360) * depth;
+      for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        p.set(x * h * view.aspect, y * h, -depth, 1).applyMatrix4(view.matrixWorld).applyMatrix4(shadow.getMatrix(i));
+        for (const v of [p.x, p.y, p.z]) assert.ok(v >= 0 && v <= 1, `cascade ${i}, frame ${n}: ${[p.x, p.y, p.z]}`);
+      }
+    }
+  }
+  for (const s of sizes) assert.ok(s.size <= 20, `${s.size} sizes`);
+  assert.equal(drawn[0], 600);
+  assert.ok(drawn[1] <= 304 && drawn[2] <= 156, `drawn ${drawn}`);
+  // At rest again the texels are not left much larger than a fresh start would make them.
+  view.fov = 60;
+  view.updateProjectionMatrix();
+  for (let i = 0; i < 8; i++) shadow.prepare(sun, view, false);
+  const fresh = setup('high');
+  fresh.shadow.prepare(sun, fresh.view, false);
+  shadow.texels.forEach((t, i) => assert.ok(t < fresh.shadow.texels[i] * 1.17, `cascade ${i}`));
+});
+
 test('the chunks: haze and cloud shade reach every lit material, by reference', () => {
   patchFogChunks();
   for (const name of ['physical', 'lambert', 'standard', 'basic']) {

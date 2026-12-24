@@ -25,6 +25,9 @@ export const SOUNDS = { ...ROAD, ...TOWN, ...NATURE, ...INTERFACE };
 export const FIRST = ['ui.confirm', 'ui.move', 'ui.back', 'starter', 'roll.asphalt', 'skid.hard', 'horn.car', 'wind.car', 'impact.metal', 'impact.light', 'thump', 'gear',
   'surf', 'hum', 'wind', 'roll.cobble', 'impact.heavy', 'lap', 'gull', 'wave', 'murmur', 'clatter', 'pop', 'ui.postcard', 'door.open', 'door.close', 'step.hard', 'step.stone', 'scrape'];
 
+/** Made after those, in the background: all other single sounds. One that is made only when it is asked for is silent the first time. */
+export const NEXT = Object.keys(SOUNDS).filter((n) => !SOUNDS[n].loop && !FIRST.includes(n));
+
 /** Channels of one take, in slices. */
 export function render(name, variant = 0) {
   const s = SOUNDS[name];

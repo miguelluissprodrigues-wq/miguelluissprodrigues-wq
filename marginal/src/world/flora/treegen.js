@@ -388,6 +388,7 @@ const HUES = {
   litterDry: ['#a07a48', '#7a5a36', '#6b5b49'],
   litterViolet: ['#8f7fe0', '#a898ea', '#6b5b49'],
   hedgeFace: ['#4f7432', '#6f8f44', '#6b5b49'],
+  hedgeEnd: ['#4f7432', '#6f8f44', '#6b5b49'],
   creeperIvy: ['#4a7030', '#6f8a40', '#6b5b49'],
   creeperMagenta: ['#58843a', '#d8248c', '#6b5b49'],
 };
@@ -792,28 +793,20 @@ const MAKERS = {
   litterViolet(m, d, hue) {
     MAKERS.litterDry(m, d, hue);
   },
-  /** One metre and a bit of a clipped hedge along x: leaves that stand out of the box `streets` draws. */
+  /** `HEDGE_PIECE` metres of a clipped hedge along x: leaves that lie on the faces and the top of the box `streets` draws. */
   hedgeFace(m, d, hue) {
+    hedgeSides(m, d, hue);
+  },
+  /** Leaves on the end of a hedge at +x. Drawn together with the sides, which every type of the group shows. */
+  hedgeEnd(m, d, hue) {
     m.wood = 0;
-    const { height: H, crownR } = d;
-    const long = crownR * 0.72;
-    const thick = 0.36;
-    const s = 0.24;
-    const put = (p, u, v, n, ao) => m.quad(p, u, v, CELL.box, hue[0].map((k) => k * m.r(0.82, 1.16)), hue[1], () => [n, ao], { flutter: 0.12 });
-    for (const f of [-1, 1]) {
-      for (let j = 0; j < 5; j++) {
-        for (let i = 0; i < 4; i++) {
-          const y = Math.min(H - s * 1.02, ((j + 0.5) / 5) * H + m.r(-0.06, 0.06));
-          const roll = m.r(0, TAU);
-          const out = unit([m.r(-0.4, 0.4), m.r(-0.1, 0.45), f]);
-          const u = unit(cross([0, 1, 0], out));
-          const v = cross(out, u);
-          put([((i + 0.5) / 4 - 0.5) * 2 * long + m.r(-0.06, 0.06), y, f * (thick + 0.04 - 0.1 * (y / H))], [0, 1, 2].map((k) => (u[k] * Math.cos(roll) + v[k] * Math.sin(roll)) * s), [0, 1, 2].map((k) => (v[k] * Math.cos(roll) - u[k] * Math.sin(roll)) * s),
-            unit([out[0], 0.35, f]), lerp(0.55, 1, clamp01(y / H * 1.3)));
-        }
-      }
+    const s = m.high ? 0.17 : 0.24;
+    const [rows, across] = m.high ? [6, 4] : [4, 2];
+    for (let j = 0; j < rows; j++) {
+      const y = lerp(s * 0.4, d.height - s * 1.15, j / (rows - 1));
+      const w = HEDGE_BOX(y, d.height)[0];
+      for (let i = 0; i < across; i++) hedgeCard(m, hue, s, [HEDGE_PIECE / 2 + m.r(0.03, 0.06), y, ((i + 0.5) / across - 0.5) * 2 * w], [1, 0, 0], y / d.height);
     }
-    for (let i = 0; i < 8; i++) put([((i + 0.5) / 8 - 0.5) * 2 * long, H * 0.99 - 0.02 * (i % 2), (i % 2 ? 1 : -1) * 0.12], [s, m.r(-0.05, 0.05), 0], [0, m.r(-0.05, 0.05), -s], unit([m.r(-0.3, 0.3), 1, m.r(-0.3, 0.3)]), 1);
   },
   creeperIvy(m, d, hue) {
     curtain(m, d, hue, CELL.ivy);
@@ -822,6 +815,55 @@ const MAKERS = {
     curtain(m, d, hue, CELL.bougain);
   },
 };
+
+/** Metres that one piece of hedge covers along the hedge. */
+export const HEDGE_PIECE = 1.28;
+/**
+ * Profile of the box of a hedge `h` high as `streets/barriers.js` draws it, 0.8 m thick whatever its height.
+ * @returns {[number, number]} half its width at height y, and how much that grows per metre of height
+ */
+export function HEDGE_BOX(y, h) {
+  const [foot, belly, shoulder] = [0.4 * 0.86, 0.4 * 1.04, 0.4 * 0.72];
+  const bend = 0.55 * h;
+  if (y < bend) return [lerp(foot, belly, (y + 0.1) / (bend + 0.1)), (belly - foot) / (bend + 0.1)];
+  return [lerp(belly, shoulder, Math.min(1, (y - bend) / (h - bend))), (shoulder - belly) / (h - bend)];
+}
+
+/** A leaf card that lies on a face of a hedge, tilted a little: `out` = the way the face looks, `high` 0…1. */
+function hedgeCard(m, hue, s, p, out, high, tilt = 0.13) {
+  const n = unit(out.map((k) => k + m.r(-tilt, tilt)));
+  const u = unit(cross(Math.abs(n[1]) > 0.8 ? [0, 0, 1] : [0, 1, 0], n));
+  const v = cross(n, u);
+  const roll = m.r(0, TAU);
+  const [c, k0] = [Math.cos(roll) * s, Math.sin(roll) * s];
+  // Every card looks its own way in the light, or the face would read as one board. The few large ones of Low less so, or each shows.
+  const own = m.high ? 1 : 0.3;
+  const lit = unit([n[0] + own * m.r(-0.45, 0.45), n[1] + 0.35 + own * m.r(-0.3, 0.3), n[2] + own * m.r(-0.3, 0.3)]);
+  m.quad(p, [0, 1, 2].map((k) => u[k] * c + v[k] * k0), [0, 1, 2].map((k) => v[k] * c - u[k] * k0), CELL.box, hue[0].map((k) => k * (1 + own * m.r(-0.22, 0.18))), hue[1], () => [lit, lerp(0.62, 1, clamp01(high * 1.4))], { flutter: 0.1 });
+}
+
+function hedgeSides(m, { height: H }, hue) {
+  m.wood = 0;
+  const s = m.high ? 0.17 : 0.26;
+  const [rows, along] = m.high ? [6, 7] : [4, 3];
+  for (const f of [-1, 1]) {
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < along; i++) {
+        const y = lerp(s * 0.4, H - s * 1.15, clamp01((j + m.r(-0.25, 0.25)) / (rows - 1)));
+        const [w, slope] = HEDGE_BOX(y, H);
+        // Bricks, not a grid; in the hollow of the face a card stands out a little more.
+        const x = ((i + (j % 2 ? 0.75 : 0.25)) / along - 0.5) * HEDGE_PIECE + m.r(-0.05, 0.05);
+        hedgeCard(m, hue, s * m.r(0.9, 1.1), [x, y, f * (w + m.r(0.035, 0.075))], unit([0, -slope, f]), y / H, m.high ? 0.12 : 0.08);
+      }
+    }
+  }
+  // The rim between face and top, where neither lies flat.
+  const rim = m.high ? 9 : 4;
+  const [w] = HEDGE_BOX(H, H);
+  for (const f of [-1, 1]) for (let i = 0; i < rim; i++) hedgeCard(m, hue, m.high ? 0.115 : 0.19, [((i + 0.5) / rim - 0.5) * HEDGE_PIECE, H - (m.high ? 0.075 : 0.14), f * (w + (m.high ? 0.09 : 0.13))], unit([0, 0.75, f]), 1, 0.05);
+  const top = m.high ? 10 : 4;
+  for (let i = 0; i < top; i++) hedgeCard(m, hue, s, [((i + 0.5) / top - 0.5) * HEDGE_PIECE, H + m.r(0.02, 0.04), (i % 2 ? 1 : -1) * 0.14], [0, 1, 0], 1, 0.04);
+}
 
 /** Upright cards crossed at the middle. */
 function tuft(m, { height: H, crownR: R }, hue, cell, n, share) {
@@ -867,6 +909,38 @@ function mound(m, { height: H, crownR: R }, hue, { rows, ...leaf }) {
   m.wood = 0;
   const clusters = ringed(m, rows.map(([n, dist, y, r, h]) => [n, R * dist, H * y, [R * r, H * h, R * r]]), 0.12);
   for (const c of clusters) m.leaves(c.p, c.r, { under: -0.8, face: 0.6, ...leaf, c1: hue[0], c2: hue[1], crown: { y0: 0, y1: H, r: R } });
+}
+
+/**
+ * Several plants in one mesh. `kind` says which instances show a vertex: 0 all of them, else those with row `kind` − 1.
+ * @param {{ plant: object, kind: number }[]} list `plant`: result of `buildPlant`
+ */
+export function mergePlants(list) {
+  const out = { woodCount: 0, triangles: 0, radius: 0, y0: Infinity, y1: -Infinity };
+  const vertices = list.reduce((n, { plant }) => n + plant.cell.length, 0);
+  for (const name of ['position', 'normal', 'uv', 'cell', 'c1', 'c2', 'card', 'leafy']) {
+    const { constructor: Type, length } = list[0].plant[name];
+    out[name] = new Type((length / list[0].plant.cell.length) * vertices);
+    let at = 0;
+    for (const { plant } of list) {
+      out[name].set(plant[name], at);
+      at += plant[name].length;
+    }
+  }
+  out.kind = new Uint8Array(vertices);
+  out.index = new Uint16Array(list.reduce((n, { plant }) => n + plant.index.length, 0));
+  let base = 0;
+  let at = 0;
+  for (const { plant, kind } of list) {
+    out.kind.fill(kind, base, base + plant.cell.length);
+    for (let i = 0; i < plant.index.length; i++) out.index[at++] = plant.index[i] + base;
+    base += plant.cell.length;
+    out.triangles += plant.triangles;
+    out.radius = Math.max(out.radius, plant.radius);
+    out.y0 = Math.min(out.y0, plant.y0);
+    out.y1 = Math.max(out.y1, plant.y1);
+  }
+  return out;
 }
 
 /** Names `buildPlant` knows. */

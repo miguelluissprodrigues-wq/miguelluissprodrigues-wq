@@ -302,6 +302,18 @@ export default function create(ctx) {
     return false;
   }
 
+  /** All bodies are taken: the farthest one goes back on rails if it is more than `beyond` metres away. */
+  function makeRoom(focus, beyond) {
+    let far = null; let most = beyond;
+    for (const a of sim.agents) {
+      if (!a.phys || !a.body || a.away !== 0 || a.halt > 0 || a.reverse !== -Infinity || Math.abs(a.off - a.lat) > 0.5) continue;
+      const d = hyp(a.body.x - focus.x, a.body.z - focus.z);
+      if (d > most) { most = d; far = a; }
+    }
+    if (far) demote(far);
+    return far !== null;
+  }
+
   function modes(focus) {
     const { real, dynamic } = knobs();
     let left = 2;
@@ -330,8 +342,10 @@ export default function create(ctx) {
       if (left <= 0) continue;
       sim.point(a, a.X - a.L / 2, P);
       if ((a.onRails > sim.time || (sim.walls.size && walled(a))) && hyp(P[0] - focus.x, P[1] - focus.z) > 22) continue;
-      let near = hyp(P[0] - focus.x, P[1] - focus.z) < real;
+      const away = hyp(P[0] - focus.x, P[1] - focus.z);
+      let near = away < real;
       if (!near) for (const o of obstacles) if (o.vehicle && !o.still && hyp(P[0] - o.x, P[1] - o.z) < 45) near = true;
+      if (near && bodies >= dynamic && away < real * 0.6 && makeRoom(focus, away + 20)) bodies--;
       if (near && bodies < dynamic && solid(a, P[0], P[1], Math.atan2(P[2], -P[3]))) { promote(a); left--; bodies++; }
     }
   }

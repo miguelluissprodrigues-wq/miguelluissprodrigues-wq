@@ -9,7 +9,7 @@ import { run } from './lib/browser.mjs';
 
 const PLACES = { parede: [5250, -250], paredeStreet: [5301, -200], paredeSouth: [5200, -300], oldTown: [-49, 215] };
 const LIMIT = 350000;
-const ROOM = 60000;                                 // of it for traffic and people, who are not in this picture
+const ROOM = 35000;                                 // of it for traffic and people, who are not in this picture
 
 const there = await access('data/manifest.json').then(() => true, () => false);
 if (!there) console.log('SKIPPED: no data/manifest.json');

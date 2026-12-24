@@ -1,9 +1,10 @@
 /**
  * The places the look of plants is judged by, on the real world with everything around them: dappled shade on a road
- * and a car, palms on the seafront, a pine wood, a villa street, a lawn, and the low sun through leaves.
+ * and a car, palms on the seafront, a pine wood, a villa street, hedges from close by, a lawn, a hill of scrub, and the low sun through leaves.
  *
  *   node tests/e2e/flora.views.mjs                     all views on High, budgets checked
  *   FLORA_VIEWS=lawn,avenue FLORA_TIER=ultra FLORA_SIZE=2233x1030 FLORA_NAME=after node tests/e2e/flora.views.mjs
+ *   FLORA_PHONE=1 FLORA_TIER=ultra FLORA_VIEWS=wood node tests/e2e/flora.views.mjs      as a phone draws it, the whole frame checked too
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -25,22 +26,35 @@ const VIEWS = {
   lawndusk: { x: 1911, z: -475, h: 1.7, yaw: 292, pitch: -6, t: 20 },
   under: { x: -4743, z: -1504, h: 1.75, yaw: 60, pitch: 35, t: 16 },
   scrub: { x: -4560, z: -2750, h: 2, yaw: 30, pitch: -2, t: 17 },
+  hedge: { x: 1918.4, z: -1322.4, h: 1.7, yaw: 16, pitch: -6, t: 15 },
+  corner: { x: 2144.7, z: -1837.2, h: 1.7, yaw: 72, pitch: -10, t: 15 },
+  hedgeend: { x: 915, z: -863.5, h: 1.7, yaw: 317, pitch: -12, t: 15 },
+  hill: { x: -4100, z: -5600, h: 60, yaw: 200, pitch: -12, t: 15 },
 };
 const env = process.env;
 const quality = env.FLORA_TIER || 'high';
-const [width, height] = (env.FLORA_SIZE || '1280x720').split('x').map(Number);
+const phone = !!env.FLORA_PHONE;
+const [width, height] = (env.FLORA_SIZE || (phone ? '932x430' : '1280x720')).split('x').map(Number);
 const names = (env.FLORA_VIEWS || Object.keys(VIEWS).join()).split(',');
 const prefix = env.FLORA_NAME || 'view';
 /** Share of flora in the frame that a view may cost: calls, triangles, and triangles in one cascade of the shadows (they are drawn in turns). */
-const MOST = { low: [16, 60e3, 0], medium: [40, 420e3, 25e3], high: [60, 900e3, 46e3], ultra: [60, 1400e3, 64e3] }[quality];
+const MOST = { low: [16, 60e3, 0], medium: [30, 420e3, 25e3], high: [30, 900e3, 46e3], ultra: phone ? [30, 900e3, 46e3] : [34, 1400e3, 64e3] }[quality];
+/** DESIGN A.7 for the main pass and the shadows of a whole frame; vehicles, people and landmarks are not in these frames and need the rest. */
+const FRAME = { triangles: 2.2e6, shadow: quality === 'ultra' ? 400e3 : 350e3, others: 300e3 };
 
 const there = await access(join(ROOT, 'data/manifest.json')).then(() => true, () => false);
 if (!there) console.log('no data/: nothing to look at');
 else {
   await run({
-    task: 'flora.views', sys: env.FLORA_SYS || 'physics,environment,post,terrain,ocean,buildings,flora,vehicles,streets', world: 'data', quality,
+    task: 'flora.views', touch: phone, sys: env.FLORA_SYS || 'physics,environment,post,terrain,ocean,buildings,flora,vehicles,streets', world: 'data', quality: phone ? 'medium' : quality,
     at: '1406,-992', viewport: { width, height },
   }, async ({ game, shot }) => {
+    if (phone) {
+      // Tests never run as a phone by themselves: say so, then enter the tier anew.
+      await game.eval(() => { window.__game.ctx.config.phone = true; });
+      await game.setQuality(quality);
+      await game.settle();
+    }
     for (const name of names) {
       const v = VIEWS[name];
       const rad = Math.PI / 180;
@@ -61,7 +75,7 @@ else {
       await game.settle();
       await game.step(12);
       await game.render();
-      await shot(`${prefix}-${quality}-${name}`);
+      await shot(`${prefix}-${quality}${phone ? '-phone' : ''}-${name}`);
       const all = await game.stats();
       assert.deepEqual(await game.cmd('flora.check'), []);
       const c = await game.cmd('flora.count');
@@ -75,6 +89,10 @@ else {
       console.log(`${quality} ${name}: flora ${cost[0]} + ${of('calls', 'shadow')} calls, ${cost[1]} + ${cost[2]} triangles; frame ${all.calls.main} + ${all.calls.shadow} + ${all.calls.post}, `
         + `${all.triangles.main} + ${all.triangles.shadow}, ${all.gpuMB} MB; ${JSON.stringify({ ...c, species: undefined, capacity: undefined })}`);
       assert.equal(c.dropped, 0, name);
+      if (quality !== 'ultra' || phone) {
+        assert.ok(all.triangles.main <= FRAME.triangles - FRAME.others, `${name}: ${all.triangles.main} triangles in the frame`);
+        assert.ok(all.triangles.shadow <= FRAME.shadow, `${name}: ${all.triangles.shadow} triangles of shadows`);
+      }
       cost.forEach((n, i) => assert.ok(n <= MOST[i], `${name}: ${n}, at most ${MOST[i]}`));
     }
   });

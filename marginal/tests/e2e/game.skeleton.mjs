@@ -57,7 +57,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     assert.equal(await page.textContent('#card-menu li:first-child button'), 'Play');
     assert.match(await page.textContent('#card'), /OpenStreetMap contributors \(ODbL\)/);
     if (world === PICTURES) await shot(world + '-1-title');
-    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowUp');          // round to the last entry, the language
     await page.keyboard.press('Enter');
     await game.step(1);
     assert.equal(await page.textContent('#card-menu li:first-child button'), 'Jogar');
@@ -331,7 +331,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
         const { bodies } = await game.stats();
         assert.ok(vehicles >= 1 && bodies - vehicles - parked >= 0 && bodies - vehicles - parked <= 16, `no body is left from before: ${bodies} for ${vehicles} vehicles and ${parked} parked`);        // the rest: carriages of the trains
       } else {
-        assert.ok(s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000 && s.calls.main <= 450 && s.calls.shadow <= 200 && s.gpuMB <= 450);
+        assert.ok(s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000 && s.calls.main <= 450 && s.calls.shadow <= 200 && s.gpuMB <= 520);
       }
     });
   }

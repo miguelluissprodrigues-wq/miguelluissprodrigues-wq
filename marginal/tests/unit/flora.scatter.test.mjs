@@ -6,6 +6,7 @@ import { quadRect } from '../../src/world/stream.js';
 import { BLOCK, COVER, COVERS, GRASS, GARDEN_BORDER, MODE, WILD_MAX, createScatter, occupancyJob } from '../../src/world/flora/scatter.js';
 import { grassShare } from '../../src/world/flora/cover.js';
 import { plantTypes } from '../../src/world/flora/species.js';
+import { gateStretches, shapeOf } from '../../src/world/flora/walls.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
 const world = await loadFromDisk();
@@ -268,6 +269,24 @@ test('far clumps stand on forest only and never on a tile border', () => {
   }
 });
 
+test('far scrub: only where asked for, on scrub only, never on a tile border, the clumps of the woods unchanged', () => {
+  const w = Object.create(world, { coverGrid: { value: world.coverGrid.map((c) => (c === S.meadow || c === S.garden || c === S.lawn ? S.scrub : c)) } });
+  const make = (more) => all(createScatter(w, plants, 7).far(40, more));
+  const row = plants.types[plants.id.clumpScrub].base;
+  const kinds = (b) => Array.from({ length: b.n }, (_, i) => b.b[4 * i + 1]);
+  const [none, some, dense] = [make(0), make(30), make(20)];
+  assert.ok(!kinds(none).includes(row));
+  const n = (b) => kinds(b).filter((k) => k === row).length;
+  assert.ok(n(some) > 20 && n(dense) > 1.6 * n(some), `${n(some)}, ${n(dense)}`);
+  assert.deepEqual([...some.a.slice(0, 4 * none.n)], [...none.a]);
+  points(some).forEach(([x, z], i) => {
+    if (i < none.n) return;
+    assert.equal(kinds(some)[i], row);
+    assert.equal(w.coverGrid[Math.round((x - 1.3 - world.bounds.xMin) / world.gridStep) + Math.round((z - 1.3 - world.bounds.zMin) / world.gridStep) * world.gridW], S.scrub);
+    assert.ok(Math.abs((x - world.bounds.xMin) % world.tileSize) > 0.5 && Math.abs((z - world.bounds.zMin) % world.tileSize) > 0.5);
+  });
+});
+
 test('grass: only on its classes, never across an edge, every beginning of a cell spread evenly', () => {
   // The edge between lawn and pavement runs at an angle, as it does in the town: cells are the 1 m staircase of it.
   const hard = (x, z) => x > 30 + 0.4 * z;
@@ -307,17 +326,17 @@ test('dressing: hedges are covered from end to end, creepers lie on the tops of 
   const g = grid(0, 0, 500);
   const list = (density, on = g) => {
     const b = all(scatter.dress(data, on, 0, rect, density));
-    return Array.from({ length: b.n }, (_, i) => ({ name: plants.types.find((t) => t.base === b.b[4 * i + 1]).name, x: b.a[4 * i], y: b.a[4 * i + 1], z: b.a[4 * i + 2], s: b.a[4 * i + 3], turn: b.b[4 * i] }));
+    return Array.from({ length: b.n }, (_, i) => ({ name: plants.types.find((t) => t.base === b.b[4 * i + 1]).name, x: b.a[4 * i], y: b.a[4 * i + 1], z: b.a[4 * i + 2], s: b.a[4 * i + 3], turn: b.b[4 * i], ...shapeOf(b.b[4 * i + 2]) }));
   };
   const full = list(1);
-  const faces = full.filter((p) => p.name === 'hedgeFace');
+  const faces = full.filter((p) => p.name.startsWith('hedge'));
   const long = faces.filter((p) => p.z === 20).map((p) => p.x).sort((a, b) => a - b);
   const width = 2 * 0.72 * plants.types[plants.id.hedgeFace].crownR;
   for (let i = 1; i < long.length; i++) assert.ok(long[i] - long[i - 1] <= width, 'a gap in the hedge');
   assert.ok(long[0] - 20 < width / 2 + 0.05 && 60 - long[long.length - 1] < width / 2 + 0.05);
   for (const p of faces.filter((q) => q.x === 20)) {
     // The piece lies along the hedge, here along z, and is as high as the hedge.
-    assert.ok(Math.abs(Math.sin(p.turn)) > 0.999 && Math.abs(p.s * 1.5 - 1.2) < 1e-6);
+    assert.ok(Math.abs(Math.sin(p.turn)) > 0.999 && Math.abs(p.tall * 1.5 - 1.2) < 1e-6 && p.s === 1, 'its thickness is that of the box');
   }
   const creepers = full.filter((p) => p.name.startsWith('creeper'));
   assert.ok(creepers.length > 3, 'creepers ' + creepers.length);
@@ -326,7 +345,14 @@ test('dressing: hedges are covered from end to end, creepers lie on the tops of 
     assert.ok(Math.abs(p.y + 0.78 * 1.3 * p.s - 21.6) < 1e-3, 'not on its top');
   }
   assert.ok(full.some((p) => p.name === 'weed'));
-  assert.deepEqual([...new Set(list(0).map((p) => p.name.replace(/Ivy|Magenta/, '')))].sort(), ['creeper', 'hedgeFace'], 'density 0: hedges and creepers only');
+  assert.deepEqual([...new Set(list(0).map((p) => p.name.replace(/Ivy|Magenta/, '')))].sort(), ['creeper', 'hedgeEnd', 'hedgeFace'], 'density 0: hedges and creepers only');
+  const gates = gateStretches({ classes: world.classes, heightAt: () => 20 }, data, 2);
+  assert.ok(gates.length > 2);
+  for (const p of creepers) {
+    const at = Math.hypot(p.x - 5, p.z - 100);
+    const reach = plants.types[plants.id.creeperIvy].crownR * p.s;
+    for (const [from, to] of gates) assert.ok(at + reach <= from + 0.01 || at - reach >= to - 0.01, `a creeper at ${at} m over the gate ${from} to ${to}`);
+  }
   g.block.fill(BLOCK.EDGE);
   assert.ok(list(1).filter((p) => /lavender|aloe|bed/.test(p.name)).length > 200);
   const paved = flat(() => S.plaza);

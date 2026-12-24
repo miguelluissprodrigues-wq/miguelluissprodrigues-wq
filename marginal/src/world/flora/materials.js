@@ -154,12 +154,23 @@ ${sway ? WIND : ''}`,
       keep *= smoothstep(0.45, 1.5, distance(uCamPos, vec3(q.x * c + q.z * s, q.y, q.z * c - q.x * s) + iA.xyz));
     }
     vec3 p = mix(centre, position, keep) * iA.w;
+    // The tint of dressing may hold its height, slope and length along x too (see shaped in walls.js).
+    float tint = iB.z;
+    if (tint >= 2.0) {
+      float code = floor(tint) - 2.0;
+      p.x *= (floor(code / 32768.0) + 1.0) * 0.125;
+      p.y = p.y * mod(code, 128.0) * 0.02 + p.x * (mod(floor(code / 128.0), 256.0) - 128.0) * 0.01;
+      tint = fract(tint);
+    }
+    // Several types in one mesh: a vertex of another one collapses.
+    float kind = aC2.w * 255.0;
+    if (kind > 0.5 && abs(kind - 1.0 - iB.y) > 0.5) p = vec3(0.0);
     transformed = vec3(p.x * c + p.z * s, p.y, p.z * c - p.x * s) + iA.xyz;
     ${sway ? `transformed.xz += floraWind(iA.xyz, max(p.y, 0.0));
     float leafy = floraFlutter * min(length(uWind), 14.0) * 0.0075;
     transformed += leafy * vec3(sin(uFloraTime * 3.1 + p.x * 2.3 + p.y * 1.7 + iB.x), 0.6 * sin(uFloraTime * 4.3 + p.z * 2.9 + iB.x), sin(uFloraTime * 2.7 + p.z * 2.1 - p.y * 1.3));` : ''}
     vFloraN = vec4(normal.x * c + normal.z * s, normal.y, normal.z * c - normal.x * s, floraFlutter > 0.0 ? 1.0 : 0.0);
-    vFloraUv = vec4(floraUv, ${rich ? 'floraFlutter > 0.0 ? floraCell : floraLayer' : 'floraCell'}, iB.z);
+    vFloraUv = vec4(floraUv, ${rich ? 'floraFlutter > 0.0 ? floraCell : floraLayer' : 'floraCell'}, tint);
     vFloraC1 = vec4(aC1.rgb * aC1.rgb, floraShade); vFloraC2 = vec4(aC2.rgb * aC2.rgb, 0.0); vFloraRow = iB.y;
   }`,
     fragmentHead: `uniform sampler2D uLeaf; uniform float uIds;
@@ -405,10 +416,11 @@ ${LEAF_LIGHT}`,
   }
 
   // --- shadow proxies: a trunk and four leafy cards (8 triangles) ----------------------------
+  const uProxy = { value: rows.map((r) => new Vector4(r.trunkR, r.height, r.crownR, r.bottom)) };
   const caster = lit({ map: leaf, alphaTest: 0.5 });
   ctx.gfx.extendMaterial(caster, {
     key: 'flora.caster',
-    uniforms: { uProxy: { value: rows.map((r) => new Vector4(r.trunkR, r.height, r.crownR, r.bottom)) }, uStar: { value: rows.map((r) => r.star) }, uFloraTime, uWind },
+    uniforms: { uProxy, uStar: { value: rows.map((r) => r.star) }, uFloraTime, uWind },
     vertexHead: `${INSTANCE}
 attribute float aPart;
 uniform vec4 uProxy[${rows.length}]; uniform float uStar[${rows.length}];
@@ -438,12 +450,15 @@ ${WIND}`,
   if (leafCaster) {
     ctx.gfx.extendMaterial(leafCaster, {
       key: 'flora.leafCaster',
-      uniforms: { uFloraTime, uWind },
-      vertexHead: `${INSTANCE}${PLANT_VERTEX}${WIND}`,
+      uniforms: { uProxy, uFloraTime, uWind },
+      vertexHead: `${INSTANCE}${PLANT_VERTEX}
+uniform vec4 uProxy[${rows.length}];
+${WIND}`,
       vertexTransform: `
   {
     float c = cos(iB.x); float s = sin(iB.x);
     vec3 p = position * iA.w;
+    if (aC2.w > 0.5) p *= uProxy[int(iB.y + 0.5)].zyz;       // the shape that all shrubs share, 1 m high and wide
     transformed = vec3(p.x * c + p.z * s, p.y, p.z * c - p.x * s) + iA.xyz;
     transformed.xz += floraWind(iA.xyz, max(p.y, 0.0));
     #ifdef USE_MAP
@@ -459,7 +474,7 @@ ${WIND}`,
   if (blob) {
     ctx.gfx.extendMaterial(blob, {
       key: 'flora.blob',
-      uniforms: { uProxy: { value: rows.map((r) => new Vector4(r.trunkR, r.height, r.crownR, r.bottom)) }, uStar: { value: rows.map((r) => r.star) }, uKeyDir: u.uKeyDir, uKeyColor: u.uKeyColor, uFade },
+      uniforms: { uProxy, uStar: { value: rows.map((r) => r.star) }, uKeyDir: u.uKeyDir, uKeyColor: u.uKeyColor, uFade },
       vertexHead: `${INSTANCE}
 uniform vec4 uProxy[${rows.length}]; uniform float uStar[${rows.length}]; uniform vec3 uKeyDir; uniform vec3 uKeyColor; uniform vec4 uFade;
 varying float vFloraDark; varying vec2 vFloraRim;`,

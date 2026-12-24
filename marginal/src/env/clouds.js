@@ -6,8 +6,8 @@
  * The dome reads the finished picture and slides it with the wind and the camera; the strips go into a second picture, and the
  * two change places when it is complete.
  *
- * A texel holds what does not change with the light of the hour: share of sunlight, share of skylight (both times the
- * opacity), opacity, and the height of what is seen, for the sliding.
+ * A texel holds what does not change with the light of the hour, all of it times the opacity: share of sunlight, share of
+ * skylight, opacity, and the height of what is seen, for the sliding.
  */
 import {
   BufferAttribute, BufferGeometry, Data3DTexture, LinearFilter, Mesh, NoBlending, OrthographicCamera, RedFormat, RepeatWrapping,
@@ -82,6 +82,13 @@ export function* buildSolidNoise(seed = 91) {
   return out;
 }
 
+/**
+ * Metres over which the crumbs that the dome adds repeat; a texel of the picture is three to four
+ * pixels of a phone, and these fill in what lies between.
+ * Their lumps are a quarter, an eighth and a sixteenth of it.
+ */
+export const CRUMBS = 260;
+
 /** Shared by painter and dome: direction ↔ place in the picture; more rows near the horizon. */
 export const PANORAMA_GLSL = `
 vec2 panoramaAt(vec3 d) {
@@ -109,7 +116,10 @@ float shell(float up, float h) { return 2.0 * h / (up + sqrt(up * up + h * 0.000
 float density(vec3 p, bool fine) {
   float hn = (p.y - BASE) / DEPTH;
   if (hn < 0.0 || hn > 1.0) return 0.0;
-  float n = textureLod(uNoise, p.xz / ${CLOUD_TILE}.0, 0.0).r;
+  // The ground plan is bent differently at every height, and read without its finest lumps: standing straight up from it, they
+  // would run down the flanks as grooves.
+  float bend = textureLod(uSolid, p.yzx / 830.0, 0.0).r - 0.48;
+  float n = textureLod(uNoise, (p.xz + vec2(260.0, -190.0) * bend) / ${CLOUD_TILE}.0, 1.6).r;
   // Heaps: the higher the cover, the taller; flat below, round above.
   float top = sqrt(clamp((n - uFrom) / 0.3, 0.0, 1.0));
   float body = min((top - hn) * 2.6, (n - uFrom) * 9.0) * smoothstep(0.0, 0.07, hn);
@@ -119,8 +129,8 @@ float density(vec3 p, bool fine) {
   body -= (1.0 - lump) * (0.7 + 1.1 * hn);
   if (body <= 0.0) return 0.0;
   if (fine) {
-    float crumb = textureLod(uSolid, p.zxy / 420.0 + 0.31, 0.0).r * 0.65 + textureLod(uSolid, p / 137.0, 0.0).r * 0.35;
-    body -= (1.0 - crumb) * 0.75 * (1.0 - clamp(body * 0.8, 0.0, 1.0));
+    float crumb = textureLod(uSolid, p.zxy / 420.0 + 0.31, 0.0).r * 0.6 + textureLod(uSolid, p / 137.0, 0.0).r * 0.4;
+    body -= (1.0 - crumb) * 0.95 * (1.0 - clamp(body * 0.6, 0.0, 1.0));
   }
   return clamp(body * 2.4, 0.0, 1.0);
 }
@@ -173,7 +183,7 @@ void main() {
     }
   }
   float opaque = 1.0 - through;
-  gl_FragColor = vec4(sun, sky / 1.1, opaque, opaque > 0.002 ? seen / opaque : 0.4);
+  gl_FragColor = vec4(sun, sky / 1.1, opaque, seen);
 }`;
 
 export class CloudPanorama {
@@ -206,7 +216,7 @@ export class CloudPanorama {
     this._targets = [];
     this._strip = -1;
     /** Uniforms for whoever draws the picture: the texture, and the place it was painted for. */
-    this.uniforms = { uPanorama: u(null), uPanoramaAt: u(new Vector2()) };
+    this.uniforms = { uPanorama: u(null), uPanoramaAt: u(new Vector2()), uSolid: this._uniforms.uSolid };
     this._shown = { at: this.uniforms.uPanoramaAt.value, sun: new Vector3(), from: 9 };
     this._next = { at: this._uniforms.uAt.value, sun: new Vector3(), from: 9 };
   }

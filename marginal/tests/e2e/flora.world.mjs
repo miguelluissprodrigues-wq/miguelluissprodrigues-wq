@@ -17,7 +17,7 @@ await run({ task: 'flora.world', sys: 'physics,debugworld,flora', at: HOME.join(
   // --- every tree of the data stands at its place
   const missing = await game.eval(() => {
     const { ctx } = window.__game;
-    const pool = ctx.scene.getObjectByName('flora.placed').geometry;
+    const pool = ctx.scene.getObjectByName('flora.plants').geometry;
     const { iA, iB } = pool.attributes;
     const seen = new Set();
     for (let i = 0; i < pool.instanceCount; i++) {

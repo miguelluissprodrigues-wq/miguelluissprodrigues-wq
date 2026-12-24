@@ -55,7 +55,7 @@ no focus). They are on the page "Sound" of core's pause menu (`shell.page('audio
 downward normal a landing), `vehicle:wrecked`, `player:enterVehicle` (door shut, starter if the engine was off), `player:exitVehicle` (door open, shut 0.95 s later), `traffic:horn`, `time:hour` (bells),
 `ui:notify` (postcard), `money:change`, `heat:change` upwards (alert), `quality:change`, `config:change`, `core:play`, `game:ready`, `game:teleport`, `vehicle:despawn`. Until a system `ui` exists the buttons of core's menus click.
 
-**Debug commands:** `audio.stats()`, `.names()`, `.play(name, o)`, `.place()` (surroundings and mix), `.own()` (engine, blend, tyres), `.others()`, `.voices()`, `.level()` → `{ peak, rms }` of the output.
+**Debug commands:** `audio.stats()`, `.names()`, `.play(name, o)`, `.place()` (surroundings and mix), `.own()` (engine, blend, tyres), `.others()`, `.voices()`, `.tally()` (starts per sound), `.level()` → `{ peak, rms }` of the output.
 
 ## Needs from others
 
@@ -106,7 +106,112 @@ When strips run out, the lowest `level × priority` gives way with a 12 ms fade.
 
 ## Sounds
 
-@SOUNDS@
+`∞`: endless (`loop`); ×n takes; reach: `ref`–`max` in m; the numbers are those of the buffer itself: peak, RMS (of a single sound: its loudest tenth of a second), octave with the most power in Hz, share between 300 Hz and 8 kHz, which is what a telephone gives back.
+
+| name | s | reach | peak | RMS | octave | phone |
+|---|---|---|---|---|---|---|
+| `roll.asphalt` | ∞ | 6–120 | 0.67 | 0.16 | 630–1250 | 83 % |
+| `roll.wet` | ∞ | 6–120 | 0.64 | 0.16 | 2500–5000 | 91 % |
+| `roll.cobble` | ∞ | 6–120 | 0.94 | 0.20 | 80–160 | 45 % |
+| `roll.gravel` | ∞ | 6–120 | 0.95 | 0.17 | 160–315 | 42 % |
+| `roll.soft` | ∞ | 6–120 | 0.69 | 0.16 | 315–630 | 55 % |
+| `wind.car` | ∞ | 6–120 | 0.63 | 0.15 | 315–630 | 81 % |
+| `skid.hard` | ∞ | 8–160 | 0.36 | 0.18 | 630–1250 | 99 % |
+| `skid.wet` | ∞ | 6–120 | 0.58 | 0.15 | 1250–2500 | 100 % |
+| `skid.loose` | ∞ | 6–120 | 0.90 | 0.18 | 1250–2500 | 85 % |
+| `scrape` | ∞ | 8–140 | 0.83 | 0.17 | 1250–2500 | 90 % |
+| `whine` | ∞ | 6–120 | 0.30 | 0.14 | 315–630 | 100 % |
+| `roof` | ∞ | 6–120 | 0.95 | 0.16 | 630–1250 | 90 % |
+| `gurgle` | ∞ | 6–60 | 0.67 | 0.15 | 315–630 | 82 % |
+| `rotor` | ∞ | 45–900 | 0.94 | 0.18 | 20–80 | 22 % |
+| `horn.city` | ∞ | 10–260 | 0.82 | 0.20 | 1250–2500 | 100 % |
+| `horn.car` | ∞ | 10–260 | 0.70 | 0.20 | 1250–2500 | 100 % |
+| `horn.sport` | ∞ | 10–260 | 0.62 | 0.20 | 1250–2500 | 100 % |
+| `horn.old` | ∞ | 10–260 | 0.71 | 0.20 | 315–630 | 100 % |
+| `horn.van` | ∞ | 10–260 | 0.75 | 0.20 | 1250–2500 | 100 % |
+| `horn.bus` | ∞ | 10–260 | 0.76 | 0.20 | 1250–2500 | 80 % |
+| `horn.small` | ∞ | 10–260 | 0.76 | 0.20 | 1250–2500 | 100 % |
+| `horn.moto` | ∞ | 10–260 | 0.72 | 0.20 | 1250–2500 | 100 % |
+| `siren.glide` | ∞ | 16–700 | 0.40 | 0.20 | 630–1250 | 100 % |
+| `siren.steps` | ∞ | 16–700 | 0.40 | 0.20 | 315–630 | 100 % |
+| `alarm` | ∞ | 10–280 | 0.30 | 0.15 | 630–1250 | 100 % |
+| `tick` | 0.1 | 6–90 | 0.70 | 0.06 | 1250–2500 | 86 % |
+| `tock` | 0.1 | 6–90 | 0.42 | 0.04 | 1250–2500 | 87 % |
+| `door.open` | 0.6 | 6–45 | 0.75 | 0.09 | 315–630 | 94 % |
+| `door.close` | 0.5 | 6–60 | 0.85 | 0.13 | 80–160 | 22 % |
+| `door.van` | 0.5 | 6–70 | 0.85 | 0.14 | 20–80 | 23 % |
+| `door.locked` | 0.3 | 6–30 | 0.60 | 0.06 | 315–630 | 93 % |
+| `stand` | 0.4 | 6–30 | 0.60 | 0.08 | 315–630 | 94 % |
+| `glassbreak` | 0.9 | 6–90 | 0.92 | 0.45 | 5000–12000 | 73 % |
+| `starter` | 0.6 | 6–50 | 0.70 | 0.18 | 160–315 | 51 % |
+| `starter.small` | 0.5 | 6–40 | 0.71 | 0.19 | 315–630 | 88 % |
+| `starter.big` | 0.8 | 6–60 | 0.68 | 0.19 | 80–160 | 35 % |
+| `gear` | 0.1 | 6–90 | 0.46 | 0.07 | 160–315 | 28 % |
+| `pop` ×3 | 0.2 | 6–140 | 0.85 | 0.11 | 80–160 | 39 % |
+| `cough` ×2 | 0.4 | 6–90 | 0.75 | 0.11 | 315–630 | 36 % |
+| `puff` | 0.3 | 6–40 | 0.60 | 0.17 | 2500–5000 | 81 % |
+| `airbrake` | 0.7 | 6–70 | 0.70 | 0.19 | 5000–12000 | 46 % |
+| `squeak` ×2 | 0.6 | 6–45 | 0.50 | 0.24 | 1250–2500 | 100 % |
+| `impact.light` ×3 | 0.3 | 6–110 | 0.92 | 0.43 | 80–160 | 23 % |
+| `impact.metal` ×3 | 0.8 | 9–200 | 0.92 | 0.43 | 80–160 | 46 % |
+| `impact.heavy` ×2 | 1.4 | 12–320 | 0.92 | 0.47 | 2500–5000 | 68 % |
+| `impact.body` ×2 | 0.4 | 6–70 | 0.85 | 0.19 | 160–315 | 38 % |
+| `impact.prop` ×3 | 0.8 | 6–100 | 0.80 | 0.13 | 315–630 | 95 % |
+| `thump` ×3 | 0.2 | 6–45 | 0.73 | 0.11 | 20–80 | 20 % |
+| `splash` ×2 | 1.5 | 6–130 | 0.85 | 0.26 | 5000–12000 | 74 % |
+| `step.hard` ×4 | 0.3 | 3–24 | 0.70 | 0.08 | 2500–5000 | 79 % |
+| `step.stone` ×4 | 0.3 | 3–24 | 0.70 | 0.07 | 2500–5000 | 80 % |
+| `step.sand` ×4 | 0.3 | 3–24 | 0.70 | 0.12 | 1250–2500 | 92 % |
+| `step.grass` ×4 | 0.3 | 3–24 | 0.70 | 0.11 | 2500–5000 | 91 % |
+| `step.gravel` ×4 | 0.3 | 3–24 | 0.70 | 0.13 | 2500–5000 | 93 % |
+| `step.wood` ×4 | 0.3 | 3–24 | 0.70 | 0.12 | 80–160 | 15 % |
+| `step.water` ×4 | 0.5 | 3–24 | 0.70 | 0.17 | 1250–2500 | 90 % |
+| `cloth` ×3 | 0.3 | 4–12 | 0.40 | 0.10 | 1250–2500 | 97 % |
+| `land` ×2 | 0.3 | 4–30 | 0.70 | 0.14 | 20–80 | 50 % |
+| `punch` ×2 | 0.2 | 4–40 | 0.80 | 0.12 | 80–160 | 30 % |
+| `swing` | 0.3 | 4–15 | 0.50 | 0.15 | 2500–5000 | 87 % |
+| `shot.pistol` ×2 | 0.9 | 14–500 | 0.95 | 0.49 | 80–160 | 38 % |
+| `shot.revolver` ×2 | 1.1 | 15–550 | 0.95 | 0.53 | 80–160 | 38 % |
+| `shot.smg` ×3 | 0.5 | 13–450 | 0.95 | 0.45 | 80–160 | 34 % |
+| `shot.shotgun` ×2 | 1.4 | 17–600 | 0.95 | 0.60 | 20–80 | 44 % |
+| `shot.rifle` ×2 | 1.6 | 18–700 | 0.95 | 0.55 | 80–160 | 59 % |
+| `reload` | 1.0 | 4–20 | 0.60 | 0.06 | 630–1250 | 77 % |
+| `empty` | 0.2 | 4–15 | 0.60 | 0.06 | 630–1250 | 91 % |
+| `ricochet` ×2 | 0.5 | 4–70 | 0.60 | 0.19 | 1250–2500 | 96 % |
+| `shout` ×3 | 0.4 | 5–70 | 0.75 | 0.21 | 630–1250 | 95 % |
+| `hurt` ×2 | 0.3 | 4–45 | 0.75 | 0.23 | 315–630 | 97 % |
+| `whistle` | 0.8 | 8–140 | 0.60 | 0.38 | 1250–2500 | 100 % |
+| `bell` | 7.5 | 10–200 | 0.70 | 0.18 | 630–1250 | 100 % |
+| `bell.church` | 4.6 | 45–1100 | 0.80 | 0.25 | 315–630 | 71 % |
+| `clatter` ×4 | 0.9 | 5–60 | 0.60 | 0.12 | 2500–5000 | 94 % |
+| `crossing.go` | ∞ | 3–32 | 0.40 | 0.17 | 630–1250 | 100 % |
+| `crossing.wait` | ∞ | 2.5–18 | 0.40 | 0.05 | 630–1250 | 100 % |
+| `train` | ∞ | 16–420 | 0.65 | 0.18 | 160–315 | 33 % |
+| `train.brake` | 3.4 | 14–250 | 0.50 | 0.18 | 1250–2500 | 90 % |
+| `murmur` | ∞ | 6–120 | 0.74 | 0.13 | 315–630 | 91 % |
+| `hum` | ∞ | 6–120 | 0.60 | 0.14 | 80–160 | 15 % |
+| `surf` | ∞ | 6–120 | 0.76 | 0.16 | 160–315 | 26 % |
+| `lap` | ∞ | 6–120 | 0.60 | 0.12 | 2500–5000 | 87 % |
+| `wind` | ∞ | 6–120 | 0.80 | 0.15 | 315–630 | 60 % |
+| `pines` | ∞ | 6–120 | 0.53 | 0.12 | 1250–2500 | 100 % |
+| `rain` | ∞ | 6–120 | 0.82 | 0.14 | 2500–5000 | 96 % |
+| `cicadas` | ∞ | 6–120 | 0.65 | 0.10 | 2500–5000 | 100 % |
+| `crickets` | ∞ | 6–120 | 0.48 | 0.06 | 2500–5000 | 99 % |
+| `wave` ×3 | 5.2 | 22–420 | 0.80 | 0.27 | 20–80 | 54 % |
+| `gull` ×5 | 1.4 | 22–320 | 0.60 | 0.43 | 1250–2500 | 99 % |
+| `thunder` ×2 | 7.0 | 500–9000 | 0.85 | 0.27 | 20–80 | 10 % |
+| `ui.move` | 0.1 | – | 0.30 | 0.06 | 630–1250 | 100 % |
+| `ui.confirm` | 0.4 | – | 0.50 | 0.16 | 630–1250 | 100 % |
+| `ui.back` | 0.4 | – | 0.50 | 0.16 | 315–630 | 100 % |
+| `ui.error` | 0.3 | – | 0.50 | 0.15 | 315–630 | 100 % |
+| `ui.postcard` | 0.8 | – | 0.50 | 0.16 | 630–1250 | 98 % |
+| `ui.ping` | 0.7 | – | 0.50 | 0.19 | 1250–2500 | 100 % |
+| `ui.save` | 0.8 | – | 0.50 | 0.16 | 630–1250 | 100 % |
+| `ui.money` | 0.4 | – | 0.40 | 0.12 | 2500–5000 | 100 % |
+| `ui.alert` | 0.7 | – | 0.50 | 0.17 | 315–630 | 100 % |
+| `ui.passed` | 2.9 | – | 0.65 | 0.22 | 630–1250 | 84 % |
+| `ui.failed` | 2.2 | – | 0.60 | 0.19 | 160–315 | 37 % |
+| `ui.arrested` | 0.9 | – | 0.70 | 0.16 | 80–160 | 22 % |
 
 ## For the radio (`src/audio/radio/`): the toolkit
 
@@ -140,7 +245,73 @@ feedback, dispose }`; `noiseChannels(seconds, sampleRate, { color, seed, channel
 
 **A new sound** is a row in one of the tables of `bank/`: `{ make: function* (sr, seed) → [channels], sr, bus, gain, ref, max, priority, variants?, loop?, jitter?, flat? }`. The unit tests check every row.
 
-@MEASURED@
+## Measured
+
+`tests/e2e/audio.render.mjs`, Chromium, 48 kHz, through the whole desk (own car with tyres and wind at 0, 50 and 80 km/h; other sounds 1 m away), compressor and last stage included.
+
+| sound | peak | RMS | octave | strongest | centre | phone |
+|---|---|---|---|---|---|---|
+| city_a idle | 0.15 | 0.030 | 315–630 | 170 | 392 | 72 % |
+| city_a 4000 | 0.40 | 0.116 | 315–630 | 498 | 564 | 81 % |
+| city_a redline | 0.52 | 0.157 | 315–630 | 480 | 616 | 85 % |
+| hatch_a idle | 0.14 | 0.029 | 160–315 | 281 | 343 | 51 % |
+| hatch_a 4000 | 0.41 | 0.122 | 315–630 | 398 | 494 | 67 % |
+| hatch_a redline | 0.49 | 0.159 | 315–630 | 410 | 668 | 90 % |
+| sedan_a idle | 0.13 | 0.030 | 160–315 | 199 | 267 | 26 % |
+| sedan_a 4000 | 0.40 | 0.136 | 315–630 | 533 | 415 | 56 % |
+| sedan_a redline | 0.46 | 0.158 | 315–630 | 627 | 520 | 83 % |
+| coupe_a idle | 0.14 | 0.036 | 160–315 | 170 | 274 | 38 % |
+| coupe_a 4000 | 0.45 | 0.158 | 160–315 | 533 | 519 | 56 % |
+| coupe_a redline | 0.50 | 0.198 | 315–630 | 457 | 605 | 96 % |
+| super_a idle | 0.16 | 0.035 | 315–630 | 568 | 694 | 91 % |
+| super_a 4000 | 0.35 | 0.144 | 630–1250 | 668 | 936 | 99 % |
+| super_a redline | 0.47 | 0.210 | 630–1250 | 691 | 1049 | 99 % |
+| classic_a idle | 0.18 | 0.035 | 315–630 | 141 | 358 | 66 % |
+| classic_a 4000 | 0.40 | 0.129 | 315–630 | 398 | 522 | 69 % |
+| classic_a redline | 0.49 | 0.191 | 315–630 | 393 | 576 | 90 % |
+| van_a idle | 0.18 | 0.037 | 160–315 | 170 | 312 | 32 % |
+| van_a 4000 | 0.52 | 0.158 | 315–630 | 135 | 389 | 50 % |
+| van_a redline | 0.59 | 0.172 | 315–630 | 152 | 460 | 57 % |
+| bus_a idle | 0.19 | 0.040 | 160–315 | 117 | 233 | 19 % |
+| bus_a 4000 | 0.57 | 0.188 | 80–160 | 129 | 413 | 35 % |
+| bus_a redline | 0.57 | 0.191 | 80–160 | 129 | 427 | 37 % |
+| tuk_a idle | 0.18 | 0.031 | 315–630 | 182 | 366 | 52 % |
+| tuk_a 4000 | 0.46 | 0.128 | 315–630 | 199 | 526 | 70 % |
+| tuk_a redline | 0.53 | 0.158 | 315–630 | 211 | 604 | 74 % |
+| scooter_a idle | 0.16 | 0.030 | 630–1250 | 732 | 684 | 84 % |
+| scooter_a 4000 | 0.40 | 0.091 | 630–1250 | 768 | 851 | 89 % |
+| scooter_a redline | 0.53 | 0.141 | 630–1250 | 826 | 1016 | 94 % |
+| moto_a idle | 0.21 | 0.036 | 160–315 | 258 | 401 | 49 % |
+| moto_a 4000 | 0.44 | 0.114 | 315–630 | 270 | 631 | 73 % |
+| moto_a redline | 0.54 | 0.183 | 630–1250 | 686 | 754 | 76 % |
+| `horn.car` | 0.49 | 0.142 | 315–630 | 504 | 1487 | 100 % |
+| `horn.bus` | 0.58 | 0.159 | 1250–2500 | 293 | 1309 | 80 % |
+| `skid.hard` | 0.31 | 0.166 | 630–1250 | 814 | 1522 | 99 % |
+| `skid.loose` | 0.58 | 0.148 | 1250–2500 | 316 | 1463 | 85 % |
+| `scrape` | 0.55 | 0.163 | 1250–2500 | 1441 | 3639 | 93 % |
+| `roll.cobble` | 0.60 | 0.162 | 80–160 | 88 | 416 | 45 % |
+| `impact.metal` | 0.46 | 0.131 | 80–160 | 82 | 1287 | 43 % |
+| `impact.heavy` | 0.59 | 0.176 | 2500–5000 | 59 | 3363 | 73 % |
+| `thump` | 0.15 | 0.028 | 20–80 | 64 | 230 | 25 % |
+| `siren.glide` | 0.28 | 0.152 | 630–1250 | 1248 | 1377 | 100 % |
+| `step.stone` | 0.11 | 0.016 | 2500–5000 | 252 | 2062 | 70 % |
+| `step.sand` | 0.19 | 0.039 | 1250–2500 | 967 | 1437 | 89 % |
+| `surf` | 0.52 | 0.174 | 160–315 | 146 | 340 | 27 % |
+| `gull` | 0.21 | 0.125 | 1250–2500 | 1770 | 2098 | 99 % |
+| `cicadas` | 0.41 | 0.082 | 2500–5000 | 4688 | 5079 | 98 % |
+| `crickets` | 0.30 | 0.093 | 2500–5000 | 3920 | 4318 | 99 % |
+| `thunder` | 0.48 | 0.160 | 20–80 | 53 | 150 | 10 % |
+| `bell.church` | 0.35 | 0.125 | 315–630 | 193 | 451 | 72 % |
+| `murmur` | 0.64 | 0.205 | 315–630 | 404 | 500 | 91 % |
+| `ui.passed` | 0.34 | 0.116 | 630–1250 | 293 | 679 | 81 % |
+| `shot.pistol` | 0.34 | 0.163 | 80–160 | 123 | 713 | 35 % |
+
+- Engines while the speed runs up and down twice with the pedal stamped: nothing above 0.0001 above 11 kHz in any millisecond, so no click from blending, load or speed. The closest pair of classes, city car and classic, differ in 18 % of their power by octave.
+- `audio.drive.mjs`, 3 simulated minutes from the station of Cascais towards Estoril and back with traffic and people, rain at the end. **Low**: at most 22 of 24 sources, 74 to 101 nodes without a trend, 0.23 ms a frame. **High**: at most 37 of 40, 141 to 160 nodes, 0.29 ms. `dispose` leaves 0 nodes and 0 sources. The times are
+  those of the hook `frame` in Chromium on the shared 4-core test machine; not measured on a phone. The threads of the browser that mix are not in it.
+- Memory of the samples: 10 MB for the first 29 sounds, 22 MB on Low after that drive (High: 23 MB, measured before all single sounds were made ahead, now some 3 MB more); 30 MB if every sound with every take is made. It is not in `gpuMB`; it counts as array buffers of the page.
+- Making the sounds: 2.5 to 3.2 s of computing for everything with every take in Node on the busy test machine, as background jobs, most slices under 1 ms, single ones up to some 7 ms (14 ms the worst seen, `cicadas`); the first 29 sounds and the player's engine come before the rest. A sound that is not made yet is not played. In the package: about 165 KB of code, not compressed.
+
 
 ## Known limits
 

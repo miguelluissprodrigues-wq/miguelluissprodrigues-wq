@@ -88,6 +88,31 @@ export class BlockPool {
   }
 }
 
+/** One of several kinds of blocks in the same `BlockPool`, counted by itself: one draw call for all of them. */
+export class PoolShare {
+  constructor(pool) {
+    this.pool = pool;
+    /** Of this kind alone, but for the capacity, which all share. */
+    this.slots = { used: 0, dropped: 0, capacity: pool.slots.capacity };
+  }
+
+  add(block) {
+    const range = this.pool.add(block);
+    this.slots.used += range.count;
+    this.slots.dropped += block.n - range.count;
+    return range;
+  }
+
+  setMode(range, mode) {
+    this.pool.setMode(range, mode);
+  }
+
+  remove(range) {
+    this.pool.remove(range);
+    this.slots.used -= range.count;
+  }
+}
+
 /** Instances written anew whenever the camera moves. */
 export class StreamPool {
   constructor(name, source, material, capacity, { receive = true } = {}) {
@@ -139,7 +164,7 @@ export class StreamPool {
 
 /**
  * Buffer geometry of a generated plant, 40 bytes a vertex: position; normal (bytes); uv / UV_RANGE; aMeta = cell, flutter,
- * shade, turn; aC1, aC2 = square roots of the colours; aCard = way to the point the card shrinks to / CARD_RANGE.
+ * shade, turn; aC1, aC2 = square roots of the colours, aC2.w = `kind` of `mergePlants`; aCard = way to the point the card shrinks to / CARD_RANGE.
  */
 export function plantGeometry(p) {
   const n = p.cell.length;
@@ -158,6 +183,7 @@ export function plantGeometry(p) {
       card[4 * i + k] = Math.round((32767 * Math.max(-CARD_RANGE, Math.min(CARD_RANGE, p.card[4 * i + k] - p.position[3 * i + k]))) / CARD_RANGE);
     }
     for (let k = 0; k < 2; k++) uv[2 * i + k] = Math.round((65535 * Math.min(UV_RANGE, Math.max(0, p.uv[2 * i + k]))) / UV_RANGE);
+    if (p.kind) c2[4 * i + 3] = p.kind[i];
     const flutter = p.c2[4 * i + 3];
     meta[4 * i] = p.cell[i];
     meta[4 * i + 1] = flutter > 0 || p.leafy[i] ? Math.max(1, byte(flutter)) : 0;

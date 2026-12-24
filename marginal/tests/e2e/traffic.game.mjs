@@ -264,6 +264,7 @@ for (const quality of TIERS.split(',')) {
       // ---- it creeps along at 15 km/h: nobody runs into it
       await game.eval(() => { window.__watch.quiet = true; });
       await game.teleport(1664, -397, 0); await game.settle(); await game.step(300);
+      await game.cmd('traffic.force', KNOBS[quality].cars * 1.5); await game.step(300);
       await put([1664, -397], 4);
       await game.eval(() => { window.__watch.quiet = false; });
       const slow = await game.eval(async () => {
@@ -285,10 +286,12 @@ for (const quality of TIERS.split(',')) {
         return { behind, closest, speed: car.state.speed };
       });
       console.log(`${quality} creeping: ${JSON.stringify(slow)}`);
+      await game.cmd('traffic.force', null);
       const log = await books(game);
       console.log(`${quality} meet: ${JSON.stringify(log)}`);
       for (const r of stands) assert.ok(r.past >= 3 && r.round > 0 && r.longest < 60, `they go round it: ${JSON.stringify(r)}`);
-      assert.ok(slow.closest > 0.3, 'they keep behind it');
+      assert.ok(slow.behind > 0 && slow.closest > 0.3, 'they keep behind it');
+      assert.ok(log.rails > 2, `a vehicle without a body ${log.rails} m from the player's`);
       assert.deepEqual(log.struck, [], 'nobody drove into the player');
       assert.equal(log.between, 0);
 

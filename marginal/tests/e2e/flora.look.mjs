@@ -56,7 +56,7 @@ for (const [world, views] of [['fixture', FIXTURE], ...(there ? [['data', REAL]]
         const triangles = of('triangles', 'main');
         console.log(`${world} ${quality} ${name}: ${calls} calls, ${triangles} triangles, shadow ${of('calls', 'shadow')} / ${of('triangles', 'shadow')}, `
           + `${ms.flora.toFixed(2)} ms, scene ${all.gpuMB} MB; placed ${c.placed}, wild ${c.wild}, clumps ${c.canopy} + ${c.far}, meshes ${c.near} within ${c.nearRadius} m`);
-        assert.ok(calls <= (quality === 'low' ? 30 : 45), `${name}: ${calls} calls`);
+        assert.ok(calls <= 30, `${name}: ${calls} calls`);
         if (quality === 'low') assert.ok(triangles <= 40000 && of('calls', 'shadow') === 0, `${name}: ${triangles} triangles`);
         else assert.ok(c.shadowTriangles <= 46000, `${name}: ${c.shadowTriangles} triangles in a cascade`);
       }

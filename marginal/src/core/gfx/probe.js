@@ -7,8 +7,8 @@
  */
 import {
   AdditiveBlending, DepthTexture, FloatType, GLSL3, GreaterEqualCompare, HalfFloatType, LinearFilter, LinearMipmapLinearFilter,
-  Mesh, NearestFilter, NoBlending, OrthographicCamera, PlaneGeometry, RGFormat, Scene, ShaderMaterial,
-  UnsignedIntType, WebGLRenderTarget,
+  Mesh, NearestFilter, NoBlending, OrthographicCamera, PlaneGeometry, RedFormat, RGFormat, Scene, ShaderMaterial,
+  UnsignedByteType, UnsignedShortType, WebGLRenderTarget,
 } from 'three';
 
 /** Extensions the build asks about, by the name used in `stats().extensions`. */
@@ -50,7 +50,8 @@ const near = (a, b, slack) => Math.abs(a - b) <= slack;
  * @param {import('three').WebGLRenderer} renderer
  * @returns {{ half: boolean, halfTwo: boolean, blend: boolean, depth: boolean, compare: boolean, samples: boolean }}
  *   `half` RGBA16F drawn, mipmapped and read with linear filtering; `halfTwo` the same for RG16F; `blend` adding into RGBA16F;
- *   `depth` a float depth texture written and fetched; `compare` an integer one compared with filtering, as shadows are; `samples` RGBA16F with 4 samples
+ *   `depth` a float depth texture written and fetched; `compare` a 16-bit one beside one byte of colour, compared with
+ *   filtering: the formats of the shadow map (`shadows.js`); `samples` RGBA16F with 4 samples
  */
 export function probeTargets(renderer) {
   const out = { half: false, halfTwo: false, blend: false, depth: false, compare: false, samples: false };
@@ -101,13 +102,13 @@ export function probeTargets(renderer) {
   const flat = material('uniform float uLevel; void main() { outColor = vec4(uLevel); }', { uLevel: { value: 1.5 } }, { blending: AdditiveBlending, transparent: true, premultipliedAlpha: true });
   const show = material('uniform sampler2D uMap; void main() { outColor = vec4(texelFetch(uMap, ivec2(1), 0).r / 4.0); }', { uMap: { value: null } });
   const depthTarget = (compare) => {
-    const depthTexture = keep(new DepthTexture(4, 4, compare ? UnsignedIntType : FloatType));
+    const depthTexture = keep(new DepthTexture(4, 4, compare ? UnsignedShortType : FloatType));
     if (compare) {
       depthTexture.compareFunction = GreaterEqualCompare;
       depthTexture.minFilter = LinearFilter;
       depthTexture.magFilter = LinearFilter;
     }
-    const t = target({ type: HalfFloatType, depthBuffer: true, depthTexture });
+    const t = target({ ...(compare ? { format: RedFormat, type: UnsignedByteType } : { type: HalfFloatType }), depthBuffer: true, depthTexture });
     const m = material('void main() { outColor = vec4(1.0); }', {}, { depthTest: true, depthWrite: true });
     m.uniforms.uZ.value = 0.25;
     draw(m, t);

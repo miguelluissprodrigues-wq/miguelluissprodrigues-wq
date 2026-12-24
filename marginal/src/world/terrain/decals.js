@@ -65,15 +65,18 @@ function outline(d) {
   return [d.x - lx - wx, d.z - lz - wz, d.x + lx - wx, d.z + lz - wz, d.x + lx + wx, d.z + lz + wz, d.x - lx + wx, d.z - lz + wz];
 }
 
+/** Pieces of a kerb line that are built in one go. */
+const STRETCH = 6;
+
 /**
- * The raised pavements near a square: the walking surface of `buildKerbMesh`, kerb by kerb and only where asked for. The ribbons of
+ * The raised pavements near a square: the walking surface of `buildKerbMesh`, a stretch of a kerb at a time and only where asked for. The ribbons of
  * other quadrants and tiles reach up to 3 m into a square; a tile beside it that is not loaded is unknown ground (`known`).
  */
 export class Pavements {
   /** @param {object} world @param {object} tile stream tile @param {number} x0 @param {number} z0 @param {number} span metres */
   constructor(world, tile, x0, z0, span) {
     this.world = world;
-    this.kerbs = [];                                // { data, i, box, tris }
+    this.stretches = [];                            // of kerbs: { kerbs, i, from, to, box, tris }
     this.unknown = [];                              // squares of tiles that are not there
     const margin = 8;                               // the largest decal on paving, and a ribbon
     for (let dz = -1; dz <= 1; dz++) {
@@ -92,13 +95,17 @@ export class Pavements {
         if (!kerbs) continue;
         for (let i = 0; i < kerbs.width.length; i++) {
           const w = 1.5 * kerbs.width[i];            // a mitre reaches farther than the width
-          const box = [Infinity, Infinity, -Infinity, -Infinity];
-          for (let v = 2 * kerbs.vertStart[i]; v < 2 * kerbs.vertStart[i + 1]; v += 2) {
-            box[0] = Math.min(box[0], kerbs.xz[v] - w); box[1] = Math.min(box[1], kerbs.xz[v + 1] - w);
-            box[2] = Math.max(box[2], kerbs.xz[v] + w); box[3] = Math.max(box[3], kerbs.xz[v + 1] + w);
+          const last = kerbs.vertStart[i + 1] - 1;
+          for (let from = kerbs.vertStart[i]; from < last; from += STRETCH) {
+            const to = Math.min(from + STRETCH, last);
+            const box = [Infinity, Infinity, -Infinity, -Infinity];
+            for (let v = 2 * from; v <= 2 * to; v += 2) {
+              box[0] = Math.min(box[0], kerbs.xz[v] - w); box[1] = Math.min(box[1], kerbs.xz[v + 1] - w);
+              box[2] = Math.max(box[2], kerbs.xz[v] + w); box[3] = Math.max(box[3], kerbs.xz[v + 1] + w);
+            }
+            if (box[0] > x0 + span + margin || box[1] > z0 + span + margin || box[2] < x0 - margin || box[3] < z0 - margin) continue;
+            this.stretches.push({ kerbs, i, from, to, box, tris: null });
           }
-          if (box[0] > x0 + span + margin || box[1] > z0 + span + margin || box[2] < x0 - margin || box[3] < z0 - margin) continue;
-          this.kerbs.push({ kerbs, i, box, tris: null });
         }
       }
     }
@@ -115,7 +122,7 @@ export class Pavements {
    */
   * near(x0, z0, x1, z1) {
     const out = [];
-    for (const k of this.kerbs) {
+    for (const k of this.stretches) {
       if (k.box[0] > x1 || k.box[1] > z1 || k.box[2] < x0 || k.box[3] < z0) continue;
       if (!k.tris) {
         yield;
@@ -127,10 +134,26 @@ export class Pavements {
     return out;
   }
 
-  _triangles({ kerbs, i }) {
-    const { positions: p, indices, groups: { top } } = buildKerbMesh({ kerbs: { ...kerbs, qStart: [i, i + 1] } }, 0, this.world);
+  _triangles({ kerbs, i, from, to }) {
+    // With the piece before and the one after, which bend its ends; their triangles are left out, by the way along the kerb (u).
+    const { xz: all } = kerbs;
+    const [v0, v1] = [kerbs.vertStart[i], kerbs.vertStart[i + 1] - 1];
+    const loop = v1 - v0 > 2 && all[2 * v0] === all[2 * v1] && all[2 * v0 + 1] === all[2 * v1 + 1];
+    const line = [];
+    const before = from > v0 ? from - 1 : loop ? v1 - 1 : -1;
+    const after = to < v1 ? to + 1 : loop ? v0 + 1 : -1;
+    if (before >= 0) line.push(all[2 * before], all[2 * before + 1]);
+    for (let v = from; v <= to; v++) line.push(all[2 * v], all[2 * v + 1]);
+    if (after >= 0) line.push(all[2 * after], all[2 * after + 1]);
+    const u0 = before >= 0 ? Math.hypot(line[2] - line[0], line[3] - line[1]) : 0;
+    let u1 = u0;
+    for (let v = from; v < to; v++) u1 += Math.hypot(all[2 * v + 2] - all[2 * v], all[2 * v + 3] - all[2 * v + 1]);
+    const kerb = { qStart: [0, 1], vertStart: [0, line.length / 2], xz: Float64Array.from(line), width: [kerbs.width[i]] };
+    const { positions: p, uvs, indices, groups: { top } } = buildKerbMesh({ kerbs: kerb }, 0, this.world);
     const out = [];
     for (let k = top.start; k < top.start + top.count; k += 3) {
+      const u = (uvs[2 * indices[k]] + uvs[2 * indices[k + 1]] + uvs[2 * indices[k + 2]]) / 3;
+      if (u < u0 || u > u1) continue;
       const [a, b, c] = [3 * indices[k], 3 * indices[k + 1], 3 * indices[k + 2]];
       const xz = [p[a], p[a + 2], p[b], p[b + 2], p[c], p[c + 2]];
       const [ux, uz, vx, vz] = [xz[2] - xz[0], xz[3] - xz[1], xz[4] - xz[0], xz[5] - xz[1]];
@@ -464,17 +487,20 @@ export function* decalPiece(world, list, kinds, pavements = null) {
     if (++k % 24 === 0) yield;
   }
   if (!index.length) return null;
+  yield;
   const position = new Float32Array(3 * count);
   const normal = new Int8Array(4 * count);
   const aBox = new Float32Array(4 * count);
   const aKind = new Uint8Array(4 * count);
   for (let i = 0; i < count; i++) {
+    if (i % 512 === 511) yield;
     const [x, y, z, nx, ny, nz, s, o, d, turn] = corners[i];
-    position.set([x, y, z], 3 * i);
-    normal.set([Math.round(nx * 127), Math.round(ny * 127), Math.round(nz * 127), 0], 4 * i);
-    aBox.set([s, o, d.half, d.wide], 4 * i);
-    aKind.set([d.kind, Math.floor(d.seed * 255), turn, d.open || 0], 4 * i);
+    position[3 * i] = x; position[3 * i + 1] = y; position[3 * i + 2] = z;
+    normal[4 * i] = Math.round(nx * 127); normal[4 * i + 1] = Math.round(ny * 127); normal[4 * i + 2] = Math.round(nz * 127);
+    aBox[4 * i] = s; aBox[4 * i + 1] = o; aBox[4 * i + 2] = d.half; aBox[4 * i + 3] = d.wide;
+    aKind[4 * i] = d.kind; aKind[4 * i + 1] = Math.floor(d.seed * 255); aKind[4 * i + 2] = turn; aKind[4 * i + 3] = d.open || 0;
   }
+  yield;
   return {
     vertices: count, index: count > 65535 ? new Uint32Array(index) : new Uint16Array(index), box,
     attributes: {

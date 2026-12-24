@@ -1,7 +1,7 @@
 /**
  * Surface maps on the GPU (DESIGN 6.4): `MapStore` holds the layers of one map size, `Painter` turns the `surf`
  * polygons of a tile into coverage layers. It works in strips of 64 or 128 rows, so that no step is long and the staging memory is
- * small: two opaque canvases of one strip are painted, uploaded and merged into one RGBA8 layer with its mip levels by GPU
+ * small: two opaque canvases of one strip are painted (and made to draw: `Sheet.flush`), uploaded and merged into one RGBA8 layer with its mip levels by GPU
  * copy passes; the smallest levels come from a small copy of the last level of which every strip has a row. No canvas is ever read back.
  */
 import {
@@ -28,8 +28,11 @@ void main() {
 /** Rows of a strip: 128 of the 1024² maps (31 m), 64 of the smaller ones, which cover more ground a row. */
 const stripOf = (size) => (size > 512 ? 128 : 64);
 
-/** Vertices of outlines (and 40 for each) that are drawn in one go. */
-const LOAD = 600;
+/** Corners of areas and lines (and 20 for each) that are drawn in one go. */
+const LOAD = 400;
+
+/** Wheel tracks are drawn in this many pieces side by side in a strip. */
+const COLUMNS = 4;
 
 /** Wheel tracks: stroke width in metres and factor · 255; together at most 6 % (`WEAR_DEPTH` in shader.js). */
 const WEAR = [[1.05, 247], [0.6, 248]];
@@ -120,17 +123,49 @@ class Sheet {
 }
 Sheet.count = 0;
 
-/** Polygon `p` of a `surf` section as a path in world metres. */
-function outline(s, p) {
-  const path = new Path2D();
+/**
+ * Polygon `p` of a `surf` section between two lines z = lo and z = hi, in world metres: its area cut at the lines, and the outlines that
+ * pass there, uncut, for the stroke. A polygon may run through all strips of a map with thousands of corners; each strip draws its own.
+ * @param {{ moveTo, lineTo, closePath }} area @param {{ moveTo, lineTo }} line `Path2D`s
+ * @returns {number} corners put into the two
+ */
+export function bandOf(s, p, lo, hi, area, line) {
+  let corners = 0;
   for (let r = s.ringStart[p]; r < s.ringStart[p + 1]; r++) {
+    const from = s.vertStart[r];
     const end = s.vertStart[r + 1];
-    let v = s.vertStart[r];
-    path.moveTo(s.xz[2 * v], s.xz[2 * v + 1]);
-    for (v++; v < end; v++) path.lineTo(s.xz[2 * v], s.xz[2 * v + 1]);
-    path.closePath();
+    let first = true;
+    const put = (x, z) => {
+      if (first) area.moveTo(x, z);
+      else area.lineTo(x, z);
+      first = false;
+      corners++;
+    };
+    let [ax, az] = [s.xz[2 * end - 2], s.xz[2 * end - 1]];
+    let open = false;                               // the line stands at a
+    for (let v = from; v < end; v++) {
+      const bx = s.xz[2 * v];
+      const bz = s.xz[2 * v + 1];
+      // What lies outside is left out: from where a ring leaves the band to where it comes back the area is closed along the line.
+      if (Math.max(az, bz) < lo || Math.min(az, bz) > hi) open = false;
+      else {
+        if (!open) line.moveTo(ax, az);
+        line.lineTo(bx, bz);
+        open = true;
+        corners++;
+        const at = (z) => put(ax + ((bx - ax) * (z - az)) / (bz - az), z);
+        if (az < lo) at(lo);
+        else if (az > hi) at(hi);
+        if (bz < lo) at(lo);
+        else if (bz > hi) at(hi);
+        else put(bx, bz);
+      }
+      ax = bx;
+      az = bz;
+    }
+    if (!first) area.closePath();
   }
-  return path;
+  return corners;
 }
 
 /**
@@ -161,6 +196,8 @@ export class Painter {
     this.scene.add(quad);
     this.quad = quad;
     this.camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    /** For measuring: yield after every step instead of after about a millisecond; the steps of a map are then always the same. */
+    this.each = false;
     /** Milliseconds of the last map: canvas work, uploads, copies, and the longest slice. */
     this.times = { paint: 0, upload: 0, copy: 0, polygons: 0, slices: 0, longest: 0 };
   }
@@ -210,13 +247,13 @@ export class Painter {
     const spent = { paint: 0, upload: 0, copy: 0, polygons: 0, slices: 0, longest: 0 };
     let t = performance.now();
     let begun = t;                                  // of this slice
-    const due = () => performance.now() - begun > 1;
+    const due = () => this.each || performance.now() - begun > 1;
     /** End of a step. True: the slice is long enough, yield and call `resume`. */
     const pause = (what, least = 0.8) => {
       const now = performance.now();
       spent[what] += now - t;
       t = now;
-      if (now - begun < least) return false;
+      if (!this.each && now - begun < least) return false;
       spent.slices++;
       spent.longest = Math.max(spent.longest, now - begun);
       return true;
@@ -228,12 +265,7 @@ export class Painter {
       for (let p = 0; p < s.count; p++) {
         const b = 4 * p;
         if (s.bbox[b] > wx + extent || s.bbox[b + 2] < wx || s.bbox[b + 1] > wz + extent || s.bbox[b + 3] < wz) continue;
-        const load = 40 + s.vertStart[s.ringStart[p + 1]] - s.vertStart[s.ringStart[p]];
-        shapes.push({ path: outline(s, p), load, fill: this.fill[s.cls[p]], from: s.bbox[b + 1] - 0.2, to: s.bbox[b + 3] + 0.2 });
-        if (due() && pause('paint')) {
-          yield;
-          resume();
-        }
+        shapes.push({ p, fill: this.fill[s.cls[p]], from: s.bbox[b + 1] - 0.2, to: s.bbox[b + 3] + 0.2 });
       }
       spent.polygons = shapes.length;
       const cover = this._cover(wx, wz, extent);
@@ -260,36 +292,38 @@ export class Painter {
           pen.lineWidth = 0.1;                      // closes hairlines between abutting polygons
           pen.lineJoin = 'round';
         }
+        const here = [];
+        for (const { p, fill, from, to } of shapes) {
+          if (from > top + tall || to < top) continue;
+          const [area, line] = [new Path2D(), new Path2D()];
+          const load = 20 + bandOf(s, p, top - 0.2, top + tall + 0.2, area, line) / 2;
+          here.push({ area, line, load, fill });
+          if (due() && pause('paint')) {
+            yield;
+            resume();
+          }
+        }
         // Each canvas has its own steps: what was noted down is drawn as soon as it is worth a slice.
         for (let c = 0; c < 2; c++) {
           const pen = sheet.pens[c];
           let noted = 0;
-          for (const { path, load, fill, from, to } of shapes) {
-            if (from > top + tall || to < top) continue;
+          for (const { area, line, load, fill } of here) {
             pen.fillStyle = fill[c];
             pen.strokeStyle = fill[c];
-            pen.fill(path, 'evenodd');
-            pen.stroke(path);
-            noted += load;
-            if (noted < LOAD) continue;
-            noted = 0;
-            sheet.flush(pen);
-            if (due() && pause('paint')) {
-              yield;
-              resume();
+            for (const stroke of [false, true]) {
+              if (stroke) pen.stroke(line);
+              else pen.fill(area, 'evenodd');
+              noted += load;
+              if (noted < LOAD) continue;
+              noted = 0;
+              sheet.flush(pen);
+              if (due() && pause('paint')) {
+                yield;
+                resume();
+              }
             }
           }
-          if (c === 0 && tracks && tracks[row]) {
-            pen.save();
-            pen.globalCompositeOperation = 'multiply';
-            pen.lineCap = 'butt';
-            for (const [width, value] of WEAR) {
-              pen.lineWidth = width;
-              pen.strokeStyle = `rgb(${value},255,255)`;
-              pen.stroke(tracks[row]);
-            }
-            pen.restore();
-          }
+          if (c === 0 && tracks) yield* this._wear(sheet, tracks.slice(row * COLUMNS, (row + 1) * COLUMNS), () => due() && pause('paint'), resume);
           sheet.flush(pen);
           if (pause('paint', 0.3)) {
             yield;
@@ -392,20 +426,49 @@ export class Painter {
     });
   }
 
+  /** Generator: the wheel tracks of a strip, a path for each of its columns, on the first canvas. */
+  * _wear(sheet, paths, long, resume) {
+    const { pens: [pen], size, strip } = sheet;
+    for (const [width, value] of WEAR) {
+      for (let c = 0; c < COLUMNS; c++) {
+        if (!paths[c]) continue;
+        pen.save();
+        const { a: k, e: ox, f: oz } = pen.getTransform();
+        pen.setTransform(1, 0, 0, 1, 0, 0);
+        pen.beginPath();
+        pen.rect((c * size) / COLUMNS, 0, size / COLUMNS, strip);
+        pen.clip();                                 // so that no two pieces draw on one pixel
+        pen.setTransform(k, 0, 0, k, ox, oz);
+        pen.globalCompositeOperation = 'multiply';
+        pen.lineCap = 'butt';
+        pen.lineWidth = width;
+        pen.strokeStyle = `rgb(${value},255,255)`;
+        pen.stroke(paths[c]);
+        pen.restore();
+        sheet.flush(pen);
+        if (long()) {
+          yield;
+          resume();
+        }
+      }
+    }
+  }
+
   /**
    * Generator that returns the wheel tracks: strokes along both wheel paths of every lane that multiply the road channel by a
-   * few per cent. The shader reads the shortfall inside a carriageway as wear. One path a strip (or null) for all lanes: where
+   * few per cent. The shader reads the shortfall inside a carriageway as wear. One path (or null) for all lanes in each of `COLUMNS` pieces of a strip, row by row: where
    * lanes cross in a junction the strokes do not add up.
    */
   * _tracks(wx, wz, extent, strips) {
-    const out = new Array(strips).fill(null);
+    const out = new Array(strips * COLUMNS).fill(null);
     const { roads } = this.ctx.world;
     if (!roads) return out;
     const e = roads.edges;
     const near = roads.edgesNear(wx + extent / 2, wz + extent / 2, extent * 0.71);
     const at = [0, 0, 0];
     const tall = extent / strips;
-    const open = new Uint8Array(strips);            // the last point of the path of a strip is the last point of the track
+    const wide = extent / COLUMNS;
+    const open = new Uint8Array(out.length);        // the last point of a path is the last point of the track
     for (const edge of near) {
       const length = e.length[edge];
       const steps = Math.max(1, Math.ceil(length / 6));
@@ -420,17 +483,20 @@ export class Painter {
               roads.pointAlong(edge, (length * i) / steps, at, o + wheel);
               const [x, z] = at;
               if (i && Math.max(x, px) > wx - 1 && Math.min(x, px) < wx + extent + 1) {
-                const first = Math.max(0, Math.floor((Math.min(z, pz) - 1 - wz) / tall));
-                const last = Math.min(strips - 1, Math.floor((Math.max(z, pz) + 1 - wz) / tall));
-                for (let r = 0; r < strips; r++) {
-                  if (r < first || r > last) {
-                    open[r] = 0;
+                const r0 = Math.floor((Math.min(z, pz) - 1 - wz) / tall);
+                const r1 = Math.floor((Math.max(z, pz) + 1 - wz) / tall);
+                const c0 = Math.floor((Math.min(x, px) - 1 - wx) / wide);
+                const c1 = Math.floor((Math.max(x, px) + 1 - wx) / wide);
+                for (let n = 0; n < out.length; n++) {
+                  const [r, c] = [Math.floor(n / COLUMNS), n % COLUMNS];
+                  if (r < r0 || r > r1 || c < c0 || c > c1) {
+                    open[n] = 0;
                     continue;
                   }
-                  const path = out[r] || (out[r] = new Path2D());
-                  if (!open[r]) path.moveTo(px, pz);
+                  const path = out[n] || (out[n] = new Path2D());
+                  if (!open[n]) path.moveTo(px, pz);
                   path.lineTo(x, z);
-                  open[r] = 1;
+                  open[n] = 1;
                 }
               } else open.fill(0);
               px = x;

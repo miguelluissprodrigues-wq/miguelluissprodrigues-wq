@@ -12,7 +12,7 @@ A.2, A.6. Receives shadows, never casts. Owns channel `terrain` (R) of `ctx.gfx.
 | `painter.js` | canvases → coverage layers; `MapStore` |
 | `looks.js` | `LOOKS`: colours, detail, relief, roughness of the 26 classes. **Tune the look here** |
 | `facts.js` | what the shader knows of a place besides its class: pattern and direction of paving, house walls, hollows, calm cells (pure, Node) |
-| `decals.js` | manholes, gullies, trenches, cracks, oil, tyre marks, leaves along the road graph |
+| `decals.js` | manholes, gullies, trenches, cracks, oil, tyre marks, leaves along the road graph and the kerbs; `Pavements`: the raised surface they lie on (pure but for `Decals`) |
 | `overview.js` | GPU passes that draw the land colours of the overview picture out over its sea |
 | `shader.js` | GLSL: `library` (one class at one place) and the materials |
 
@@ -23,7 +23,7 @@ A.2, A.6. Receives shadows, never casts. Owns channel `terrain` (R) of `ctx.gfx.
 | `surfaceLook(name)` | `{ name, id, color, roughness, extension }`: how a class is painted. `color` = average, linear `Color`; `extension` goes into `ctx.gfx.extendMaterial` on a **white** `ctx.gfx.litMaterial`. `surfaceLook(null)`: a class per vertex, from the float attribute `aSurface` (a surface id, the same on all three corners of a triangle). Unknown name: `RangeError` |
 | `surfaceMaterial(name \| null, params?)` | a finished lit material with that extension; `params` for `litMaterial`. The caller disposes of it |
 | `check()` | breaches of S5 as strings, `[]` when all is well |
-| `count()` | tiles, quadrants, slots and map layers in use, `capacity`, and `paint`: ms of the last map |
+| `count()` | tiles, quadrants, slots and map layers in use, `capacity`, `paint`: ms of the last map, and `decals`: quadrants, triangles, `growths` and use of the two batches |
 | `vertices(key, q)` | x, y, z of the 51 × 51 surface vertices of a shown LOD0 quadrant, or null |
 
 ```js
@@ -56,7 +56,7 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 
 ## How it works
 
-- **Six draw calls**: one `BatchedMesh` each for LOD0, LOD0 with holes, LOD1, far and the decals, one mesh for the backdrop. The two of LOD0
+- **Seven draw calls**: one `BatchedMesh` each for LOD0, LOD0 with holes, LOD1, far, the decals and the grates, one mesh for the backdrop. The two of LOD0
   (both named `terrain.lod0`) share one set of buffers; only quadrants with water of their own use the one whose shader has a `discard`. LOD0 and LOD1 have fixed slots
   of equal patches, reserved for the largest ring; a patch finds its map through its instance number (`uTerPatch`).
 - LOD0 is on the 5 m nodes with the R4 diagonal on **every** tier. An LOD1 tile is four parts, hidden one by one.
@@ -65,7 +65,8 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 - Ground that lies wholly deeper than 9 m under the sea is not drawn near the camera; all-sea tiles never in the far field; all-sea quads
   of the backdrop neither. The `ocean` surface has to be opaque there.
 - **Coverage maps** as in DESIGN 6.4 (R road, G hardscape, B water, A sand; two opaque canvases, GPU merge, own mip chain
-  per layer; painted, uploaded and merged in strips of 64 or 128 rows), in three texture arrays of 1024², 512² and 256² layers. A map reaches 4 m (LOD1: 8 m) beyond its square so that filtering shows
+  per layer; painted, uploaded and merged in strips of 64 or 128 rows; every polygon is cut to the strip, and the canvas is made to draw after a few hundred
+  corners, because browsers otherwise do all of it at the upload), in three texture arrays of 1024², 512² and 256² layers. A map reaches 4 m (LOD1: 8 m) beyond its square so that filtering shows
   no seam. The shader sharpens the border between the two strongest families to one pixel, measured across the edge.
 - **Additions to 6.4**, same formats:
   - The value in a channel is coverage × a `LEVEL` per class, so that classes of one family (asphalt and cobble, pavement and
@@ -79,22 +80,28 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
   the shader takes the class from one cell and skips the borders: 11 to 13 texture reads less than elsewhere.
 - **Calçada.** Plaza cells within the radius of a place of `patternPlaces` (squares, stations, beaches, casino, market, forts, hotels, churches) and within 45 m of
   the sea below 14 m are laid in a pattern: waves, bands, grid, compass, scales, along the nearest street (promenades: one direction for the
-  whole coast). Whole stones are black or white (`setts` layer) while a stone covers more than about two pixels. All other plazas
+  whole coast). Whole stones are black or white (`matSettCentre`) while a stone covers more than about two pixels; only where a pattern fades out at its rim are they grey. All other plazas
   are plain yards in four tones, laid along the nearest house. Concrete is cast panels, slabs, washed gravel or terrazzo, by house.
 - **Wet ground.** Rain darkens (limestone less than asphalt) and smooths, most of all paving, whose joints a film of water fills; pools form where the hollow value, the nearness of a kerb and
   a noise add up, grow with `uWetness`, and carry rings of drops within 30 m while `uRain` > 0. They mirror the environment map of
   the scene through their roughness (0.045); Low takes one look at `uEnvMap`. For a reflection of the scene: `terPool` (0…1) and
   `roughnessFactor` are set before the lights in all these materials. The lowest strip of sand is a sheet of water the same way.
-- **Decals** (LOD0 quadrants, one blended batch, order `DECAL` − 2): covers every 26 to 44 m, gullies at both kerbs where a pavement stands beside,
-  trenches along and across the street, tar on cracks, oil from `parking`, tyre marks before the lines of `controls`, leaves under trees on
-  paving, damp round bins. Seeded by edge and place; cut along the 5 m triangles; no decals on bridges, unpaved roads and the circuit.
+- **Decals** (LOD0 quadrants, two blended batches of one material). `terrain.decals`, order `DECAL` − 2, under the gutter stones and markings of `streets`: covers
+  every 26 to 44 m, chamber covers on pavements, trenches along and across the street, tar on cracks, oil from `parking`, tyre marks before the lines of `controls`, leaves
+  under trees on paving, damp round bins. `terrain.grates`, order `DECAL` + 0.5, over both: gullies every 24 to 36 m of a kerb line of `kerbs`, flush against its face,
+  not at lowered crossings and not where no kerb is. Seeded by edge and place; no decals on bridges, unpaved roads and the circuit.
+- **Decals and raised pavements.** Chamber covers, leaves and damp lie on the walking surface of `buildKerbMesh`, the one `streets` and physics use, where there is one, and on
+  the ground elsewhere; a patch of leaves across a kerb is cut there into its two levels. What belongs to the road ends at the kerb. A chamber cover lies wholly on
+  one level or is left out. Ribbons of neighbouring tiles count; beside a tile that is not loaded no cover is placed. **Without `streets` (test runs with
+  `sys=terrain`) the decals of raised pavements hang 12 cm over the ground.**
 - Natural borders are ragged by noise (up to about 3 m); dirt tracks keep their width. Against roads and paved ground the
   border wavers by 1 to 2 cm at the 1024² maps, always as one line: the noise moves it towards the same side from both sides.
 - Water classes are discarded in LOD0 only while `ctx.systems.ocean` exists, else painted flat; flat at LOD1. Beside such a hole no
   water is mixed into the ground.
 - Sand, rock and dune are wet up to `ocean.runUp` × the exposure of the place (`ocean.shoreMap`), fading out over another 0.25 m,
   whatever polygon they belong to; without `ocean` up to 0.12 m.
-- Slopes steeper than about 45° of natural classes, and of about 25° of `rock`, turn into bedded limestone, projected from two sides and blended.
+- Slopes steeper than about 45° of natural classes, and of about 25° of `rock`, turn into bedded limestone, projected from two sides and blended (Low: from one side, plain
+  rock with a faint shade every 1.6 m, as it has no `strata`).
   Above the reach of the waves (`ocean.shoreMap`) rock has a wet foot and a dark belt 1.7 m high. Both go on below the water line, where the rock shows between the waves.
 - Natural ground meets roads and paving in a strip of about 10 cm, other natural ground in 25 cm; in it the lighter grains lie on top.
 - Sand: trampled away from the water, a line of weed and shells at 0.4 and 0.95 m above the wet strip.
@@ -121,7 +128,12 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 | map and id memory reserved | 41 MB | 52 MB | 76 MB | 103 MB |
 
 Maps are reserved for the largest ring at `init`; staging strips (1.4 MB at 1024²) come on demand and are freed after 240 idle frames. The
-material library (`docs/systems/matlib.md`, 33 MB, Low 5) is shared with the other systems.
+material library (`docs/systems/matlib.md`, 33.3 MB, Low 5.0) is one copy shared with `buildings`. All world systems at the square of Cascais, High at 1280 × 720:
+430 MB tracked, Low at 960 × 540: 122 MB, the library once in both.
+
+Streaming: no step costs more than 2 ms by itself. `terrain.slices` measures every step of the maps, ids, patches and decals of the two densest tiles as the best
+of nine runs, so that the load of the machine does not count (`Painter.each`, `Facts.each`: yield after every step). `LEVELS` in `decals.js` reserves the batches from the
+densest ring of the real town; `tests/unit/terrain.decals.test.mjs` fails when the data outgrow them.
 
 ## Known limits
 
@@ -141,7 +153,8 @@ material library (`docs/systems/matlib.md`, 33 MB, Low 5) is shared with the oth
 
 ## Tests
 
-`tests/unit/terrain.{grid,maps}.test.mjs` (calm cells, hollows, decals too); `node tests/e2e/run.mjs terrain`: `stream` (S5 after every scheduler slice, holes by ray
+`tests/unit/terrain.{grid,maps,decals}.test.mjs` (calm cells, hollows; no decal under a pavement, grates at the kerb, room of the batches), `tests/unit/matlib.layers.test.mjs`; `node tests/e2e/run.mjs terrain`: `stream` (S5 after every scheduler slice, holes by ray
 march at four heights, mesh = collider, painted class = `surfaceAt`, leaks, tiers, disposal), `edges` (a line across a
 road's border changes class once, no sea-blue ground above the water, map sizes after hops), `look` (pictures, budgets,
-`surfaceLook`, real world when `data/` exists). Pictures: `tests/out/terrain/`.
+`surfaceLook`, real world when `data/` exists), `slices` (streaming steps against 2 ms, real world), `town` (with `buildings` and `streets`: one library,
+decals that show on pavements and in gutters, no growth of the batches). Pictures: `tests/out/terrain/`.

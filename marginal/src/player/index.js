@@ -40,7 +40,8 @@ const OVERTURNED = 1.2;                     // s
 const KEEP = 90;                            // m: a vehicle he has left is part of his save within this
 
 const at = { x: 0, y: 0, z: 0 }; const vel = { x: 0, y: 0, z: 0 }; const loc = { x: 0, y: 0, z: 0 }; const tmp = { x: 0, y: 0, z: 0 };
-const quat = new Quaternion();
+const quat = new Quaternion(); const quat2 = { x: 0, y: 0, z: 0, w: 1 };
+const LOW_ROOF = 1.75;                      // m: over a vehicle no higher than this the camera looks
 const NO_LOOK = Object.freeze({ dx: 0, dy: 0 });
 
 export default function create(ctx) {
@@ -654,22 +655,42 @@ export default function create(ctx) {
 
   const ball = (r) => { const k = Math.round(r * 100); let b = casts.balls.get(k); if (!b) casts.balls.set(k, b = new physics.RAPIER.Ball(k / 100)); return b; };
   /** Which solids hide the player from the camera, or would take the camera in. */
-  const opaque = (collider) => {
-    const tag = physics.tagOf(collider);
-    if (tag.kind === 'vehicle') {
-      if (car || cabin.inside || cabin.phase === 'pull') return false;
-      const v = tag.entity;
-      return v && v !== cabin.vehicle && !(v.state && Math.abs(v.state.speed) > 1);
-    }
-    return tag.source !== 'prop' && tag.source !== 'tree';
-  };
-  const slim = (collider) => { const { source } = physics.tagOf(collider); return source === 'prop' || source === 'tree'; };
+  const opaque = (collider) => { const { source } = physics.tagOf(collider); return source !== 'prop' && source !== 'tree'; };
+  /**
+   * Standing vehicles on foot: he stands at the side of one whenever he gets out. Those higher than his head bring the camera closer; over
+   * the others it looks, a little higher (`roofAt`), and no ball is cast at them, or their nearness alone would pull it into his neck.
+   */
+  let height = 0;
+  const bulky = (collider) => { const v = physics.tagOf(collider).entity; return Boolean(v?.spec) && v.spec.dims.height > height && !(Math.abs(v.state?.speed ?? 0) > 1); };
   function free(origin, dir, distance, r) {
     const { TERRAIN, STATIC, VEHICLE } = physics.GROUPS;
     casts.sight.filter = opaque;
-    const hit = r < 0.1 ? physics.raycast(origin, dir, distance, TERRAIN | STATIC, casts.sight) : physics.shapeCast(ball(r), origin, null, dir, distance, TERRAIN | STATIC | (car ? 0 : VEHICLE), casts.sight);
-    return hit ? hit.distance : distance;
+    const hit = r < 0.1 ? physics.raycast(origin, dir, distance, TERRAIN | STATIC, casts.sight) : physics.shapeCast(ball(r), origin, null, dir, distance, TERRAIN | STATIC, casts.sight);
+    let d = hit ? hit.distance : distance;
+    if (subject.mode === 'foot') {
+      const aside = distance < 1;                                                // to the shoulder: there the head of the camera must not go in
+      height = aside ? 1.42 : LOW_ROOF;
+      casts.sight.filter = bulky;
+      const v = physics.raycast(origin, dir, d, VEHICLE, casts.sight);
+      if (v && v.distance > 0) d = Math.min(d, aside ? v.distance : Math.max(v.distance - 0.35, 0.05));
+    }
+    return d;
   }
+  /** Top of a low standing vehicle at a point, with room for the camera; −Infinity where there is none. */
+  function roofAt(x, z) {
+    let top = -Infinity;
+    if (subject.mode !== 'foot') return top;
+    for (const v of vehicles.list) {
+      if (!v.body || !physics.isAlive(v.body) || v.spec.dims.height > LOW_ROOF || v.spec.wheels === 2 || Math.abs(v.state.speed) > 1) continue;
+      v.body.translation(at);
+      if (Math.abs(at.x - x) > 4 || Math.abs(at.z - z) > 4) continue;
+      toLocal(at, v.body.rotation(quat2), x, at.y, z, loc);
+      const b = boxOf(v.spec.dims);
+      if (Math.abs(loc.x) < b.w + 0.3 && loc.z > b.nose - 0.3 && loc.z < b.tail + 0.3) top = Math.max(top, at.y + v.spec.dims.height + 0.38);
+    }
+    return top;
+  }
+  const slim = (collider) => { const { source } = physics.tagOf(collider); return source === 'prop' || source === 'tree'; };
   function thin(origin, dir, distance) {
     casts.thin.filter = slim;
     return physics.shapeCast(ball(0.2), origin, null, dir, distance, physics.GROUPS.STATIC, casts.thin);
@@ -824,7 +845,7 @@ export default function create(ctx) {
       evicted = new Evicted({ ctx, physics, position: where });
       places = new Whereabouts(world, emit);
       rig = new CameraRig({
-        camera: ctx.camera, world, free, thin, seaAt, fovFor: (d) => ctx.gfx?.fovFor?.(d) ?? d, tall: () => Boolean(ctx.gfx) && ctx.gfx.height > ctx.gfx.width,
+        camera: ctx.camera, world, free, thin, roofAt, seaAt, fovFor: (d) => ctx.gfx?.fovFor?.(d) ?? d, tall: () => Boolean(ctx.gfx) && ctx.gfx.height > ctx.gfx.width,
       });
       if (saved?.views) { rig.foot = Math.max(0, FOOT_VIEWS.indexOf(saved.views.foot)); rig.vehicle = Math.max(0, VEHICLE_VIEWS.indexOf(saved.views.vehicle)); }
       input.setBase('foot');

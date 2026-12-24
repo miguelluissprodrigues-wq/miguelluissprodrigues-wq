@@ -1,8 +1,8 @@
 # matlib — shared surface layers
 
 `src/gfx/matlib/`. Tileable surfaces (asphalt, calçada, plaster, ashlar …) drawn by code on the GPU into **one** RGBA8 array
-texture that terrain, buildings, streets and landmarks share: one sampler in a shader, one copy in memory. Not a system: a
-library that takes `ctx`. No events, no commands, no saved state (`terrain.atlas('detail')` shows all layers).
+texture: one sampler in a shader, one copy in memory for all systems that acquire it (today `terrain` and `buildings`; `streets` and `landmarks`
+may). The copy is found by `ctx.gfx`, because every system has a `ctx` object of its own. Not a system: a library that takes `ctx`. No events, no commands, no saved state (`terrain.atlas('detail')` shows all layers).
 
 | file | content |
 |---|---|
@@ -24,10 +24,10 @@ lib.release();                           // in dispose(); the last one frees the
 |---|---|
 | `uniforms` | `{ uMatlib: { value } }`, the only sampler |
 | `glsl` | declarations and helpers for a fragment shader; may stand twice in one shader (guarded by `MATLIB`) |
-| `layer(name)` | number of a layer for attributes and uniforms; `RangeError` for an unknown name |
+| `layer(name)` | number of a layer for attributes and uniforms; `RangeError` for an unknown name (inherited ones like `toString` too) |
 | `texture`, `size`, `layers` | the array texture, texels a side, layers drawn |
 | `ready` | promise, settles when all layers and mips are drawn (scheduler job `matlib`, priority 3) |
-| `release()` | give the library back; calling it twice does no harm |
+| `release()` | give the library back; calling it twice does no harm. The texture and its entry `matlib` in `gfx.track` stay until the last holder has let go |
 
 GLSL: constants `MAT_<NAME>` (float layer numbers), `MAT_SIZE` (texels a side);
 
@@ -68,8 +68,9 @@ drawing is made for. Vertical surfaces: u along the wall, v **up**.
 | `stains` | 11 | own layout | yes |
 | `noise` | 83 | own layout | yes |
 
-- `setts`: R, G = way to the centre of the stone of `calcada` at the same uv, `(rg − 0.5) · MAT_SETT` in repeats; B = random number of the
-  stone; A = 0 in the joint, 1 on top. Read it with `texelFetch`: filtered values are wrong across joints.
+- `setts`: R, G = way to the centre of the stone of `calcada` at the same uv, `(255 · rg − 128) / MAT_SETT_STEP` texels (roughly `(rg − 0.5) · MAT_SETT`
+  repeats); B = random number of the stone; A = 0 in the joint, 1 on top. Filtered values are wrong across joints. **`vec2 matSettCentre(vec2 uv)`** gives the
+  centre in repeats, bit for bit the same everywhere on a stone, so that a hard decision made there holds for the whole stone. Not on Low.
 - `stains`: R streaks running down (v), G damp blotches, B hairline cracks, A fine noise. `noise`: large, large, medium, fine noise around 0.5.
 - `covers`, `spills`: four cells of ½ × ½ (manhole, gully, chamber cover, tar on cracks; oil, tyre marks, leaves, damp), see `src/world/terrain/decals.js`.
 

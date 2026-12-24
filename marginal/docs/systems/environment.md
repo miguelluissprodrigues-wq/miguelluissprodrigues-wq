@@ -130,9 +130,14 @@ night. The north wind blows 1.6 m/s at dawn and 8 m/s from 16:00 to 20:00, plus 
   estimated multiple scattering. Brightness comes from the curve `SKY` in `light.js`.
 - **Cumulus** (medium and above) is painted into a panorama of the upper half sky (`clouds.js`): solid noise 48³ cuts lumps and crumbs
   out of heaps whose ground plan is the cover picture, base 950 m, up to 780 m deep, five steps towards the sun for every sample. A texel holds
-  the share of sunlight, of skylight, the opacity and the height of what is seen, not colours, so the light of the hour applies at once. It is painted
+  the share of sunlight, of skylight, the opacity and the height of what is seen (the first two and the last times the opacity), not colours, so the light of the hour applies at once. It is painted
   again in 32 vertical strips, one a frame, when wind and camera have moved it 25 m, the sun has turned 0.6° or the cover has changed; after a jump of clock or weather in one frame. Between
   paintings the dome slides it with wind and camera, each cloud at its own height. No cloud, no work.
+  The ground plan is bent by the solid noise at every height and read without its finest lumps: straight up from it they stood as grooves in the flanks.
+- **Crumbs of the clouds**: a texel of the panorama is about three pixels of the phone held level, four of the phone held upright. The dome reads the solid noise again at the place in the air
+  that a pixel shows (`CRUMBS`: repeats every 260 m, smallest lumps 16 m) and lets it cut the edge and give the sunlit flanks relief; it fades where a pixel covers 3 to 14 m.
+  How much it sharpens depends on how many pixels a texel has: nothing up to 1.95 (High in a picture 720 high), all of it from 3.35 (the phone held upright); a phone held level (2.7) gets about half.
+  Under a cumulus sky a pixel reads the panorama 5 times (twice before), and in a cloud the solid noise twice.
 - On **Low** the cumulus is marched in the sky itself at 7 slices, as before; no noise is fixed to the screen on any tier.
 - Cirrus, the overcast lid and the fog bank are flat layers read from the cover picture, at a mip level chosen by pixel size.
 - About 60 of the stars are real (Plough, Scorpius, Summer Triangle, Pole Star).
@@ -172,6 +177,9 @@ Patches of three's `ShaderChunk`, applied before the first program; a changed th
 
 - Cascades side by side in one 16-bit depth map; `gfx.setShadow({ mapSize, splits, every })`. The shader takes the finest cascade that *holds the point* and blends over its border.
 - The near cascade is drawn in every frame, the others in turns with their matrix held; all are drawn when the light steps, and one at once when the view leaves it. A thing that moves 18 to 65 m away has its shadow one frame late.
+- The size of a cascade follows the view in steps, because the cameras open with speed: too small, it grows 7 % beyond what is needed, and it shrinks (to 3 % above) only when
+  16 % too large. A swing of the field of view by ±8° twice in ten seconds gives 12 sizes of texel and no cascade off its turn. So a texel is up to 16 % larger than the table below while driving.
+- The start-up probe (`probe.js`, `compare`) draws and compares the same formats: 16-bit depth beside one byte of colour.
 - Filter: a 5 × 5 tent from nine comparisons, no noise. Offset along the normal in texels of the cascade, depth bias 5 cm.
 - A device with textures under 4608 px gets smaller cascades.
 
@@ -215,11 +223,13 @@ The ultra column is worked out from the sizes; the other three are read from the
 - Two evaluations of the light run per frame (`update`, `preRender`), about 3 µs each. They create no objects; the JavaScript engine still
   boxes some numbers (about 250 bytes each).
 - `stats().ms.environment` is a running mean: for some frames after `setTime` or `setWeather` it shows the capture.
-- The sea is drawn by its own shader and has no cloud shade until it calls `gfxCloudShade`; Low has none at all.
+- The sea is drawn by its own shader and has no cloud shade until it calls `gfxCloudShade` (under a broken sky it lies sunlit beside a shaded town); Low has none at all.
+- Lamps and light pools of `streets`, the lights of `landmarks` and the occlusion pass still fade with `uFogDensity`, not with `gfxAir`.
+- Rails of balconies throw no shadow: `buildings.near.bars` does not cast. On Low there are no shadows, and people, unlike cars and trees, have no contact shadow either.
 - Cloud shade is worked out at vertices: on the far terrain its edge is as coarse as the mesh. The drawn clouds are eaten into by solid noise, their shade is not.
 - `ctx.env.sunIntensity` does not know whether a cloud stands before the sun.
 - The top of the sea fog is a density, not a surface: no waves, no edge.
-- The panorama has 0.18° a texel, about six pixels of the phone: clouds are firm, not sharp.
+- The opacity and light of the clouds have the panorama's 0.18° a texel; what is finer is noise laid over it, not modelled. Thin wisps under a tenth opaque are cut away on the phone. When the camera turns at the phone's resolution, single pixels of the edges (about 1 in 100,000) change by up to 37 of 255 more than the turn explains; at 1280 × 720 it is 8.
 - The skyline of the capture is one ring for the whole neighbourhood; streets are not in it.
 - The violet of late dusk is stronger than in most real evenings; it is intended.
 - `setTime` keeps the weather; it does not look up what the plan says until the hold ends (the next frames).

@@ -99,16 +99,17 @@ export class CameraRig {
    * @param {(origin, dir, distance: number) => object|null} [o.thin] first post or trunk on a line: `{ distance }`
    * @param {() => boolean} o.tall a view higher than wide
    * @param {(x: number, z: number) => number} [o.seaAt]
+   * @param {(x: number, z: number) => number} [o.roofAt] height that the camera keeps over a low car standing there; −Infinity: none
    */
-  constructor({ camera, fovFor, world, free, thin = () => null, tall = () => false, seaAt = () => 0 }) {
-    Object.assign(this, { camera, fovFor, world, free, thin, tall, seaAt });
+  constructor({ camera, fovFor, world, free, thin = () => null, tall = () => false, seaAt = () => 0, roofAt = () => -Infinity }) {
+    Object.assign(this, { camera, fovFor, world, free, thin, tall, seaAt, roofAt });
     this.foot = 0; this.vehicle = 0;                                             // indices of the views
     /** Where the view points, for movement: heading and pitch without the look into bends. */
     this.yaw = 0; this.pitch = -0.1;
     this.fov = LENS.foot.near.fov;
     this.orbit = new Orbit(); this.reach = new Reach();
     this.pace = 0; this.back = 0; this.bend = 0; this.slope = 0; this.follow = 0; this.aim = 0; this.sprint = 0; this.low = 0;
-    this.height = NaN; this.dodge = 0; this.trauma = 0; this.time = 0;
+    this.height = NaN; this.dodge = 0; this.trauma = 0; this.time = 0; this.over = 0; this.side = 1; this.roofed = 0;
     this.kind = ''; this.blend = 1; this.from = { p: new Vector3(), q: new Quaternion(), fov: 60, at: new Vector3() };
     this.shot = null; this.at = new Vector3();
     /** False when the figure must not be drawn: the camera is in his head. */
@@ -145,6 +146,7 @@ export class CameraRig {
     const view = s.mode === 'vehicle' ? this.vehicleView : this.footView;
     const kind = `${s.mode}.${view}`;
     if (kind !== this.kind) this._change(kind, s);
+    if (s.mode === 'vehicle') this.roofed = s.spec.dims.height;
     this.showFigure = true;
     if (s.mode === 'foot') { if (view === 'first' && !s.lying && !s.swimming) this._first(dt, s); else this._foot(dt, s, view === 'first' ? 'near' : view); }
     else if (view === 'bonnet') this._bonnet(dt, s);
@@ -165,7 +167,9 @@ export class CameraRig {
     const was = this.kind;
     this.kind = kind;
     // The roadside camera is a cut, there and back; everything else is one movement.
-    if (!was || was === 'vehicle.cinema' || kind === 'vehicle.cinema') { this.blend = 1; if (was) this.reach.reset(); } else {
+    // Out of a bus too: the way from behind it to his side leads through it.
+    const through = s.mode === 'foot' && was.startsWith('vehicle') && this.roofed > 2.5;
+    if (!was || was === 'vehicle.cinema' || kind === 'vehicle.cinema' || through) { this.blend = 1; if (was) this.reach.reset(); } else {
       this.from.p.copy(this.camera.position); this.from.q.copy(this.camera.quaternion); this.from.fov = this.fov; this.from.at.set(s.x, s.y, s.z);
       this.blend = 0;
     }
@@ -193,7 +197,7 @@ export class CameraRig {
     pivot.set(s.x, s.y + 1.3, s.z);
     dir.copy(c.position).sub(pivot);
     const l = dir.length();
-    if (l > 0.3) { dir.divideScalar(l); const free = this.free(pivot, dir, l, this._ball()); if (free < l) c.position.copy(pivot).addScaledVector(dir, Math.max(free, 0.2)); }
+    if (l > 0.3) { dir.divideScalar(l); const free = this.free(pivot, dir, l, this._ball()); if (free < l) { c.position.copy(pivot).addScaledVector(dir, Math.max(free, 0.2)); if (free < 0.5) this.showFigure = false; } }
   }
 
   /** Radius that keeps the near plane out of a wall beside the camera. */
@@ -217,6 +221,8 @@ export class CameraRig {
     const d = Math.max(this.reach.step(dt, wanted, open, beside >= wanted ? Infinity : beside), Math.min(LENS.least, free));
     const { position } = this.camera;
     position.copy(p).addScaledVector(dir, d);
+    this.over += (Math.max(0, this.roofAt(position.x, position.z) - position.y) - this.over) * share(11, dt);
+    if (this.over > 0.001) position.y += this.over;
     this._above(position);
     return d;
   }
@@ -261,7 +267,14 @@ export class CameraRig {
     right.set(Math.cos(this.yaw), 0, Math.sin(this.yaw));
     // To the shoulder first, as far as there is room beside him.
     const shoulder = lerp(f.shoulder, F.aim.shoulder, a) * (s.lying || s.swimming ? 0 : 1);
-    if (shoulder > 0.01) pivot.addScaledVector(right, Math.max(0, this.free(pivot, right, shoulder + 0.12, 0.2) - 0.12));
+    if (shoulder > 0.01) {
+      // Over the other one when something stands at his right: a wall, the vehicle he has just left.
+      const room = this.free(pivot, right, shoulder + 0.12, 0.2) - 0.12;
+      const other = room < shoulder * 0.8 ? this.free(pivot, want.copy(right).negate(), shoulder + 0.12, 0.2) - 0.12 : 0;
+      this.side += ((other > room ? -1 : 1) - this.side) * share(7, dt);
+      const most = this.side < 0 ? other : room;
+      pivot.addScaledVector(right, clamp(this.side * shoulder, -Math.max(0, most), Math.max(0, most)));
+    }
     const distance = lerp(f.distance * (this.tall() ? 0.95 : 1) + F.sprint.distance * this.sprint, F.aim.distance, a);
     // Looking up from below: closer, or the camera would lie on the ground.
     const up = clamp(this.pitch / F.high, 0, 1);

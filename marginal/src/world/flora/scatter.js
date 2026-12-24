@@ -8,9 +8,11 @@
  *
  * A block of plants is `{ n, a, b, x0, z0, x1, z1 }`:
  *   a = x, y, z, scale · b = turn (radians), row of the table of variants, tint 0…1, mode
+ * The tint of pieces of hedges and creepers also holds their height and slope (`shaped`).
  * Turn is about the vertical, from +z towards +x; a module along x lies in the direction (cos turn, -sin turn).
  */
 import { hash32 } from '../../core/hash.js';
+import { gateStretches, hedgePieces, shaped } from './walls.js';
 
 /** Instance modes of the impostor shader (`materials.js`). */
 export const MODE = { PLACED: 0, WILD: 1, CLUMP_ALONE: 2, CLUMP: 3, FAR: 4 };
@@ -23,6 +25,8 @@ const SOFT = ['ground', 'lawn', 'meadow', 'scrub', 'forest', 'farmland', 'garden
 const WOOD_SPACING = 7.2;                            // metres between candidates
 const SCRUB_SPACING = 4.6;
 const GARDEN_SPACING = 3.1;
+const CLUMP_SPACING = 15;                           // clumps of wood in the ring, and those of scrub, which are smaller
+export const SCRUB_CLUMPS = 11;
 /** Most wild plants per square metre at density 1: garden beds along walls have the most. */
 export const WILD_MAX = 0.065;
 const MIN_HEIGHT = 0.6;                             // above the sea: nothing below the tide line
@@ -431,9 +435,9 @@ export function createScatter(world, plants, seed) {
     canopy(grid, rect, density) {
       const out = new Block(rect);
       if (!grid || !(density > 0)) return out.done();
-      each(rect, 15 / Math.sqrt(density), 21, (x, z, h) => {
+      const put = (x, z, h, wanted) => {
         const kind = grid.cls[cell(grid, x, z)];
-        if (kind !== forest && (kind !== scrub || part(h, 2) > 0.35 + 0.5 * noise(seed + 72, x, z, 45))) return;
+        if (kind !== wanted || (kind === scrub && part(h, 2) > 0.35 + 0.5 * noise(seed + 72, x, z, 45))) return;
         let hits = 0;
         for (const [dx, dz] of [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6]]) {
           const k = cell(grid, x + dx, z + dz);
@@ -445,37 +449,49 @@ export function createScatter(world, plants, seed) {
         const y = world.heightAt(x, z);
         if (y < MIN_HEIGHT) return;
         out.add(x, y - (kind === scrub ? 0.1 : 0.3), z, 0.72 + 0.3 * part(h, 2), part(hash32(h, 6), 0) * Math.PI * 2, rowOf(kind === scrub ? 'clumpScrub' : shareOfGums(x, z, y), 0), part(h, 3), MODE.CLUMP_ALONE);
-      });
+      };
+      each(rect, CLUMP_SPACING / Math.sqrt(density), 21, (x, z, h) => put(x, z, h, forest));
+      each(rect, SCRUB_CLUMPS / Math.sqrt(density), 24, (x, z, h) => put(x, z, h, scrub));
       return out.done();
     },
 
     /**
      * Clumps of the whole world, from the cover raster. Generator.
-     * @param {number} step metres between clumps, rounded to the 5 m nodes
+     * @param {number} step metres between clumps of wood, rounded to the 5 m nodes
+     * @param {number} [scrubStep] the same for scrub; 0 = none
      */
-    * far(step) {
+    * far(step, scrubStep = 0) {
       const { coverGrid, gridW, gridH, gridStep, bounds } = world;
       const out = new Block({ x0: bounds.xMin, z0: bounds.zMin, x1: bounds.xMax, z1: bounds.zMax });
-      const s = Math.max(2, Math.round(step / gridStep));
-      const near = Math.max(1, Math.round(s / 4));
       const node = (i, j) => coverGrid[Math.min(gridW - 1, Math.max(0, i)) + Math.min(gridH - 1, Math.max(0, j)) * gridW];
-      for (let j = s >> 1; j < gridH - 1; j += s) {
-        for (let i = s >> 1; i < gridW - 1; i += s) {
-          const h = hash32(seed, 22, i, j);
-          const a = i + Math.round((part(h, 0) - 0.5) * s * 0.7);
-          const b = j + Math.round((part(h, 1) - 0.5) * s * 0.7);
-          if (a <= 0 || b <= 0 || a >= gridW - 1 || b >= gridH - 1 || node(a, b) !== forest) continue;
-          let hits = 0;
-          for (const [p, q] of [[near, 0], [-near, 0], [0, near], [0, -near]]) if (node(a + p, b + q) === forest) hits++;
-          if (hits < 3) continue;
-          // Off the node, so that no clump stands on a tile border.
-          const x = bounds.xMin + a * gridStep + 1.3;
-          const z = bounds.zMin + b * gridStep + 1.3;
-          const y = world.heightAt(x, z);
-          if (y < MIN_HEIGHT) continue;
-          out.add(x, y - 1.2, z, (0.85 + 0.3 * part(h, 2)) * (step > 45 ? 1.25 : 1), part(hash32(h, 6), 0) * Math.PI * 2, rowOf(shareOfGums(x, z, y), 0), part(h, 3), MODE.FAR);
+      const kinds = [{ kind: forest, salt: 22, step }];
+      if (scrubStep) kinds.push({ kind: scrub, salt: 23, step: scrubStep });
+      for (const { kind, salt, step: apart } of kinds) {
+        const s = Math.max(2, Math.round(apart / gridStep));
+        const near = Math.max(1, Math.round(s / 4));
+        for (let j = s >> 1, line = 0; j < gridH - 1; j += s, line++) {
+          for (let i = s >> 1; i < gridW - 1; i += s) {
+            const h = hash32(seed, salt, i, j);
+            const a = i + Math.round((part(h, 0) - 0.5) * s * 0.7);
+            const b = j + Math.round((part(h, 1) - 0.5) * s * 0.7);
+            if (a <= 0 || b <= 0 || a >= gridW - 1 || b >= gridH - 1 || node(a, b) !== kind) continue;
+            let hits = 0;
+            for (const [p, q] of [[near, 0], [-near, 0], [0, near], [0, -near]]) if (node(a + p, b + q) === kind) hits++;
+            if (hits < 3) continue;
+            // Off the node, so that no clump stands on a tile border.
+            const x = bounds.xMin + a * gridStep + 1.3;
+            const z = bounds.zMin + b * gridStep + 1.3;
+            const y = world.heightAt(x, z);
+            if (y < MIN_HEIGHT) continue;
+            const turn = part(hash32(h, 6), 0) * Math.PI * 2;
+            if (kind === scrub) {
+              // The patches of `canopy`, larger because there are fewer.
+              if (part(h, 2) > 0.45 + 0.5 * noise(seed + 72, x, z, 45)) continue;
+              out.add(x, y - 0.3, z, 1.15 + 0.5 * part(h, 3), turn, rowOf('clumpScrub', 0), part(h, 3), MODE.FAR);
+            } else out.add(x, y - 1.2, z, (0.85 + 0.3 * part(h, 2)) * (step > 45 ? 1.25 : 1), turn, rowOf(shareOfGums(x, z, y), 0), part(h, 3), MODE.FAR);
+          }
+          if (line % 4 === 3) yield;
         }
-        if (j % (8 * s) < s) yield;
       }
       return out.done();
     },
@@ -519,6 +535,8 @@ export function createScatter(world, plants, seed) {
       const names = world.classes.barrierType.map((t) => t.name);
       const row = (name) => types[id[name]].base;
       const classAt = (x, z) => grid.cls[cell(grid, x, z)];
+      /** Metres the ground rises per metre along (ex, ez). */
+      const steep = (x, z, ex, ez) => (world.heightAt(x + 0.6 * ex, z + 0.6 * ez) - world.heightAt(x - 0.6 * ex, z - 0.6 * ez)) / 1.2;
       let work = 0;
       for (let i = barriers.qStart[q]; i < barriers.qStart[q + 1]; i++) {
         const name = names[barriers.type[i]];
@@ -526,24 +544,30 @@ export function createScatter(world, plants, seed) {
         const h = barriers.height[i];
         const hedge = name === 'hedge';
         const wall = (name === 'gardenWall' || name === 'wall') && h >= 1;
-        for (let k = barriers.vertStart[i]; k + 1 < barriers.vertStart[i + 1]; k++) {
+        const first = barriers.vertStart[i];
+        const last = barriers.vertStart[i + 1] - 1;
+        let gates = null;                           // worked out when the first creeper asks
+        let along = 0;                              // metres from the start of the barrier
+        for (let k = first; k < last; k++) {
           const ax = barriers.xz[2 * k];
           const az = barriers.xz[2 * k + 1];
           const dx = barriers.xz[2 * k + 2] - ax;
           const dz = barriers.xz[2 * k + 3] - az;
           const l = Math.hypot(dx, dz);
-          if (l < 0.6) continue;
+          const start = along;
+          along += l;
+          if (l < (hedge ? 0.35 : 0.6)) continue;
           const turn = Math.atan2(-dz, dx);
           const [ex, ez] = [dx / l, dz / l];
           if (hedge) {
-            const s = h / types[id.hedgeFace].height;
-            const n = Math.max(1, Math.round(l / (1.28 * s)));
-            for (let m = 0; m < n; m++) {
-              const t = ((m + 0.5) / n) * l;
+            hedgePieces(barriers.xz, first, last, k, thickness / 2, (t, end, long) => {
               const [x, z] = [ax + ex * t, az + ez * t];
               const g = hash32(seed, 42, Math.round(x * 8), Math.round(z * 8));
-              out.add(x, world.heightAt(x, z), z, s, turn + (g & 1 ? Math.PI : 0), row('hedgeFace'), 0.35 + 0.3 * part(g, 2), MODE.PLACED);
-            }
+              // Half of the pieces lie the other way round; one with an end has it on its +x side.
+              const back = end ? end < 0 : (g & 1) === 1;
+              out.add(x, world.heightAt(x, z), z, 1, turn + (back ? Math.PI : 0), row(end ? 'hedgeEnd' : 'hedgeFace'),
+                shaped(0.35 + 0.3 * part(g, 2), h / types[id.hedgeFace].height, (back ? -1 : 1) * steep(x, z, ex, ez), long), MODE.PLACED);
+            });
           }
           const long = types[id.creeperIvy].crownR * 1.35;
           if (wall && l > long) {
@@ -557,7 +581,10 @@ export function createScatter(world, plants, seed) {
               const g = hash32(seed, 43, Math.round(x * 8), Math.round(z * 8));
               const kind = noise(seed + 80, x, z, 23) > 0.5 ? 'creeperMagenta' : 'creeperIvy';
               const s = 0.9 + 0.35 * part(g, 1);
-              out.add(x, world.heightAt(x, z) + h - 0.78 * types[id[kind]].height * s, z, s, turn + (g & 1 ? Math.PI : 0), row(kind), part(g, 2), MODE.PLACED);
+              const reach = types[id[kind]].crownR * s;
+              gates ??= gateStretches(world, data, i);
+              if (gates.some(([from, to]) => start + t + reach > from && start + t - reach < to)) continue;
+              out.add(x, world.heightAt(x, z) + h - 0.78 * types[id[kind]].height * s, z, s, turn + (g & 1 ? Math.PI : 0), row(kind), shaped(part(g, 2), 1, (g & 1 ? -1 : 1) * steep(x, z, ex, ez)), MODE.PLACED);
             }
           }
           if (density > 0 && (wall || name === 'fence' || name === 'retainingWall')) {

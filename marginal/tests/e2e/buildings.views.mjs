@@ -12,7 +12,7 @@ import { run } from './lib/browser.mjs';
 const VIEWS = {                                     // x, z, metres above the ground, yaw, pitch
   camoes: [-41, 217, 1.5, 0.94, 0], trad3m: [-155.5, 316.9, 1.7, 2.884, 0.08], shop3m: [-50.4, 216.7, 1.7, -0.263, 0.02], oldstreet: [-110.4, 278.1, 2.4, -2.171, 0.02],
   apartments: [5867.8, 1039.7, 2.4, 2.699, 0.15], villa: [-1277.2, -1535.9, 2.4, -2.369, 0], suburb: [-2374, -1658, 25, 0.8, -0.35], roofs: [0, -1000, 42, 0, -0.45],
-  apt3m: [5855.2, 1045, 1.7, 0.44, 0.1], villa3m: [-1276.7, -1536.3, 1.7, -1.293, 0.05], glass3m: [-321.5, 92.2, 1.7, -2.132, 0.05], steps3m: [-144.5, 284.3, 1.7, -0.067, 0.02],
+  apt3m: [5855.2, 1045, 1.7, -0.44, 0.1], villa3m: [-1276.7, -1536.3, 1.7, 1.293, 0.05], glass3m: [-321.5, 92.2, 1.7, -2.132, 0.05], steps3m: [-144.5, 284.3, 1.7, -0.067, 0.02],
   bay: [350, 520, 12, -1.2, 0],
 };
 const PHONES = { upright: { width: 430, height: 932 }, wide: { width: 932, height: 430 } };         // CSS pixels of a large phone
@@ -43,7 +43,7 @@ else {
           const { kit } = await game.cmd('buildings.count');
           console.log(quality, name, hour, `calls ${s.calls.main} + ${s.calls.shadow}, triangles ${s.triangles.main} + ${s.triangles.shadow}, ${s.gpuMB} MB, kit ${JSON.stringify(kit)}`);
           assert.deepEqual(await game.cmd('buildings.check'), []);
-          if (quality === 'low') assert.equal(kit.triangles, 0);
+          if (quality === 'low' || quality === 'medium') assert.equal(kit.triangles, 0);        // no kit on these tiers
           else if (up < 5) {
             assert.ok(kit.surrounds > 20 && kit.triangles < 110000, `${name}: ${JSON.stringify(kit)}`);
             assert.ok(kit.casting[0] <= kit.surrounds);

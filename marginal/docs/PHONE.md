@@ -51,7 +51,8 @@ reload. Where this document differs from `DESIGN.md` or `GAME_DESIGN.md`, it win
   a loop of black screens.
 - **Budgets.** Triangles and draw calls are those of Appendix A.7: "Low tier (phone)"
   on `low` (400 k triangles, 150 draw calls for the whole frame), the High ones on
-  `medium`, `high` and `ultra`. Memory on a phone:
+  `medium`, `high` and `ultra`, the last with 400 k instead of 350 k triangles in the
+  shadow pass, which reaches further there. Memory on a phone:
 
   | tier | `gpuMB` | heap + array buffers + WASM memory + `gpuMB` |
   |---|---|---|

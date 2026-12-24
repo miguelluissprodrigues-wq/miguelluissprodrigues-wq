@@ -2969,7 +2969,7 @@ High tier (mid-range laptop GPU, 1080p, 60 fps):
 
 - triangles ≤ 2.2 M in the main pass, ≤ 350 k in the shadow pass;
 - draw calls ≤ 450 main + ≤ 200 shadow + ≤ 25 post;
-- GPU memory ≤ 450 MB (`stats().gpuMB`);
+- GPU memory ≤ 520 MB (`stats().gpuMB`): 450 MB for the free-drive build of wave 2, and 70 MB for the systems of wave 3;
 - CPU ≤ 8 ms per frame for all systems, of which streaming ≤ 4 ms.
 
 High main-pass draw-call allocation (sum 450): terrain 12, buildings 30, flora 30,
@@ -2988,8 +2988,8 @@ far buildings 40 k, flora 40 k, streets 25 k, vehicles 50 k, characters 20 k, ot
 10 k.
 
 Medium must stay within the High budgets; ultra has no budget of its own on a computer.
-On a phone, `medium`, `high` and `ultra` keep the draw calls and triangles of High, and
-memory has limits of its own (`gpuMB` / heap, array buffers, WASM memory and `gpuMB`
+On a phone, `medium`, `high` and `ultra` keep the draw calls and triangles of High (`ultra`
+400 k in the shadow pass), and memory has limits of its own (`gpuMB` / heap, array buffers, WASM memory and `gpuMB`
 together): low 160 / 550 MB, medium 400 / 850, high 600 / 1,000, ultra 680 / 1,100. On
 every phone tier at most 14 MB are transferred before first play, the libraries not
 counted (`docs/PHONE.md` §1).
@@ -3055,4 +3055,4 @@ the publishing limit.**
 - A.3: post memory 75 MB. A.5: Low threshold 270 m², counts of the real data.
 
 **23 December 2026 — traffic and streets in the game.** 4.4: the reflection cube of the driven car. 5.9, 6.3 R5: kerbs are lowered at
-marked crossings; columns under bridges, masts of the railway and the floor of island platforms are solid. 6.1: contract of `traffic`. A.8: driving vehicles per tier.
+marked crossings; columns under bridges, masts of the railway and the floor of island platforms are solid. 6.1: contract of `traffic`. A.7: 520 MB on High on a computer. A.8: driving vehicles per tier.

@@ -44,3 +44,18 @@ test('a vehicle that goes through walls is solid for others, stands on the groun
   assert.deepEqual([c.collisionGroups(), c.solverGroups()], [collision, solver]);
   r.end();
 });
+
+test('more cars about than bodies: whoever is close to the player has one', async () => {
+  const AT = [40, -250];
+  const r = await trafficRig({ at: AT, quality: 'low' });
+  r.traffic.density(4);
+  let bad = 0; let looks = 0; let most = 0;
+  r.run(60, (i) => {
+    if (i < 1200 || i % 10) return;
+    most = Math.max(most, r.traffic.stats().real);
+    for (const c of r.traffic.carsNear(...AT, 18)) { looks++; if (!c.vehicle) bad++; }
+  });
+  assert.ok(most <= 14, `${most} bodies`);
+  assert.ok(looks > 20 && bad <= looks * 0.02, `${bad} of ${looks} looks at close ones without a body`);
+  r.end();
+});

@@ -14,9 +14,9 @@ then `__game.cmd['debugworld.show']('trees', false)`.
 |---|---|
 | `count()` | what is in the scene, see below |
 | `check()` → string[] | breaches of the hand-over (S5), tile-mask bits and slots that do not match; `[]` when all is well |
-| `plant(list \| null)` → number | puts single plants anywhere: `{ type, x, z, y?, scale = 1, turn = 0 (rad), variant = 0, tint = 0.5 }`, metres; replaces the former list; `null` removes it. A change of tier or density forgets it. Unknown types throw `RangeError` |
-| `press(list \| null)` | up to four things that press the grass down: `{ x, z, r, strength = 1 }`, metres; kept until the next call. Free places go to the nearest entries of `ctx.systems.vehicles.list` (2.5 m), so cars need no call; feet do |
-| `typeNames` | the 14 `treeSpecies` in the order of their ids, then the shrubs `lentisk broom hedge oleander pittosporum agave pricklyPear`, the clumps `clumpPine clumpGum clumpOak clumpScrub`, and the dressing `lavender aloe bedWarm bedCool weed litterDry litterViolet hedgeFace creeperIvy creeperMagenta` |
+| `plant(list \| null)` → number | puts single plants anywhere: `{ type, x, z, y?, scale = 1, turn = 0 (rad), variant = 0, tint = 0.5 }`, metres; replaces the former list; `null` removes it. A change of tier or density forgets it. `variant`: any whole number, taken modulo the variants of the type. A wrong entry (not an object, unknown type, a number that is not finite, `scale` ≤ 0, `tint` outside 0…1) throws `TypeError` or `RangeError` that names it, before anything changes |
+| `press(list \| null)` | up to four things that press the grass down: `{ x, z, r, strength = 1 }`, metres; kept until the next call; `r` > 0, `strength` 0…1. A wrong entry throws `TypeError` or `RangeError` at the call and the former list stays. Free places go to the vehicle the player drives (`followed`), then to the nearest entries of `ctx.systems.vehicles.list` (2.5 m each), so cars need no call; feet do |
+| `typeNames` | the 14 `treeSpecies` in the order of their ids, then the shrubs `lentisk broom hedge oleander pittosporum agave pricklyPear`, the clumps `clumpPine clumpGum clumpOak clumpScrub`, and the dressing `lavender aloe bedWarm bedCool weed litterDry litterViolet hedgeFace hedgeEnd creeperIvy creeperMagenta` |
 
 `count()` → `{ tiles, placed, wild, canopy, far` (instances in the pools)`, dropped` (instances for which a pool had
 no room)`, capacity, near, nearRadius, nearTriangles` (meshes of the usual level chosen for the last frame)`, close, closeRadius, closeTriangles` (the
@@ -44,7 +44,7 @@ Uses `gfx.tileMask` channel `flora`. Holds the stream (`flora.rebuild`) while it
 | placed trees | the whole LOD1 ring; they shrink away over its last 16 % | twigs within `close` (12 common species), mesh within `near`, impostor beyond |
 | wild trees and shrubs | LOD0 quadrants | the same; single trees give way to clumps over the last 50 m of the LOD0 radius |
 | clumps (8 trees, or 12 shrubs, in one impostor) | forest and scrub in the rest of the ring | impostor |
-| far clumps | forest beyond the ring, whole world, from the cover raster | impostor, hidden per tile by the mask |
+| far clumps | forest, and scrub on medium and above, beyond the ring, whole world, from the cover raster | impostor, hidden per tile by the mask |
 | dressing | LOD0 quadrants, within `dress.radius` | mesh only, shrinks away over the last 28 % |
 | ground cover: heath, dune plants, dry tufts | 10 m cells around the camera | crossed cards |
 | grass: lawn, garden, golf, meadow, forest, scrub | 3 m cells around the camera, medium and above | solid blades, 8 of 3 triangles in a tuft, no alpha test |
@@ -62,20 +62,26 @@ Uses `gfx.tileMask` channel `flora`. Holds the stream (`flora.rebuild`) while it
   thickness is the B channel of the atlas. The occlusion baked into the vertices darkens sky light fully and sunlight by 30 % of it.
 - **Bark**: an array of five tileable layers (`bark.js`: plates, ridges, mottled, rings, scars), 1.2 m a repeat, with relief. Low takes the bark
   cells of the leaf atlas. The normal frames come from derivatives; there are no tangents.
+- **Hedges**: `streets` draws the box, flora lays leaves on it. A piece is 1.28 m long and always as thick as the box (0.8 m); its cards lie 3 to 8 cm
+  outside the faces of the profile (`HEDGE_BOX` in `treegen.js`, the same numbers as in `streets/barriers.js`), with rows of their own along the
+  rim and on the top. `hedgeEnd` has its +x end dressed too. The height and slope of the hedge, and the length of a piece on a short segment, travel in the
+  tint of the instance (`shaped` in `walls.js`); at corners the pieces go on as far as the outer face does. If `streets` changes the box, `tests/unit/flora.walls.test.mjs` fails.
+- **Groups of dressing** (`group` in `species.js`): herbs, flowers, weeds and fallen leaves share one mesh and one call, both creepers another, both
+  hedge pieces a third. An instance shows the vertices of its own type, the others collapse; the counts of triangles include them.
 - **Impostors**: one card per plant that turns to the camera. Per variant two directions (mirrored for the other two) and two
   elevations (6° and 47°), colour (square root) and a two-channel normal, baked once per `init` in one target. Species with a bare
   stem (`split`) give it 30 % of the height of the cell and the crown the rest. The card is lit like everything else; its shadow is looked up
   at the crown's sunny side, not on the card, so that a tree behind a house is in shade. Sways with the wind.
-- **Shadows**: within `leafy.radius` a mesh of its own per variant (trunk, limbs, a third of the leaves: up to 400 triangles); beyond it proxies of 14
+- **Shadows**: within `leafy.radius` a mesh of its own per tree variant (trunk, limbs, a third of the leaves: up to 400 triangles), and one heap of leaves for all shrubs, stretched to their size; beyond it proxies of 14
   triangles, within the shadow distance + 20 m, shrubs within 60 m. Instances are there during the shadow pass only, the nearest first. Low: a
   soft leafy stain on the ground under the nearest 60 trees (`blobs`).
 - **Grass** takes its colour from the ground: `ground.js` draws `terrain.surfaceMaterial(name)` from above into a target of 384 × 256 px,
   one field per class, whenever the camera has moved 5 m. Blades are never thinner than 0.75 px, thin out and sink to nothing towards the radius, bend in the
   wind and lie down under vehicles and what `press()` names.
 - **Wind**: `uWind` bends plants by height squared and makes leaves flutter.
-- `preRender` creates no objects of its own unless new cells are planted.
+- `preRender` creates no objects of its own unless new cells are planted or more trees than ever before stand within `close`: their records are kept and used again.
 - Pools are instanced buffer geometries with two vec4 per instance (32 bytes; `scatter.js`), not `InstancedMesh`
-  (64 bytes and no room for the mode). They follow DESIGN 7 rule 2: one per (variant, LOD), world-global. A vertex of a plant takes 40 bytes.
+  (64 bytes and no room for the mode). They follow DESIGN 7 rule 2: one per (variant or group, LOD), world-global; the impostors take two, `flora.plants` (placed and wild) and `flora.clumps` (ring and far). A vertex of a plant takes 40 bytes. Umbrella pine, plane, jacaranda and eucalyptus have two variants, the others one.
 
 ## Where plants grow (`scatter.js`)
 
@@ -96,7 +102,8 @@ trees, 1.1 to 1.4 m for shrubs), of footprints, barriers, parking slots, props a
 - Scrub: a candidate per 4.6 m: lentisk, patches of flowering broom, a few small pines and olives. Dune: marram, creeping mats, few bushes.
 - Garden: along walls and houses (within 3 m) half of the candidates per 3.1 m, in groups of about 9 m of one kind; on the open lawn a few
   islands, else almost none. Agave and prickly pear in gardens below 45 m. None within 12 m of a tile border (`GARDEN_BORDER`), where houses of the next tile may stand.
-- Dressing (`dress`), from the barriers and trees of the tile: leaves on `hedge` barriers (`streets` draws the box), creepers over garden walls that border a garden,
+- Clumps: wood every 15 m, scrub (six shrubs, 4 to 5 m across) every 11 m in the ring; beyond it scrub every `farScrub` metres, larger, in the same patches.
+- Dressing (`dress`), from the barriers and trees of the tile: leaves on `hedge` barriers (`streets` draws the box), creepers over garden walls that border a garden, never over a gate (`gateStretches`: the `gatesOf` of `streets`),
   weeds at the foot of walls and fences, beds of lavender, aloe and flowers along the borders, fallen leaves under planes, oaks and gums, violet ones under jacarandas.
 - Meadow, dry ground: patches of broom and lentisk. Lawn and golf: no shrubs.
 
@@ -109,12 +116,14 @@ trees, 1.1 to 1.4 m for shrubs), of footprints, barriers, parking slots, props a
 | `near` (m), `nearTriangles` | 48, 30 k | 65, 320 k | 95, 650 k | 130, 1.1 M |
 | `close` (m), `closeTriangles` | none | 15, 60 k | 28, 190 k | 40, 300 k |
 | `wild`, `canopy` density | 0.45, 0.55 | 0.75, 0.8 | 1, 1 | 1.1, 1 |
-| `far` clump spacing (m) | 75 | 50 | 40 | 40 |
+| `far`, `farScrub` clump spacing (m) | 75, none | 50, 40 | 40, 30 | 40, 30 |
 | `casters`; `leafy` radius (m), triangles | none; `blobs` 60 | 1200; 25, 8 k | 2000; 45, 18 k | 2800; 60, 24 k |
 | ground cover: radius (m), tufts per 100 m² | 30, 16 | 34, 49 | 55, 100 | 70, 144 |
 | grass: radius (m), tufts per m² | none | 11, 11 | 18, 24 | 26, 24 |
 | `dress`: radius (m), density of beds, weeds and litter | 26, 0 | 32, 0.6 | 45, 1 | 60, 1 |
 | sway | no | yes | yes | yes |
+
+On a phone (`config.phone`) ultra has the numbers of high: DESIGN A.7 keeps its triangles and calls there.
 
 Medium, high and ultra share textures and meshes: only the pools are rebuilt between them.
 
@@ -149,18 +158,20 @@ apart. No GPU time has been measured: there is no GPU where the game is built.
 - Leaf cells are 256 px: from 2 m the edges of leaves are soft. 512 px would take 48 MB more.
 - Seen from right below, the pads of pine needles are still recognisable as cards.
 - The floor of a wood is the painted ground of `terrain` with thin grass: no needles, cones or fallen twigs.
-- Every leafy shadow mesh is a draw call per variant and cascade: up to 52 shadow calls in a street with many species.
+- Every leafy shadow mesh is a draw call per tree variant and cascade: @@SHADOW@@ shadow calls in a garden street with many species.
 - Creepers are the same three curtains side by side; they do not climb walls of buildings.
 - Meshes are culled for `ctx.camera`. Another camera (`requestSceneRender`) sees impostors only beyond the mesh radius and near
   plants only where the main camera sees them.
 - Jacaranda, broom and oleander are always in flower; there are no seasons.
-- Scrub has clumps in the ring only; beyond it, it is bare ground colour. Forest alone has a far representation.
+- On Low, scrub beyond the ring is bare ground colour. Where single shrubs give way to clumps (300 to 350 m) the scrub looks a little thinner from above.
+- There are no potted plants at doors (flora does not know the doors) and no `flora.hedge(segment)`: hedges are dressed from the tile data without a call.
+- From within half a metre the leaves of a hedge show as flat cards.
 - Hedge barriers belong to `streets`; flora puts leaves on them within `dress.radius`.
 - Triangle counts of ground cover include empty slots.
 
 ## Tests
 
-`tests/unit/flora.{slots,plants,scatter,system}.test.mjs`; `node tests/e2e/run.mjs flora`: `world` (positions, hand-over after every
+`tests/unit/flora.{slots,plants,scatter,walls,press,system}.test.mjs` (`walls`: hedge leaves and gates against what `streets` builds); `node tests/e2e/run.mjs flora`: `world` (positions, hand-over after every
 slice, leaks, tiers, one bake, commands), `rebuild` (changes in mid-build), `sheet` (contact sheet, and six trees from close by), `handover` (the area and brightness of a
-crown while its level changes, on pixels), `views` (twelve places of the real world with everything around them, budgets per tier; `FLORA_VIEWS`, `FLORA_TIER`, `FLORA_SIZE`,
-`FLORA_NAME`), `look` (fixture and real world, Low and High; about 20 minutes on the loaded build machine). Pictures: `tests/out/flora/`.
+crown while its level changes, on pixels), `views` (sixteen places of the real world with everything around them, budgets per tier, at most 30 calls; `FLORA_VIEWS`, `FLORA_TIER`, `FLORA_SIZE`,
+`FLORA_NAME`; `FLORA_PHONE=1` with `FLORA_TIER=ultra`: as a phone draws it, with the triangles of the whole frame), `look` (fixture and real world, Low and High; about 20 minutes on the loaded build machine). Pictures: `tests/out/flora/`.

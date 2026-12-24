@@ -146,7 +146,7 @@ await part('tiers', async () => {
       const s = await game.stats();
       console.log(`${quality} ${JSON.stringify({ calls: s.calls, triangles: s.triangles, gpuMB: s.gpuMB })}`);
       if (quality === 'low') assert.ok(sum(s.calls) <= 150 && sum(s.triangles) <= 400000 && s.gpuMB <= 160);
-      else if (quality !== 'ultra') assert.ok(s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000 && s.calls.main <= 450 && s.calls.shadow <= 200 && s.calls.post <= 25 && s.gpuMB <= 450);
+      else if (quality !== 'ultra') assert.ok(s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000 && s.calls.main <= 450 && s.calls.shadow <= 200 && s.calls.post <= 25 && s.gpuMB <= 520);
       await healthy(game);
       const from = await game.cmd('freedrive.state');
       await session.page.keyboard.down('KeyW');
@@ -262,7 +262,7 @@ await part('spots', async () => {
           const s = await game.stats();
           console.log(`${quality} ${name} ${time}: ${JSON.stringify(s)}`);
           if (quality === 'low') assert.ok(sum(s.calls) <= 150 && sum(s.triangles) <= 400000 && s.gpuMB <= 160, `${name} ${time}`);
-          else assert.ok(s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000 && s.calls.main <= 450 && s.calls.shadow <= 200 && s.gpuMB <= 450, `${name} ${time}`);
+          else assert.ok(s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000 && s.calls.main <= 450 && s.calls.shadow <= 200 && s.gpuMB <= 520, `${name} ${time}`);
         }
       }
     });

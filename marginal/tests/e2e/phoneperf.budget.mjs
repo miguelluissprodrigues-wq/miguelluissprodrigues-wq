@@ -13,10 +13,13 @@ await needData();
 const tiers = (process.env.PHONEPERF_TIER || 'low,medium,high,ultra').split(',');
 const HOURS = [13, 23.5];
 const TRANSFER_MB = 14;
-/** DESIGN A.7. On Low calls and triangles are those of the whole frame; the other tiers have limits by stage, and drives are held to their sums. */
+/**
+ * DESIGN A.7. On Low calls and triangles are those of the whole frame; the other tiers have limits by stage, and drives are held to
+ * their sums. `ultra` keeps those of High but for the shadow pass, which reaches further (320 m instead of 260).
+ */
 const HIGH = { 'main calls': 450, 'shadow calls': 200, 'post calls': 25, 'main triangles': 2.2e6, 'shadow triangles': 350000 };
 const LIMITS = {
-  low: { calls: 150, triangles: 400000 }, medium: HIGH, high: HIGH, ultra: HIGH,
+  low: { calls: 150, triangles: 400000 }, medium: HIGH, high: HIGH, ultra: { ...HIGH, 'shadow triangles': 400000 },
 };
 
 /** Drive towards a point for some seconds; draws now and then and keeps the largest numbers. */

@@ -319,7 +319,7 @@ export default function create(ctx) {
       hud.tick(rdt);
       if (!ctx.time.paused) whyFor = Math.max(0, whyFor - rdt);
       const { level, state } = machine; const { t } = ctx; let line = '';
-      if (level && whyFor > 0) line = t('heat.whyLine', { level, why: t('heat.why.' + why) });
+      if (level && whyFor > 0) { if (whyKey !== why || whyLevel !== level || whyFor > 5.9) { whyKey = why; whyLevel = level; whyLine = t('heat.whyLine', { level, why: t('heat.why.' + why) }); } line = whyLine; }
       else if (level && state === 'search' && machine.locked === null && !machine.floor) { const rate = HEAT.search[level] / (machine.hidden ? HEAT.hidden : HEAT.inside); const s = Math.max(1, Math.ceil(machine.bar * rate)); if (s !== secs || key !== level) { secs = s; key = level; ends = t(level > 2 ? 'heat.leave' : 'heat.hidden', { s }); } line = ends; } else if (level > 1 && state === 'seen') line = t('heat.seen');
       hud.reason(line); hud.place(rdt, ctx.time.paused || ctx.game.phase === 'title' || Boolean(systems.police?.arresting) || Boolean(ctx.game.cameraOwner === 'missions'));
       if (hud.confirm && ctx.input.pressed('confirm')) hud.confirm();
@@ -328,7 +328,8 @@ export default function create(ctx) {
 
     dispose() { started = false; faded?.(); faded = null; hud?.dispose(); hud = null; if (ctx.canvas) ctx.canvas.style.filter = ''; past.clear(); },
   };
-  let why = ''; let whyFor = 0; let secs = 0; let key = 0; let ends = '';
+  let why = ''; let whyFor = 0; let whyKey = ''; let whyLevel = 0; let whyLine = '';      // the line is made once, not every frame
+  let secs = 0; let key = 0; let ends = '';
   let fading = 0; let faded = null; let since = 0; let fed = '';
   return heat;
 }

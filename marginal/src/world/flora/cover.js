@@ -4,6 +4,7 @@
  * planted anew. Only the cells in view are drawn.
  */
 import { Vector3 } from 'three';
+import { hypot } from '../data/arena.js';
 import { Rings } from './pictures.js';
 import { StreamPool, grassGeometry, tuftGeometry } from './pools.js';
 
@@ -70,7 +71,7 @@ export class GroundCover {
           scratch.set((i + 0.5) * SIDE, (c.y0 + c.y1) / 2, (j + 0.5) * SIDE);
           if (inside(frustum, SIDE * 0.75 + 1 + (c.y1 - c.y0) / 2)) {
             want = 1;
-            this.slots[rings.add(Math.hypot(scratch.x - x, scratch.y - y, scratch.z - z))] = slot;
+            this.slots[rings.add(scratch.distanceTo(camera.position))] = slot;
           }
         }
         if (want !== shown[slot]) {
@@ -183,7 +184,7 @@ export class GrassField {
               c.ready = false;
               if (shown[slot] > 0) changed = true;
             }
-            if (left > 0 && Math.hypot(cx - x, cz - z) < radius + PATCH && this.gridAt(cx, cz) !== undefined) {
+            if (left > 0 && hypot(cx - x, cz - z) < radius + PATCH && this.gridAt(cx, cz) !== undefined) {
               left--;
               this._plant(c);
               changed = true;

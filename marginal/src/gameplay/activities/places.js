@@ -119,7 +119,7 @@ export function* candidates(ground, rule, me, rng) {
     return;
   }
   const c = world.ids.roadClass; const classes = new Set((rule.classes ?? ['primary', 'secondary', 'tertiary', 'unclassified', 'residential']).map((k) => c[k]));
-  const list = shuffled(roads.edgesNear(cx, cz, to).filter((e) => classes.has(roads.edges.cls[e]) && !(roads.edges.flags[e] & ground.lonely) && roads.isConnected(e) && (!rule.name || rule.name === roads.names?.[roads.edges.name[e]])), rng);
+  const list = shuffled(roads.edgesNear(cx, cz, to).filter((e) => classes.has(roads.edges.cls[e]) && !(roads.edges.flags[e] & ground.lonely) && roads.isConnected(e) && !/particular/i.test(roads.names?.[roads.edges.name?.[e]] ?? '') && (!rule.name || rule.name === roads.names?.[roads.edges.name[e]])), rng);
   if (rule.prefer) { const mine = (e) => (roads.names?.[roads.edges.name?.[e]] === rule.prefer ? 0 : 1); list.sort((p, q) => mine(p) - mine(q)); }
   for (const e of list) for (const dir of rng.next() < 0.5 ? [0, 1] : [1, 0]) {
     if (!roads.isPermitted(2 * e + dir)) continue; const L = roads.edges.length[e]; const s = rule.straight ? L / 2 + (rng.next() - 0.5) * Math.max(0, L - rule.straight - 14) : 6 + rng.next() * Math.max(0, L - 12);

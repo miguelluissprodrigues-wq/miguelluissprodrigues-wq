@@ -2,7 +2,9 @@
  * Road markings as flat convex polygons that lie exactly on the ground: shapes in the coordinates of the road
  * edge (`markShapes`), placed on the edge with mitred bends (`edgePoint`) and cut along the triangles of the 5 m
  * height field (`drape`), so that a decal is coplanar with the road and needs no lift to speak of. Three-free.
+ * Polygons lie in `temp` (`data/arena.js`): true until the next step of a job.
  */
+import { hypot, sort, temp } from '../data/arena.js';
 import { buildMarkOutline } from '../data/index.js';
 import { CODE, OPEN, rgb } from './writer.js';
 
@@ -30,6 +32,15 @@ export function dashes(type, s0, s1) {
   return out;
 }
 
+function box4(s0, o0, s1, o1, s2, o2, s3, o3) {
+  const l = temp.list(4);
+  l[0] = temp.two(s0, o0);
+  l[1] = temp.two(s1, o1);
+  l[2] = temp.two(s2, o2);
+  l[3] = temp.two(s3, o3);
+  return l;
+}
+
 /**
  * The convex shapes of a mark in edge coordinates, each a list of `[s, o]` corners.
  * @param {object} type entry of `classes.markType` (shape `line` or `band`)
@@ -38,14 +49,14 @@ export function dashes(type, s0, s1) {
  */
 export function markShapes(type, { s0, s1, o0, o1, dir }) {
   const out = [];
-  const rect = (a, b, p, q) => out.push([[a, p], [b, p], [b, q], [a, q]]);
+  const rect = (a, b, p, q) => out.push(box4(a, p, b, p, b, q, a, q));
   if (type.shape === 'line') {
     const at = (s) => (s1 > s0 ? o0 + ((o1 - o0) * (s - s0)) / (s1 - s0) : o0);
     const h = type.width / 2;
     for (const [a, b] of dashes(type, s0, s1)) {
       for (const side of type.double ? [-type.width, type.width] : [0]) {
         const [p, q] = [at(a) + side, at(b) + side];
-        out.push([[a, p - h], [b, q - h], [b, q + h], [a, p + h]]);
+        out.push(box4(a, p - h, b, q - h, b, q + h, a, p + h));
       }
     }
     return out;
@@ -112,7 +123,7 @@ export function edgePoint(world, edge, s, o, out) {
 
 /** Part of a convex polygon (flat list x, z, …) where `a·x + b·z <= c`. */
 export function clipHalf(poly, a, b, c) {
-  const out = [];
+  let count = 0;
   const n = poly.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {
     const x0 = poly[2 * j];
@@ -123,12 +134,19 @@ export function clipHalf(poly, a, b, c) {
     const d1 = a * x1 + b * z1 - c;
     if ((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {
       const t = d0 / (d0 - d1);
-      out.push(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t);
+      PART[count++] = x0 + (x1 - x0) * t;
+      PART[count++] = z0 + (z1 - z0) * t;
     }
-    if (d1 <= 0) out.push(x1, z1);
+    if (d1 <= 0) {
+      PART[count++] = x1;
+      PART[count++] = z1;
+    }
   }
+  const out = temp.flat(count);
+  for (let k = 0; k < count; k++) out[k] = PART[k];
   return out;
 }
+const PART = new Float64Array(1024);
 
 function areaOf(p) {
   let a = 0;
@@ -143,15 +161,20 @@ function areaOf(p) {
 export function drape(world, poly, emit) {
   const step = world.gridStep;
   const { xMin, zMin } = world.bounds;
-  let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
+  let x0 = Infinity;
+  let z0 = Infinity;
+  let x1 = -Infinity;
+  let z1 = -Infinity;
   for (let i = 0; i < poly.length; i += 2) {
     x0 = Math.min(x0, poly[i]);
     x1 = Math.max(x1, poly[i]);
     z0 = Math.min(z0, poly[i + 1]);
     z1 = Math.max(z1, poly[i + 1]);
   }
-  const [i0, i1] = [Math.floor((x0 - xMin) / step), Math.floor((x1 - xMin - 1e-6) / step)];
-  const [j0, j1] = [Math.floor((z0 - zMin) / step), Math.floor((z1 - zMin - 1e-6) / step)];
+  const i0 = Math.floor((x0 - xMin) / step);
+  const i1 = Math.floor((x1 - xMin - 1e-6) / step);
+  const j0 = Math.floor((z0 - zMin) / step);
+  const j1 = Math.floor((z1 - zMin - 1e-6) / step);
   for (let j = j0; j <= j1; j++) {
     const top = zMin + j * step;
     let row = j0 === j1 ? poly : clipHalf(clipHalf(poly, 0, -1, -top), 0, 1, top + step);
@@ -161,7 +184,7 @@ export function drape(world, poly, emit) {
       const cell = i0 === i1 ? row : clipHalf(clipHalf(row, -1, 0, -left), 1, 0, left + step);
       if (cell.length < 6) continue;
       const diagonal = left + top + step;
-      for (const side of [1, -1]) {
+      for (let side = 1; side > -2; side -= 2) {
         const part = clipHalf(cell, side, side, side * diagonal);
         if (part.length >= 6 && Math.abs(areaOf(part)) > 1e-4) emit(part);
       }
@@ -175,32 +198,49 @@ const normal = [0, 1, 0];
  * Paint a convex polygon on the ground. `height(x, z)`: surface instead of the terrain (decks). `coarse`: not cut along
  * the ground, for Low; keep such polygons short.
  */
-export function paint(w, world, poly, { height = null, lift = LIFT, coarse = false } = {}) {
+export function paint(w, world, poly, { height = null, lift = LIFT, coarse = false } = PLAIN) {
   w.frame = poly.frame || null;
-  const put = (part) => {
-    let cx = 0;
-    let cz = 0;
-    const n = part.length / 2;
-    for (let i = 0; i < part.length; i += 2) {
-      cx += part[i] / n;
-      cz += part[i + 1] / n;
-    }
-    if (height) normal.splice(0, 3, 0, 1, 0);
-    else world.normalAt(cx, cz, normal);
-    const first = w.n;
-    for (let i = 0; i < part.length; i += 2) {
-      const y = height ? height(part[i], part[i + 1]) : world.heightAt(part[i], part[i + 1]);
-      w.vertex(part[i], y + lift, part[i + 1], normal[0], normal[1], normal[2]);
-    }
-    const up = areaOf(part) < 0;                    // z points south: clockwise in x, z is up
-    for (let i = 2; i < n; i++) {
-      if (up) w.triangle(first, first + i - 1, first + i);
-      else w.triangle(first, first + i, first + i - 1);
-    }
-  };
-  if (height || coarse) put(poly);
-  else drape(world, poly, put);
+  if (height || coarse) paintPart(w, world, poly, height, lift);
+  else {
+    BRUSH.w = w;
+    BRUSH.world = world;
+    BRUSH.lift = lift;
+    drape(world, poly, stroke);
+  }
   w.frame = null;
+}
+const PLAIN = {};
+const BRUSH = { w: null, world: null, lift: 0.5 };
+const stroke = (part) => paintPart(BRUSH.w, BRUSH.world, part, null, BRUSH.lift);
+
+/** A polygon in one plane. */
+function paintPart(w, world, part, height, lift) {
+  let cx = 0;
+  let cz = 0;
+  const n = part.length / 2;
+  for (let i = 0; i < part.length; i += 2) {
+    cx += part[i] / n;
+    cz += part[i + 1] / n;
+  }
+  if (height) {
+    normal[0] = normal[2] = 0;
+    normal[1] = 1;
+  } else world.normalAt(cx, cz, normal);
+  const first = w.n;
+  const { point: p } = w;
+  p[3] = normal[0]; p[4] = normal[1]; p[5] = normal[2];
+  p[6] = p[7] = 0;
+  for (let i = 0; i < part.length; i += 2) {
+    p[0] = part[i];
+    p[1] = (height ? height(part[i], part[i + 1]) : world.heightAt(part[i], part[i + 1])) + lift;
+    p[2] = part[i + 1];
+    w.put(p);
+  }
+  const up = areaOf(part) < 0;                      // z points south: clockwise in x, z is up
+  for (let i = 2; i < n; i++) {
+    if (up) w.triangle(first, first + i - 1, first + i);
+    else w.triangle(first, first + i, first + i - 1);
+  }
 }
 
 const one = {
@@ -238,11 +278,17 @@ export function ears(p) {
   return out;
 }
 
+const NONE = [];
+
 /** Vertices of the edge strictly inside a stretch: a painted polygon is cut there so that it follows the bend. */
 function bends(world, edge, a, b) {
   const { vertStart, cum } = world.roads.edges;
-  const out = [];
-  for (let v = vertStart[edge] + 1; v < vertStart[edge + 1] - 1; v++) if (cum[v] > a + 1e-3 && cum[v] < b - 1e-3) out.push(cum[v]);
+  let out = NONE;
+  for (let v = vertStart[edge] + 1; v < vertStart[edge + 1] - 1; v++) {
+    if (!(cum[v] > a + 1e-3 && cum[v] < b - 1e-3)) continue;
+    if (out === NONE) out = [];
+    out.push(cum[v]);
+  }
   return out;
 }
 
@@ -270,57 +316,95 @@ function straightFrame(world, edge, s0, s1) {
  * others the line goes on in another piece. `place(s, o)` → world x, z.
  */
 function frameOf([c0, c1, c2, c3], t0, t1, place, ends) {
-  const a = [(c0[0] + c3[0]) / 2, (c0[1] + c3[1]) / 2];
-  const b = [(c1[0] + c2[0]) / 2, (c1[1] + c2[1]) / 2];
-  const at = (t) => place(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
-  const [x, z] = at(t0);
-  const [x1, z1] = at(t1);
-  const l = Math.hypot(x1 - x, z1 - z) || 1;
-  const whole = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  return {
-    x, z, dx: (x1 - x) / l, dz: (z1 - z) / l,
-    d0: ends[0] ? t0 * whole : OPEN, d1: ends[1] ? l + (1 - t1) * whole : Infinity, half: Math.hypot(c3[0] - c0[0], c3[1] - c0[1]) / 2,
-  };
+  const ax = (c0[0] + c3[0]) / 2;
+  const ao = (c0[1] + c3[1]) / 2;
+  const bx = (c1[0] + c2[0]) / 2;
+  const bo = (c1[1] + c2[1]) / 2;
+  const p = place(ax + (bx - ax) * t0, ao + (bo - ao) * t0);
+  const q = place(ax + (bx - ax) * t1, ao + (bo - ao) * t1);
+  const l = hypot(q[0] - p[0], q[1] - p[1]) || 1;
+  const whole = hypot(bx - ax, bo - ao);
+  return frame(
+    p[0], p[1], (q[0] - p[0]) / l, (q[1] - p[1]) / l,
+    ends[0] ? t0 * whole : OPEN, ends[1] ? l + (1 - t1) * whole : Infinity, hypot(c3[0] - c0[0], c3[1] - c0[1]) / 2,
+  );
 }
+
+const FRAME = sort(() => ({ x: 0.5, z: 0.5, dx: 0.5, dz: 0.5, d0: 0.5, d1: 0.5, half: 0.5 }));
+function frame(x, z, dx, dz, d0, d1, half) {
+  const f = temp.of(FRAME);
+  f.x = x;
+  f.z = z;
+  f.dx = dx;
+  f.dz = dz;
+  f.d0 = d0;
+  f.d1 = d1;
+  f.half = half;
+  return f;
+}
+/** Four corners with the frame of the box they belong to. */
+const BAR = sort(() => Object.assign([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], { frame: null }));
+
+const CUT = [false, false];
+const HEAD = [true, false];
+const TAIL = [false, true];
+const WHOLE = [true, true];
 
 /** Which ends of the piece of a line are ends of a dash, and not cuts between records or steps, where the paint goes on. */
 function dashEnds(type, a, b) {
   const period = type.dash > 0 ? type.dash + type.gap : 0;
-  if (!period) return [false, false];
+  if (!period) return CUT;
   const k = Math.floor(a / period + 1e-6) * period;
-  return [Math.abs(a - k) < 1e-6, Math.abs(b - k - type.dash) < 1e-6];
+  const first = Math.abs(a - k) < 1e-6;
+  const last = Math.abs(b - k - type.dash) < 1e-6;
+  return first ? (last ? WHOLE : HEAD) : last ? TAIL : CUT;
+}
+
+const PIECE = sort(() => ({ s0: 0.5, s1: 0.5, o0: 0.5, o1: 0.5, dir: 0 }));
+function pieceOf(marks, i) {
+  const m = temp.of(PIECE);
+  m.s0 = marks.s0[i];
+  m.s1 = marks.s1[i];
+  m.o0 = marks.o0[i];
+  m.o1 = marks.o1[i];
+  m.dir = marks.dir[i];
+  return m;
 }
 
 /**
  * The convex world polygons (flat x, z lists) of mark i. Those of a line, a bar or a stroke have a `frame`, the box they
- * are part of (`Writer.frame`): the shader keeps it at least a pixel wide. `coarse`: curves in fewer pieces.
+ * are part of (`Writer.frame`): the shader keeps it at least a pixel wide. `coarse`: curves in fewer pieces. `piece`: another
+ * stretch than that of the record, `{ s0, s1, o0, o1, dir }`.
  */
-export function markPolygons(world, marks, i, coarse = false) {
+export function markPolygons(world, marks, i, coarse = false, piece = null) {
   const type = world.classes.markType[marks.type[i]];
   const edge = marks.edge[i];
   const out = [];
   if (type.shape === 'symbol') {
     const o = one.marks;
-    for (const k of Object.keys(o)) o[k][0] = marks[k][i];
+    for (const k of Object.keys(o)) o[k][0] = piece && k in piece ? piece[k] : marks[k][i];
     const line = buildMarkOutline(one, 0, world, 1e3);
     const p = [];
     for (let k = 0; k < line.length; k += 3) p.push(line[k], line[k + 2]);
     for (const [a, b, c] of ears(p)) out.push([p[2 * a], p[2 * a + 1], p[2 * b], p[2 * b + 1], p[2 * c], p[2 * c + 1]]);
     return out;
   }
-  const m = { s0: marks.s0[i], s1: marks.s1[i], o0: marks.o0[i], o1: marks.o1[i], dir: marks.dir[i] };
+  const m = piece || pieceOf(marks, i);
   if (type.shape === 'line') return linePolygons(world, type, edge, m, coarse, out);
   const length = world.roads.edges.length[edge];
-  const at = [0, 0];
-  const frame = type.shape === 'band' && type.name !== 'busBox' ? straightFrame(world, edge, m.s0, m.s1) : null;
+  const at = temp.two(0, 0);
+  const straight = type.shape === 'band' && type.name !== 'busBox' ? straightFrame(world, edge, m.s0, m.s1) : null;
   for (const shape of markShapes(type, m)) {
-    const flat = shape.flat();
+    const flat = temp.flat(2 * shape.length);
+    for (let k = 0; k < shape.length; k++) {
+      flat[2 * k] = shape[k][0];
+      flat[2 * k + 1] = shape[k][1];
+    }
     const box = shape.length === 4;
-    const ends = [true, true];
-    if (frame) {
+    if (straight) {
       const p = [];
-      for (let k = 0; k < flat.length; k += 2) p.push(...frame(flat[k], flat[k + 1]));
-      if (box) p.frame = frameOf(shape, 0, 1, frame, ends);
+      for (let k = 0; k < flat.length; k += 2) p.push(...straight(flat[k], flat[k + 1]));
+      if (box) p.frame = frameOf(shape, 0, 1, straight, WHOLE);
       out.push(p);
       continue;
     }
@@ -330,23 +414,30 @@ export function markPolygons(world, marks, i, coarse = false) {
       lo = Math.min(lo, flat[k]);
       hi = Math.max(hi, flat[k]);
     }
-    const cuts = [Math.max(0, lo), ...bends(world, edge, lo, hi), Math.min(length, hi)];
+    const inner = bends(world, edge, lo, hi);
+    const cuts = temp.flat(inner.length + 2);
+    cuts[0] = Math.max(0, lo);
+    for (let k = 0; k < inner.length; k++) cuts[k + 1] = inner[k];
+    cuts[cuts.length - 1] = Math.min(length, hi);
     for (let k = 1; k < cuts.length; k++) {
       const part = cuts.length === 2 ? flat : between(flat, cuts[k - 1], cuts[k]);
       if (part.length < 6) continue;
-      const p = [];
+      const p = part.length === 8 ? temp.of(BAR) : temp.flat(part.length);
+      p.frame = null;
       for (let j = 0; j < part.length; j += 2) {
         // Corners of a cut lie on the vertex of the edge exactly, where the offset is mitred.
         let s = part[j];
-        for (const c of cuts) if (Math.abs(c - s) < 1e-6) s = c;
+        for (let c = 0; c < cuts.length; c++) if (Math.abs(cuts[c] - s) < 1e-6) s = cuts[c];
         edgePoint(world, edge, s, part[j + 1], at);
-        p.push(at[0], at[1]);
+        p[j] = at[0];
+        p[j + 1] = at[1];
       }
       if (box) {
-        const [sa, sb] = [(shape[0][0] + shape[3][0]) / 2, (shape[1][0] + shape[2][0]) / 2];
+        const sa = (shape[0][0] + shape[3][0]) / 2;
+        const sb = (shape[1][0] + shape[2][0]) / 2;
         const share = (s) => Math.max(0, Math.min(1, (s - sa) / (sb - sa)));
-        const place = (s, o) => edgePoint(world, edge, s, o, [0, 0]);
-        p.frame = frameOf(shape, share(cuts[k - 1]), share(cuts[k]), place, ends);
+        const place = (s, o) => edgePoint(world, edge, s, o, temp.two(0, 0));
+        p.frame = frameOf(shape, share(cuts[k - 1]), share(cuts[k]), place, WHOLE);
       }
       out.push(p);
     }
@@ -375,7 +466,8 @@ const CUTS = [[0], [-0.6, 0.6], [-1, -0.4, 0.4, 1]];
 /** The curve through interior vertex v of an edge: metres on either side of it, or 0. */
 function curveAt(edges, v) {
   const { xz, cum } = edges;
-  const [l0, l1] = [cum[v] - cum[v - 1], cum[v + 1] - cum[v]];
+  const l0 = cum[v] - cum[v - 1];
+  const l1 = cum[v + 1] - cum[v];
   dirA[0] = (xz[2 * v] - xz[2 * v - 2]) / l0; dirA[1] = (xz[2 * v + 1] - xz[2 * v - 1]) / l0;
   dirB[0] = (xz[2 * v + 2] - xz[2 * v]) / l1; dirB[1] = (xz[2 * v + 3] - xz[2 * v + 1]) / l1;
   const turn = Math.abs(Math.atan2(dirA[0] * dirB[1] - dirA[1] * dirB[0], dirA[0] * dirB[0] + dirA[1] * dirB[1]));
@@ -397,8 +489,9 @@ export function linePoint(world, edge, s, out) {
     const t = (u + d) / (2 * d);
     out[0] = xz[2 * v] - dirA[0] * d * (1 - t) * (1 - t) + dirB[0] * d * t * t;
     out[1] = xz[2 * v + 1] - dirA[1] * d * (1 - t) * (1 - t) + dirB[1] * d * t * t;
-    const [dx, dz] = [dirA[0] * (1 - t) + dirB[0] * t, dirA[1] * (1 - t) + dirB[1] * t];
-    const l = Math.hypot(dx, dz) || 1;
+    const dx = dirA[0] * (1 - t) + dirB[0] * t;
+    const dz = dirA[1] * (1 - t) + dirB[1] * t;
+    const l = hypot(dx, dz) || 1;
     out[2] = -dz / l; out[3] = dx / l;
     return out;
   }
@@ -433,7 +526,11 @@ const L = [0, 0, 0, 0];
 function innerOffset(world, edge, s, o, beside) {
   const { roads } = world;
   const { edges } = roads;
-  const [x, z, nx, nz] = linePoint(world, edge, s, L);
+  linePoint(world, edge, s, L);
+  const x = L[0];
+  const z = L[1];
+  const nx = L[2];
+  const nz = L[3];
   const side = Math.sign(o);
   let most = Math.abs(o);
   for (const e of beside) {
@@ -458,51 +555,109 @@ function innerOffset(world, edge, s, o, beside) {
   return side * Math.max(LEAST, Math.min(most, Math.abs(o)));
 }
 
+/** A place along a painted line: metres along the edge, offset, point and normal there. */
+const POST = sort(() => ({ s: 0.5, o: 0.5, x: 0.5, z: 0.5, nx: 0.5, nz: 0.5 }));
+const STOPS = { at: new Float64Array(256), n: 0 };
+/** Into its place, equals in order. */
+function stop(s) {
+  if (STOPS.n === STOPS.at.length) {
+    const more = new Float64Array(2 * STOPS.n);
+    more.set(STOPS.at);
+    STOPS.at = more;
+  }
+  const { at } = STOPS;
+  let k = STOPS.n++;
+  for (; k && at[k - 1] > s; k--) at[k] = at[k - 1];
+  at[k] = s;
+}
+const inBetween = (s, a, b) => s > a + 1e-3 && s < b - 1e-3;
+
 /** The polygons of a painted line, bar by bar: see `markPolygons`. */
 function linePolygons(world, type, edge, m, coarse, out) {
-  const { edges } = world.roads;
-  const { vertStart, cum, length } = edges;
-  const beside = type.name === 'edgeLine' ? besideOf(world, edge) : [];
-  const half = type.width / 2;
-  const plain = (s) => (m.s1 > m.s0 ? m.o0 + ((m.o1 - m.o0) * (s - m.s0)) / (m.s1 - m.s0) : m.o0);
-  for (const [from, to] of dashes(type, m.s0, m.s1)) {
-    const [a, b] = [Math.max(0, from), Math.min(length[edge], to)];
-    if (!(b > a)) continue;
-    const cuts = [a, b];
-    const cut = (s) => { if (s > a + 1e-3 && s < b - 1e-3) cuts.push(s); };
-    for (let v = Math.max(world.roads.segmentAt(edge, Math.max(0, a - CURVE)), vertStart[edge] + 1); v < vertStart[edge + 1] - 1 && cum[v] < b + CURVE; v++) {
-      const d = curveAt(edges, v);
-      if (!d) { cut(cum[v]); continue; }
-      const n = (bend > 0.1 ? 1 : 0) + (bend > 0.24 ? 1 : 0);
-      for (const t of CUTS[coarse ? n >> 1 : n]) cut(cum[v] + t * d);
-    }
-    if (beside.length && b - a > LOOK) for (let s = (Math.floor(a / LOOK) + 1) * LOOK; s < b; s += LOOK) cut(s);
-    cuts.sort((p, q) => p - q);
-    const row = cuts.map((s) => [s, beside.length ? innerOffset(world, edge, s, plain(s), beside) : plain(s), ...linePoint(world, edge, s, L)]);
-    // A look at the other carriageway that found nothing new is no reason for a cut.
-    for (let k = row.length - 2; k > 0 && beside.length; k--) {
-      const [p, r, q] = [row[k - 1], row[k], row[k + 1]];
-      if (r[0] % LOOK) continue;
-      const t = (r[0] - p[0]) / (q[0] - p[0]);
-      const o = p[1] + (q[1] - p[1]) * t;
-      if (Math.hypot(p[2] + (q[2] - p[2]) * t - r[2], p[3] + (q[3] - p[3]) * t - r[3]) < 0.02 && Math.abs(o - r[1]) < 0.02) row.splice(k, 1);
-    }
-    const ends = dashEnds(type, from, to);
-    for (const side of type.double ? [-type.width, type.width] : [0]) {
-      for (let k = 1; k < row.length; k++) {
-        const [p, q] = [row[k - 1], row[k]];
-        if (q[0] - p[0] < 1e-3) continue;
-        const at = (r, o) => [r[2] + r[4] * (r[1] + side + o), r[3] + r[5] * (r[1] + side + o)];
-        const poly = [...at(p, -half), ...at(q, -half), ...at(q, half), ...at(p, half)];
-        const [x, z] = at(p, 0);
-        const [x1, z1] = at(q, 0);
-        const l = Math.hypot(x1 - x, z1 - z) || 1;
-        poly.frame = { x, z, dx: (x1 - x) / l, dz: (z1 - z) / l, d0: ends[0] ? p[0] - a : OPEN, d1: ends[1] ? l + b - q[0] : Infinity, half };
-        out.push(poly);
-      }
-    }
+  const period = type.dash > 0 ? type.dash + type.gap : 0;
+  if (!period) {
+    if (m.s1 > m.s0) barPolygons(world, type, edge, m, m.s0, m.s1, coarse, out);
+    return out;
+  }
+  for (let k = Math.floor(m.s0 / period); k * period < m.s1; k++) {                    // as `dashes`
+    const a = Math.max(m.s0, k * period);
+    const b = Math.min(m.s1, k * period + type.dash);
+    if (b - a > 0.05) barPolygons(world, type, edge, m, a, b, coarse, out);
   }
   return out;
+}
+
+function barPolygons(world, type, edge, m, from, to, coarse, out) {
+  const { edges } = world.roads;
+  const { vertStart, cum, length } = edges;
+  const beside = type.name === 'edgeLine' ? besideOf(world, edge) : NONE;
+  const half = type.width / 2;
+  const a = Math.max(0, from);
+  const b = Math.min(length[edge], to);
+  if (!(b > a)) return;
+  STOPS.n = 0;
+  stop(a);
+  stop(b);
+  for (let v = Math.max(world.roads.segmentAt(edge, Math.max(0, a - CURVE)), vertStart[edge] + 1); v < vertStart[edge + 1] - 1 && cum[v] < b + CURVE; v++) {
+    const d = curveAt(edges, v);
+    if (!d) {
+      if (inBetween(cum[v], a, b)) stop(cum[v]);
+      continue;
+    }
+    const n = (bend > 0.1 ? 1 : 0) + (bend > 0.24 ? 1 : 0);
+    const cuts = CUTS[coarse ? n >> 1 : n];
+    for (let k = 0; k < cuts.length; k++) if (inBetween(cum[v] + cuts[k] * d, a, b)) stop(cum[v] + cuts[k] * d);
+  }
+  if (beside.length && b - a > LOOK) for (let s = (Math.floor(a / LOOK) + 1) * LOOK; s < b; s += LOOK) if (inBetween(s, a, b)) stop(s);
+  const row = temp.list(STOPS.n);
+  for (let k = 0; k < row.length; k++) {
+    const s = STOPS.at[k];
+    const r = row[k] = temp.of(POST);
+    const plain = m.s1 > m.s0 ? m.o0 + ((m.o1 - m.o0) * (s - m.s0)) / (m.s1 - m.s0) : m.o0;
+    r.s = s;
+    r.o = beside.length ? innerOffset(world, edge, s, plain, beside) : plain;
+    linePoint(world, edge, s, L);
+    r.x = L[0];
+    r.z = L[1];
+    r.nx = L[2];
+    r.nz = L[3];
+  }
+  // A look at the other carriageway that found nothing new is no reason for a cut.
+  let count = row.length;
+  for (let k = count - 2; k > 0 && beside.length; k--) {
+    const p = row[k - 1];
+    const r = row[k];
+    const q = row[k + 1];
+    if (r.s % LOOK) continue;
+    const t = (r.s - p.s) / (q.s - p.s);
+    const o = p.o + (q.o - p.o) * t;
+    if (!(hypot(p.x + (q.x - p.x) * t - r.x, p.z + (q.z - p.z) * t - r.z) < 0.02 && Math.abs(o - r.o) < 0.02)) continue;
+    count--;
+    for (let j = k; j < count; j++) row[j] = row[j + 1];
+  }
+  const ends = dashEnds(type, from, to);
+  for (let line = 0; line < (type.double ? 2 : 1); line++) {
+    const side = type.double ? (line ? type.width : -type.width) : 0;
+    for (let k = 1; k < count; k++) {
+      const p = row[k - 1];
+      const q = row[k];
+      if (q.s - p.s < 1e-3) continue;
+      const poly = temp.of(BAR);
+      for (let c = 0; c < 4; c++) {
+        const r = c === 0 || c === 3 ? p : q;
+        const o = r.o + side + (c < 2 ? -half : half);
+        poly[2 * c] = r.x + r.nx * o;
+        poly[2 * c + 1] = r.z + r.nz * o;
+      }
+      const x = p.x + p.nx * (p.o + side);
+      const z = p.z + p.nz * (p.o + side);
+      const x1 = q.x + q.nx * (q.o + side);
+      const z1 = q.z + q.nz * (q.o + side);
+      const l = hypot(x1 - x, z1 - z) || 1;
+      poly.frame = frame(x, z, (x1 - x) / l, (z1 - z) / l, ends[0] ? p.s - a : OPEN, ends[1] ? l + b - q.s : Infinity, half);
+      out.push(poly);
+    }
+  }
 }
 
 const hit = [0, 0, 0];
@@ -534,6 +689,7 @@ export function buildMark(w, world, marks, i, coarse = false) {
  * step paints at most `LONG` metres of a line.
  */
 export function* markSteps(w, world, marks, i, coarse = false) {
+  temp.reset();
   const type = world.classes.markType[marks.type[i]];
   w.look(CODE.MARK, type.name === 'busBox' ? YELLOW : LINE, i * 37);
   const edge = marks.edge[i];
@@ -547,26 +703,28 @@ export function* markSteps(w, world, marks, i, coarse = false) {
   const line = type.shape === 'line';
   const step = !line ? 1e3 : deck || coarse ? 4 : LONG;
   const reach = type.shape === 'symbol' ? type.width / 2 : 0;
-  const part = { type: marks.type, edge: marks.edge, dir: marks.dir };
   const [s0, s1] = [marks.s0[i], marks.s1[i]];
   const pieces = Math.max(1, Math.ceil((s1 - s0) / step));
   const rest = Math.ceil(LONG / step);
   for (let k = 0; k < pieces; k++) {
     if (k && k % rest === 0) yield;
+    temp.reset();
     const a = s0 + ((s1 - s0) * k) / pieces;
     const b = s0 + ((s1 - s0) * (k + 1)) / pieces;
     const o = (s) => (line && s1 > s0 ? marks.o0[i] + ((marks.o1[i] - marks.o0[i]) * (s - s0)) / (s1 - s0) : 0);
-    const own = (v) => ({ [i]: v });
-    part.s0 = own(a);
-    part.s1 = own(b);
-    part.o0 = line ? own(o(a)) : marks.o0;
-    part.o1 = line ? own(o(b)) : marks.o1;
+    const part = pieceOf(marks, i);
+    part.s0 = a;
+    part.s1 = b;
+    if (line) {
+      part.o0 = o(a);
+      part.o1 = o(b);
+    }
     if (!deck) {
-      for (const p of markPolygons(world, part, i, coarse)) paint(w, world, p, coarse ? { lift: COARSE_LIFT, coarse } : {});
+      for (const p of markPolygons(world, marks, i, coarse, part)) paint(w, world, p, coarse ? { lift: COARSE_LIFT, coarse } : undefined);
       continue;
     }
     const height = deckHeight(world, edge, Math.max(0, a - reach), Math.min(world.roads.edges.length[edge], Math.max(b + reach, a + 0.5)));
-    for (const p of markPolygons(world, part, i)) paint(w, world, p, { height });
+    for (const p of markPolygons(world, marks, i, false, part)) paint(w, world, p, { height });
   }
 }
 
@@ -577,6 +735,7 @@ export function* markSteps(w, world, marks, i, coarse = false) {
 export function* buildBays(w, world, p, q, coarse = false) {
   const seen = new Set();
   for (let i = p.qStart[q]; i < p.qStart[q + 1]; i++) {
+    temp.reset();
     const kind = world.classes.parkingKind[p.kind[i]];
     if (!kind.marked) continue;
     const [x, y, z] = [p.xz[2 * i], p.y[i], p.xz[2 * i + 1]];

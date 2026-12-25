@@ -8,17 +8,30 @@
  *           scale: number, offset: number }} grid
  * @param {Uint16Array} heightGrid value v at i + j·w; metres = v·scale + offset
  * @param {Uint8Array} coverGrid surface id at the same index
- * @returns {{ heightAt: Function, normalAt: Function, coverAt: Function }}
+ * @returns {{ heightAt: Function, heightOf: Function, normalAt: Function, coverAt: Function }}
  */
 export function createHeightField(grid, heightGrid, coverGrid) {
   const { xMin, zMin, step, w, h, scale, offset } = grid;
   const iMax = w - 2;
   const jMax = h - 2;
 
+  const asked = new Float64Array(3);
+
   /** Exact height of the triangulated terrain, metres; clamped to the world rectangle. */
   function heightAt(x, z) {
-    const fx = (x - xMin) / step;
-    const fz = (z - zMin) / step;
+    asked[0] = x;
+    asked[2] = z;
+    heightOf(asked);
+    return asked[1];
+  }
+
+  /**
+   * `heightAt` for loops that ask thousands of times a frame: of p = [x, y, z] (a typed array) it sets y. Numbers with a fraction that a function takes or
+   * gives one by one are objects for the garbage collector.
+   */
+  function heightOf(p) {
+    const fx = (p[0] - xMin) / step;
+    const fz = (p[2] - zMin) / step;
     let i = Math.floor(fx);
     let j = Math.floor(fz);
     i = i < 0 ? 0 : i > iMax ? iMax : i;
@@ -27,15 +40,16 @@ export function createHeightField(grid, heightGrid, coverGrid) {
     let v = fz - j;
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     v = v < 0 ? 0 : v > 1 ? 1 : v;
-    const p = i + j * w;
-    const h10 = heightGrid[p + 1] * scale + offset;
-    const h01 = heightGrid[p + w] * scale + offset;
+    const k = i + j * w;
+    const h10 = heightGrid[k + 1] * scale + offset;
+    const h01 = heightGrid[k + w] * scale + offset;
     if (u + v <= 1) {
-      const h00 = heightGrid[p] * scale + offset;
-      return h00 + u * (h10 - h00) + v * (h01 - h00);
+      const h00 = heightGrid[k] * scale + offset;
+      p[1] = h00 + u * (h10 - h00) + v * (h01 - h00);
+      return;
     }
-    const h11 = heightGrid[p + w + 1] * scale + offset;
-    return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+    const h11 = heightGrid[k + w + 1] * scale + offset;
+    p[1] = h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
   }
 
   /** Unit normal of the same triangle, written to `out`. */
@@ -78,5 +92,5 @@ export function createHeightField(grid, heightGrid, coverGrid) {
     return coverGrid[i + j * w];
   }
 
-  return { heightAt, normalAt, coverAt };
+  return { heightAt, heightOf, normalAt, coverAt };
 }

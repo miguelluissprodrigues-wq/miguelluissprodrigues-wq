@@ -201,12 +201,13 @@ const parts = {
       await page.click('#card .sheet [data-id=back]');
       assert.ok(await page.evaluate(() => localStorage.getItem('marginal.save.auto')));
       await page.click('#card-menu [data-id=newGame]');
-      // With `save` the running game begins anew: nothing is loaded again, and he plays.
-      await page.evaluate(() => { window.stillHere = true; });
-      await page.click('#card .sheet [data-id=newYes]');
-      await page.waitForFunction(() => window.__game.ctx.game.phase === 'play');
-      assert.equal(await page.evaluate(() => window.stillHere), true, 'the same page');
-      assert.equal(await page.evaluate(() => localStorage.getItem('marginal.core.newGame')), null);
+      await Promise.all([page.waitForEvent('load'), page.click('#card .sheet [data-id=newYes]')]);
+      await page.waitForFunction(() => window.__game && window.__game.ctx.game.phase === 'title');
+      assert.equal(await page.textContent('#card-menu li:first-child button'), 'Play');
+      assert.match(await page.textContent('#card-status'), /New game ready/);
+      assert.deepEqual(await faults(frame), []);
+      await shot('new-game-ready');
+      assert.equal(await page.evaluate(() => localStorage.getItem('marginal.core.newGame')), null, 'said once');
       assert.equal(await page.evaluate(() => localStorage.getItem('marginal.save.auto')), null);
     });
   },

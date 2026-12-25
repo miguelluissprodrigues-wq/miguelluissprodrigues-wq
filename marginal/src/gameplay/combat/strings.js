@@ -24,7 +24,7 @@ export const STRINGS = {
     how: 'Como disparar', howNote: 'Mostra outra vez o cartão com os comandos.',
     lesson: {
       title: 'Está armado', ride: 'Disparar pela janela', close: 'Fechar', draw: { touch: 'Escolher arma', keys: 'Sacar, arma seguinte' }, aim: { touch: 'Apontar e baixar', keys: 'Manter para apontar' },
-      fire: { touch: 'Manter: fogo. Deslizar: mira', keys: 'Disparar' }, reload: { touch: 'Recarregar', keys: 'Recarregar' },
+      fire: { touch: 'Fogo. Deslizar: mira', keys: 'Disparar' }, reload: { touch: 'Recarregar', keys: 'Recarregar' },
     },
     say: { guard: 'Ei! O que é que anda aqui a fazer?', yield: 'Pronto, pronto! Rendo-me!', cover: 'Cubram-me!' }, guard: 'Guarda',
   },

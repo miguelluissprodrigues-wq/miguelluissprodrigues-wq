@@ -107,6 +107,8 @@ function stage() {
     }
     return false;
   };
+  /** € that fines and bills have taken from his wallet, which begins full enough. */
+  S.economy?.add(5000, 'test'); const purse = S.economy?.money ?? 0; T.paid = () => (S.economy ? purse - S.economy.money : S.heat.owed);
   T.state = () => ({ ...g.cmd['heat.state'](), player: g.cmd['player.state'](), police: g.cmd['police.stats'](), arm: g.cmd['combat.state']().arm ?? null, told: T.told.map((e) => [e.type, e.kind ?? e.level, e.reason].filter((v) => v !== null).join(' ')) });
   /** Nobody of the police comes until `T.come()`. */
   T.hold = () => { T.come(); T.release = S.police.suspend('test'); };

@@ -37,6 +37,8 @@ const STAIR = 0.36;                         // m down that is still a step, not 
 const STEEP = 0.68;                         // upward part of the normal of ground that still holds him: 47°
 const STEP = 0.004;                         // m in one tick beside the slope of the ground: a step
 const LOW = 0.78;                           // share of his height that is left of him when he crouches (`crouch` and `sneak` of characters)
+const LEAD = 7;                             // 1/s: how fast what a kerb has cost him is taken back
+const SHORT = 7;                            // ticks that something may hold him up until it is a wall
 const FADE = 30;                            // 1/s: how fast a step fades into the picture, twice in a row
 
 const P = { x: 0, y: 0, z: 0 };
@@ -68,6 +70,8 @@ export class Walker {
      * `liftBefore` to the one before: whoever draws between two ticks takes the same share of both, or steps show as jerks.
      */
     this.lift = 0; this.liftBefore = 0;
+    /** The same over the ground: a kerb holds the body up for a few ticks, which would show as a stumble. m, small, dies away. */
+    this.leadX = 0; this.leadZ = 0; this.leadXBefore = 0; this.leadZBefore = 0; this.short = 0;
     this.grounded = true;
     /** Deep enough to slow him: 0…1. */
     this.wet = 0;
@@ -98,7 +102,7 @@ export class Walker {
     this._be(this.upright);
     this.x = x; this.y = y; this.z = z; this.heading = heading;
     this.phase = 'ground'; this.grounded = true; this.climb = null;
-    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.push = this.slip = this.spin = this.way = this.step = this.fading = this.sunk = this.lift = this.liftBefore = 0;
+    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.push = this.slip = this.spin = this.way = this.leadX = this.leadZ = this.leadXBefore = this.leadZBefore = this.short = this.step = this.fading = this.sunk = this.lift = this.liftBefore = 0;
     this.windUp = -1; this.wish = 0; this.airTime = 0; this.jumped = false; this.idle = 0; this.wet = 0;
     this.events.length = 0;
     return this.body;
@@ -164,7 +168,7 @@ export class Walker {
    *   `glide`: where his feet are after this tick, whatever stands there (sideways between two parked cars)
    */
   tick(h, c) {
-    this.liftBefore = this.lift;
+    this.liftBefore = this.lift; this.leadXBefore = this.leadX; this.leadZBefore = this.leadZ;
     this.body.translation(P);
     this.x = P.x; this.y = P.y - OFFSET; this.z = P.z;
     const before = this.heading; this.faced = false;
@@ -188,6 +192,7 @@ export class Walker {
     this.step += (this.fading - this.step) * k;
     this.sunk += ((this._pool ? -GAIT.basin : 0) - this.sunk) * share(9, h);
     this.lift = this.step + this.sunk - OFFSET;
+    const m = Math.exp(-LEAD * h); this.leadX *= m; this.leadZ *= m;
     this.body.setNextKinematicRotation(this.physics.headingQuat(this.heading));
   }
 
@@ -269,7 +274,7 @@ export class Walker {
     let want = this._wanted(c);
     if (c.strafe !== undefined || Number.isFinite(c.face)) {                     // sideways and backwards too
       if (Number.isFinite(c.face)) this._face(c.face, h, true);
-      want = c.strafe !== undefined ? c.strafe : Math.min(want, GAIT.aim);
+      want = c.strafe !== undefined ? c.strafe : Math.min(want, GAIT.aim) * (moves ? 1 - 0.3 * Math.max(0, -Math.cos(angleTo(this.heading, headingOf(c.dx, c.dz)))) : 1);   // back he feels his way
       const k = (!wasGround ? GAIT.air : c.strafe !== undefined ? 21 : GAIT.sidle) * h;
       this.vx = toward(this.vx, moves ? c.dx * want : 0, k); this.vz = toward(this.vz, moves ? c.dz * want : 0, k);
       this.v = Math.hypot(this.vx, this.vz); this.aside = true; this.push = 0;
@@ -329,7 +334,11 @@ export class Walker {
     const went = Math.hypot(out.x, out.z);
     if (this.grounded && !up) this._stepped();
     const real = went / h;
-    if (!shoved && real < this.v - 0.4) {                                        // a wall: he does not run against it
+    const wanted = Math.hypot(D.x, D.z); this.short = this.grounded && !up && !shoved && !this.held && went < wanted * 0.95 ? this.short + 1 : 0;
+    if (this.short > 0 && this.short <= SHORT && went > wanted * 0.2) {
+      this.leadX += D.x - out.x; this.leadZ += D.z - out.z; const l = Math.hypot(this.leadX, this.leadZ); if (l > 0.12) { this.leadX *= 0.12 / l; this.leadZ *= 0.12 / l; }
+    }
+    if (!shoved && real < this.v - 0.4 && (this.short === 0 || this.short > SHORT - 2)) {                                        // a wall: he does not run against it
       this.v += (Math.max(real, 0.5 * GAIT.walk * (moves ? 1 : 0)) - this.v) * 0.2; this.push = Math.min(this.push, 0);
       if (!this.grounded) { this.vx = out.x / h; this.vz = out.z / h; }
     }

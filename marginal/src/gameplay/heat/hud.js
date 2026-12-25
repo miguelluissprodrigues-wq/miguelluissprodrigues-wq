@@ -30,6 +30,7 @@ const CSS = `
 #heat-note{box-sizing:border-box;width:min(270px,88cqw);background:rgba(27,27,29,.88);border-top:3px solid #3B82F6;padding:6px 10px 8px}#heat-note[hidden]{display:none}
 #heat-note b{display:block;font:700 19px/1.15 "Barlow Condensed","Arial Narrow",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.04em}
 #heat-note .fill{height:9px;margin:5px 0 4px;background:rgba(255,255,255,.22)}#heat-note .fill i{display:block;height:100%;background:#6FB0FF;transform-origin:0 50%}
+[data-touch][data-layout=wide] #heat-note{width:min(218px,30cqw)}[data-touch][data-layout=wide] #heat-box{max-width:max(228px,30cqw);font-size:13px}
 #heat-note.flight{border-color:#F0A03C}#heat-note.flight .fill i{background:#F0A03C}
 #heat-note.arrest{border-color:#E0452B}#heat-note.arrest .fill i{background:#E0452B}
 #heat-slip{position:absolute;inset:0;display:none;pointer-events:auto;touch-action:none;cursor:pointer;background:transparent}
@@ -101,7 +102,9 @@ export class HeatHud {
     if ((!this.whyText && !this.noteKey) || (this.placed += dt) < 0.5) return;
     this.placed = 0; const root = this.root.getBoundingClientRect(); const at = (this.ctx.uiRoot.querySelector('#hud [data-hud=heat]') ?? this.row).getBoundingClientRect(); if (!at.height) return;
     const half = this.box.offsetWidth / 2; const x = Math.min(Math.max(at.left + at.width / 2 - root.left, half + 8), root.width - half - 8);
-    this.box.style.left = x.toFixed(0) + 'px'; this.box.style.top = (at.bottom - root.top + 8).toFixed(0) + 'px';
+    // In a wide view with buttons over it: beside those at the top, not under them.
+    let edge = Infinity; const low = at.bottom + 8 + this.box.offsetHeight; if (this.ctx.input.device === 'touch') for (const b of this.ctx.uiRoot.querySelectorAll('#touch [data-touch]')) { const r = b.getBoundingClientRect(); if (r.width > 1 && r.top < low && r.bottom > at.bottom && r.left > root.left + root.width * 0.4) edge = Math.min(edge, r.left - root.left - 8 - half); }
+    this.box.style.left = Math.max(half + 8, Math.min(x, edge)).toFixed(0) + 'px'; this.box.style.top = (at.bottom - root.top + 8).toFixed(0) + 'px';
   }
 
   /** One line under the row. @param {string|null} who speaker @param {string} text @param {number} seconds */

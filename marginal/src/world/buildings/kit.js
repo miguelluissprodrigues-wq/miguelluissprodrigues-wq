@@ -102,14 +102,14 @@ export function stoneOf(styleName, trim) {
   return trim.map((v, k) => 255 * (linear(v) + (to[k] - linear(v)) * by) ** (1 / 2.2));
 }
 
-/** Floats of an instance: place and turn (x, y, z, nx, nz), size (4), look (4), colour (3), distance. */
-const STRIDE = 17;
+/** Numbers of an instance: place and turn (x, y, z, nx, nz), size (4), look (4), colour (3). */
+const STRIDE = 16;
 
-/** One list of instances for each of the three meshes from the openings of a house. */
+/** One list of instances, `STRIDE` numbers each, for each of the three meshes from the openings of a house. */
 export function instancesOf(openings, styleName, trim, seed) {
   const out = [[], [], []];
   const stone = stoneOf(styleName, trim);
-  const put = (k, o, size, look, tint) => out[k].push([o.x, o.y, o.z, o.nx, o.nz, ...size, ...look, ...tint, 0]);
+  const put = (k, o, size, look, tint) => out[k].push([o.x, o.y, o.z, o.nx, o.nz, ...size, ...look, ...tint]);
   for (const o of openings) {
     if (o.kind === OPENING.SHOP || o.kind === OPENING.GARAGE) continue;
     const window = o.kind === OPENING.WINDOW;
@@ -123,6 +123,31 @@ export function instancesOf(openings, styleName, trim, seed) {
   return out;
 }
 
+/** A growing list of instances in one typed array that is kept. */
+class Heap {
+  constructor() {
+    this.array = new Float32Array(STRIDE * 512);
+    this.n = 0;
+  }
+
+  /** Instance i of the numbers of a house. */
+  add(from, i) {
+    const o = STRIDE * this.n++;
+    if (o === this.array.length) {
+      const more = new Float32Array(2 * o);
+      more.set(this.array);
+      this.array = more;
+    }
+    const { array } = this;
+    for (let k = 0, j = STRIDE * i; k < STRIDE; k++) array[o + k] = from[j + k];
+  }
+}
+
+/** What a mesh is told, with room for `room` instances. */
+const sheetOf = (room) => ({ n: 0, casting: 0, room, matrix: new Float32Array(16 * room), size: new Float32Array(4 * room), look: new Float32Array(4 * room), tint: new Uint8Array(4 * room) });
+const PACK = 600;                                   // instances written between two looks at the clock
+const NOTHING = [new Float32Array(0), new Float32Array(0), new Float32Array(0)];
+
 export class Kit {
   /**
    * @param {object} ctx @param {import('three').Material} material `kitMaterial`
@@ -135,7 +160,11 @@ export class Kit {
     this.group = new Group();
     this.group.name = 'buildings.kit';
     this.meshes = [surroundUnit(), shutterUnit(), rollerUnit()].map((g, k) => this._mesh(g, k, 64));
-    this.cache = new Map();                         // house → lists of instances
+    this.cache = new Map();                         // house → its instances for each mesh, `STRIDE` numbers each
+    // Memory of the job, of which there is one at a time: what casts a shadow, what does not, and both one after the other as the meshes take it.
+    this.near = this.meshes.map(() => new Heap());
+    this.rest = this.meshes.map(() => new Heap());
+    this.ready = this.meshes.map(() => sheetOf(64));
     this.at = null;
     this.reach = 0;
     this.cast = 0;
@@ -204,47 +233,56 @@ export class Kit {
   * _build(x, z, turn) {
     const due = pacer(1);
     try {
-      const { reach, cast, cache, palettes } = this;
-      const lists = [[], [], []];
+      const { reach, cast, cache, palettes, near, rest, ready } = this;
+      for (let k = 0; k < 3; k++) near[k].n = rest[k].n = 0;
       const seen = new Set();
       for (const house of this.housesNear(x, z, reach + 25)) {
         seen.add(house.key);
         let made = cache.get(house.key);
         if (!made) {
           const { b, panels } = house.layout();
-          made = b.is.blank ? [[], [], []] : instancesOf(openingsOf(b, panels), b.style.name, palettes[b.palette].trim, b.seed & 255);
+          if (due()) yield;
+          if (turn !== this.turn) return;
+          made = b.is.blank ? NOTHING : instancesOf(openingsOf(b, panels), b.style.name, palettes[b.palette].trim, b.seed & 255).map((list) => Float32Array.from(list.flat()));
           cache.set(house.key, made);
         }
         for (let k = 0; k < 3; k++) {
-          for (const i of made[k]) {
-            const d = Math.hypot(i[0] - x, i[2] - z);
-            if (d >= reach) continue;
-            i[STRIDE - 1] = d;
-            lists[k].push(i);
+          const all = made[k];
+          for (let i = 0; STRIDE * i < all.length; i++) {
+            const dx = all[STRIDE * i] - x;
+            const dz = all[STRIDE * i + 2] - z;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < reach * reach) (d2 < cast * cast ? near : rest)[k].add(all, i);
           }
         }
         if (due()) yield;
         if (turn !== this.turn) return;
       }
       for (const key of cache.keys()) if (!seen.has(key)) cache.delete(key);
-      const ready = [];
       for (let k = 0; k < 3; k++) {
-        const near = lists[k].filter((i) => i[STRIDE - 1] < cast);
-        const list = near.concat(lists[k].filter((i) => i[STRIDE - 1] >= cast));
-        ready.push({ list, casting: near.length, ...pack(list) });
-        yield;
-        if (turn !== this.turn) return;
+        const n = near[k].n + rest[k].n;
+        if (n > ready[k].room) ready[k] = sheetOf(Math.ceil((n * 1.4) / 64) * 64);
+        const sheet = ready[k];
+        sheet.n = n;
+        sheet.casting = near[k].n;
+        for (let i = 0; i < n; i += PACK) {
+          pack(near[k], sheet, 0, i, i + PACK);
+          pack(rest[k], sheet, near[k].n, i, i + PACK);
+          if (due()) yield;
+          if (turn !== this.turn) return;
+        }
       }
-      ready.forEach((r, k) => this._show(k, r));    // in one step with the uniform
+      yield;
+      if (turn !== this.turn) return;
+      for (let k = 0; k < 3; k++) this._show(k, ready[k]);    // in one step with the uniform
       this.uniform.value.set(x, 0, z, reach);
     } finally {
       if (turn === this.turn) this.busy = false;
     }
   }
 
-  _show(k, { list, casting, matrix, size, look, tint }) {
+  _show(k, { n, casting, matrix, size, look, tint }) {
     let mesh = this.meshes[k];
-    const n = list.length;
     if (n > mesh.instanceMatrix.count) {
       const geometry = mesh.geometry.clone();
       for (const name of ['iSize', 'iLook', 'iTint']) geometry.deleteAttribute(name);
@@ -254,12 +292,10 @@ export class Kit {
       mesh = this.meshes[k] = this._mesh(geometry, k, Math.ceil(n * 1.4 / 64) * 64);
     }
     const { iSize, iLook, iTint } = mesh.geometry.attributes;
-    for (const [to, from] of [[mesh.instanceMatrix, matrix], [iSize, size], [iLook, look], [iTint, tint]]) {
-      to.array.set(from);
-      to.clearUpdateRanges();
-      to.addUpdateRange(0, from.length);
-      to.needsUpdate = true;
-    }
+    send(mesh.instanceMatrix, matrix, n);
+    send(iSize, size, n);
+    send(iLook, look, n);
+    send(iTint, tint, n);
     Object.assign(mesh.userData, { all: n, casting });
     mesh.count = n;
     mesh.visible = n > 0;
@@ -284,15 +320,32 @@ export class Kit {
   }
 }
 
-function pack(list) {
-  const n = list.length;
-  const out = { matrix: new Float32Array(16 * n), size: new Float32Array(4 * n), look: new Float32Array(4 * n), tint: new Uint8Array(4 * n) };
-  list.forEach((i, k) => {
-    const [x, y, z, nx, nz] = i;
-    out.matrix.set([nz, 0, -nx, 0, 0, 1, 0, 0, nx, 0, nz, 0, x, y, z, 1], 16 * k);
-    out.size.set([i[5], i[6], i[7], i[8]], 4 * k);
-    out.look.set([i[9], i[10], i[11], i[12]], 4 * k);
-    out.tint.set([i[13], i[14], i[15], 255], 4 * k);
-  });
-  return out;
+function send(to, from, n) {
+  const part = from.subarray(0, n * to.itemSize);
+  to.array.set(part);
+  to.clearUpdateRanges();
+  to.addUpdateRange(0, part.length);
+  to.needsUpdate = true;
+}
+
+/** Instances from…to − 1 of a heap into a sheet, the first of the heap at place `at`. */
+function pack({ array, n }, { matrix, size, look, tint }, at, from, to) {
+  for (let i = from; i < Math.min(n, to); i++) {
+    const o = STRIDE * i;
+    const m = 16 * (at + i);
+    const q = 4 * (at + i);
+    const nx = array[o + 3];
+    const nz = array[o + 4];
+    matrix[m] = matrix[m + 10] = nz;
+    matrix[m + 2] = -nx;
+    matrix[m + 8] = nx;
+    matrix[m + 5] = matrix[m + 15] = 1;
+    matrix[m + 1] = matrix[m + 3] = matrix[m + 4] = matrix[m + 6] = matrix[m + 7] = matrix[m + 9] = matrix[m + 11] = 0;
+    for (let c = 0; c < 3; c++) matrix[m + 12 + c] = array[o + c];
+    for (let c = 0; c < 4; c++) {
+      size[q + c] = array[o + 5 + c];
+      look[q + c] = array[o + 9 + c];
+      tint[q + c] = c < 3 ? array[o + 13 + c] : 255;
+    }
+  }
 }

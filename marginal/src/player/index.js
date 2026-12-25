@@ -29,6 +29,7 @@ const KMH = 3.6;
 export const HARM = {
   carFrom: 2, carPer: 1.55, carPower: 1.5,  // health = per · (closing speed − from)^power: 30 km/h 25, 50 km/h 64, 70 km/h dead
   roll: 1.5, rollFrom: 7,                   // health per m/s beyond, for who jumps out of a moving vehicle
+  tumble: 13, rolling: 0.9,                 // m/s: slower than this he rolls over once and is on his feet again, after so many s
   thrownFrom: 5,                            // change of speed that throws a rider off
   thrownPer: 3.2,
   lie: 0.7, quiet: 1,                       // s on the ground before he gets up; s in which the same car does not hit again
@@ -254,6 +255,7 @@ export default function create(ctx) {
 
   /** Out of whatever he sits in, is getting into or out of, or is on his way to: he stands beside it, and it has no driver. */
   function vacate() {
+    remember();
     if (!cabin.inside && cabin.phase !== 'pull') { cabin.cancel(true); return; }
     const v = cabin.vehicle; const o = cabin.jump(true);
     release(v); stepOut(o.x, o.y, o.z, o.heading);
@@ -265,6 +267,7 @@ export default function create(ctx) {
       who.object3D.visible = true;
       who.object3D.position.set(x, y, z); who.object3D.rotation.y = -h;
       physics.addInterpolated(walker.body, who.object3D);
+      if (left.on) { left.x -= x; left.y -= y; left.z -= z; if (!(Math.hypot(left.x, left.y, left.z) < 2.4)) left.on = false; }
       who.setSteer(0);
     }
     input.setBase('foot');
@@ -273,9 +276,16 @@ export default function create(ctx) {
     where();
   }
 
+  /** Where he is seen in his seat, just before he is put beside it: the picture goes on from there (`left`, m, dies away in `animate`). */
+  function remember() {
+    if (!who?.object3D.visible || !cabin.inside) { left.on = false; return; }
+    const m = who.object3D.matrixWorld.elements; left.on = true; left.x = m[12]; left.y = m[13] - (cabin.phase === 'seated' ? 0.93 : 0); left.z = m[14];
+  }
+  const left = { on: false, x: 0, y: 0, z: 0 };
+
   /** Out of a moving vehicle: running with it, or rolling. */
   function bail(speed) {
-    const v = cabin.vehicle;
+    const v = cabin.vehicle; remember();
     const o = cabin.jump();
     if (!o) return false;
     release(v);
@@ -288,14 +298,14 @@ export default function create(ctx) {
       walker.v = clamp(o.vx * Math.sin(o.heading) - o.vz * Math.cos(o.heading), 0, GAIT.sprint);
       return true;
     }
-    knock({ x: o.vx * 0.85 + sx * 2.2, z: o.vz * 0.85 + sz * 2.2 }, { up: 1.6, damage: Math.max(0, speed - HARM.rollFrom) * HARM.roll, cause: 'jump', exact: true });
+    knock({ x: o.vx * 0.85 + sx * 2.2, z: o.vz * 0.85 + sz * 2.2 }, { up: 0.9, damage: Math.max(0, speed - HARM.rollFrom) * HARM.roll, cause: 'jump', exact: true, rolls: speed < HARM.tumble });
     return true;
   }
 
   /** The rider goes over the handlebars; a sinking driver comes up. */
   function eject(kind) {
     const v = cabin.vehicle;
-    const speed = lastSpeed;
+    const speed = lastSpeed; remember();
     const o = cabin.jump(true);
     release(v);
     v.setInput({ handbrake: kind === 'water' ? 1 : 0 });
@@ -419,6 +429,7 @@ export default function create(ctx) {
     if (car) vacate();
     if (!down) knock({ x: Math.sin(heading) * -0.5, z: Math.cos(heading) * 0.5 }, { cause, exact: true });
     down ||= { t: 0, cause, rising: 0 };
+    if (down.rolls) { down.rolls = false; const n = world.normalAt(walker.x, walker.z); who?.play('knockdown', { dir: { x: walker.vx, z: walker.vz }, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.2 }); }
     down.for = Infinity;
     emit('player:down', { cause, by, x: walker.x, y: walker.y, z: walker.z });
   }
@@ -426,7 +437,7 @@ export default function create(ctx) {
   /**
    * Knock him down. `direction` {x, z}: the way he is pushed; `speed` m/s, or `exact`: `direction` is a velocity.
    */
-  function knock(direction, { speed = 3.5, up = 1.2, damage = 0, cause = 'other', by = null, exact = false } = {}) {
+  function knock(direction, { speed = 3.5, up = 1.2, damage = 0, cause = 'other', by = null, exact = false, rolls = false } = {}) {
     if (cabin.busy) vacate();
     if (car) return false;
     const l = Math.hypot(direction.x, direction.z) || 1;
@@ -436,7 +447,7 @@ export default function create(ctx) {
     walker.throw(vx, up, vz);
     const fresh = !down;
     down = { t: 0, for: HARM.lie + clamp(Math.hypot(vx, vz) * 0.05, 0, 0.8), cause, rising: 0 };
-    if (who && fresh) {
+    if (rolls && fresh) { walker.heading = headingOf(vx, vz); down.rolls = true; if (who) { who.stop({ layer: 'upper', fade: 0.1 }); who.play('roll', { fade: 0.1 }); } } else if (who && fresh) {
       const n = world.normalAt(walker.x, walker.z);
       who.stop({ layer: 'upper', fade: 0.1 });
       who.play('knockdown', { dir: { x: vx, z: vz }, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.08, heading: walker.heading });
@@ -458,6 +469,7 @@ export default function create(ctx) {
       if (down.rising <= 0) { down = null; walker.stand(); who?.stop({ fade: 0.25 }); }
       return;
     }
+    if (down.rolls) { if (down.t < HARM.rolling) return; if (walker.grounded) { const v = Math.min(Math.hypot(walker.vx, walker.vz), GAIT.run); down = null; walker.stand(); walker.v = v; who?.stop({ fade: 0.2 }); return; } }
     if (walker.rest > 0.15 && down.t > down.for) { down.rising = 1.25; walker.vx = walker.vz = 0; who?.play('getUp', { fade: 0.1, speed: 1.9 / 1.3 }); }
   }
 
@@ -623,7 +635,7 @@ export default function create(ctx) {
     stoops = now; input.setPrompt('crouch', now >= 0, CROUCH[now] ?? null);
   }
 
-  function animate() {
+  function animate(dt) {
     if (!who || !walker.body || car || cabin.inside || cabin.phase === 'pull') return;
     const o = who.object3D;
     if (afloat && walker.phase === 'swim' && !down) {
@@ -637,6 +649,9 @@ export default function create(ctx) {
       who.setCrouch?.(crouches() ? 1 : 0);
       o.position.y += walker.liftBefore + (walker.lift - walker.liftBefore) * ctx.time.alpha;
     }
+    const k = ctx.time.alpha; const { nudge } = who; const lx = walker.leadXBefore + (walker.leadX - walker.leadXBefore) * k; const lz = walker.leadZBefore + (walker.leadZ - walker.leadZBefore) * k;
+    o.position.x += lx; o.position.z += lz; if (nudge) { nudge.x = lx; nudge.z = lz; }
+    if (left.on) { o.position.x += left.x; o.position.y += left.y; o.position.z += left.z; const m = Math.exp(-13 * dt); left.x *= m; left.y *= m; left.z *= m; if (Math.abs(left.x) + Math.abs(left.y) + Math.abs(left.z) < 0.002) left.on = false; }
     if (armed && subject.aiming !== gun) { gun = subject.aiming; if (gun) who.play('aim', { layer: 'upper', fade: 0.15 }); else who.stop({ layer: 'upper', fade: 0.2 }); }
     if (!cabin.busy && subject.aiming && rig) { aimPoint(aimed); who.lookAt(aimed); } else who.lookAt(null);
   }
@@ -972,7 +987,7 @@ export default function create(ctx) {
         if (!car && input.pressed('attack')) attack();
       }
       if (Math.hypot(input.axis('moveX'), input.axis('moveY')) < 0.3) steered = true;
-      animate();
+      animate(dt);
       if (car && who) who.setSteer(car.state.steerAngle * (car.spec.wheels === 4 ? 4 : 1));
       cabin.show(ctx.time.alpha);
       evicted.update(dt);
@@ -1053,7 +1068,7 @@ export default function create(ctx) {
     debug.register('player.enter', (id, now = false) => player.enter(vehicles.list.find((v) => v.id === id), { now }));
     debug.register('player.leave', () => player.leave());
     debug.register('player.place', (x, z, h = heading, y = undefined) => { if (cabin.phase) vacate(); stand(x, z, h, y); rig.cut(h); });
-    debug.register('player.look', (yaw, pitch = rig.pitch) => { rig.yaw = yaw; rig.pitch = pitch; rig.orbit.yaw = car ? angleTo(rig.follow, yaw) : 0; });
+    debug.register('player.look', (yaw, pitch = rig.pitch) => { rig.yaw = yaw; rig.pitch = pitch; rig.owed.dx = rig.owed.dy = 0; rig.orbit.yaw = car ? angleTo(rig.follow, yaw) : 0; });
     debug.register('player.view', (o) => player.view(o));
     debug.register('player.hurt', (amount) => hurt(amount, { cause: 'debug' }));
     debug.register('player.knock', (x, z, speed = 4) => player.knockDown({ x, z }, { speed }));

@@ -2,6 +2,7 @@
  * The railway (DATA_FORMAT 7.11): ballast bed, sleepers and rails of the track pieces, masts and overhead line at a
  * regular spacing along the whole tracks of `world.roads.rail`. Three-free.
  */
+import { temp } from '../data/arena.js';
 import { hang, wire } from './wires.js';
 import { CODE, rgb } from './writer.js';
 
@@ -30,11 +31,19 @@ export function* buildTrack(out, world, data, i, { rich }) {
     const l = Math.hypot(x1 - x0, z1 - z0);
     if (l < 1e-3) continue;
     const [dx, dz] = [(x1 - x0) / l, (z1 - z0) / l];
-    const at = (t, o, h) => [x0 + dx * l * t - dz * o, y0 + (y1 - y0) * t + h, z0 + dz * l * t + dx * o];
-    const strip = (w, o0, h0, o1, h1, nx, ny, nz, a) => {
-      const c = [at(0, o0, h0), at(1, o0, h0), at(1, o1, h1), at(0, o1, h1)];
-      const j = c.map((p) => w.vertex(p[0], p[1], p[2], nx, ny, nz, a));
-      w.indices.push(j[0], j[1], j[2], j[0], j[2], j[3]);
+    const at = (t, o, h) => temp.three(x0 + dx * l * t - dz * o, y0 + (y1 - y0) * t + h, z0 + dz * l * t + dx * o);
+    temp.reset();
+    const strip = (w, o0, h0, o1, h1, nx, ny, nz, a = 0) => {
+      const { point } = w;
+      point[3] = nx; point[4] = ny; point[5] = nz;
+      point[6] = a; point[7] = 0;
+      const j = w.n;
+      for (let c = 0; c < 4; c++) {
+        const p = at(c === 1 || c === 2 ? 1 : 0, c < 2 ? o0 : o1, c < 2 ? h0 : h1);
+        point[0] = p[0]; point[1] = p[1]; point[2] = p[2];
+        w.put(point);
+      }
+      w.indices.push(j, j + 1, j + 2, j, j + 2, j + 3);
     };
     const [rx, rz] = [-dz, dx];
     strip(out.paved, 1.45, BED, -1.45, BED, 0, 1, 0, ballast);
@@ -61,6 +70,7 @@ export function* buildTrack(out, world, data, i, { rich }) {
         w.quad(at(b, -1.3, BED), at(b, 1.3, BED), at(b, 1.3, top), at(b, -1.3, top), dx, 0, dz);
       }
       if (++made % 60 === 0) yield;
+      temp.reset();
     }
     run += l;
     yield;

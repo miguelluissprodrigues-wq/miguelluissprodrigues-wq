@@ -47,7 +47,7 @@ const inspect = (game, insets) => game.eval((inset) => {
   const report = document.querySelector('.device-report');                // covers the menu
   const other = (e) => (report ? !report.contains(e) : menu && !e.closest('#shell'));
   const targets = [];
-  for (const e of document.querySelectorAll('#app button, #app .track, #touch .slider')) {
+  for (const e of document.querySelectorAll('#app button, #menu .track, #shell .track, #touch .slider')) {
     if (other(e)) continue;
     const r = seen(e);
     if (!r) continue;

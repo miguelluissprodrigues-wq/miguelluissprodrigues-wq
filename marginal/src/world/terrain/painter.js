@@ -11,6 +11,8 @@ import { Raster, halve, texel } from './raster.js';
 
 /** Rows of the first level that go to the GPU in one step: half a megabyte of a 1024² map. */
 const ROWS = 128;
+/** Rows of a large polygon that are filled in one step. */
+const FILL = 96;
 /** Metres by which every polygon is painted too wide: closes hairlines between abutting ones. */
 const SWELL = 0.05;
 /** Metres between two points of a wheel track. */
@@ -104,7 +106,7 @@ export class Painter {
     });
     /** Values of the road channel under full cover: tracks that cross do not add up. */
     this.full = [...new Set(this.table.filter((c) => c.family === 0).map((c) => Math.round(255 * c.level)))];
-    this.raster = null;                             // nothing in it outlives a slice, so all jobs share it
+    this.rasters = [];                              // idle ones: a job keeps its own from slice to slice
     this.track = new Float32Array(256);             // points of an edge of the road graph with the normals there
     /** For measuring: yield after every step instead of after about a millisecond; the steps of a map are then always the same. */
     this.each = false;
@@ -120,8 +122,17 @@ export class Painter {
     }
     s.busy = true;
     this.idle = 0;
-    if (!this.raster || this.raster.most < size) this.raster = new Raster(size);
     return s;
+  }
+
+  /** A raster for a job, at least as large as its map; the smallest that will do. */
+  _raster(size) {
+    let best = -1;
+    for (let i = 0; i < this.rasters.length; i++) {
+      const r = this.rasters[i];
+      if (r.most >= size && (best < 0 || r.most < this.rasters[best].most)) best = i;
+    }
+    return best < 0 ? new Raster(size) : this.rasters.splice(best, 1)[0];
   }
 
   /** Call once per frame: frees the staging memory when nothing has been painted for a while. */
@@ -133,7 +144,7 @@ export class Painter {
   /** Free the sheets that no job is using. */
   release() {
     this.sheets = this.sheets.filter((s) => s.busy);
-    if (!this.sheets.length) this.raster = null;
+    this.rasters = [];
   }
 
   /**
@@ -145,6 +156,8 @@ export class Painter {
   * paint(tile, x0, z0, span, margin, store, layer) {
     const { size } = store;
     const sheet = this._sheet(size);
+    const raster = this._raster(size);
+    let whole = false;                              // nothing is left in the raster: it may serve another job
     const out = sheet.levels[0].texels;
     const wx = x0 - margin;
     const wz = z0 - margin;
@@ -177,8 +190,12 @@ export class Painter {
         const b = 4 * p;
         if (s.bbox[b] > wx + extent || s.bbox[b + 2] < wx || s.bbox[b + 1] > wz + extent || s.bbox[b + 3] < wz) continue;
         spent.polygons++;
-        edges += this._polygon(s, p, wx, wz, k, size);
-        this.raster.fill(out, this.fill[s.cls[p]], SWELL * k);
+        edges += this._polygon(raster, s, p, wx, wz, k, size);
+        while (raster.fill(out, this.fill[s.cls[p]], SWELL * k, FILL)) {
+          if (!pause('paint', 0.6)) continue;
+          yield;
+          resume();
+        }
         if (edges < 60 && !this.each) continue;     // the clock is dearer than a small polygon
         edges = 0;
         if (pause('paint')) {
@@ -190,15 +207,21 @@ export class Painter {
         const { roads } = this.ctx.world;
         const near = roads ? roads.edgesNear(wx + extent / 2, wz + extent / 2, extent * 0.71).slice() : [];
         for (let i = 0; i < near.length; i++) {
-          this._tracks(roads, near[i], WEAR.half, wx, wz, k, size);
-          if (i % 12 !== 11 && i !== near.length - 1) continue;
-          this.raster.shade(out, WEAR.factor, this.full);
-          if (pause('paint')) {
+          this._tracks(raster, roads, near[i], WEAR.half, wx, wz, k, size);
+          if (i % 12 === 11 || i === near.length - 1) {
+            while (raster.shade(out, WEAR.factor, this.full, FILL)) {
+              if (!pause('paint', 0.6)) continue;
+              yield;
+              resume();
+            }
+          }
+          if (pause('paint', 0.6)) {
             yield;
             resume();
           }
         }
       }
+      whole = true;
       for (let l = 1; l < sheet.levels.length; l++) {
         const { texels, size: side } = sheet.levels[l];
         for (let row = 0; row < side; row += 64) {
@@ -226,12 +249,12 @@ export class Painter {
       this.times = spent;
     } finally {
       sheet.busy = false;
+      if (whole) this.rasters.push(raster);
     }
   }
 
   /** The outline of polygon `p` into the raster; returns its number of corners. */
-  _polygon(s, p, wx, wz, k, size) {
-    const { raster } = this;
+  _polygon(raster, s, p, wx, wz, k, size) {
     raster.begin(size);
     const { xz } = s;
     let corners = 0;
@@ -298,8 +321,7 @@ export class Painter {
    * Both wheel paths of every lane of an edge of the road graph as bands of 2 · `half` metres into the raster. The shader reads the shortfall
    * that `shade` makes of them inside a carriageway as wear.
    */
-  _tracks(roads, edge, half, wx, wz, k, size) {
-    const { raster } = this;
+  _tracks(raster, roads, edge, half, wx, wz, k, size) {
     raster.begin(size);
     const length = roads.edges.length[edge];
     const steps = Math.max(1, Math.ceil(length / TRACK_STEP));
@@ -338,6 +360,6 @@ export class Painter {
 
   dispose() {
     this.sheets = [];
-    this.raster = null;
+    this.rasters = [];
   }
 }

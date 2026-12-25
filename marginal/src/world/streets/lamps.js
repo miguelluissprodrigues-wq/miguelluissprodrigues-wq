@@ -67,6 +67,8 @@ export function headsOf(model, x, ground, z, heading, deck, tint, seed) {
   return LAMPS[model].heads.map(([f, h]) => ({ x: x + fx * f, y: ground + h, z: z + fz * f, foot: ground, deck, model, seed, tint }));
 }
 
+const PLACE = new Float64Array(6);
+
 /** Lamps by place, to ask what light falls on a point. */
 export class LampGrid {
   constructor() {
@@ -89,10 +91,22 @@ export class LampGrid {
 
   /** Light on a surface at a point with a normal, 0…255; 255 = straight below a lamp. */
   at(x, y, z, nx, ny, nz) {
+    const p = PLACE;
+    p[0] = x; p[1] = y; p[2] = z;
+    p[3] = nx; p[4] = ny; p[5] = nz;
+    return this.on(p);
+  }
+
+  /** `at` for a vertex of a writer, `[x, y, z, nx, ny, nz]`. */
+  on(p) {
+    const x = p[0];
+    const y = p[1];
+    const z = p[2];
     const cell = this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
     if (!cell) return 0;
     let sum = 0;
-    for (const lamp of cell) {
+    for (let k = 0; k < cell.length; k++) {
+      const lamp = cell[k];
       const { radius, power } = LAMPS[lamp.model];
       const dx = lamp.x - x;
       const dy = lamp.y - y;
@@ -102,7 +116,7 @@ export class LampGrid {
       if (flat > r * r || dy < -0.5) continue;
       const d2 = flat + dy * dy;
       const d = Math.sqrt(d2) || 1;
-      const facing = (dx * nx + dy * ny + dz * nz) / d;
+      const facing = (dx * p[3] + dy * p[4] + dz * p[5]) / d;
       if (facing <= 0) continue;
       const h = lamp.y - lamp.foot;
       const edge = 1 - flat / (r * r);
@@ -112,6 +126,8 @@ export class LampGrid {
   }
 }
 
+const OFFSET = [0, 0];
+
 /**
  * The pool of light of one lamp: a square patch of n × n cells draped on the ground, into a `pool` writer.
  */
@@ -120,13 +136,20 @@ export function buildPool(w, world, lamp, n) {
   const full = LAMPS[lamp.model].radius;
   const slope = lamp.deck ? deckSlope(world, lamp) : null;
   const first = w.n;
+  const off = OFFSET;
+  const p = PLACE;
   const look = [Math.round(lamp.seed * 255), Math.round(lamp.tint * 255), Math.round((full / 32) * 255), Math.round(Math.min(1, LAMPS[lamp.model].power / 1.5) * 255)];
   for (let j = 0; j <= n; j++) {
     for (let i = 0; i <= n; i++) {
       const dx = ((2 * i) / n - 1) * radius;
       const dz = ((2 * j) / n - 1) * radius;
       const y = slope ? slope(lamp.x + dx, lamp.z + dz) : world.heightAt(lamp.x + dx, lamp.z + dz);
-      w.raw(lamp.x + dx, y + LIFT, lamp.z + dz, [Math.round(dx * 100), Math.round(dz * 100)], look);
+      off[0] = Math.round(dx * 100);
+      off[1] = Math.round(dz * 100);
+      p[0] = lamp.x + dx;
+      p[1] = y + LIFT;
+      p[2] = lamp.z + dz;
+      w.columns(p, off, look);
     }
   }
   for (let j = 0; j < n; j++) {

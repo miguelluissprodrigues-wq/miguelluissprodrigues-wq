@@ -79,7 +79,7 @@ export const WOUND = {
  * `thin`: for a phone that is short of time, the share of drops in a burst, of marks and of pools at once, and of the time a pool stays wet. */
 export const BLOOD = {
   pool: [0.62, 0.26], spread: 14, wait: 1.3, behind: 4.2, soles: 9, treads: 14, step: 0.72, tread: 0.42, car: 4.5, dry: 50,
-  thin: { drops: 0.6, marks: 0.55, pools: 0.6, wet: 0.5 },
+  thin: { drops: 0.7, marks: 0.55, pools: 0.6, wet: 0.5 },
 };
 
 export const CAR = {

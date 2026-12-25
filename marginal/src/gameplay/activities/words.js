@@ -13,7 +13,7 @@ const COMMON = {
   failed: ['It didn\'t work out last time. Never mind. Ready to try again?', 'Da outra vez não correu bem. Deixa lá. Tentas de novo?'], old: ['Nothing to carry today. Nice to see you, though.', 'Hoje não há recados. Mas gostei de te ver.'], alert: ['Not with THEM behind you. Go away!', 'Com ELES atrás de ti, não. Desaparece!'], busy: ['Finish what you\'re doing first.', 'Primeiro acaba o que estás a fazer.'],
   someone: ['Somebody', 'Alguém'],
   do: {
-    deliver: ['Take {item} to {place}', 'Leva {item}: {place}'], hand: ['Hand over {item}', 'Entrega {item}'], find: ['Look for {item} near {place}. {warm}', 'Procura {item} perto daqui: {place}. {warm}'], bringBack: ['Take {item} back to {name}', 'Devolve {item}: {name}'],
+    deliver: ['Take {item} to {place}', 'Leva {item}: {place}'], hand: ['Hand over {item}', 'Entrega {item}'], find: ['Find {item}: {place}', 'Procura {item}: {place}'], bringBack: ['Take {item} back to {name}', 'Devolve {item}: {name}'],
     seat: ['Pull up beside {name} in a vehicle', 'Encosta um veículo ao pé de: {name}'], drive: ['Drive {name} to {place}', 'Leva {name}: {place}'], time: ['Be at {place} in time', 'Chega a horas: {place}'], follow: ['Follow at a distance, unseen', 'Segue de longe, sem dares nas vistas'],
     near: ['Too close! Drop back', 'Perto de mais! Afasta-te'], far: ['You\'re losing them', 'Estás a perder-lhe o rasto'], bring: ['Bring {name}: {types}', 'Arranja para {name}: {types}'], park: ['Stop here and get out', 'Para aqui e sai do carro'],
   },

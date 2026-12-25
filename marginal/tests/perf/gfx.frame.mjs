@@ -47,7 +47,7 @@ async function processor(page, game) {
     await clock.send('Performance.setTimeDomain', { timeDomain: 'threadTicks' });
     await clock.send('Performance.enable', { timeDomain: 'threadTicks' });
   }
-  const now = async () => (await clock.send('Performance.getMetrics')).metrics.find((m) => m.name === 'ScriptDuration').value * 1000;
+  const now = async () => (await clock.send('Performance.getMetrics')).metrics.find((m) => m.name === 'TaskDuration').value * 1000;
   const draw = (n) => game.eval((k) => { window.__sp.draw = false; for (let i = 0; i < k; i++) window.__game.render(); window.__sp.draw = true; }, n);
   await draw(100);
   const a = await now();

@@ -434,7 +434,7 @@ export class Animator {
 
   /** Who stands is never quite still: he breathes, the fingers give, now and then he looks round. For the one the camera follows. */
   _alive(w) {
-    const { q } = this; const t = this.idleTime; const breath = Math.sin(t * 1.75);
+    const { q } = this; this.hips[0] *= 1 + 0.5 * w * this.weights[0]; const t = this.idleTime; const breath = Math.sin(t * 1.75);
     setAxis(t0, 0, 0, 0.02 * breath * w); mul(q, B.chest * 4, t0, 0, q, B.chest * 4); setAxis(t0, 0, 0, -0.016 * breath * w); mul(q, B.neck * 4, t0, 0, q, B.neck * 4);
     for (let i = 0; i < 2; i++) {
       const s = i ? 1 : -1; const a = t * (i ? 0.83 : 0.71) + i * 2.1;

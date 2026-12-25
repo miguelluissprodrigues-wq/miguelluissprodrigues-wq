@@ -18,6 +18,7 @@ import { LAMP, LIGHTS, farLight } from './forts.js';
 import { Kit } from './kit.js';
 import { Shine } from './lights.js';
 import { surfaceMaterial } from './material.js';
+import { rehearse } from './registry.js';
 import { ATLAS, drawSigns } from './signs.js';
 import { boundsOf, itemsOf, recordBox, siteOf, venueOf } from './site.js';
 
@@ -566,6 +567,7 @@ export default function create(ctx) {
           records.forEach(retrim);
         },
       });
+      for (const _ of rehearse((frame) => new Kit(frame, { detail: knobs.near }))) { /* behind the loading screen */ }
       letter();
     },
 

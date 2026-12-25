@@ -4,8 +4,8 @@
  *   node tests/perf/world.slices.mjs [--tier high] [--way town,a5] [--profile] [--garbage] [--limit 2] [--check] [--rounds 1]
  * Every slice is a task of its own, whose processor time the browser's trace gives: what the machine does meanwhile does not count.
  * Normal speed: 2 ms here are the 8 ms of a phone four times slower. A collection of garbage that falls into a slice is named apart.
- * `--check --rounds 3`: fails when a label of the world systems had, in every round, a slice of more than twice the limit or more than one slice in a hundred
- *   over it. One round alone proves nothing: the first time a function runs it is slow, and the compiler may stop any slice.
+ * `--check --rounds 3`: fails when the longest slice of a label of the world systems is over the limit in every round, by more than a quarter of it (2.5 ms
+ *   for 2): the best of the rounds, because the first time a function runs it is slow and the compiler may stop any slice; a quarter for the clock.
  * `--profile`: the functions that fill the long slices; `--garbage`: those that allocate most.
  * `PERF_ROOT`: measure a copy of the project.
  */
@@ -62,7 +62,9 @@ async function drive({ way, stops }) {
 }
 
 const s = await open({ throttle: 1, quality: arg('tier', 'high'), frames: 4000 });
+const SPARE = 1.25;                                 // what the clock and the compiler may add to a slice
 const failed = [];
+const overall = [0, 0];                             // slices of the world over the limit, and all of them
 try {
   await s.play();
   await new Promise((ok) => { setTimeout(ok, 4000); });
@@ -112,7 +114,7 @@ try {
 if (has('check')) {
   for (const f of failed) console.error('LONG SLICES: ' + f);
   if (failed.length) process.exitCode = 1;
-  else console.log('\nno long slices in the world systems');
+  else console.log(`\n${overall[0]} of ${overall[1]} slices of the world systems over ${limit} ms; no label over ${SPARE * limit} ms in every round`);
 }
 
 /** µs between the clock of the page and that of the trace: the one with which most rows lie in a call. */
@@ -150,17 +152,21 @@ function report(name, per) {
   const sure = per.flat().filter((r) => r.sure).length / per.flat().length;
   console.log(`\n${name}, ${arg('tier', 'high')}, 1x, ${per.length} round(s); processor time known of ${(100 * sure).toFixed(0)} % of the slices`);
   console.log(`${'label'.padEnd(24)}${['jobs', 'ms/job', 'kB/job', 'slices', 'over ' + limit, 'longest', 'wall', 'GC ms'].map((h) => h.padStart(9)).join('')}`);
-  let [ms, kb] = [0, 0];
+  let [ms, kb, over, slices] = [0, 0, 0, 0];
   for (const [label, o] of [...labels].sort((a, b) => b[1].cpu - a[1].cpu)) {
     const n = o.jobs.size;
     if (WORLD.test(label)) {
       ms += o.cpu; kb += o.up / 1024;
       const all = o.rounds.filter(Boolean);
-      if (all.every((r) => r.max > 2 * limit || r.over > Math.max(1, r.slices / 100))) failed.push(`${name} ${label}: ${all.map((r) => `${r.over} of ${r.slices}, longest ${r.max.toFixed(1)} ms`).join('; ')}`);
+      over += o.over;
+      slices += o.slices;
+      if (Math.min(...all.map((r) => r.max)) > SPARE * limit) failed.push(`${name} ${label}: ${all.map((r) => `${r.over} of ${r.slices}, longest ${r.max.toFixed(2)} ms`).join('; ')}`);
     }
     console.log(label.padEnd(24) + [n, (o.cpu / n).toFixed(1), (o.up / 1024 / n).toFixed(0), o.slices, o.over, o.max.toFixed(2), o.wall.toFixed(1), o.gc.toFixed(0)].map((v) => String(v).padStart(9)).join(''));
   }
-  console.log(`world systems: ${(ms / per.length).toFixed(0)} ms, ${(kb / per.length / 1024).toFixed(0)} MB a round`);
+  console.log(`world systems: ${(ms / per.length).toFixed(0)} ms, ${(kb / per.length / 1024).toFixed(0)} MB a round; ${over} of ${slices} slices over ${limit} ms`);
+  overall[0] += over;
+  overall[1] += slices;
 }
 
 /** The functions in which the long slices spend their time, by label: with their callers, the share of samples. */

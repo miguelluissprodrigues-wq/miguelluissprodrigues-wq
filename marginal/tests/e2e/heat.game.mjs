@@ -29,6 +29,7 @@ const PLAY = '#card-menu li:first-child button';
 function tools() {
   const g = window.__game; const { ctx } = g; const S = ctx.systems; const { roads } = ctx.world;
   const T = window.__t = { told: [], jumps: [], popped: [] };
+  S.economy?.add(5000, 'test'); const purse = S.economy?.money ?? 0; T.paid = () => (S.economy ? purse - S.economy.money : S.heat.owed);        // € that he has paid or owes
   for (const type of ['heat:change', 'heat:crime', 'police:order', 'police:arrest', 'police:block', 'player:hurt']) ctx.events.on(type, (e) => T.told.push([type, e.kind ?? e.level ?? e.by ?? e.cause, e.reason ?? null]));
   const seen = (x, y, z) => {                                    // could somebody see a car come here?
     const c = ctx.camera; c.updateMatrixWorld(true); const v = c.position.clone().set(x, y + 0.9, z); const d = v.distanceTo(c.position);
@@ -49,7 +50,7 @@ function tools() {
     }
     return false;
   };
-  T.state = () => ({ ...g.cmd['heat.state'](), player: g.cmd['player.state'](), police: g.cmd['police.stats'](), told: T.told });
+  T.state = () => ({ ...g.cmd['heat.state'](), player: g.cmd['player.state'](), police: g.cmd['police.stats'](), told: T.told, owed: T.paid() });
   /** Him in a car on a lane, nobody else about, `units` behind him. */
   T.stage = async ({ x, z, heading, speed = 0, type = 'hatch_a', units = [], cars = 0 }) => {
     T.quiet = true; T.held?.(); T.held = null; g.cmd['heat.set'](0); g.cmd['police.clear']();
@@ -167,7 +168,7 @@ if (['stop', 'flee', 'hide', 'escape', 'arrest', 'killed', 'foot', 'respray', 'b
     const before = await game.eval(async (o) => {
       const T = window.__t; const g = window.__game; await T.stage(o); g.cmd['heat.set'](2, true); const { ctx } = g;
       await T.go(20, () => ctx.systems.police.holding > 0.5);
-      return { owed: ctx.systems.heat.owed, clock: ctx.time.clock, day: ctx.time.day, holding: ctx.systems.police.holding };
+      return { owed: T.paid(), clock: ctx.time.clock, day: ctx.time.day, holding: ctx.systems.police.holding };
     }, { ...STRAIGHT, units: [['patrol', 16], ['patrol', 26, -3]] });
     assert.ok(before.holding > 0.5, JSON.stringify(before));
     await game.render(); await shot('level-2-boxed');

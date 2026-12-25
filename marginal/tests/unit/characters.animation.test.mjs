@@ -10,7 +10,7 @@ import { B, BONE_COUNT, REFERENCE, buildSkeleton, forward, identityPose, rotate,
 const H = 1 / 60;
 /** Those of DESIGN 6.1, two for GAME_DESIGN C10, and the crouch. */
 const DESIGN_CLIPS = `idle walk run sprint jump fall land turn sit drive enterCar exitCar punch aim shoot hit knockdown getUp
-  handsUp cower flee phone lieTowel swim tread wave talk buckle collapse crouch sneak`.split(/\s+/);
+  handsUp cower flee phone lieTowel swim tread wave talk buckle collapse crouch sneak roll`.split(/\s+/);
 
 function plain(height = 1.75, preset = 'casual') {
   const p = makePerson({ preset, seed: 3 });

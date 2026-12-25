@@ -11,6 +11,7 @@
  */
 import { Vector3 } from 'three';
 import { CASCADES } from './lightchunks.js';
+import { claimNames } from './sharednames.js';
 
 /** Lamps of the pool there is room for, of each kind. */
 export const LAMPS = 4;
@@ -125,6 +126,7 @@ export class FrameBlock {
   constructor(renderer, from) {
     this.renderer = renderer;
     this.from = from;
+    claimNames(NAMES, from.uniforms);
     const { size, at } = std140();
     this.at = at;
     this.data = new Float32Array(size);
@@ -165,6 +167,11 @@ export class FrameBlock {
         }
       }
     };
+  }
+
+  /** The camera whose values are in use. */
+  get camera() {
+    return this._camera;
   }
 
   /** The context was lost and is back: the buffers went with it. */

@@ -9,6 +9,8 @@
  * ground instead, cell by cell of the 5 m grid.
  */
 import { ShapeUtils, Vector2 } from 'three';
+import { hypot } from '../data/arena.js';
+import { IndexList } from '../data/indexlist.js';
 
 export const FLOOR = 0.6;
 export const SURFACE = 0.15;
@@ -96,35 +98,50 @@ function triangles(rings, emit) {
   }
 }
 
+/** The numbers of a vertex: position, normal, u, v, kind. */
+const WIDE = 9;
+/** Vertices and triangles in typed arrays that are kept from quadrant to quadrant. */
 class Buffers {
   constructor() {
-    this.position = [];
-    this.normal = [];
-    this.uv = [];
-    this.kind = [];
-    this.index = [];
+    this.rows = new Float32Array(WIDE * 1024);
+    this.count = 0;
+    this.index = new IndexList();
   }
 
   vertex(x, y, z, nx, ny, nz, u, v, kind) {
-    this.position.push(x, y, z);
-    this.normal.push(nx, ny, nz);
-    this.uv.push(u, v);
-    this.kind.push(kind);
-    return this.kind.length - 1;
+    const o = WIDE * this.count;
+    if (o === this.rows.length) {
+      const more = new Float32Array(2 * o);
+      more.set(this.rows);
+      this.rows = more;
+    }
+    const { rows } = this;
+    rows[o] = x; rows[o + 1] = y; rows[o + 2] = z;
+    rows[o + 3] = nx; rows[o + 4] = ny; rows[o + 5] = nz;
+    rows[o + 6] = u; rows[o + 7] = v;
+    rows[o + 8] = kind;
+    return this.count++;
   }
 
   quad(a, b, c, d) {
     this.index.push(a, b, c, a, c, d);
   }
 
-  /** @returns {{ position, normal, uv: Float32Array, kind: Float32Array, index: Uint32Array }} */
+  /** What has been written, in arrays of its own, and empty again. @returns {{ position, normal, uv: Float32Array, kind: Float32Array, index: Uint32Array }} */
   arrays() {
-    return {
-      position: Float32Array.from(this.position), normal: Float32Array.from(this.normal), uv: Float32Array.from(this.uv),
-      kind: Float32Array.from(this.kind), index: Uint32Array.from(this.index),
+    const { rows, count: n } = this;
+    const column = (at, size) => {
+      const out = new Float32Array(size * n);
+      for (let k = 0; k < n; k++) for (let c = 0; c < size; c++) out[size * k + c] = rows[WIDE * k + at + c];
+      return out;
     };
+    const made = { position: column(0, 3), normal: column(3, 3), uv: column(6, 2), kind: column(8, 1), index: this.index.array.slice(0, this.index.length) };
+    this.count = 0;
+    this.index.clear();
+    return made;
   }
 }
+const spare = [];                                    // buffers no job is using
 
 /** The rings of `surf` polygon i, as arrays of x, z pairs. */
 function ringsOf(surf, i) {
@@ -162,10 +179,21 @@ function rimHeights(ring, heightAt) {
  *   water vertices: 1 pool, 0 fresh water
  */
 export function* buildBasins(surf, rect, world) {
+  const mine = [spare.pop() || new Buffers(), spare.pop() || new Buffers()];
+  try {
+    return yield* basinSteps(surf, rect, world, mine[0], mine[1]);
+  } finally {
+    for (const b of mine) {
+      b.count = 0;
+      b.index.clear();
+      spare.push(b);
+    }
+  }
+}
+
+function* basinSteps(surf, rect, world, basin, top) {
   const { pool, water, sand, dune } = world.ids.surface;
   const heightAt = (x, z) => world.heightAt(x, z);
-  const basin = new Buffers();
-  const top = new Buffers();
   let count = 0;
   for (let i = 0; i < surf.count; i++) {
     const cls = surf.cls[i];
@@ -190,8 +218,12 @@ export function* buildBasins(surf, rect, world) {
     const kindAt = isPool ? () => KIND.tile : (x, z) => (sandy(x, z) ? KIND.sandBed : KIND.bed);
 
     const flat = (out, yAt, kAt) => (p, q, r) => {
-      const ids = [p, q, r].map((v) => out.vertex(v.x, yAt(v.x, v.y), v.y, 0, 1, 0, v.x, v.y, kAt(v.x, v.y)));
-      out.index.push(...ids);
+      const first = out.count;
+      for (let k = 0; k < 3; k++) {
+        const v = k === 0 ? p : k === 1 ? q : r;
+        out.vertex(v.x, yAt(v.x, v.y), v.y, 0, 1, 0, v.x, v.y, kAt(v.x, v.y));
+      }
+      out.index.push(first, first + 1, first + 2);
     };
     const patch = (part) => {
       triangles(part, flat(basin, floorAt, kindAt));
@@ -270,7 +302,7 @@ function walls(out, ring, r, heightAt, floorAt, kindAt, above, terrace) {
     const nx = dz / length;
     const nz = -dx / length;
     const parts = Math.max(1, Math.ceil(length / WALL_STEP));
-    let last = null;
+    let last = -1;                                  // first vertex of the section before; they follow each other
     for (let k = 0; k <= parts; k++) {
       const x = ax + dx * k / parts;
       const z = az + dz * k / parts;
@@ -279,13 +311,24 @@ function walls(out, ring, r, heightAt, floorAt, kindAt, above, terrace) {
       const y1 = terrace ? y0 + FLOOR + above : y2;
       const s = u + length * k / parts;
       const kind = kindAt(x, z);
-      const now = [out.vertex(x, y0, z, nx, 0, nz, s, y0, kind), out.vertex(x, y1, z, nx, 0, nz, s, y1, kind)];
-      if (terrace) now.push(out.vertex(x, y1, z, nx, 0, nz, s, y1, KIND.wall), out.vertex(x, y2, z, nx, 0, nz, s, y2, KIND.wall));
-      if (last) for (let c = 0; c < now.length; c += 2) out.quad(last[c], last[c + 1], now[c + 1], now[c]);
+      const now = out.count;
+      out.vertex(x, y0, z, nx, 0, nz, s, y0, kind);
+      out.vertex(x, y1, z, nx, 0, nz, s, y1, kind);
+      if (terrace) {
+        out.vertex(x, y1, z, nx, 0, nz, s, y1, KIND.wall);
+        out.vertex(x, y2, z, nx, 0, nz, s, y2, KIND.wall);
+      }
+      if (last >= 0) join(out, last, now);
       last = now;
     }
     u += length;
   }
+}
+
+/** Quads between two sections of as many vertices, in pairs: from `last` to `now`, where the vertices of the one end and those of the other begin. */
+function join(out, last, now) {
+  const n = out.count - now;
+  for (let c = 0; c < n; c += 2) out.quad(last + c, last + c + 1, now + c + 1, now + c);
 }
 
 /** Is a point inside a polygon of water other than number `self`? */
@@ -312,53 +355,74 @@ function inOtherWater(surf, self, { pool, water }, x, z) {
  * Walk along a strip of `width` m on the dry side of a ring, with mitred corners, in sections as long
  * as those of the walls. Only sections whose middle is in the quadrant are made.
  * @param {{ out: Buffers, section: Function, skip?: Function }} maker `section(p)` makes the vertices of one
- *   cross-section and returns them in pairs, joined to those of the next one; `skip(p)`: leave the section
+ *   cross-section in pairs, joined to those of the next one; `skip(p)`: leave the section
  *   around p out. `p`: `x, z` on the ring, `ex, ez` on the outer edge, `ox, oz` outward, `s, se` metres
  *   along the side there
  * @returns {Generator}
  */
 function* border(ring, r, width, { out, section, skip }) {
   const n = ring.length / 2;
-  const at = (i) => [ring[2 * ((i + n) % n)], ring[2 * ((i + n) % n) + 1]];
-  const outward = (a, b) => {
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l];
+  /** The way out of the water on the side from corner i, into `to`. */
+  const outward = (i, to) => {
+    const a = 2 * ((i + n) % n);
+    const b = 2 * ((i + 1 + n) % n);
+    const dx = ring[b] - ring[a];
+    const dz = ring[b + 1] - ring[a + 1];
+    const l = hypot(dx, dz) || 1;
+    to[0] = -dz / l;
+    to[1] = dx / l;
   };
-  const mitre = (i) => {
-    const p = outward(at(i - 1), at(i));
-    const q = outward(at(i), at(i + 1));
+  const p = [0.5, 0.5];
+  const q = [0.5, 0.5];
+  const mitre = (i, to) => {
+    outward(i - 1, p);
+    outward(i, q);
     const k = width / Math.max(0.35, 1 + p[0] * q[0] + p[1] * q[1]);
-    return [(p[0] + q[0]) * k, (p[1] + q[1]) * k];
+    to[0] = (p[0] + q[0]) * k;
+    to[1] = (p[1] + q[1]) * k;
   };
+  const ma = [0.5, 0.5];
+  const mb = [0.5, 0.5];
+  const out_ = [0.5, 0.5];
+  const spot = { x: 0.5, z: 0.5, ex: 0.5, ez: 0.5, ox: 0.5, oz: 0.5, s: 0.5, se: 0.5 };
   let done = 0;
   for (let i = 0; i < n; i++) {
-    const a = at(i);
-    const b = at(i + 1);
-    if (Math.max(a[0], b[0]) < r.x0 || Math.min(a[0], b[0]) > r.x1 || Math.max(a[1], b[1]) < r.z0 || Math.min(a[1], b[1]) > r.z1) continue;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const ax = ring[2 * i];
+    const az = ring[2 * i + 1];
+    const bx = ring[2 * ((i + 1) % n)];
+    const bz = ring[2 * ((i + 1) % n) + 1];
+    if (Math.max(ax, bx) < r.x0 || Math.min(ax, bx) > r.x1 || Math.max(az, bz) < r.z0 || Math.min(az, bz) > r.z1) continue;
+    const length = hypot(bx - ax, bz - az);
     if (length < 0.05) continue;
-    const ma = mitre(i);
-    const mb = mitre(i + 1);
-    const [ox, oz] = outward(a, b);
+    mitre(i, ma);
+    mitre(i + 1, mb);
+    outward(i, out_);
     const parts = Math.max(1, Math.ceil(length / WALL_STEP));
     const point = (t) => {
-      const x = a[0] + (b[0] - a[0]) * t;
-      const z = a[1] + (b[1] - a[1]) * t;
-      const ex = x + ma[0] + (mb[0] - ma[0]) * t;
-      const ez = z + ma[1] + (mb[1] - ma[1]) * t;
-      const se = ((ex - a[0]) * (b[0] - a[0]) + (ez - a[1]) * (b[1] - a[1])) / length;      // joints stay square to the edge
-      return { x, z, ex, ez, ox, oz, s: length * t, se };
+      spot.x = ax + (bx - ax) * t;
+      spot.z = az + (bz - az) * t;
+      spot.ex = spot.x + ma[0] + (mb[0] - ma[0]) * t;
+      spot.ez = spot.z + ma[1] + (mb[1] - ma[1]) * t;
+      spot.ox = out_[0];
+      spot.oz = out_[1];
+      spot.s = length * t;
+      spot.se = ((spot.ex - ax) * (bx - ax) + (spot.ez - az) * (bz - az)) / length;      // joints stay square to the edge
+      return spot;
     };
-    let last = null;
+    let last = -1;
     for (let k = 0; k < parts; k++) {
       const m = point((k + 0.5) / parts);
       if (m.x < r.x0 || m.x >= r.x1 || m.z < r.z0 || m.z >= r.z1 || (skip && skip(m))) {
-        last = null;
+        last = -1;
         continue;
       }
-      if (!last) last = section(point(k / parts));
-      const now = section(point((k + 1) / parts));
-      for (let c = 0; c < now.length; c += 2) out.quad(last[c], last[c + 1], now[c + 1], now[c]);
+      if (last < 0) {
+        last = out.count;
+        section(point(k / parts));
+      }
+      const now = out.count;
+      section(point((k + 1) / parts));
+      join(out, last, now);
       last = now;
       if ((++done & 63) === 0) yield;
     }
@@ -374,15 +438,13 @@ function stoneRim(out, heightAt, level, terrace) {
       const foot = heightAt(ex, ez) - 0.1;
       const y = Math.max(inner, heightAt(ex, ez)) + RIM_TOP;
       const under = Math.min(y - 0.12, inner + WALL_TOP - 0.02);     // never above the top of the wall
-      const [face, v0, v1] = terrace ? [KIND.wall, y, foot] : [KIND.rim, RIM, RIM + 0.15];
-      return [
-        out.vertex(x, under, z, -ox, 0, -oz, s, -0.12, KIND.rim),
-        out.vertex(x, y, z, -ox, 0, -oz, s, 0, KIND.rim),
-        out.vertex(x, y, z, 0, 1, 0, s, 0, KIND.rim),
-        out.vertex(ex, y, ez, 0, 1, 0, se, RIM, KIND.rim),
-        out.vertex(ex, y, ez, ox, 0, oz, se, v0, face),
-        out.vertex(ex, foot, ez, ox, 0, oz, se, v1, face),
-      ];
+      const face = terrace ? KIND.wall : KIND.rim;
+      out.vertex(x, under, z, -ox, 0, -oz, s, -0.12, KIND.rim);
+      out.vertex(x, y, z, -ox, 0, -oz, s, 0, KIND.rim);
+      out.vertex(x, y, z, 0, 1, 0, s, 0, KIND.rim);
+      out.vertex(ex, y, ez, 0, 1, 0, se, RIM, KIND.rim);
+      out.vertex(ex, y, ez, ox, 0, oz, se, terrace ? y : RIM, face);
+      out.vertex(ex, foot, ez, ox, 0, oz, se, terrace ? foot : RIM + 0.15, face);
     },
   };
 }
@@ -398,10 +460,8 @@ function bankLip(out, heightAt, sandy, wet) {
     section({ x, z, ex, ez, s, se }) {
       const kind = sandy(ex, ez) ? KIND.sandBank : KIND.bank;
       const dip = 0.03 + 0.02 * Math.sin(1.7 * ex + 2.3 * ez);     // of the place alone: quadrants agree
-      return [
-        out.vertex(x, heightAt(x, z) + LIP_TOP, z, 0, 1, 0, s, 0, kind),
-        out.vertex(ex, heightAt(ex, ez) - dip, ez, 0, 1, 0, se, LIP, kind),
-      ];
+      out.vertex(x, heightAt(x, z) + LIP_TOP, z, 0, 1, 0, s, 0, kind);
+      out.vertex(ex, heightAt(ex, ez) - dip, ez, 0, 1, 0, se, LIP, kind);
     },
     // Not across the water of a neighbouring polygon.
     skip: ({ ex, ez }) => wet(ex, ez),

@@ -102,6 +102,7 @@ export default function create(ctx) {
     writers = {
       off: toggler(hud, 'off'), dim: toggler(hud, 'dim'), signing: toggler(hud, 'signing'), ride: toggler(cluster.el, 'on'), key: toggler(radioKey, 'on'), riding: toggler(south, 'riding'),
     };
+    writers.off(true);                               // behind the title until somebody plays, before the first frame, too
   }
 
   function buildEast() {

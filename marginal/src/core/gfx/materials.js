@@ -5,6 +5,7 @@
 import {
   DoubleSide, MeshDepthMaterial, MeshLambertMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
 } from 'three';
+import { checkShared } from './sharednames.js';
 
 /** Chunks `replace` may target: present in both the Lambert and the Standard shader. */
 const REPLACEABLE = new Set([
@@ -52,6 +53,7 @@ export function applyExtensions(shader, list, { depth = false } = {}) {
   let fs = shader.fragmentShader;
   const join = (field) => list.map((e) => e[field]).filter(Boolean).join('\n');
   for (const e of list) if (e.uniforms) Object.assign(shader.uniforms, e.uniforms);
+  checkShared(shader.uniforms, list.map((e) => e.key).join(' '));
 
   vs = before(vs, 'void main() {', 'varying vec3 vGfxWorldPos;\n' + join('vertexHead') + '\n');
   vs = after(vs, '#include <begin_vertex>', join('vertexTransform'));

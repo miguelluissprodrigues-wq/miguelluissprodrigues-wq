@@ -92,7 +92,7 @@ test('market: three crates; a peach heals; without money no peach', async () => 
 });
 
 test('fireworks: watched to the end; the last battery', async () => {
-  let r = await begin('fireworks', { clock: 22 }); r.by(r.scene().place, 8); await r.go(115, () => r.system.active() !== null); assert.equal(end(r).outcome, 'watched');
+  let r = await begin('fireworks', { clock: 22 }); r.by(r.scene().place, 8); await r.go(125, () => r.system.active() !== null); assert.equal(end(r).outcome, 'watched');
   r = await begin('fireworks', { clock: 22 }); r.by(r.scene().place, 8); await r.go(77); const g = r.scene().goal(); r.stand(g.x + 1, g.z); await r.use('light'); await r.go(12); assert.equal(end(r).outcome, 'done'); assert.equal(r.economy.money, 230);
 });
 

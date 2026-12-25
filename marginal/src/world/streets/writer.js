@@ -47,6 +47,7 @@ const LAYOUTS = {
 export const OPEN = 30;
 const mm = (v) => Math.round(Math.max(-OPEN, Math.min(OPEN, v)) * 1000);
 
+const CORNERS = Array.from({ length: 8 }, () => [0.5, 0.5, 0.5]);            // of the box in hand
 const STEP = 12000;                                 // vertices looked at in one step of `takeSteps`
 
 export class Writer {
@@ -65,7 +66,8 @@ export class Writer {
     this.code = 0;
     this.seed = 0;
     this.foot = null;                               // height the fourth byte counts from, or null for 0
-    this.lamps = null;                              // (x, y, z, nx, ny, nz) → 0…255
+    this.point = new Float64Array(8);               // the vertex in hand: x, y, z, normal, a, b
+    this.lamps = null;                              // ([x, y, z, nx, ny, nz]) → 0…255
   }
 
   /** Empty and ready for the next job. Returns this. */
@@ -95,8 +97,23 @@ export class Writer {
 
   /** One vertex; `a`, `b` fill the last column of `panel` (u, v in metres). @returns {number} */
   vertex(x, y, z, nx, ny, nz, a = 0, b = 0) {
+    const { point: p } = this;
+    p[0] = x; p[1] = y; p[2] = z;
+    p[3] = nx; p[4] = ny; p[5] = nz;
+    p[6] = a; p[7] = b;
+    return this.put(p);
+  }
+
+  /** `vertex` from a list of its eight numbers: a number with a fraction that is handed over by itself is an object for the garbage collector. */
+  put(p) {
     if (this.n === this.capacity) this._grow();
     const { n, data, tint } = this;
+    const x = p[0];
+    const y = p[1];
+    const z = p[2];
+    const nx = p[3];
+    const ny = p[4];
+    const nz = p[5];
     data[0][3 * n] = x;
     data[0][3 * n + 1] = y;
     data[0][3 * n + 2] = z;
@@ -110,7 +127,7 @@ export class Writer {
       data[2][4 * n + 3] = 255;
       data[3][4 * n] = this.code;
       data[3][4 * n + 1] = this.seed;
-      data[3][4 * n + 2] = this.lamps ? this.lamps(x, y, z, nx, ny, nz) : 0;
+      data[3][4 * n + 2] = this.lamps ? this.lamps(p) : 0;
       data[3][4 * n + 3] = this.foot === null ? 0 : Math.max(0, Math.min(255, Math.round((y - this.foot) * 50)));
       if (data.length > 5) {
         const f = this.frame;
@@ -129,10 +146,35 @@ export class Writer {
           data[5][4 * n + 1] = 0;
         }
       } else if (data.length > 4) {
-        data[4][2 * n] = Math.round(a * 100);
-        data[4][2 * n + 1] = Math.round(b * 100);
+        data[4][2 * n] = Math.round(p[6] * 100);
+        data[4][2 * n + 1] = Math.round(p[7] * 100);
       }
-    } else data[2][4 * n] = a;
+    } else data[2][4 * n] = p[6];
+    return this.n++;
+  }
+
+  /** A vertex of a layout of positions alone. */
+  bare(p) {
+    if (this.n === this.capacity) this._grow();
+    const [to] = this.data;
+    const k = 3 * this.n;
+    to[k] = p[0];
+    to[k + 1] = p[1];
+    to[k + 2] = p[2];
+    return this.n++;
+  }
+
+  /** `raw` with two columns, the place as a list. */
+  columns(p, first, second) {
+    if (this.n === this.capacity) this._grow();
+    const { n, data } = this;
+    data[0][3 * n] = p[0];
+    data[0][3 * n + 1] = p[1];
+    data[0][3 * n + 2] = p[2];
+    const one = first.length;
+    for (let j = 0; j < one; j++) data[1][one * n + j] = first[j];
+    const two = second.length;
+    for (let j = 0; j < two; j++) data[2][two * n + j] = second[j];
     return this.n++;
   }
 
@@ -157,31 +199,58 @@ export class Writer {
 
   /** Flat quad with corners in order around it, front face along the normal whatever the order. */
   quad(p0, p1, p2, p3, nx, ny, nz) {
+    const { point: p } = this;
+    p[3] = nx; p[4] = ny; p[5] = nz;
+    p[6] = p[7] = 0;
+    this._quad(p0, p1, p2, p3);
+  }
+
+  /** `quad` towards the normal in hand. */
+  _quad(p0, p1, p2, p3) {
+    const { point } = this;
     const ux = p1[0] - p0[0];
     const uy = p1[1] - p0[1];
     const uz = p1[2] - p0[2];
     const vx = p2[0] - p0[0];
     const vy = p2[1] - p0[1];
     const vz = p2[2] - p0[2];
-    const front = (uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * ny + (ux * vy - uy * vx) * nz >= 0;
-    const a = this.vertex(p0[0], p0[1], p0[2], nx, ny, nz);
-    const b = this.vertex(p1[0], p1[1], p1[2], nx, ny, nz);
-    const c = this.vertex(p2[0], p2[1], p2[2], nx, ny, nz);
-    const d = this.vertex(p3[0], p3[1], p3[2], nx, ny, nz);
+    const front = (uy * vz - uz * vy) * point[3] + (uz * vx - ux * vz) * point[4] + (ux * vy - uy * vx) * point[5] >= 0;
+    const a = this._corner(p0);
+    const b = this._corner(p1);
+    const c = this._corner(p2);
+    const d = this._corner(p3);
     if (front) this.indices.push(a, b, c, a, c, d);
     else this.indices.push(a, c, b, a, d, c);
+  }
+
+  _corner(p) {
+    const { point } = this;
+    point[0] = p[0]; point[1] = p[1]; point[2] = p[2];
+    return this.put(point);
   }
 
   /** Upright box: centre of the foot, half sizes along (fx, fz) and across it, height. No underside. */
   box(x, y, z, fx, fz, along, across, h, top = true) {
     const rx = -fz;
     const rz = fx;
-    const at = (a, r, up) => [x + fx * a * along + rx * r * across, y + up, z + fz * a * along + rz * r * across];
-    this.quad(at(1, -1, 0), at(1, 1, 0), at(1, 1, h), at(1, -1, h), fx, 0, fz);
-    this.quad(at(-1, 1, 0), at(-1, -1, 0), at(-1, -1, h), at(-1, 1, h), -fx, 0, -fz);
-    this.quad(at(1, 1, 0), at(-1, 1, 0), at(-1, 1, h), at(1, 1, h), rx, 0, rz);
-    this.quad(at(-1, -1, 0), at(1, -1, 0), at(1, -1, h), at(-1, -1, h), -rx, 0, -rz);
-    if (top) this.quad(at(-1, -1, h), at(1, -1, h), at(1, 1, h), at(-1, 1, h), 0, 1, 0);
+    // Eight corners: bit 0 the far end along, bit 1 the far side across, bit 2 the top.
+    for (let k = 0; k < 8; k++) {
+      const a = k & 1 ? 1 : -1;
+      const r = k & 2 ? 1 : -1;
+      const p = CORNERS[k];
+      p[0] = x + fx * a * along + rx * r * across;
+      p[1] = y + (k & 4 ? h : 0);
+      p[2] = z + fz * a * along + rz * r * across;
+    }
+    this._side(1, 3, 7, 5, fx, 0, fz);
+    this._side(2, 0, 4, 6, -fx, 0, -fz);
+    this._side(3, 2, 6, 7, rx, 0, rz);
+    this._side(0, 1, 5, 4, -rx, 0, -rz);
+    if (top) this._side(4, 5, 7, 6, 0, 1, 0);
+  }
+
+  _side(a, b, c, d, nx, ny, nz) {
+    this.quad(CORNERS[a], CORNERS[b], CORNERS[c], CORNERS[d], nx, ny, nz);
   }
 
   /** Upright column with n sides. */
@@ -190,8 +259,14 @@ export class Writer {
       const a = (2 * Math.PI * k) / n;
       const b = (2 * Math.PI * (k + 1)) / n;
       const m = (a + b) / 2;
-      this.quad([x + Math.cos(a) * r, y0, z + Math.sin(a) * r], [x + Math.cos(b) * r, y0, z + Math.sin(b) * r],
-        [x + Math.cos(b) * r, y1, z + Math.sin(b) * r], [x + Math.cos(a) * r, y1, z + Math.sin(a) * r], Math.cos(m), 0, Math.sin(m));
+      for (let c = 0; c < 4; c++) {
+        const p = CORNERS[c];
+        const at = c === 0 || c === 3 ? a : b;
+        p[0] = x + Math.cos(at) * r;
+        p[1] = c < 2 ? y0 : y1;
+        p[2] = z + Math.sin(at) * r;
+      }
+      this._side(0, 1, 2, 3, Math.cos(m), 0, Math.sin(m));
     }
   }
 

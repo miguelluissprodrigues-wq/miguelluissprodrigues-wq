@@ -51,11 +51,11 @@ const MODELS = {
   ribbon(k) { for (const s of [-1, 1]) k.box(0.07, 0.02, 1.2, s * 0.3, 0.03, 0, 0xF7F1E4, [-0.13, s * -0.42, 0]).box(0.2, 0.13, 0.1, s * 0.13, 0.03, -0.55, 0xF3B9C4, [0, 0, s * 0.35]).box(0.08, 0.02, 0.3, s * 0.08, 0.0, -0.74, 0xF3B9C4, [-0.2, s * 0.3, 0]); k.box(0.1, 0.1, 0.11, 0, 0.02, -0.55, 0xF7F1E4); },
 };
 /** Things of favours and what they look like. */
-export const LOOKS = { flowers: 'flowers', basket: 'basket', parcel: 'parcel', bag: 'bag', box: 'box', keys: 'keys', crate: 'fruit', umbrella: 'umbrella' };
+export const LOOKS = { flowers: 'flowers', basket: 'basket', parcel: 'parcel', bag: 'bag', box: 'box', keys: 'keys', recorder: 'keys', crate: 'fruit', umbrella: 'umbrella' };
 /** Half sizes and height of what one cannot walk or drive through: `[x, z, height]`. */
 const SOLID = { stall: [1.15, 0.5, 1], boat: [1.05, 2.3, 1.1] };
 
-const SHELL = 70; const FADE = 2.6; const COLOURS = [[1, 0.45, 0.2], [0.35, 0.75, 1], [1, 0.85, 0.4], [0.5, 1, 0.55], [1, 0.35, 0.6], [0.95, 0.95, 1]];
+const SHELL = 50; const FADE = 2.6; const COLOURS = [[1, 0.45, 0.2], [0.35, 0.75, 1], [1, 0.85, 0.4], [0.5, 1, 0.55], [1, 0.35, 0.6], [0.95, 0.95, 1]];
 
 export class Things {
   constructor(ctx) { this.ctx = ctx; this.root = new Group(); this.root.name = 'activities'; this.geo = new Map(); this.list = new Set(); this.smoke = null; this.sky = null; this.t = 0; this.shown = false; }
@@ -101,7 +101,7 @@ export class Things {
     if (this.sky) return this.sky; const n = Math.max(2, Math.floor(most / SHELL)); const p = this.points(n * SHELL, 5.5, true); const v = new Float32Array(n * SHELL * 3); const shells = Array.from({ length: n }, () => null); const { audio } = this.ctx.systems; let k = 0; p.renderOrder = 5;
     const sound = (name, s, o) => { const c = this.ctx.camera?.position; const d = c ? Math.hypot(s.x - c.x, s.y1 - c.y, s.z - c.z) : 0; audio?.play?.(name, { x: s.x, y: s.y1, z: s.z, delay: d / 340, ...o }); };
     this.sky = {
-      launch: (x, y, z, big = false) => { const i = k++ % n; const u = (q) => { const f = Math.sin((k * 12.9898 + q * 78.233)) * 43758.5453; return f - Math.floor(f); }; shells[i] = { x, z, y0: y, y1: y + 58 + u(1) * 34 + (big ? 18 : 0), t: 0, rise: 1.3 + u(2) * 0.5, colour: COLOURS[Math.floor(u(3) * COLOURS.length)], second: COLOURS[Math.floor(u(4) * COLOURS.length)], burst: false, v: (big ? 62 : 40) + u(5) * 16, ring: u(6) < 0.25 }; sound('puff', { ...shells[i], y1: y }, { gain: 1.4, pitch: 0.6 }); },
+      launch: (x, y, z, big = false) => { const i = shells.indexOf(null); if (i < 0) return; k++; const u = (q) => { const f = Math.sin((k * 12.9898 + q * 78.233)) * 43758.5453; return f - Math.floor(f); }; shells[i] = { x, z, y0: y, y1: y + 58 + u(1) * 34 + (big ? 18 : 0), t: 0, rise: 1.3 + u(2) * 0.5, colour: COLOURS[Math.floor(u(3) * COLOURS.length)], second: COLOURS[Math.floor(u(4) * COLOURS.length)], burst: false, v: (big ? 62 : 40) + u(5) * 16, ring: u(6) < 0.25 }; sound('puff', { ...shells[i], y1: y }, { gain: 1.4, pitch: 0.6 }); },
       get alive() { return shells.some(Boolean); },
       tick: (dt) => {
         const xyz = p.geometry.attributes.position.array; const c = p.geometry.attributes.color.array;

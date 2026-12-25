@@ -3,6 +3,7 @@
  * the palette, the trim, the roof, and an accent for doors, shutters and awnings.
  * Bytes are sRGB; the shaders decode them.
  */
+import { temp } from '../data/arena.js';
 import { hash32 } from '../data/hashes.js';
 
 /** Doors, shutters, awnings: bottle green, sea blue, ox blood, dark brown, white, grey, sand, slate blue. */
@@ -31,13 +32,16 @@ export function palettes(world) {
   }));
 }
 
-/** Wall colour of a building or of one house of a row. */
+/** Wall colour of a building or of one house of a row; it lives in `temp`. */
 export function wallTint(palette, seed) {
   const h = hash32(seed, 3);
   const target = palette.family.length ? palette.family[h % palette.family.length] : palette.wall;
   const mix = 0.25 + 0.75 * (((h >>> 8) & 255) / 255);
   const light = 0.97 + 0.06 * (((h >>> 16) & 255) / 255);
-  return palette.wall.map((c, k) => clamp((c + (target[k] - c) * mix) * light));
+  const c = palette.wall;
+  return temp.three(
+    clamp((c[0] + (target[0] - c[0]) * mix) * light), clamp((c[1] + (target[1] - c[1]) * mix) * light), clamp((c[2] + (target[2] - c[2]) * mix) * light),
+  );
 }
 
 /** Tile colour: weathered from orange to brown. */

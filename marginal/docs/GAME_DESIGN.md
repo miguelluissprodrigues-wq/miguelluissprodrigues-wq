@@ -929,3 +929,121 @@ what it is, in the game's own drawn style:
 - **Unchanged:** every character is invented; hurting bystanders pays nothing and raises
   the alert at once; children are not in the game; nothing is cruel for its own sake in
   missions.
+
+## Amendment of 25 December — what the first player asked for
+
+The game was played on a phone for the first time on 25 December. These clauses come
+from that session; where they differ from earlier text, they win.
+
+### C11. Police you can talk to, and who think
+**Being stopped.** A patrol that sees a small offence, or now and then checks a driver at
+random, comes up behind with its blue light, one burst of the siren and a flash of the
+headlamps, and the display says to pull over. Stopping within a few seconds makes it a
+stop and not a chase: the patrol parks behind, an officer walks to the driver's window
+and speaks. The player answers on a card with at most three choices: hand over the
+papers (nothing against him: "drive safely"; an offence: a fine from the wallet), talk
+(a chance that depends on the offence, the officer and what the force remembers), or
+offer money (some officers take it, most do not, and a refused offer makes things
+worse). Driving off turns the stop into a pursuit. On foot it is the same with "Stop!
+Police!", a question, a look at what he carries, and a warning, a fine or an arrest.
+**Officers are people.** Each has a kind (C3) and a seeded temper: by the book, easy-going,
+nervous, or bent. It decides their lines, their patience and what they do with an offer.
+**The force remembers** a plate, a vehicle's colour and a face for a while. A respray,
+other clothes, another vehicle and lying low shorten it.
+**Pursuit with a plan.** Units share what they see. One follows and the others go ahead
+by the road graph to cut him off; blocks are set where his way is likely to lead; on foot
+officers spread out, search where he was last seen, look into the obvious hiding places
+and call to each other; in a fight they use cover, move to his side and call for help.
+They never drive over bystanders to reach him, and they give up in proportion to what he
+did. The rules of fairness stay: an order he hears, a bar he sees, a way out.
+
+### C12. Two ways into the story
+New game asks who he is.
+- **Tiago "Tico" Maré**, as in section 3: the story from below.
+- **The Inspector**: an invented inspector of the Polícia Judiciária on this coast, good
+  at the work and for sale. He begins with a service pistol, an unmarked car with a blue
+  light for the dashboard, and the powers of C11 turned round: he can stop, question,
+  search, fine and arrest, and he can look away for a price. In place of the alert level
+  he carries **suspicion**: what colleagues, witnesses and the honest Inspetora Salomé
+  Rocha notice. Money and standing pull against each other, and his choices are kept.
+The two stories are the same weeks in the same town and cross each other: a chase one
+flees is the chase the other leads. Each lead has a first chapter of three missions
+before either goes further. Each has its own saved story; free roam is shared.
+The force is named as the place he works. No real officer, case or building interior
+appears, vests and jackets say only "POLÍCIA", and no real emblem is drawn.
+
+### C13. Voices
+Dialogue in missions, at stops, in happenings and the short calls of the street is
+spoken as well as written. The game asks once, at the first line, whether he wants to
+hear voices; the answer is a setting. With voices on, lines are spoken through the
+hosting page's speech where it is offered, else through the browser's own speech where
+it has a voice for the language, else they are only written. Every regular of the cast
+has a voice of their own (a voice, a pace, and where the browser allows a pitch), the
+two leads above all. The words on screen follow the spoken line, mouths move while a
+line is spoken, and the radio and the town step back under it. Lines are short. No real
+person's voice is used or imitated.
+
+### C14. Firearms that convince
+Each firearm is a kind, not a copy of a make: right in its proportions, with the parts
+that move (slide, bolt, cylinder, pump), a magazine that leaves and enters the weapon,
+casings that fly, bounce and ring, a flash and smoke that fit the calibre, recoil that
+moves the weapon, the arms and the view, a trace of the shot at dusk, and a mark that
+fits what was hit (sparks on metal, dust on plaster, splinters, glass that breaks, a
+spout on water). A shot is heard as mechanism, blast and the street's answer, and from
+far away it arrives late. Spread grows with fire and settles with rest. Help with aiming
+on a phone stays.
+
+### C15. A picture that convinces
+Within the budgets of `docs/PHONE.md`, "more realistic" means, in this order: light (a
+sky and sun that agree with the hour, soft shadow where things meet the ground, a view
+that adapts to dark and bright, reflections in wet roads, glass and paint); surfaces
+with depth (windows set into walls, balconies, shutters, tiled fronts, worn plaster,
+patched and cracked roads, the patterns of the pavements); plants with real outlines on
+every tier a phone uses (leaves, fronds and needles, not dithered blobs); distance
+(haze, the far town, boats on the bay); night (lit rooms, pools of lamp light, lamps of
+vehicles). A phone that can do more is never left on the lowest tier: the game finds
+its tier in the first minute and says where to change it.
+
+### C16. The cast of four decades
+The story meets the kinds of people the coast has known from the 1980s to now, as
+**invented composites**: the "people's banker" paying impossible interest out of a flat,
+the nightclub king of the Linha, the customs man who looks away; the construction boss
+of the building years, the privatisation banker, the fixer of the great exhibition
+year; the club president who is also a developer, the offshore lawyer, the pundit who
+knows everyone; the heir of a family bank that falls, the residence-permit fixer, the
+hacker who leaks it all; the influencer, the coin promoter, the short-let landlord
+buying the old town. Each has a name, a face, a life and a voice of their own, mixed
+from many so that none maps onto one real person: no name that echoes a real name, no
+one person's telling biography or looks, and no real club, bank, party, programme or
+brand. C4's rule stands for all of them.
+
+### C17. Five decades
+The owner's words: "Let's start with the 80s and story progresses until now."
+**The story is a saga.** It begins on this coast in the 1980s and ends today, in five
+parts: the late 1980s, the 1990s, the 2000s, the 2010s, now. Both leads of C12 run
+through it: the one from the street and the one with the badge start young in the first
+part, and time does to them what it does (a lead may age through the parts, or hand on
+to the next generation; the story bible decides and says why). Each part meets its own
+people of C16 and has its own ways of making money and of getting caught. What is
+already built for the present (section 3 and the first chapter of C3) is the last part,
+and may open the game as a short prologue before the first title card with a year.
+**The town wears its decade.** The streets are today's, but everything that can be
+dressed is dressed for the part being played: the kinds of vehicle on the road and
+their plates, clothes and hair, shop fronts and hoardings with invented names of the
+time, the police's vehicles and uniforms, the money (escudos with the prices of the
+time until 2001, euros after), how people reach each other (a kiosk's telephone, a
+pager, a brick of a mobile, a flip phone, a smartphone: the game's own phone changes
+with it), what the six stations play, and the colour of the picture. Where the data can
+tell that something was not built yet, it is left out; where it cannot, it stands.
+The display shows the date with its year, and each part opens with a card of its own.
+**Grounded.** The owner's words: "Base yourself on lore of Portugal and the underworld."
+Each part rests on what really went on in that decade, as milieu, trade and method
+(contraband by night and informal bankers in the 1980s, the wars of the night and the
+building years in the 1990s, football and building land in the 2000s, a bank that falls
+and houses that buy residence in the 2010s, short lets and coin schemes now), and on the
+country's lore as texture (its bandits and swindlers of legend, the spies and exiled
+kings of wartime Estoril, the Boca do Inferno, fado, the saints' nights of June, the
+fishermen's sea). Real phenomena, places and customs may be named. Real people, crews,
+cases, clubs, banks and firms never are (C4, C16).
+**Order of work:** the first part (the 1980s) for both leads comes first, three missions
+each, with its dressing; then the parts in order.

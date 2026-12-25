@@ -101,6 +101,8 @@ export function armHeadings(xz, spans) {
   return sum.map(([x, z]) => (x || z ? Math.atan2(x, -z) : null));
 }
 
+const RIBBON = { along: [0, 0, 0, 0], look: [0, 0, 0, 0] };
+
 /** Append a wire through `points` to a `wire` writer. `radius` in metres; `tint` 0…255, dark to light. */
 export function wire(w, points, radius, tint = 40) {
   const r = Math.max(1, Math.min(255, Math.round(radius * 10000)));
@@ -109,11 +111,17 @@ export function wire(w, points, radius, tint = 40) {
     const b = points[k + 1];
     const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     if (l < 1e-3) continue;
-    const d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l, (b[2] - a[2]) / l].map((v) => Math.round(v * 127));
-    const i = w.raw(...a, [...d, 127], [r, tint, 0, 0]);
-    w.raw(...a, [...d, -127], [r, tint, 0, 0]);
-    w.raw(...b, [...d, -127], [r, tint, 0, 0]);
-    w.raw(...b, [...d, 127], [r, tint, 0, 0]);
+    const { along, look } = RIBBON;
+    for (let c = 0; c < 3; c++) along[c] = Math.round(((b[c] - a[c]) / l) * 127);
+    look[0] = r;
+    look[1] = tint;
+    along[3] = 127;
+    const i = w.columns(a, along, look);
+    along[3] = -127;
+    w.columns(a, along, look);
+    w.columns(b, along, look);
+    along[3] = 127;
+    w.columns(b, along, look);
     w.indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
   }
 }

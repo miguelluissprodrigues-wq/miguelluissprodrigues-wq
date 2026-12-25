@@ -692,7 +692,7 @@ export class Gfx {
       shadow.begin();
       original.call(shadowMap, lights, scene, camera);
       shadow.end();
-      this.block.use(camera);                          // the scene comes next
+      if (this.block.camera !== camera) this.block.use(camera);     // a cascade was drawn; the scene comes next
       this._shadow.calls += info.render.calls - c;
       this._shadow.triangles += info.render.triangles - t;
     };

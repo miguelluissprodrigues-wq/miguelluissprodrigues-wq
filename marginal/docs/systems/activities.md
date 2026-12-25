@@ -81,7 +81,7 @@ The page "People you know" of the pause menu lists them, shows them on the map a
 
 ## Tiers and cost
 
-`tiers.js`: people and vehicles of a happening 4 and 2 (phone Low) to 6 and 3; acquaintances about 1 to 4; sparks 160 to 900. Knob `activities.cast`: three people and a vehicle, then none. Roles marked `extra` stay away when there is no room. Things are one mesh each; smoke and fireworks one draw call each, none when idle.
+`tiers.js`: people and vehicles of a happening 4 and 2 (phone Low) to 6 and 3; acquaintances about 2 to 4; sparks 450 to 1400. Knob `activities.cast`: three people and a vehicle, then none. Roles marked `extra` stay away when there is no room. Things are one mesh each; smoke and fireworks one draw call each, none when idle.
 `update` in Node on the real map with real traffic and people, busy machine (`activities.town.test.mjs`): idle 0.01 to 0.03 ms a frame on average, 95 % under 0.06; while something runs 0.01 to 0.08, 95 % under 0.12. The place is looked for by a job (`activities.place`), which rests after every candidate and ring: half of the worst slices of a search under 0.1 ms, the way of `chase` and `challenge` up to some 10 ms once.
 
 ## Debug commands

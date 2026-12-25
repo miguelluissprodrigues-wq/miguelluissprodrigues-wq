@@ -12,7 +12,7 @@ const beside = async (id, o = {}) => { const a = byId[id]; const r = rig({ clock
 const talk = async (r, answer) => { await r.use('talk'); await r.go(0.2); const q = r.town.card.asked; await r.answer(answer); return q; };
 
 test('hours, over midnight too; how many are about by tier', () => {
-  assert.ok(during([22, 4], 23)); assert.ok(during([22, 4], 1)); assert.ok(!during([22, 4], 12)); assert.ok(during(undefined, 3)); assert.ok(during([8, 12], 8)); assert.ok(!during([8, 12], 12)); assert.equal(tierRow('low', true).locals, 1); assert.equal(tierRow('high', false, 2).people, 0); assert.ok(tierRow('high', false, 1).cars < tierRow('high', false).cars);
+  assert.ok(during([22, 4], 23)); assert.ok(during([22, 4], 1)); assert.ok(!during([22, 4], 12)); assert.ok(during(undefined, 3)); assert.ok(during([8, 12], 8)); assert.ok(!during([8, 12], 12)); assert.equal(tierRow('low', true).locals, 2); assert.equal(tierRow('high', false, 2).people, 0); assert.ok(tierRow('high', false, 1).cars < tierRow('high', false).cars);
 });
 
 test('what a talk is about follows from what he remembers', () => {
@@ -36,7 +36,7 @@ test('follow: at a distance it is well, near is noticed, far is lost', async () 
 });
 
 test('find: something lies there, warm and hot, and back with it', async () => {
-  const { r, l } = await beside('valdemar'); await talk(r, 'yes'); const f = r.cmd['activities.favour'](); const a = r.ctx.world.anchor('meet.sprint_start'); r.stand(a.x + 70, a.z); await r.go(1); const thing = [...r.town.things.list][0]; assert.ok(thing); assert.ok(Math.hypot(thing.x - a.x, thing.z - a.z) <= 36); r.stand(thing.x + 5, thing.z); await r.go(0.5); assert.equal(f.hud()[1]?.warm ?? f.hud().vars.warm, 'activities.warm.hot'); r.stand(thing.x + 1, thing.z); await r.use('pick'); assert.equal(f.hud().text, 'activities.do.bringBack'); r.stand(l.home.x + 1, l.home.z); await r.use('give'); assert.equal(r.economy.money, 230);
+  const { r, l } = await beside('valdemar'); await talk(r, 'yes'); const f = r.cmd['activities.favour'](); const a = r.ctx.world.anchor('meet.sprint_start'); r.stand(a.x + 70, a.z); await r.go(1); const thing = [...r.town.things.list][0]; assert.ok(thing); assert.ok(Math.hypot(thing.x - a.x, thing.z - a.z) <= 36); r.stand(thing.x + 5, thing.z); await r.go(0.5); assert.equal(f.hud().meter.label, 'activities.warm.hot'); r.stand(thing.x + 1, thing.z); await r.use('pick'); assert.equal(f.hud().text, 'activities.do.bringBack'); r.stand(l.home.x + 1, l.home.z); await r.use('give'); assert.equal(r.economy.money, 230);
 });
 
 test('time and bring: there by any means; the right kind, in one piece, left where he stands', async () => {

@@ -5,6 +5,10 @@
  */
 import { castersOf } from './casters.js';
 
+/** Has the material a program for this kind of object? */
+const fits = (p, o) => p.currentProgram !== undefined && p.batching === (o.isBatchedMesh === true) && p.instancing === (o.isInstancedMesh === true) && p.skinning === (o.isSkinnedMesh === true)
+  && (!o.isInstancedMesh || p.instancingColor === (o.instanceColor !== null));
+
 export class Newcomers {
   /** @param {import('./index.js').Gfx} gfx */
   constructor(gfx) {
@@ -34,7 +38,7 @@ export class Newcomers {
       this._listen(o);
       if (!o.material || !o.geometry?.attributes?.position || this._waiting.has(o)) return;
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-        if (m && properties.get(m).currentProgram === undefined) {
+        if (m && !fits(properties.get(m), o)) {
           (fresh ||= []).push(o);
           return;
         }

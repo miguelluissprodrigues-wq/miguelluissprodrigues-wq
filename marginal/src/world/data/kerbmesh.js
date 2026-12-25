@@ -4,6 +4,7 @@
  * by physics and the street renderer. At a marked crossing the kerb edge goes down to about 2 cm (`kerbdrop.js`) while the
  * far side of the ribbon stays up, so that the pavement slopes towards the road. Three-free.
  */
+import { Arena, hypot, sort } from './arena.js';
 import { LOW, dropCuts, kerbDrop } from './kerbdrop.js';
 import { MeshBuilder, mitres } from './meshbuilder.js';
 
@@ -18,79 +19,116 @@ const SKIRT = 0.04;                                 // faces reach this far belo
  * @param {number} q quadrant 0…3
  * @param {object} world
  * @param {boolean} [topOnly] the walking surface alone; the other two groups are then empty
+ * @param {MeshBuilder} [lent] of the caller: the mesh is then a view of its memory, true until it is used again
  * @returns {{ positions: Float32Array, normals: Float32Array, uvs: Float32Array,
  *   indices: Uint32Array, groups: { top, face, back } }}
  *   index ranges `{ start, count }`: `top` (the walking surface), `face` (carriageway
  *   side), `back` (far side and open ends). Empty arrays when the quadrant has no kerb.
  */
-export function buildKerbMesh(tileData, q, world, topOnly = false) {
+export function buildKerbMesh(tileData, q, world, topOnly = false, lent = null) {
   const { qStart, vertStart, xz, width } = tileData.kerbs;
   const raise = world.manifest.constants.kerbHeight;
-  const strips = [];
-  for (let i = qStart[q]; i < qStart[q + 1]; i++) {
-    const pts = Array.from(xz.subarray(2 * vertStart[i], 2 * vertStart[i + 1]));
-    strips.push(sections(pts, width[i], world));
-  }
-  const mesh = new MeshBuilder();
-  const normal = [0, 0, 0];
-  for (const s of strips) {
+  arena.reset();
+  const strips = arena.list(qStart[q + 1] - qStart[q]);
+  for (let i = qStart[q]; i < qStart[q + 1]; i++) strips[i - qStart[q]] = sections(xz.subarray(2 * vertStart[i], 2 * vertStart[i + 1]), width[i], world);
+  const mesh = (lent || own).reset();
+  const { at } = mesh;
+  for (let i = 0; i < strips.length; i++) {
+    const s = strips[i];
     let a = -1;
     let b = -1;
-    for (let k = 0; k < s.count; k++) {
-      const [kx, kz, bx, bz, u] = s.at(k);
-      const edge = s.edge(k);
+    for (let k = 0; k < s.rows.length; k++) {
+      const r = s.rows[k];
       // The slope of a lowered pavement, as a share of its width: the normal leans towards the road.
-      const lean = (raise - edge) / (s.width * Math.max(Math.hypot(kx - bx, kz - bz), 1e-3));
-      const put = (x, z, h, v) => {
+      const lean = (raise - r.edge) / (s.width * Math.max(hypot(r.x - r.bx, r.z - r.bz), 1e-3));
+      let c = 0;
+      for (let far = 0; far < 2; far++) {
+        const x = far ? r.bx : r.x;
+        const z = far ? r.bz : r.z;
         world.normalAt(x, z, normal);
-        const [nx, nz] = [normal[0] + (kx - bx) * lean, normal[2] + (kz - bz) * lean];
+        const nx = normal[0] + (r.x - r.bx) * lean;
+        const nz = normal[2] + (r.z - r.bz) * lean;
         const l = lean ? Math.hypot(nx, normal[1], nz) : 1;
-        return mesh.vertex(x, world.heightAt(x, z) + h, z, nx / l, normal[1] / l, nz / l, u, v);
-      };
-      const c = put(kx, kz, edge, 0);
-      const d = put(bx, bz, raise, s.width);
-      if (k) {
-        up(mesh, a, c, d);
-        up(mesh, a, d, b);
+        at[0] = x;
+        at[1] = world.heightAt(x, z) + (far ? raise : r.edge);
+        at[2] = z;
+        at[3] = nx / l;
+        at[4] = normal[1] / l;
+        at[5] = nz / l;
+        at[6] = r.u;
+        at[7] = far ? s.width : 0;
+        const v = mesh.put(at);
+        if (!far) c = v;
+        else {
+          if (k) {
+            up(mesh, a, c, v);
+            up(mesh, a, v, b);
+          }
+          a = c;
+          b = v;
+        }
       }
-      a = c;
-      b = d;
     }
   }
   mesh.endGroup('top');
-  const wall = (x0, z0, x1, z1, nx, nz, u0, u1, r0, r1) => {
-    const h0 = world.heightAt(x0, z0);
-    const h1 = world.heightAt(x1, z1);
-    mesh.quad([x0, h0 - SKIRT, z0], [x1, h1 - SKIRT, z1], [x1, h1 + r1, z1], [x0, h0 + r0, z0],
-      [nx, 0, nz], u0, u1, -SKIRT, raise);
-  };
-  const along = (s, side, sign) => {
-    for (let k = 1; k < s.count; k++) {
-      const p = s.at(k - 1);
-      const r = s.at(k);
-      const dx = r[side] - p[side];
-      const dz = r[side + 1] - p[side + 1];
-      const l = Math.hypot(dx, dz);
-      if (l < 0.01) continue;
-      wall(p[side], p[side + 1], r[side], r[side + 1], (-dz / l) * sign, (dx / l) * sign, p[4], r[4],
-        side ? raise : s.edge(k - 1), side ? raise : s.edge(k));
-    }
-  };
-  if (topOnly) strips.length = 0;
-  for (const s of strips) along(s, 0, 1);
+  if (!topOnly) for (let i = 0; i < strips.length; i++) along(mesh, world, strips[i], false, raise);
   mesh.endGroup('face');
-  for (const s of strips) {
-    along(s, 2, -1);
+  for (let i = 0; i < strips.length && !topOnly; i++) {
+    const s = strips[i];
+    along(mesh, world, s, true, raise);
     if (s.closed) continue;
-    for (const k of [0, s.count - 1]) {
-      const p = s.at(k);
-      const o = s.at(k ? k - 1 : 1);
-      const l = Math.hypot(p[0] - o[0], p[1] - o[1]) || 1;
-      wall(p[0], p[1], p[2], p[3], (p[0] - o[0]) / l, (p[1] - o[1]) / l, 0, s.width, s.edge(k), raise);
+    for (let end = 0; end < 2; end++) {
+      const last = s.rows.length - 1;
+      const p = s.rows[end ? last : 0];
+      const o = s.rows[end ? last - 1 : 1];
+      const l = hypot(p.x - o.x, p.z - o.z) || 1;
+      foot(world, 0, p.x, p.z, p.edge);
+      foot(world, 1, p.bx, p.bz, raise);
+      FACING[0] = (p.x - o.x) / l;
+      FACING[2] = (p.z - o.z) / l;
+      mesh.quad(FOOT[0], FOOT[1], FOOT[2], FOOT[3], FACING, 0, s.width, -SKIRT, raise);
     }
   }
   mesh.endGroup('back');
-  return mesh.finish();
+  return mesh.finish(!!lent);
+}
+
+const arena = new Arena();                          // what `buildKerbMesh` needs until it returns
+const own = new MeshBuilder();
+const normal = [0, 1, 0];
+const FACING = [0.5, 0, 0.5];
+/** An upright face: its foot at both ends, and the top above the second and the first. */
+const FOOT = [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]];
+function foot(world, end, x, z, rise) {
+  const h = world.heightAt(x, z);
+  const low = FOOT[end];
+  const high = FOOT[3 - end];
+  low[0] = high[0] = x;
+  low[1] = h - SKIRT;
+  high[1] = h + rise;
+  low[2] = high[2] = z;
+}
+
+/** The upright faces along a strip: on the kerb, or `back` on its far side. */
+function along(mesh, world, s, back, raise) {
+  const sign = back ? -1 : 1;
+  for (let k = 1; k < s.rows.length; k++) {
+    const p = s.rows[k - 1];
+    const r = s.rows[k];
+    const x0 = back ? p.bx : p.x;
+    const z0 = back ? p.bz : p.z;
+    const x1 = back ? r.bx : r.x;
+    const z1 = back ? r.bz : r.z;
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const l = hypot(dx, dz);
+    if (l < 0.01) continue;
+    foot(world, 0, x0, z0, back ? raise : p.edge);
+    foot(world, 1, x1, z1, back ? raise : r.edge);
+    FACING[0] = (-dz / l) * sign;
+    FACING[2] = (dx / l) * sign;
+    mesh.quad(FOOT[0], FOOT[1], FOOT[2], FOOT[3], FACING, p.u, r.u, -SKIRT, raise);
+  }
 }
 
 /**
@@ -104,51 +142,73 @@ function up(mesh, a, b, c) {
   if (ny > 1e-5) mesh.index(a, b, c);
 }
 
-/** Cross-sections `[kerb x, z, back x, z, u]` of one kerb, close enough to follow the terrain. */
+/** A cross-section: the kerb, the back, metres along, height of the kerb edge above the ground. */
+const ROW = sort(() => ({ x: 0.5, z: 0.5, bx: 0.5, bz: 0.5, u: 0.5, edge: 0.5 }));
+const STRIP = sort(() => ({ rows: null, width: 0.5, closed: false }));
+
+/** Cross-sections of one kerb, close enough to follow the terrain. */
 function sections(pts, width, world) {
   const raise = world.manifest.constants.kerbHeight;
   const n = pts.length / 2;
   const closed = n > 2 && pts[0] === pts[2 * n - 2] && pts[1] === pts[2 * n - 1];
   const m = mitres(pts, closed);
-  const rows = [];
+  const from = arena.top;
   let u = 0;
-  for (let i = 0; i < n - 1; i++) {
+  let row = null;
+  for (let i = 0; i < n; i++) {
     const kx = pts[2 * i];
     const kz = pts[2 * i + 1];
-    const kx1 = pts[2 * i + 2];
-    const kz1 = pts[2 * i + 3];
-    const row = [kx, kz, kx - m[2 * i] * width, kz - m[2 * i + 1] * width, u];
-    const len = Math.hypot(kx1 - kx, kz1 - kz);
-    const next = [kx1, kz1, kx1 - m[2 * i + 2] * width, kz1 - m[2 * i + 3] * width, u + len];
-    if (i === 0) rows.push(row);
-    const stops = [...dropCuts(world, kx, kz, kx1, kz1), 1];
-    for (let c = 0, from = 0; c < stops.length; from = stops[c++]) {
-      const share = stops[c] - from;
-      const pieces = Math.ceil((len * share) / MAX_STEP - 1e-6) || 1;
-      for (let k = 1; k <= pieces; k++) {
-        split(rows, lerp(row, next, from + (share * (k - 1)) / pieces), lerp(row, next, from + (share * k) / pieces), (len * share) / pieces, world);
+    const next = arena.of(ROW);
+    next.x = kx;
+    next.z = kz;
+    next.bx = kx - m[2 * i] * width;
+    next.bz = kz - m[2 * i + 1] * width;
+    const len = i ? hypot(kx - pts[2 * i - 2], kz - pts[2 * i - 1]) : 0;
+    u += len;
+    next.u = u;
+    if (!i) arena.push(next);
+    else {
+      const stops = dropCuts(world, row.x, row.z, kx, kz);
+      for (let c = 0, a = 0; c <= stops.length; a = stops[c++]) {
+        const share = (c < stops.length ? stops[c] : 1) - a;
+        const pieces = Math.ceil((len * share) / MAX_STEP - 1e-6) || 1;
+        for (let k = 1; k <= pieces; k++) {
+          split(lerp(row, next, a + (share * (k - 1)) / pieces), lerp(row, next, a + (share * k) / pieces), (len * share) / pieces, world);
+        }
       }
     }
-    u += len;
+    row = next;
   }
-  /** Height of the kerb edge above the ground at every section. */
-  const edges = rows.map((r) => raise + (Math.min(LOW, raise) - raise) * kerbDrop(world, r[0], r[1]));
-  return { count: rows.length, at: (k) => rows[k], edge: (k) => edges[k], width, closed };
+  const s = arena.of(STRIP);
+  s.rows = arena.since(from);
+  s.width = width;
+  s.closed = closed;
+  for (let k = 0; k < s.rows.length; k++) s.rows[k].edge = raise + (Math.min(LOW, raise) - raise) * kerbDrop(world, s.rows[k].x, s.rows[k].z);
+  return s;
 }
 
-const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t];
+function lerp(a, b, t) {
+  const r = arena.of(ROW);
+  r.x = a.x + (b.x - a.x) * t;
+  r.z = a.z + (b.z - a.z) * t;
+  r.bx = a.bx + (b.bx - a.bx) * t;
+  r.bz = a.bz + (b.bz - a.bz) * t;
+  r.u = a.u + (b.u - a.u) * t;
+  return r;
+}
 
-/** Append `b` to `rows`, first halving the span from `a` where the terrain bulges between them. */
-function split(rows, a, b, len, world) {
+/** Does the ground bulge between two points, seen from the middle of the line between them? */
+const bulges = (world, x, z, x0, z0, x1, z1) => Math.abs(world.heightAt(x, z) - (world.heightAt(x0, z0) + world.heightAt(x1, z1)) / 2) > MAX_ERROR;
+
+/** Push `b`, first halving the span from `a` where the terrain bulges between them. */
+function split(a, b, len, world) {
   if (len >= 2 * MIN_STEP) {
     const mid = lerp(a, b, 0.5);
-    const bulge = (i) => Math.abs(world.heightAt(mid[i], mid[i + 1])
-      - (world.heightAt(a[i], a[i + 1]) + world.heightAt(b[i], b[i + 1])) / 2);
-    if (bulge(0) > MAX_ERROR || bulge(2) > MAX_ERROR) {
-      split(rows, a, mid, len / 2, world);
-      split(rows, mid, b, len / 2, world);
+    if (bulges(world, mid.x, mid.z, a.x, a.z, b.x, b.z) || bulges(world, mid.bx, mid.bz, a.bx, a.bz, b.bx, b.bz)) {
+      split(a, mid, len / 2, world);
+      split(mid, b, len / 2, world);
       return;
     }
   }
-  rows.push(b);
+  arena.push(b);
 }

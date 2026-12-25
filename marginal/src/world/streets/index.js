@@ -229,7 +229,7 @@ export default function create(ctx) {
     for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) if (world.getTile(tile.ix + a, tile.iz + b)) yield* world.surfaceGridJob(tile.ix + a, tile.iz + b);
     const out = {};
     for (const name of LAYERS) out[name] = batches[name] ? ids.writers[name] || (ids.writers[name] = borrow(LAYOUT[name])) : null;
-    const lit = (x, y, z, nx, ny, nz) => rec.lamps.at(x, y, z, nx, ny, nz);
+    const lit = (p) => rec.lamps.on(p);
     out.solid.lamps = lit;
     out.panel.lamps = lit;
     const { kerbs, marks, barriers, decks, rail, parking, props: p } = data;

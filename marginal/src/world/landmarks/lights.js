@@ -12,6 +12,7 @@ export class Shine {
   constructor(ctx, room) {
     this.ctx = ctx;
     this.room = room + 24;
+    this.gain = ctx.config.quality === 'low' ? 0.55 : 1;                             // Low has no bloom and clips: a full glow is a white disc
     const g = new InstancedBufferGeometry();
     g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -48,7 +49,7 @@ export class Shine {
     });
     for (const p of lamps) {
       if (i >= this.room) break;
-      this._put(i++, p.x, p.y, p.z, p.size, p.color, p.strength, p.day, [0, 0, 1, 0]);
+      this._put(i++, p.x, p.y, p.z, p.size, p.color, p.strength * this.gain, p.day, [0, 0, 1, 0]);
     }
     this.mesh.geometry.instanceCount = i;
     this.pos.needsUpdate = true;

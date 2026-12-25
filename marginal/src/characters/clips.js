@@ -241,6 +241,25 @@ export const CLIPS = {
     ],
   },
 
+  roll: {                                                   // out of a moving car: down over the shoulder, once round as a ball, up again on the run
+    duration: 0.95, loop: false, release: 'end',
+    pose: (() => {
+      const c = controls({}); const TALL = 0.95;
+      return (t) => {
+        const s = t / 0.95; const a = TAU * smooth(0.02, 0.86, s); const k = smooth(0, 0.24, s) * (1 - smooth(0.72, 1, s));   // how far he has turned; how small he is
+        // On his feet the hips are at their height, on his neck and back they go over it, sitting they are low.
+        const over = 0.5 + 0.12 * Math.sin(a) + 0.09 * Math.max(0, -Math.cos(a)) - 0.2 * smooth(3.4, 4.7, a) * (1 - smooth(5.2, 6.2, a)); const height = TALL + (over - TALL) * k;
+        c.hipY = height - TALL; c.hipZ = 0; c.hipPitch = a; c.bend = 0.95 * k; c.nod = 0.75 * k; c.side = 0.18 * k; c.twist = 0.2 * k; c.lid = 0.8 * k;
+        const leg = 0.95 + (0.47 - 0.95) * k; const fore = 0.24 * k; const pitch = -a + 0.25 * k;                                // of the sole from the hips: under him, and drawn up before him
+        const y = height - leg * Math.cos(a) + fore * -Math.sin(a); const z = leg * Math.sin(a) - fore * Math.cos(a);
+        const free = smooth(0, 0.3, s) * (1 - smooth(0.8, 0.95, s));
+        c.footYL = c.footYR = Math.max(0, y); c.footZL = z - 0.05 * free; c.footZR = z + 0.1 * free; c.footPitchL = c.footPitchR = pitch; c.footXL = c.footXR = 0.02; c.kneeL = c.kneeR = 0.15 * k;
+        c.swingL = 0.05 + 1.35 * k; c.swingR = 0.05 + 1.1 * k; c.elbowL = 0.25 + 1.35 * k; c.elbowR = 0.25 + 1.5 * k; c.outL = c.outR = 0.12 + 0.15 * k; c.rollL = c.rollR = 0.14 + 0.5 * k;
+        return c;
+      };
+    })(),
+  },
+
   sit: alive({
     duration: 6, loop: true, origin: 'hip', release: 'never', floor: SEAT.floor, base: { ...seated, footZ: -0.52, footPitch: 0.05 },
     keys: [
@@ -478,4 +497,4 @@ for (const [name, c] of Object.entries(CLIPS)) { c.name = name; c.origin ??= 'gr
 
 /** The public clip names, in the order of DESIGN 6.1. */
 export const CLIP_NAMES = ['idle', 'walk', 'run', 'sprint', 'jump', 'fall', 'land', 'turn', 'sit', 'drive', 'enterCar', 'exitCar', 'punch',
-  'aim', 'shoot', 'hit', 'knockdown', 'getUp', 'handsUp', 'cower', 'flee', 'phone', 'lieTowel', 'swim', 'tread', 'wave', 'talk', 'buckle', 'collapse', 'crouch', 'sneak'];
+  'aim', 'shoot', 'hit', 'knockdown', 'getUp', 'handsUp', 'cower', 'flee', 'phone', 'lieTowel', 'swim', 'tread', 'wave', 'talk', 'buckle', 'collapse', 'crouch', 'sneak', 'roll'];

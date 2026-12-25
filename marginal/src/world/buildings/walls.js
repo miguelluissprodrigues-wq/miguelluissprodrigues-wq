@@ -3,30 +3,33 @@
  * line where the roof rises above the eave, parapets. Party edges get a blank wall above the
  * neighbour's eave only. No three.
  */
+import { hypot, sort, temp } from '../data/arena.js';
 import { hash32 } from '../data/hashes.js';
 import { WALL } from './shaders.js';
 import { accentOf } from './palette.js';
 import { wallBottom } from './footprint.js';
 import { shopByte } from './openings.js';
+import { straight } from './roofs.js';
 
 const cm = 0.02;
 const OVERLAP = 0.015;                              // metres a wall runs on into the neighbour's, against pinholes
 
-/** The byte columns of a wall panel. `panel` null: a blank wall. `extra`: trade of its shops + 64 × kind of its balconies. The last byte of `more`: `shopByte` with the bit SHOP, else 1 + bay of the garage. */
+/** The byte columns of a wall panel. `panel` null: a blank wall. `extra`: trade of its shops + 64 × kind of its balconies. It lives in `temp`. The last byte of `more`: `shopByte` with the bit SHOP, else 1 + bay of the garage. */
 export function wallBytes(b, tint, seed, panel, bits = 0, extra = 0) {
   const styleByte = b.styleId + 16 * b.palette;
   const n = panel ? panel.n : 0;
   const bal = panel && panel.balcony;
-  return {
-    bay: [n, panel ? Math.round(panel.bay * 20) : 60, Math.min(b.floors, 255), Math.min(255, Math.round(b.floorH * 20))],
-    look: [styleByte, seed & 255, bits | (n ? 0 : WALL.BLANK), panel && panel.door >= 0 ? panel.door : 255],
-    more: [
-      Math.min(255, Math.round(b.groundH * 20)), bal ? (bal.period << 4) | (bal.phase << 2) | bal.run : 0,
-      accentOf(seed) + 16 * Math.min(15, panel ? panel.low : 0), !panel ? 0 : bits & WALL.SHOP ? shopByte(panel) : panel.garage + 1,
-    ],
-    tint: [tint[0], tint[1], tint[2], extra],
-  };
+  const o = temp.of(BYTES);
+  o.bay = temp.four(n, panel ? Math.round(panel.bay * 20) : 60, Math.min(b.floors, 255), Math.min(255, Math.round(b.floorH * 20)));
+  o.look = temp.four(styleByte, seed & 255, bits | (n ? 0 : WALL.BLANK), panel && panel.door >= 0 ? panel.door : 255);
+  o.more = temp.four(
+    Math.min(255, Math.round(b.groundH * 20)), bal ? (bal.period << 4) | (bal.phase << 2) | bal.run : 0,
+    accentOf(seed) + 16 * Math.min(15, panel ? panel.low : 0), !panel ? 0 : bits & WALL.SHOP ? shopByte(panel) : panel.garage + 1,
+  );
+  o.tint = temp.four(tint[0], tint[1], tint[2], extra);
+  return o;
 }
+const BYTES = sort(() => ({ bay: null, look: null, more: null, tint: null }));
 
 /**
  * A wall between two points: `low` to the profile `[t, y]…`; `u0` is the wall coordinate of p.
@@ -41,7 +44,7 @@ export function wallStrip(out, b, e, p, q, low, tops, bytes, u0, flip = false) {
   STRIP.z = p[1];
   STRIP.lx = lx;
   STRIP.lz = lz;
-  STRIP.l = Math.sqrt(lx * lx + lz * lz);
+  STRIP.l = hypot(lx, lz);
   STRIP.eave = b.eave;
   STRIP.u0 = u0;
   STRIP.bytes = bytes;
@@ -80,13 +83,19 @@ export function wallStrip(out, b, e, p, q, low, tops, bytes, u0, flip = false) {
 /** The strip in hand. Nothing of it outlives a call of `wallStrip`. */
 const STRIP = { wall: null, shadow: null, x: 0.5, z: 0.5, lx: 0.5, lz: 0.5, l: 0.5, eave: 0.5, u0: 0.5, bytes: null };
 const NORMAL = [0.5, 0, 0.5];
+const POINT = new Float64Array(5);
 
 function wallPoint(t, y) {
   const x = STRIP.x + STRIP.lx * t;
   const z = STRIP.z + STRIP.lz * t;
   const { bytes } = STRIP;
-  STRIP.wall.vertex(x, y, z, NORMAL, STRIP.u0 + STRIP.l * t, STRIP.eave - y, bytes.look, bytes.tint, bytes.bay, bytes.more);
-  if (STRIP.shadow) STRIP.shadow.vertex(x, y, z);
+  POINT[0] = x;
+  POINT[1] = y;
+  POINT[2] = z;
+  POINT[3] = STRIP.u0 + STRIP.l * t;
+  POINT[4] = STRIP.eave - y;
+  STRIP.wall.put(POINT, NORMAL, bytes.look, bytes.tint, bytes.bay, bytes.more);
+  if (STRIP.shadow) STRIP.shadow.put(POINT);
 }
 
 /** Triangles of a convex polygon of n corners, the first of them vertex v of the wall and s of the shadow. */
@@ -99,19 +108,26 @@ function wallFan(v, s, n, flip) {
   }
 }
 
-/** Part of a profile between t0 and t1, stretched to 0…1. */
+/** Part of a profile between t0 and t1, stretched to 0…1; it lives in `temp`. */
 export function cutProfile(tops, t0, t1) {
   if (t0 <= 0 && t1 >= 1) return tops;
-  const y = (t) => {
-    for (let k = 1; k < tops.length; k++) {
-      const [a, ya] = tops[k - 1];
-      const [c, yc] = tops[k];
-      if (t <= c && c > a) return ya + ((yc - ya) * (t - a)) / (c - a);
-    }
-    return tops[tops.length - 1][1];
-  };
-  const inner = tops.filter(([t]) => t > t0 + 1e-6 && t < t1 - 1e-6).map(([t, v]) => [(t - t0) / (t1 - t0), v]);
-  return [[0, y(t0)], ...inner, [1, y(t1)]];
+  const from = temp.top;
+  temp.push(temp.two(0, heightOn(tops, t0)));
+  for (let k = 0; k < tops.length; k++) {
+    const t = tops[k][0];
+    if (t > t0 + 1e-6 && t < t1 - 1e-6) temp.push(temp.two((t - t0) / (t1 - t0), tops[k][1]));
+  }
+  temp.push(temp.two(1, heightOn(tops, t1)));
+  return temp.since(from);
+}
+
+function heightOn(tops, t) {
+  for (let k = 1; k < tops.length; k++) {
+    const a = tops[k - 1][0];
+    const c = tops[k][0];
+    if (t <= c && c > a) return tops[k - 1][1] + ((tops[k][1] - tops[k - 1][1]) * (t - a)) / (c - a);
+  }
+  return tops[tops.length - 1][1];
 }
 
 /**
@@ -137,13 +153,13 @@ export function buildWalls(out, b, roof, panels, { tintOf, rise, geometry, shops
     const bytes = wallBytes(b, tintOf(w.seed), w.seed, w.n ? w : null, bits, (b.trade || 0) + 64 * balconies);
     const index = Math.round((((w.p[0] - e.p[0]) * e.dx + (w.p[1] - e.p[1]) * e.dz) / e.l) * w.parts);
     const up = rise(e);
-    const tops = up ? [[0, b.eave + up], [1, b.eave + up]] : cutProfile(roof.top(e.p, e.q), index / w.parts, (index + 1) / w.parts);
-    if (!ring || !ring.includes(e)) ring = b.rings.find((r) => r.includes(e));      // the panels follow the rings
+    const tops = up ? straight(b.eave + up, b.eave + up) : cutProfile(roof.top(e.p, e.q), index / w.parts, (index + 1) / w.parts);
+    if (!ring || !ring.includes(e)) ring = ringWith(b.rings, e);      // the panels follow the rings
     const k = ring.indexOf(e);
     const o0 = index === 0 && ring[(k + ring.length - 1) % ring.length].party ? OVERLAP : 0;
     const o1 = index === w.parts - 1 && ring[(k + 1) % ring.length].party ? OVERLAP : 0;
-    const p = o0 ? [w.p[0] - e.dx * o0, w.p[1] - e.dz * o0] : w.p;
-    const q = o1 ? [w.q[0] + e.dx * o1, w.q[1] + e.dz * o1] : w.q;
+    const p = o0 ? temp.two(w.p[0] - e.dx * o0, w.p[1] - e.dz * o0) : w.p;
+    const q = o1 ? temp.two(w.q[0] + e.dx * o1, w.q[1] + e.dz * o1) : w.q;
     wallStrip(out, b, e, p, q, wallBottom(b, e), tops, bytes, -w.start - o0);
   }
   const plain = wallBytes(b, tintOf(b.seed), b.seed, null);
@@ -152,21 +168,28 @@ export function buildWalls(out, b, roof, panels, { tintOf, rise, geometry, shops
       if (!e.party) continue;
       const low = wallBottom(b, e);
       const up = rise(e);
-      const tops = up ? [[0, b.eave + up], [1, b.eave + up]] : roof.top(e.p, e.q);
-      if (tops.every(([, y]) => y < low + cm)) continue;
+      const tops = up ? straight(b.eave + up, b.eave + up) : roof.top(e.p, e.q);
+      let high = -Infinity;
+      for (let k = 0; k < tops.length; k++) if (tops[k][1] > high) high = tops[k][1];
+      if (high < low + cm) continue;
       wallStrip(out, b, e, e.p, e.q, low, tops, plain, 0);
     }
   }
 }
 
-/** Runs of the columns of a panel that `has(c)` accepts: `[first column, count]`. */
+const ringWith = (rings, e) => {
+  for (let r = 0; r < rings.length; r++) if (rings[r].includes(e)) return rings[r];
+  return null;
+};
+
+/** Runs of the columns of a panel that `has(c)` accepts: `[first column, count]`, in `temp`. */
 export function columnRuns(w, joined, has) {
-  const runs = [];
+  const from = temp.top;
+  let last = null;
   for (let c = 0; c < w.n; c++) {
     if (!has(c)) continue;
-    const last = runs[runs.length - 1];
     if (last && last[0] + last[1] === c && joined) last[1]++;
-    else runs.push([c, 1]);
+    else temp.push(last = temp.two(c, 1));
   }
-  return runs;
+  return temp.since(from);
 }

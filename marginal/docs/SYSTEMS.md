@@ -269,6 +269,21 @@ What is left at the worst place:
 | high | 362 main, 140 shadow | 551 k main, 15 k shadow | 81 | 83 |
 | ultra | 320 main, 133 shadow | 167 k main, 11 k shadow | 97 | 83 |
 
+**What the people, the story and saving cost.** The same measurement (High, slowed four times, 180 s through the town, no pace keeper, three fixed steps in nearly every frame) with and without `peds`, `landmarks`, `missions`, `economy` and `save`, on a machine that let the page wait for 19 and 22 % of the time; it was twice as slow as in the
+table below, so only proportions say something:
+
+| mean ms of script a frame | without the five | with them |
+|---|---|---|
+| whole frame, median / 95 % | 73 / 121 | 95 / 155 |
+| `peds`, all hooks | – | 4.9 |
+| `characters`, all hooks | 0.5 | 2.0 |
+| `missions` | – | 0.07 |
+| `landmarks` | – | 0.09 |
+| `save`, `economy` | – | under 0.03 |
+
+Of the 23 ms more some 7 are theirs: people (4.9) and their figures (1.5). The rest is spread over all systems (more fixed steps in longer frames, the neighbours on the machine). **People are the dearest thing in peace**: `peds.people` is their knob, two rungs of the ladder. `missions`, `economy`, `save` and `landmarks` have no knob: there is nothing in
+them worth shedding. A save is a job of the scheduler, 0.06 ms, never built inside a frame's hooks.
+
 **What `ui`, `heat`, `police` and `combat` cost.** `tests/perf` on High, processor slowed four times, 180 s of driving through the town in real time, no pace keeper, on a machine on which the page waited for a processor in 20 % of the time (35 % in the last column), so that
 the milliseconds are too high throughout and only their proportions say something. Mean ms of script a frame at three fixed steps:
 

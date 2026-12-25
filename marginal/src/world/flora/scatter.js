@@ -11,7 +11,8 @@
  * The tint of pieces of hedges and creepers also holds their height and slope (`shaped`).
  * Turn is about the vertical, from +z towards +x; a module along x lies in the direction (cos turn, -sin turn).
  */
-import { hash32 } from '../data/hashes.js';
+import { hypot } from '../data/arena.js';
+import { HASH, hash32, hashOf2, hashOf3, hashOf4 } from '../data/hashes.js';
 import { gateStretches, hedgePieces, shaped } from './walls.js';
 
 /** Instance modes of the impostor shader (`materials.js`). */
@@ -38,20 +39,37 @@ const PATH_CLEAR = 0.3;                             // m on either side of a foo
 const STEPS = 150;                                  // stamps between two yields: about 1 ms
 const part = (h, k) => ((h >>> (k * 8)) & 255) / 256;
 
+/** What the loops below hand over: a place `[x, y, z]`, the hash of the candidate there. Numbers handed over one by one are objects for the garbage collector. */
+const AT = new Float64Array(3);
+const DICE = new Uint32Array(1);
+
 /** Smooth value noise 0…1 with features of `size` metres. */
 export function noise(seed, x, z, size) {
-  const u = x / size;
-  const v = z / size;
+  SPOT[0] = x;
+  SPOT[2] = z;
+  noiseOf(seed, SPOT, size);
+  return NOISE[0];
+}
+const SPOT = new Float64Array(3);
+const NOISE = new Float64Array(1);
+
+/** `noise` at p = [x, ·, z] into `NOISE[0]`: it runs some ten thousand times a second while cover is planted, and must leave nothing behind. */
+function noiseOf(seed, p, size) {
+  const u = p[0] / size;
+  const v = p[2] / size;
   const i = Math.floor(u);
   const j = Math.floor(v);
   const a = (u - i) * (u - i) * (3 - 2 * (u - i));
   const b = (v - j) * (v - j) * (3 - 2 * (v - j));
-  // Written out: it runs some ten thousand times a second while cover is planted, and must leave nothing behind.
-  const p = hash32(seed, i, j) / 4294967296;
-  const q = hash32(seed, i + 1, j) / 4294967296;
-  const r = hash32(seed, i, j + 1) / 4294967296;
-  const s = hash32(seed, i + 1, j + 1) / 4294967296;
-  return (p * (1 - a) + q * a) * (1 - b) + (r * (1 - a) + s * a) * b;
+  hashOf3(seed, i, j);
+  const n00 = HASH[0] / 4294967296;
+  hashOf3(seed, i + 1, j);
+  const n10 = HASH[0] / 4294967296;
+  hashOf3(seed, i, j + 1);
+  const n01 = HASH[0] / 4294967296;
+  hashOf3(seed, i + 1, j + 1);
+  const n11 = HASH[0] / 4294967296;
+  NOISE[0] = (n00 * (1 - a) + n10 * a) * (1 - b) + (n01 * (1 - a) + n11 * a) * b;
 }
 
 /** @typedef {{ n: number, a: Float32Array, b: Float32Array }} Cell what `cover` and `grass` write into: x, y, z, scale; turn, kind, tint, 0 */
@@ -59,22 +77,36 @@ export function noise(seed, x, z, size) {
 /** Growing list of instances. */
 export class Block {
   constructor(rect) {
-    Object.assign(this, { n: 0, a: [], b: [], x0: rect.x0, z0: rect.z0, x1: rect.x1, z1: rect.z1 });
+    Object.assign(this, { n: 0, a: rooms.pop() || new Float32Array(1024), b: rooms.pop() || new Float32Array(1024), x0: rect.x0, z0: rect.z0, x1: rect.x1, z1: rect.z1 });
   }
 
   add(x, y, z, scale, turn, row, tint, mode) {
-    this.a.push(x, y, z, scale);
-    this.b.push(turn, row, tint, mode);
-    this.n++;
+    const k = 4 * this.n++;
+    if (k === this.a.length) {
+      this.a = doubled(this.a);
+      this.b = doubled(this.b);
+    }
+    const { a, b } = this;
+    a[k] = x; a[k + 1] = y; a[k + 2] = z; a[k + 3] = scale;
+    b[k] = turn; b[k + 1] = row; b[k + 2] = tint; b[k + 3] = mode;
   }
 
-  /** Freeze into typed arrays. */
+  /** Freeze: arrays of its own length. */
   done() {
-    this.a = Float32Array.from(this.a);
-    this.b = Float32Array.from(this.b);
+    const { a, b } = this;
+    this.a = a.slice(0, 4 * this.n);
+    this.b = b.slice(0, 4 * this.n);
+    rooms.push(a, b);
     return this;
   }
 }
+/** Memory of blocks that grow. */
+const rooms = [];
+const doubled = (old) => {
+  const next = new Float32Array(2 * old.length);
+  next.set(old);
+  return next;
+};
 
 /**
  * What stands in a tile, on the 1 m cells of its class grid.
@@ -207,7 +239,7 @@ function stampLine(grid, ax, az, bx, bz, r, bit, edge) {
   const reach = Math.max(r, edge);
   const { x0, z0, size } = grid;
   if (Math.max(ax, bx) < x0 - reach || Math.min(ax, bx) > x0 + size + reach || Math.max(az, bz) < z0 - reach || Math.min(az, bz) > z0 + size + reach) return 0;
-  const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
+  const n = Math.max(1, Math.ceil(hypot(bx - ax, bz - az)));
   for (let k = 0; k <= n; k++) {
     const x = ax + ((bx - ax) * k) / n;
     const z = az + ((bz - az) * k) / n;
@@ -216,6 +248,8 @@ function stampLine(grid, ax, az, bx, bz, r, bit, edge) {
   }
   return n;
 }
+
+const CUTS = new Float64Array(512);                 // of one row; more than a building has walls
 
 /** Even-odd scanline fill of rings r0…r1−1. */
 function fillRings(grid, s, r0, r1, bit) {
@@ -228,10 +262,10 @@ function fillRings(grid, s, r0, r1, bit) {
   const { size, block } = grid;
   const j0 = Math.max(0, Math.floor(lo - grid.z0));
   const j1 = Math.min(size - 1, Math.floor(hi - grid.z0));
-  const cuts = [];
+  const cuts = CUTS;
   for (let j = j0; j <= j1; j++) {
     const z = grid.z0 + j + 0.5;
-    cuts.length = 0;
+    let count = 0;
     for (let r = r0; r < r1; r++) {
       const v0 = s.vertStart[r];
       const n = s.vertStart[r + 1] - v0;
@@ -240,16 +274,16 @@ function fillRings(grid, s, r0, r1, bit) {
         const b = 2 * (v0 + ((k + 1) % n));
         const za = s.xz[a + 1];
         const zb = s.xz[b + 1];
-        if ((za <= z) !== (zb <= z)) cuts.push(s.xz[a] + ((z - za) / (zb - za)) * (s.xz[b] - s.xz[a]) - grid.x0);
+        if ((za <= z) !== (zb <= z)) cuts[count++] = s.xz[a] + ((z - za) / (zb - za)) * (s.xz[b] - s.xz[a]) - grid.x0;
       }
     }
-    for (let c = 1; c < cuts.length; c++) {         // two or four of them
+    for (let c = 1; c < count; c++) {         // two or four of them
       const v = cuts[c];
       let i = c;
       for (; i > 0 && cuts[i - 1] > v; i--) cuts[i] = cuts[i - 1];
       cuts[i] = v;
     }
-    for (let c = 0; c + 1 < cuts.length; c += 2) {
+    for (let c = 0; c + 1 < count; c += 2) {
       const i1 = Math.min(size - 1, Math.floor(cuts[c + 1] - 0.5));
       for (let i = Math.max(0, Math.ceil(cuts[c] - 0.5)); i <= i1; i++) block[i + j * size] |= bit;
     }
@@ -267,6 +301,14 @@ export function createScatter(world, plants, seed) {
   const soft = new Uint8Array(256);
   for (const name of SOFT) soft[surface[name]] = 1;
   const { types, id } = plants;
+  const heightOf = world.heightOf ?? ((p) => { p[1] = world.heightAt(p[0], p[2]); });
+
+  /** `cell` of p = [x, ·, z]. */
+  const cellOf = (grid, p) => {
+    const i = Math.min(grid.size - 1, Math.max(0, Math.floor(p[0] - grid.x0)));
+    const j = Math.min(grid.size - 1, Math.max(0, Math.floor(p[2] - grid.z0)));
+    return i + j * grid.size;
+  };
 
   const cell = (grid, x, z) => {
     const i = Math.min(grid.size - 1, Math.max(0, Math.floor(x - grid.x0)));
@@ -276,9 +318,16 @@ export function createScatter(world, plants, seed) {
 
   /** Only soft ground without obstacles within r (cells beyond the tile are not known and not asked). */
   function clear(grid, x, z, r, bits) {
+    SPOT[0] = x;
+    SPOT[2] = z;
+    return clearAt(grid, SPOT, r, bits);
+  }
+
+  /** `clear` at p = [x, ·, z]. */
+  function clearAt(grid, p, r, bits) {
     const { size, cls, block } = grid;
-    const u = x - grid.x0;
-    const v = z - grid.z0;
+    const u = p[0] - grid.x0;
+    const v = p[2] - grid.z0;
     const i0 = Math.max(0, Math.floor(u - r));
     const i1 = Math.min(size - 1, Math.floor(u + r));
     const j0 = Math.max(0, Math.floor(v - r));
@@ -299,17 +348,25 @@ export function createScatter(world, plants, seed) {
   const grassOf = new Int8Array(256).fill(-1);
   GRASS.forEach((g, i) => { grassOf[surface[g.surface]] = i; });
 
-  /** Share of soft ground around a point, 0…1: 0.5 on the edge, which runs smoothly through the 1 m cells. */
-  function softness(grid, x, z) {
+  /** Share of soft ground around a point p = [x, ·, z], 0…1, into `NOISE[0]`: 0.5 on the edge, which runs smoothly through the 1 m cells. */
+  function softness(grid, p) {
     const { size, cls } = grid;
-    const u = Math.min(size - 1.001, Math.max(0, x - grid.x0 - 0.5));
-    const v = Math.min(size - 1.001, Math.max(0, z - grid.z0 - 0.5));
+    const u = Math.min(size - 1.001, Math.max(0, p[0] - grid.x0 - 0.5));
+    const v = Math.min(size - 1.001, Math.max(0, p[2] - grid.z0 - 0.5));
     const i = Math.floor(u);
     const j = Math.floor(v);
     const a = u - i;
     const b = v - j;
     const k = i + j * size;
-    return (soft[cls[k]] * (1 - a) + soft[cls[k + 1]] * a) * (1 - b) + (soft[cls[k + size]] * (1 - a) + soft[cls[k + size + 1]] * a) * b;
+    NOISE[0] = (soft[cls[k]] * (1 - a) + soft[cls[k + 1]] * a) * (1 - b) + (soft[cls[k + size]] * (1 - a) + soft[cls[k + size + 1]] * a) * b;
+  }
+
+  /** Does the edge of the soft ground run here? */
+  function partly(grid, x, z) {
+    SPOT[0] = x;
+    SPOT[2] = z;
+    softness(grid, SPOT);
+    return NOISE[0] < 0.99 && NOISE[0] > 0.01;
   }
 
   /** Species shares of a wood at a place: pines by the western sea, gums and oaks on the hills. */
@@ -344,7 +401,7 @@ export function createScatter(world, plants, seed) {
   };
 
   /**
-   * Calls `fn(x, z, hash)` once per cell of a world-aligned grid for the points inside the rectangle; with `kinds` (1 by surface class) only for
+   * Calls `fn()` once per cell of a world-aligned grid for the points inside the rectangle, which lie in `AT` with their hash in `DICE`; with `kinds` (1 by surface class) only for
    * those on such ground of the occupancy `grid`: a call for every point of a quadrant would leave megabytes of boxed numbers behind.
    */
   function each(rect, spacing, salt, fn, grid = null, kinds = null) {
@@ -352,7 +409,8 @@ export function createScatter(world, plants, seed) {
     const j1 = Math.floor(rect.z1 / spacing);
     for (let j = Math.floor(rect.z0 / spacing); j <= j1; j++) {
       for (let i = Math.floor(rect.x0 / spacing); i <= i1; i++) {
-        const h = hash32(seed, salt, i, j);
+        hashOf4(seed, salt, i, j);
+        const h = HASH[0];
         const x = (i + 0.08 + 0.84 * part(h, 0)) * spacing;
         const z = (j + 0.08 + 0.84 * part(h, 1)) * spacing;
         if (!(x >= rect.x0 && x < rect.x1 && z >= rect.z0 && z < rect.z1)) continue;
@@ -361,7 +419,10 @@ export function createScatter(world, plants, seed) {
           const b = Math.min(grid.size - 1, Math.max(0, Math.floor(z - grid.z0)));
           if (!kinds[grid.cls[a + b * grid.size]]) continue;
         }
-        fn(x, z, h);
+        AT[0] = x;
+        AT[2] = z;
+        DICE[0] = h;
+        fn();
       }
     }
   }
@@ -438,15 +499,19 @@ export function createScatter(world, plants, seed) {
       const bits = BLOCK.BUILDING | BLOCK.OBSTACLE | BLOCK.TREE | BLOCK.DECK;
       for (let n = 0; n < RULES.length; n++) {
         const [, salt, spacing, , r, choose, border = 0] = RULES[n];
-        const grow = (x, z, h) => {
+        const grow = () => {
+          const x = AT[0];
+          const z = AT[2];
           if (border && Math.min(x - grid.x0, z - grid.z0, grid.x0 + grid.size - x, grid.z0 + grid.size - z) < border) return;
-          const k = cell(grid, x, z);
+          const k = cellOf(grid, AT);
           if (grid.block[k] & bits) return;
+          const h = DICE[0];
           const more = hash32(h, 5);
-          const y = world.heightAt(x, z);
+          heightOf(AT);
+          const y = AT[1];
           if (y < MIN_HEIGHT) return;
           const plant = choose(x, z, y, part(h, 2) + part(h, 3) / 256, part(more, 0), (grid.block[k] & BLOCK.EDGE) !== 0);
-          if (!plant || !clear(grid, x, z, r, bits)) return;
+          if (!plant || !clearAt(grid, AT, r, bits)) return;
           out.add(x, y, z, plant[1], part(more, 1) * Math.PI * 2, rowOf(plant[0], more >>> 16), part(more, 3), MODE.WILD);
         };
         for (let z0 = rect.z0; z0 < rect.z1; z0 += 50) {
@@ -476,8 +541,8 @@ export function createScatter(world, plants, seed) {
         if (y < MIN_HEIGHT) return;
         out.add(x, y - (kind === scrub ? 0.1 : 0.3), z, 0.72 + 0.3 * part(h, 2), part(hash32(h, 6), 0) * Math.PI * 2, rowOf(kind === scrub ? 'clumpScrub' : shareOfGums(x, z, y), 0), part(h, 3), MODE.CLUMP_ALONE);
       };
-      each(rect, CLUMP_SPACING / Math.sqrt(density), 21, (x, z, h) => put(x, z, h, forest), grid, WOODS);
-      each(rect, SCRUB_CLUMPS / Math.sqrt(density), 24, (x, z, h) => put(x, z, h, scrub), grid, HEATH);
+      each(rect, CLUMP_SPACING / Math.sqrt(density), 21, () => put(AT[0], AT[2], DICE[0], forest), grid, WOODS);
+      each(rect, SCRUB_CLUMPS / Math.sqrt(density), 24, () => put(AT[0], AT[2], DICE[0], scrub), grid, HEATH);
       return out.done();
     },
 
@@ -537,14 +602,21 @@ export function createScatter(world, plants, seed) {
         const z = (cz + v) * side;
         if (!grid || x < grid.x0 || z < grid.z0 || x >= grid.x0 + grid.size || z >= grid.z0 + grid.size) grid = gridAt(x, z);
         if (!grid) continue;
-        const k = cell(grid, x, z);
+        AT[0] = x;
+        AT[2] = z;
+        const k = cellOf(grid, AT);
         const kind = grassOf[grid.cls[k]];
         if (kind < 0 || grid.block[k] & bits) continue;
-        const h = hash32(start, i);
+        hashOf2(start, i);
+        const h = HASH[0];
         const { share, patch } = GRASS[kind];
-        const thick = noise(seed + 78, x, z, 2.6);
-        if (part(h, 0) > share * (1 - patch + 2 * patch * thick) || softness(grid, x, z) < 0.72) continue;
-        const y = world.heightAt(x, z);
+        noiseOf(seed + 78, AT, 2.6);
+        const thick = NOISE[0];
+        if (part(h, 0) > share * (1 - patch + 2 * patch * thick)) continue;
+        softness(grid, AT);
+        if (NOISE[0] < 0.72) continue;
+        heightOf(AT);
+        const y = AT[1];
         if (y < MIN_HEIGHT) continue;
         const o = 4 * into.n++;
         const { a, b } = into;
@@ -644,16 +716,25 @@ export function createScatter(world, plants, seed) {
       // Beds: the shares of herbs and flowers follow the borders of the shrubs.
       const bits = BLOCK.BUILDING | BLOCK.OBSTACLE | BLOCK.DECK;
       for (let z0 = rect.z0; z0 < rect.z1; z0 += 25) {
-        each({ x0: rect.x0, z0, x1: rect.x1, z1: Math.min(rect.z1, z0 + 25) }, 1.15 / Math.sqrt(density), 45, (x, z, g) => {
-          const k = cell(grid, x, z);
+        each({ x0: rect.x0, z0, x1: rect.x1, z1: Math.min(rect.z1, z0 + 25) }, 1.15 / Math.sqrt(density), 45, () => {
+          const k = cellOf(grid, AT);
           if (grid.block[k] & bits) return;
+          const g = DICE[0];
           const edge = (grid.block[k] & BLOCK.EDGE) !== 0;
           if (part(g, 2) > 0.6) return;             // whatever the noise says
-          if (part(g, 2) > (edge ? 0.55 : noise(seed + 76, x, z, 13) > 0.78 ? 0.6 : 0)) return;
-          if (noise(seed + 81, x, z, 6) < 0.58 || !clear(grid, x, z, 0.4, bits)) return;
-          const y = world.heightAt(x, z);
+          if (!edge) {
+            noiseOf(seed + 76, AT, 13);
+            if (part(g, 2) > (NOISE[0] > 0.78 ? 0.6 : 0)) return;
+          } else if (part(g, 2) > 0.55) return;
+          noiseOf(seed + 81, AT, 6);
+          if (NOISE[0] < 0.58 || !clearAt(grid, AT, 0.4, bits)) return;
+          heightOf(AT);
+          const x = AT[0];
+          const y = AT[1];
+          const z = AT[2];
           if (y < MIN_HEIGHT) return;
-          const kind = noise(seed + 82, x, z, 7);
+          noiseOf(seed + 82, AT, 7);
+          const kind = NOISE[0];
           const name = kind < 0.45 ? 'lavender' : kind < 0.55 ? 'bedCool' : kind < 0.65 ? 'bedWarm' : 'aloe';
           const more = hash32(g, 8);
           out.add(x, y, z, 0.75 + 0.5 * part(more, 0), part(more, 1) * 6.28, row(name), part(more, 2), MODE.PLACED);
@@ -674,7 +755,7 @@ export function createScatter(world, plants, seed) {
           if (x < rect.x0 || x >= rect.x1 || z < rect.z0 || z >= rect.z1) continue;
           const k = cell(grid, x, z);
           const kind = world.classes.surface[grid.cls[k]];
-          if (kind.family === 'water' || grid.block[k] & (BLOCK.BUILDING | BLOCK.DECK) || softness(grid, x, z) < 0.99 && softness(grid, x, z) > 0.01) continue;
+          if (kind.family === 'water' || grid.block[k] & (BLOCK.BUILDING | BLOCK.DECK) || partly(grid, x, z)) continue;
           out.add(x, world.heightAt(x, z) + (kind.raise || 0), z, 0.7 + 0.5 * part(g, 2), part(g, 3) * 6.28, row(violet ? 'litterViolet' : 'litterDry'), part(g, 3), MODE.PLACED);
         }
         if (i % 40 === 39) yield;
@@ -697,18 +778,23 @@ export function createScatter(world, plants, seed) {
       const bits = BLOCK.BUILDING | BLOCK.OBSTACLE | BLOCK.DECK;
       for (let j = 0; j < n; j++) {
         for (let i = 0; i < n; i++) {
-          const h = hash32(seed, 31, cx * n + i, cz * n + j);
+          hashOf4(seed, 31, cx * n + i, cz * n + j);
+          const h = HASH[0];
           const x = cx * side + (i + part(h, 0)) * step;
           const z = cz * side + (j + part(h, 1)) * step;
           if (!grid || x < grid.x0 || z < grid.z0 || x >= grid.x0 + grid.size || z >= grid.z0 + grid.size) grid = gridAt(x, z);
           if (!grid) continue;
-          const k = cell(grid, x, z);
+          AT[0] = x;
+          AT[2] = z;
+          const k = cellOf(grid, AT);
           if (grid.block[k] & bits) continue;
-          const kind = coverKind(grid.cls[k], part(h, 2), x, z, grass);
-          if (kind < 0 || !clear(grid, x, z, 0.45, bits)) continue;
-          const y = world.heightAt(x, z);
+          const kind = coverKind(grid.cls[k], (h >>> 16) & 255, grass);
+          if (kind < 0 || !clearAt(grid, AT, 0.45, bits)) continue;
+          heightOf(AT);
+          const y = AT[1];
           if (y < (kind === COVER.dune || kind === COVER.mat ? 1.2 : MIN_HEIGHT)) continue;
-          const more = hash32(h, 7);
+          hashOf2(h, 7);
+          const more = HASH[0];
           const o = 4 * into.n++;
           const { a, b } = into;
           a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = 0.65 + 0.7 * part(h, 3);
@@ -718,9 +804,12 @@ export function createScatter(world, plants, seed) {
     },
   };
 
-  function coverKind(c, t, x, z, grass) {
+  /** Kind of cover at `AT` on ground of class c, -1 none; `dice` 0…255. */
+  function coverKind(c, dice, grass) {
     if (c !== dune && c !== scrub && c !== forest && c !== meadow && c !== ground && c !== bare && c !== surface.farmland) return -1;
-    const patch = noise(seed + 74, x, z, 9);
+    const t = dice / 256;
+    noiseOf(seed + 74, AT, 9);
+    const patch = NOISE[0];
     switch (c) {
       case dune: return t < 0.75 * patch ? COVER.dune : t > 0.9 ? COVER.mat : -1;
       case scrub: return t < 0.3 + 0.35 * patch ? COVER.heath : grass && t < 0.9 ? COVER.dry : -1;

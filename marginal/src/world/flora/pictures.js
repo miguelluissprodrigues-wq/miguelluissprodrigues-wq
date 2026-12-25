@@ -28,12 +28,16 @@ export class Rings {
 
   /** @returns {number} the number given to this entry */
   add(d) {
+    return this.addTo(Math.min(this.head.length - 1, Math.floor(d / this.width)));
+  }
+
+  /** `add` for whom has the number of the ring. */
+  addTo(k) {
     if (this.n === this.next.length) {
       const more = new Int32Array(2 * this.n);
       more.set(this.next);
       this.next = more;
     }
-    const k = Math.min(this.head.length - 1, Math.floor(d / this.width));
     this.next[this.n] = this.head[k];
     this.head[k] = this.n;
     return this.n++;

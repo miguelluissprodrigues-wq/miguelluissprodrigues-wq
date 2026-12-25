@@ -102,6 +102,26 @@ export const EXTRAS = [
   { id: 'marina_de_cascais.light', near: 'marina_de_cascais', offset: [381, -170], front: 0, build: forts.pierLight, size: 5 },
 ];
 
+/**
+ * Runs the common builders over a made-up house, for nothing but the compiler of the engine: code that has never run is five times slower, and the
+ * first church would otherwise cost a frame. A generator, for the loading screen.
+ */
+export function* rehearse(newKit) {
+  const ring = [[-14, -9], [-14, 9], [14, 9], [14, -9]];
+  const party = [[0, 0, 0, 0]];
+  const site = () => ({
+    frame: { x: 0, y: 0, z: 0, heading: 0.4 }, rings: [ring], party, w: 28, d: 18, H: 11, base: 0, floors: 2, palette: 'white', seed: 5, furnish: false, lights: [], door: null,
+    tables: [[7, 0], [9, 2], [7, 3], [9, -2]].map(([x, z]) => ({ x, y: 0, z })), ground: { at: () => 0.2, min: 0.1, max: 0.3 },
+    world: () => 0, landmark: () => null, light() {}, enter() {}, free: () => true,
+  });
+  for (const build of [KINDS.church, KINDS.fort, KINDS.station, KINDS.hotel, KINDS.casino, venues.nortada, venues.biaYard, venues.mareStore]) {
+    const kit = newKit(site().frame);
+    for (const _ of build(kit, site())) yield;
+    kit.take();
+    yield;
+  }
+}
+
 /** Builder of a landmark, and whether it is its own (`dedicated`), that of its kind or the generic one. */
 export function landmarkBuilder(id, kind) {
   if (LANDMARKS[id]) return { build: LANDMARKS[id].build, source: 'dedicated' };

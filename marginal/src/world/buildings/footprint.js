@@ -4,6 +4,7 @@
  * No three, no DOM: runs in Node.
  */
 import { mulberry32 } from '../../core/hash.js';
+import { FREE, hypot, sort } from '../data/arena.js';
 import { hash32 } from '../data/hashes.js';
 
 const SINK = 0.8;                                   // walls start this far below the lowest ground
@@ -48,8 +49,30 @@ export function boxesOf(bld) {
   return box;
 }
 
+const extents = new WeakMap();
+/** Bounds x0, z0, x1, z1 of all footprints of a tile and a little more, worked out once. */
+export function extentOf(bld) {
+  let e = extents.get(bld);
+  if (e) return e;
+  e = new Float64Array([Infinity, Infinity, -Infinity, -Infinity]);
+  const box = boxesOf(bld);
+  for (let k = 0; k < box.length; k++) e[k & 3] = k & 2 ? Math.max(e[k & 3], box[k] + 0.02) : Math.min(e[k & 3], box[k] - 0.02);
+  extents.set(bld, e);
+  return e;
+}
+
 /** Is (x, z) inside the outer ring of record i? */
 export function insideOuter(bld, i, x, z) {
+  SPOT[0] = x;
+  SPOT[1] = z;
+  return holds(bld, i, SPOT);
+}
+const SPOT = new Float64Array(2);
+
+/** `insideOuter` of p = [x, z]: numbers handed over one by one are objects for the garbage collector. */
+export function holds(bld, i, p) {
+  const x = p[0];
+  const z = p[1];
   const box = boxesOf(bld);
   const b = 4 * i;
   if (x < box[b] - 0.01 || z < box[b + 1] - 0.01 || x > box[b + 2] + 0.01 || z > box[b + 3] + 0.01) return false;
@@ -71,7 +94,10 @@ export class FootprintGrid {
     this.cells = new Map();
     const box = boxesOf(bld);
     for (let i = 0; i < bld.count; i++) {
-      const [x0, z0, x1, z1] = box.subarray(4 * i, 4 * i + 4);
+      const x0 = box[4 * i];
+      const z0 = box[4 * i + 1];
+      const x1 = box[4 * i + 2];
+      const z1 = box[4 * i + 3];
       for (let cx = Math.floor(x0 / GRID); cx <= Math.floor(x1 / GRID); cx++) {
         for (let cz = Math.floor(z0 / GRID); cz <= Math.floor(z1 / GRID); cz++) {
           const key = cx * 65536 + cz;
@@ -135,6 +161,8 @@ export function buildingSeed(bld, i) {
  *   that stands within 35 cm of a free edge, else NaN
  */
 
+const EDGE = sort(() => ({ p: null, q: null, l: 0.5, dx: 0.5, dz: 0.5, nx: 0.5, nz: 0.5, party: false, other: 0.5, close: 0.5 }));
+
 /** Shares of an edge at which `readBuilding` looks for a neighbour. */
 const BESIDE = [0.15, 0.5, 0.85];
 
@@ -143,74 +171,97 @@ const BESIDE = [0.15, 0.5, 0.85];
  * @param {object} bld `TileData.bld`
  * @param {number} i
  * @param {(mass: number, x: number, z: number, self: number) => number} eaveAt eave of the building of the same
- *   mass at a point; NaN when none is known there
+ *   mass at a point; NaN when none is known there. It may have a method `of(mass, p, self)` that puts the same for p = [x, z] into p[2]
+ * @param {Arena} [arena] what the building is made of (`data/arena.js`)
  * @returns {Building}
  */
-export function readBuilding(world, bld, i, eaveAt) {
+export function readBuilding(world, bld, i, eaveAt, arena = FREE) {
   const { classes, ids } = world;
   const flags = bld.flags[i];
-  const has = (name) => (flags & (1 << ids.bldFlag[name])) !== 0;
+  const { bldFlag } = ids;
+  const annex = (flags & (1 << bldFlag.annex)) !== 0;
   const kind = classes.buildingKind[bld.kind[i]];
   const seed = buildingSeed(bld, i);
   const base = bld.base[i];
   const eave = bld.eave[i];
   const floors = Math.max(1, bld.floors[i]);
-  let { floorH, groundH } = has('annex') ? classes.buildingKind[ids.buildingKind.annex] : kind;
+  let { floorH, groundH } = annex ? classes.buildingKind[ids.buildingKind.annex] : kind;
   const stack = groundH + (floors - 1) * floorH;
   if (eave - base < stack - 0.05) {                 // lower than its floors need: lower ceilings
     const s = (eave - base) / stack;
     floorH = byte(floorH * s);
     groundH = byte(Math.max(eave - base - (floors - 1) * floorH, 0.05));           // the ground floor takes what rounding leaves
   }
-  const rings = [];
+  const all = arena.top;
   let sx = 0;
   let sz = 0;
   let perimeter = 0;
   for (let r = bld.ringStart[i]; r < bld.ringStart[i + 1]; r++) {
     const from = bld.vertStart[r];
     const n = bld.vertStart[r + 1] - from;
-    const ring = [];
+    const start = arena.top;
     for (let k = 0; k < n; k++) {
       const v = from + k;
       const w = from + ((k + 1) % n);
       const lx = bld.xz[2 * w] - bld.xz[2 * v];
       const lz = bld.xz[2 * w + 1] - bld.xz[2 * v + 1];
-      const l = Math.sqrt(lx * lx + lz * lz);
+      const l = hypot(lx, lz);
       if (l < 1e-3) continue;
-      const p = [bld.xz[2 * v], bld.xz[2 * v + 1]];
-      const q = [bld.xz[2 * w], bld.xz[2 * w + 1]];
+      const p = arena.two(bld.xz[2 * v], bld.xz[2 * v + 1]);
+      const q = arena.two(bld.xz[2 * w], bld.xz[2 * w + 1]);
       const dx = lx / l;
       const dz = lz / l;
-      const e = { p, q, l, dx, dz, nx: -dz, nz: dx, party: !!bld.party[v], other: NaN, close: NaN };       // n outwards
-      if (e.party) e.other = eaveAt(bld.mass[i], p[0] + lx * 0.5 + e.nx * CLOSE, p[1] + lz * 0.5 + e.nz * CLOSE, i);
+      const e = arena.of(EDGE);
+      e.p = p;
+      e.q = q;
+      e.l = l;
+      e.dx = dx;
+      e.dz = dz;
+      e.nx = -dz;                                   // outwards
+      e.nz = dx;
+      e.party = !!bld.party[v];
+      e.other = NaN;
+      e.close = NaN;
+      if (e.party) e.other = neighbour(eaveAt, bld.mass[i], e, lx, lz, 0.5, i);
       else {                                        // not touching, but too near for an eave between the two
         let near = 0;
         let least = Infinity;
         for (let j = 0; j < 3; j++) {
           const t = BESIDE[j];
-          const y = eaveAt(bld.mass[i], p[0] + lx * t + e.nx * CLOSE, p[1] + lz * t + e.nz * CLOSE, i);
+          const y = neighbour(eaveAt, bld.mass[i], e, lx, lz, t, i);
           if (Number.isNaN(y)) continue;
           near++;
           if (y < least) least = y;
         }
         if (near > 1) e.close = least;
       }
-      if (!rings.length) {
+      if (r === bld.ringStart[i]) {
         sx += ((p[0] + q[0]) / 2) * l;
         sz += ((p[1] + q[1]) / 2) * l;
         perimeter += l;
       }
-      ring.push(e);
+      arena.push(e);
     }
-    rings.push(ring);
+    arena.push(arena.since(start));
   }
+  const rings = arena.since(all);
   return {
     i, mass: bld.mass[i], seed, rnd: mulberry32(seed), kind, roof: classes.roofType[bld.roof[i]],
     style: classes.style[bld.style[i]], palette: bld.palette[i],
-    is: { shop: has('shop'), annex: has('annex'), blank: has('blank') || has('annex') || bld.style[i] === ids.style.blank },
+    is: { shop: (flags & (1 << bldFlag.shop)) !== 0, annex, dado: false, blank: annex || (flags & (1 << bldFlag.blank)) !== 0 || bld.style[i] === ids.style.blank },
     base, eave, floors, floorH, groundH, floor0: eave - groundH - (floors - 1) * floorH,
-    rings, cx: sx / perimeter, cz: sz / perimeter,
+    rings, cx: sx / perimeter, cz: sz / perimeter, styleId: 0, trade: 0, centre: 0, coping: false,
   };
+}
+
+const ASKED = new Float64Array(3);
+/** Eave of what stands behind an edge at share t of it. */
+function neighbour(eaveAt, mass, e, lx, lz, t, self) {
+  ASKED[0] = e.p[0] + lx * t + e.nx * CLOSE;
+  ASKED[1] = e.p[1] + lz * t + e.nz * CLOSE;
+  if (!eaveAt.of) return eaveAt(mass, ASKED[0], ASKED[1], self);
+  eaveAt.of(mass, ASKED, self);
+  return ASKED[2];
 }
 
 /** Bottom of the wall on an edge: below the ground, or the neighbour's eave on a party edge. */
@@ -228,23 +279,35 @@ export const storeyFloor = (b, k) => (k ? b.floor0 + b.groundH + (k - 1) * b.flo
  * @param {(x: number, z: number) => { x, z } | null} street nearest point of a street
  * @returns {object[]}
  */
-export function rankFronts(b, street) {
+export function rankFronts(b, street, arena = FREE) {
   const at = street(b.cx, b.cz);
-  const to = at && { x: at.x, z: at.z };
-  const ranked = [];
+  const tx = at ? at.x : 0;                          // `at` may be the same object at every call
+  const tz = at ? at.z : 0;
+  const top = arena.top;
+  let n = 0;
   for (const e of b.rings[0]) {
     if (e.party || e.l < 2.2) continue;
     let score = Math.min(e.l, 9) * 0.05;
-    if (to) {
-      const x = to.x - (e.p[0] + e.q[0]) / 2;
-      const z = to.z - (e.p[1] + e.q[1]) / 2;
-      const d = Math.hypot(x, z) || 1;
+    if (at) {
+      const x = tx - (e.p[0] + e.q[0]) / 2;
+      const z = tz - (e.p[1] + e.q[1]) / 2;
+      const d = hypot(x, z) || 1;
       score += (x * e.nx + z * e.nz) / d - d * 0.01;
     }
-    ranked.push([score, e]);
+    arena.push(e);
+    const { stack } = arena;
+    if (n === SCORES.length) SCORES.push(0.5);
+    let j = n++;                                    // into its place, equals in order
+    for (; j && SCORES[j - 1] < score; j--) {
+      SCORES[j] = SCORES[j - 1];
+      stack[top + j] = stack[top + j - 1];
+    }
+    SCORES[j] = score;
+    stack[top + j] = e;
   }
-  return ranked.sort((p, q) => q[0] - p[0]).map(([, e]) => e);
+  return arena.since(top);
 }
+const SCORES = [];
 
 /** The front of a building, or null. */
 export const findFront = (b, street) => rankFronts(b, street)[0] ?? null;
@@ -258,49 +321,72 @@ export const findFront = (b, street) => rankFronts(b, street)[0] ?? null;
  * @param {object[]} [o.fronts] from `rankFronts`: where to put the door when the front has no place for one
  * @param {(x: number, z: number) => boolean} [o.taken] is there a building at this point?
  * @param {(x: number, z: number) => number} o.ground terrain height
- * @returns {object[]} panels `{ edge, p, q, l, n, bay, start, seed, front, low, door, garage, balcony, ground0, ground1 }`:
+ * @param {Arena} [arena] @returns {object[]} panels `{ edge, p, q, l, n, bay, start, seed, front, low, door, garage, balcony, ground0, ground1 }`:
  *   `n` bays of `bay` metres, the first beginning `start` metres after `p`; `low` storeys hidden by the
  *   slope; `door` a bay or -1, in storey `low`; `doorGround` the terrain before it; `garage` a bay of the ground floor or -1; `shops` from `placeShops` or undefined; `balcony` = `{ period, phase, run }` or null
  */
-export function wallPanels(b, { front, fronts = [], ground, taken = null }) {
-  const out = [];
-  const row = ['terrace', 'townhouse', 'house'].includes(b.kind.name) && !b.is.blank;
+export function wallPanels(b, { front, fronts = NONE, ground, taken = null }, arena = FREE) {
+  const from = arena.top;
+  const row = ROWS.includes(b.kind.name) && !b.is.blank;
   const openings = b.kind.windows && !b.is.blank && b.style.bay > 0;
   for (const ring of b.rings) {
     for (const e of ring) {
       if (e.party) continue;
       const parts = row && e.l > ROW_MIN ? Math.round(e.l / ROW_BAY) : 1;
       for (let j = 0; j < parts; j++) {
-        const at = (t) => [e.p[0] + (e.q[0] - e.p[0]) * t, e.p[1] + (e.q[1] - e.p[1]) * t];
-        const p = j ? at(j / parts) : e.p;
-        const q = j < parts - 1 ? at((j + 1) / parts) : e.q;
+        const p = j ? between(e, j / parts, arena) : e.p;
+        const q = j < parts - 1 ? between(e, (j + 1) / parts, arena) : e.q;
         const l = e.l / parts;
         const seed = parts > 1 ? hash32(b.seed, Math.round(p[0] * 10), Math.round(p[1] * 10)) : b.seed;
-        const g0 = ground(p[0], p[1]);
-        const g1 = ground(q[0], q[1]);
-        const panel = {
-          edge: e, p, q, l, n: 0, bay: 3, start: 0, seed, parts, front: e === front, low: 0, door: -1, doorGround: 0, garage: -1,
-          balcony: null, ground0: g0, ground1: g1,
-        };
-        out.push(panel);
+        const panel = arena.of(PANEL);
+        panel.edge = e;
+        panel.p = p;
+        panel.q = q;
+        panel.l = l;
+        panel.n = 0;
+        panel.bay = 3;
+        panel.start = 0;
+        panel.seed = seed;
+        panel.parts = parts;
+        panel.front = e === front;
+        panel.low = 0;
+        panel.door = -1;
+        panel.doorGround = 0;
+        panel.garage = -1;
+        panel.shops = undefined;
+        panel.balcony = null;
+        panel.ground0 = ground(p[0], p[1]);
+        panel.ground1 = ground(q[0], q[1]);
+        arena.push(panel);
         if (openings) layBays(b, panel);
       }
     }
   }
+  const out = arena.since(from);
   if (openings) {
     for (const w of out) if (w.front) placeDoor(b, w, ground, taken);
     // The slope or a neighbour is in the way there: any other free wall, the best one first.
-    for (const e of out.some((w) => w.door >= 0) ? [] : fronts) {
-      if (e === front) continue;
-      const found = out.filter((w) => w.edge === e).some((w) => {
+    let found = false;
+    for (const w of out) if (w.door >= 0) found = true;
+    for (let k = 0; k < fronts.length && !found; k++) {
+      if (fronts[k] === front) continue;
+      for (let j = 0; j < out.length && !found; j++) {
+        const w = out[j];
+        if (w.edge !== fronts[k]) continue;
         if (!w.n) layBays(b, w, true);
-        return placeDoor(b, w, ground, taken);
-      });
-      if (found) break;
+        found = placeDoor(b, w, ground, taken);
+      }
     }
   }
   return out;
 }
+const NONE = [];
+const ROWS = ['terrace', 'townhouse', 'house'];
+const PANEL = sort(() => ({
+  edge: null, p: null, q: null, l: 0.5, n: 0, bay: 0.5, start: 0.5, seed: 0, parts: 0, front: false, low: 0, door: -1, doorGround: 0.5, garage: -1,
+  shops: undefined, balcony: null, ground0: 0.5, ground1: 0.5,
+}));
+const between = (e, t, arena) => arena.two(e.p[0] + (e.q[0] - e.p[0]) * t, e.p[1] + (e.q[1] - e.p[1]) * t);
 
 /** Put the door into a bay of a panel: the preferred one, else the nearest where the ground is right. */
 function placeDoor(b, w, ground, taken) {
@@ -309,8 +395,10 @@ function placeDoor(b, w, ground, taken) {
   const e = w.edge;
   const want = b.floors > 2 ? w.n >> 1 : (h >>> 4) % w.n;
   const floor = storeyFloor(b, w.low);
-  const bays = Array.from({ length: w.n }, (_, c) => c).sort((c, d) => Math.abs(c - want) - Math.abs(d - want) || c - d);
-  for (const c of bays) {
+  // From the wanted bay outwards: 0, -1, 1, -2, 2…
+  for (let step = 0; step < 2 * w.n; step++) {
+    const c = want + (step % 2 ? -(step + 1) / 2 : step / 2);
+    if (c < 0 || c >= w.n) continue;
     const a = w.start + (c + 0.5) * w.bay;
     const x = w.p[0] + e.dx * a;
     const z = w.p[1] + e.dz * a;
@@ -322,11 +410,12 @@ function placeDoor(b, w, ground, taken) {
       const level = (g) => {                        // a car has to get in
         if (g < 0 || g >= w.n) return false;
         const s = w.start + (g + 0.5) * w.bay;
-        const [gx, gz] = [w.p[0] + e.dx * s, w.p[1] + e.dz * s];
+        const gx = w.p[0] + e.dx * s;
+        const gz = w.p[1] + e.dz * s;
         const up = floor - ground(gx + e.nx * 0.5, gz + e.nz * 0.5);
         return up >= GARAGE[0] && up <= GARAGE[1] && !(taken && taken(gx + e.nx * 0.6, gz + e.nz * 0.6));
       };
-      w.garage = [c + 1, c - 1].find(level) ?? -1;
+      w.garage = level(c + 1) ? c + 1 : level(c - 1) ? c - 1 : -1;
     }
     return true;
   }
@@ -359,14 +448,14 @@ function balconies(b, w, h) {
   const flats = b.kind.name === 'apartments' || b.kind.name === 'hotel';
   if (!flats && !w.front) return null;
   if (flats && !w.front && (w.l < 9 || r < 25)) return null;
-  if (b.style.name === 'azulejo') return { period: 1 + (r % 2), phase: 0, run: 1 };
+  if (b.style.name === 'azulejo') return r % 2 ? BALCONIES[1] : BALCONIES[0];
   if (b.style.name === 'villa') return r < 60 ? { period: 4, phase: r % 3, run: Math.min(2, w.n) } : null;
-  if (w.n < 3) return { period: 1, phase: 0, run: 1 };
-  return [
-    { period: 1, phase: 0, run: 1 }, { period: 2, phase: 0, run: 1 }, { period: 3, phase: 0, run: 2 },
-    { period: 4, phase: 0, run: 3 }, { period: 3, phase: 1, run: 2 },
-  ][r % 5];
+  return w.n < 3 ? BALCONIES[0] : BALCONIES[r % 5];
 }
+const BALCONIES = [
+  { period: 1, phase: 0, run: 1 }, { period: 2, phase: 0, run: 1 }, { period: 3, phase: 0, run: 2 },
+  { period: 4, phase: 0, run: 3 }, { period: 3, phase: 1, run: 2 },
+];
 
 /** Does column c of a panel have a balcony? The façade shader does the same sum. */
 export const hasBalcony = (p, c) => !!p && (c + p.phase) % p.period < p.run;
@@ -374,7 +463,8 @@ export const hasBalcony = (p, c) => !!p && (c + p.phase) % p.period < p.run;
 /** Is (x, z) inside a polygon of `[x, z]` rings and at least `margin` from every edge? */
 export function insideRings(rings, x, z, margin = 0) {
   let inside = false;
-  for (const ring of rings) {
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const ax = ring[i][0];
       const az = ring[i][1];
@@ -384,7 +474,7 @@ export function insideRings(rings, x, z, margin = 0) {
       if (margin > 0) {
         const l2 = (bx - ax) ** 2 + (bz - az) ** 2 || 1;
         const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l2));
-        if (Math.hypot(ax + (bx - ax) * t - x, az + (bz - az) * t - z) < margin) return false;
+        if (hypot(ax + (bx - ax) * t - x, az + (bz - az) * t - z) < margin) return false;
       }
     }
   }

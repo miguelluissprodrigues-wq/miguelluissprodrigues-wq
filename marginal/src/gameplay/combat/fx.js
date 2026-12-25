@@ -8,7 +8,7 @@ import {
 } from 'three';
 
 /** Particles, casings and marks at once. */
-export const TIERS = { low: { bits: 110, drops: 7, casings: 8, marks: 14, light: false }, medium: { bits: 220, drops: 12, casings: 20, marks: 40, light: true }, high: { bits: 320, drops: 16, casings: 32, marks: 64, light: true }, ultra: { bits: 420, drops: 20, casings: 40, marks: 90, light: true } };
+export const TIERS = { low: { bits: 130, drops: 12, casings: 8, marks: 14, light: false }, medium: { bits: 220, drops: 15, casings: 20, marks: 40, light: true }, high: { bits: 320, drops: 16, casings: 32, marks: 64, light: true }, ultra: { bits: 420, drops: 20, casings: 40, marks: 90, light: true } };
 
 const SOFT = 0; const STAR = 1; const PUFF = 2; const CHIP = 3;
 const m4 = new Matrix4(); const q = new Quaternion(); const v = new Vector3(); const s = new Vector3(); const Z = new Vector3(0, 0, 1);

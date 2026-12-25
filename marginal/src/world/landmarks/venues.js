@@ -224,6 +224,7 @@ export function* nortada(k, s) {
       k.box(L.lamp, 0, top - 0.1, 0, 2.6, 0.05, 0.16, { base: L.lamp });
     });
     k.glow(0, top - 0.35, -0.4, { size: 3.6, strength: 1.5 });
+    yield;
   }
   s.light(0, floor + 2.1, -0.2, { intensity: 26, distance: 13 });
   yield;
@@ -273,6 +274,7 @@ export function* nortada(k, s) {
         k.tube(L.wood, x, y + 0.72, z, 0.17, 0.17, 0.05, 9);
       });
     }
+    yield;
     k.board(SIGNS.menu, xc * 0.62, floor + 1.58, hd + 0.02, 0.62, 0.86, { turn: Math.PI });
     const ax = side * (hw + 1.4);
     const az = -hd - 1.6;
@@ -299,8 +301,11 @@ export function* nortada(k, s) {
       return [x, y + 3.25, z];
     });
     bulbs(k, [xo, top + 0.1, -hd], poles[0], 9, 0.45);
+    yield;
     bulbs(k, [xo, top + 0.1, hd], poles[1], 9, 0.45);
+    yield;
     bulbs(k, poles[0], poles[1], 7, 0.35);
+    yield;
     for (const [x, z] of [[x1, z0], [x1, (z0 + z1) / 2], [x1, z1], [side * (hw + 3.4), z0 - 0.2], [side * (hw + 3.4), z1 + 0.2]]) {
       const [px, pz] = [x + side * 0.05, z + 0.45];
       pot(k, px, s.ground.at(px, pz), pz, { r: 0.26, h: 0.42 });
@@ -448,6 +453,7 @@ export function* biaYard(k, s) {
     k.pushFrame(0, g + 1.62, lz, 0.0);
     shell(k, '#e8b32f');
     k.popFrame();
+    yield;
     quiet(k, () => {
       // Bench and tool board along the back wall, shelves, a compressor.
       const z = -hd + depth - 0.4;

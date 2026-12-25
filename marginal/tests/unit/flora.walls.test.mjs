@@ -17,6 +17,8 @@ function notebook() {
   Object.assign(w, {
     look: (code) => { w.code = code; return w; },
     vertex: (x, y, z) => w.vertices.push([x, y, z]) - 1,
+    point: new Float64Array(8),                     // as the writer of `streets`: x, y, z first
+    put: (p) => w.vertices.push([p[0], p[1], p[2]]) - 1,
     quad: () => w,
     box: (x, y, z, dx, dz) => { w.boxes.push({ code: w.code, x, z, dx, dz }); return w; },
     raw: () => 0,

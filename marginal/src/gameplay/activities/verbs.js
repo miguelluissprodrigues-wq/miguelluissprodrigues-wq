@@ -17,7 +17,7 @@ export class Favour {
   use(at, key, run, o) { const words = this.words(); const u = this.town.use(at, { key: 'activities.use.' + key, vars: { ...words } }, run, { priority: 3, ...o }); this.uses.push(u); return u; }
   tick(h) { if (this.outcome) return; this.t += h; if (this.left !== null) { this.left -= h; if (this.left <= 0) { this.end('late'); return; } } this.play.tick(h, this.town.me()); }
   goal() { return this.outcome ? null : this.play.goal(); }
-  hud() { const q = this.play.hud(); return { title: `activities.who.${this.who.id}.name`, text: 'activities.do.' + q[0], vars: this.words(q[1]), ...(this.left !== null ? { timer: Math.max(this.left, 0) } : {}) }; }
+  hud() { const q = this.play.hud(); return { title: `activities.who.${this.who.id}.name`, text: 'activities.do.' + q[0], vars: this.words(q[1] ?? {}), ...q[2], ...(this.left !== null ? { timer: Math.max(this.left, 0) } : {}) }; }
   impact(v, dv) { this.play.impact?.(v, dv); }
   hurt(ped, mine) { if (mine && ped === this.actor?.ped) this.end('hurt'); else this.play.hurt?.(ped, mine); }
   end(outcome) { if (this.outcome) return; this.outcome = outcome; for (const u of this.uses) u.remove(); this.play.end?.(outcome); this.over(this); }
@@ -61,7 +61,7 @@ export const VERBS = {
         if (!thing) { if ((look -= h) <= 0 && hyp(a.x - me.x, a.z - me.z) < 110 && town.places.known(a.x, a.z)) { look = 0.5; lay(); } return; } if (!thing.alive) return; const d = hyp(thing.x - me.x, thing.z - me.z); warm = d < 7 ? 'hot' : d < 18 ? 'warm' : d < 36 ? 'cool' : 'cold';
         if ((ping -= h) <= 0) { ping = d < 7 ? 0.7 : 1.6; if (d < 18) town.sound('ui.ping', null, { gain: 0.25 + (18 - d) / 30, pitch: 1.4 - d / 45 }); }
       },
-      goal: () => (drop ? { x: home.x, y: home.y, z: home.z, r: 2.5 } : hyp(a.x - town.me().x, a.z - town.me().z) > f.r + 25 ? { x: a.x, y: a.y, z: a.z, r: 12 } : null), hud: () => (drop ? ['bringBack'] : ['find', { warm: town.ctx.t('activities.warm.' + warm) }]), end() { drop?.(); if (thing?.alive) town.litter(thing); },
+      goal: () => (drop ? { x: home.x, y: home.y, z: home.z, r: 2.5 } : hyp(a.x - town.me().x, a.z - town.me().z) > f.r + 25 ? { x: a.x, y: a.y, z: a.z, r: 12 } : null), hud: () => (drop ? ['bringBack'] : ['find', null, { meter: { label: 'activities.warm.' + warm, value: { cold: 0.1, cool: 0.4, warm: 0.7, hot: 1 }[warm] } }]), end() { drop?.(); if (thing?.alive) town.litter(thing); },
     };
   },
   /** There before the time is up, by any means. */

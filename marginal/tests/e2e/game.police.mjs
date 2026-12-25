@@ -54,7 +54,7 @@ const driver = ({ page, game }) => {
 if (DESK.some(part)) await run({ task: 'game.police', page: 'index', world: 'data', quality: process.env.GAME_TIER ?? 'high', viewport: { width: 1024, height: 576 } }, async (s) => {
   const { page, game } = s; await begin(s); const hands = driver(s);
   await page.waitForFunction(() => window.__game.ctx.systems.audio.running); await game.setTime(17);
-  const owed = () => game.eval(() => window.__game.ctx.systems.heat.owed);
+  const owed = () => game.eval(() => window.__t.paid());
 
   if (part('stop')) await beat('stop', async () => {
     const before = await owed();
@@ -93,13 +93,13 @@ if (DESK.some(part)) await run({ task: 'game.police', page: 'index', world: 'dat
   if (part('boxed')) await beat('boxed', async () => {
     const before = await game.eval(async (o) => {
       const T = window.__t; const g = window.__game; await T.stage(o); const { combat, player, heat, police } = g.ctx.systems; combat.give(player, 'pistol'); combat.give(player, 'smg'); g.cmd['heat.set'](2, true);
-      await T.go(20, () => police.holding > 0.4); return { owed: heat.owed, clock: g.ctx.time.clock, holding: police.holding, guns: Object.keys(combat.serialize().weapons).length };
+      await T.go(20, () => police.holding > 0.4); return { owed: window.__t.paid(), clock: g.ctx.time.clock, holding: police.holding, guns: Object.keys(combat.serialize().weapons).length };
     }, { ...STRAIGHT, units: [['patrol', 16], ['patrol', 26, -3]] });
     assert.ok(before.holding > 0.4 && before.guns === 2, JSON.stringify(before)); await look(s, 'boxed', { heat: 2 });
     assert.ok(await game.eval(() => window.__t.go(9, () => window.__t.heard('police:arrest').length > 0)), 'arrested'); await game.step(70); await page.waitForTimeout(600);
     await look(s, 'boxed-slip', { has: ['slip'] }); const words = await page.textContent('[data-hud=slip]'); assert.match(words, /Offence notice/); assert.match(words, /150/); assert.match(words, /Weapons seized\s*Yes/);
     await page.keyboard.press('Enter'); await game.step(40); await game.eval(async () => { await window.__t.free(); window.__game.step(40); });
-    const a = await game.eval(() => { const { ctx } = window.__game; const q = ctx.world.anchor('respawn.police'); const p = ctx.systems.player.position; return { away: Math.hypot(p.x - q.x, p.z - q.z), clock: ctx.time.clock, level: ctx.systems.heat.level, state: ctx.systems.player.state, owed: ctx.systems.heat.owed, guns: Object.keys(ctx.systems.combat.serialize().weapons).length, armed: ctx.systems.player.armed, scale: ctx.time.scale }; });
+    const a = await game.eval(() => { const { ctx } = window.__game; const q = ctx.world.anchor('respawn.police'); const p = ctx.systems.player.position; return { away: Math.hypot(p.x - q.x, p.z - q.z), clock: ctx.time.clock, level: ctx.systems.heat.level, state: ctx.systems.player.state, owed: window.__t.paid(), guns: Object.keys(ctx.systems.combat.serialize().weapons).length, armed: ctx.systems.player.armed, scale: ctx.time.scale }; });
     assert.ok(a.away < 6, JSON.stringify(a)); assert.deepEqual([a.level, a.state, a.owed - before.owed, a.guns, a.armed, a.scale], [0, 'foot', 150, 0, null, 1]); assert.ok(Math.abs(((a.clock - before.clock + 24) % 24) - 4) < 0.4, 'four hours later');
     await look(s, 'boxed-after', { heat: 0, not: ['heat', 'slip'] });
   });
@@ -131,13 +131,13 @@ if (DESK.some(part)) await run({ task: 'game.police', page: 'index', world: 'dat
   });
 
   if (part('down')) await beat('down', async () => {
-    const before = await game.eval(async (o) => { const T = window.__t; await T.stage(o); const g = window.__game; const { player, combat, heat } = g.ctx.systems; combat.give(player, 'pistol', 100); combat.select(player, 'pistol'); g.cmd['heat.set'](3, true); player.hurt(85, { cause: 'fall' }); return { owed: heat.owed }; }, { ...STRAIGHT, type: null, units: [['patrol', 24], ['patrol', 34, -3]] });
+    const before = await game.eval(async (o) => { const T = window.__t; await T.stage(o); const g = window.__game; const { player, combat, heat } = g.ctx.systems; combat.give(player, 'pistol', 100); combat.select(player, 'pistol'); g.cmd['heat.set'](3, true); player.hurt(85, { cause: 'fall' }); return { owed: window.__t.paid() }; }, { ...STRAIGHT, type: null, units: [['patrol', 24], ['patrol', 34, -3]] });
     await page.mouse.move(512, 288); await page.mouse.down({ button: 'right' }); await game.step(10); await game.eval(() => { window.__game.cmd['player.look'](window.__t.h + 2.8, -0.05); window.__game.step(2); }); await look(s, 'down-hurt', { heat: 3, has: ['health', 'weapon'] });
     const down = await game.eval(() => window.__t.go(60, () => window.__t.heard('player:down').length > 0)); await page.mouse.up({ button: 'right' }); assert.ok(down, 'they knock him out: ' + JSON.stringify((await state(s)).told.slice(-12)));
     for (let i = 0; i < 40 && !(await page.$('[data-hud=slip]')); i++) { await game.step(12); await page.waitForTimeout(20); }
     await game.step(60); await page.waitForTimeout(700); await look(s, 'down-slip', { has: ['slip'] }); assert.match(await page.textContent('[data-hud=slip]'), /Hospital discharge/);
     await page.keyboard.press('Enter'); await game.step(40); await game.eval(async () => { await window.__t.free(); await window.__t.go(1); });
-    const a = await game.eval(() => { const { ctx } = window.__game; const q = ctx.world.anchor('respawn.hospital'); const p = ctx.systems.player.position; return { away: Math.hypot(p.x - q.x, p.z - q.z), level: ctx.systems.heat.level, state: ctx.systems.player.state, health: ctx.systems.player.health, owed: ctx.systems.heat.owed, scale: ctx.time.scale }; });
+    const a = await game.eval(() => { const { ctx } = window.__game; const q = ctx.world.anchor('respawn.hospital'); const p = ctx.systems.player.position; return { away: Math.hypot(p.x - q.x, p.z - q.z), level: ctx.systems.heat.level, state: ctx.systems.player.state, health: ctx.systems.player.health, owed: window.__t.paid(), scale: ctx.time.scale }; });
     assert.ok(a.away < 6 && a.health >= 60 && a.owed - before.owed >= 200, JSON.stringify(a)); assert.deepEqual([a.level, a.state, a.scale], [0, 'foot', 1]); await look(s, 'down-after', { heat: 0, not: ['heat', 'slip'] });
   });
 

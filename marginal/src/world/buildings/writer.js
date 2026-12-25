@@ -77,24 +77,73 @@ export class Writer {
     position[3 * n] = x;
     position[3 * n + 1] = y;
     position[3 * n + 2] = z;
-    const { normal: to } = this;
+    if (this.normal) this._rest(u, v, normal, look, tint, bay, more);
+    return this.n++;
+  }
+
+  _rest(u, v, normal, look, tint, bay, more) {
+    const { n, normal: to } = this;
+    const k = 4 * n;
+    to[k] = Math.round(normal[0] * 127);
+    to[k + 1] = Math.round(normal[1] * 127);
+    to[k + 2] = Math.round(normal[2] * 127);
+    this.uv[2 * n] = clampCm(u);
+    this.uv[2 * n + 1] = clampCm(v);
+    const { look: l, tint: t } = this;
+    l[k] = look[0]; l[k + 1] = look[1]; l[k + 2] = look[2]; l[k + 3] = look[3];
+    t[k] = tint[0]; t[k + 1] = tint[1]; t[k + 2] = tint[2]; t[k + 3] = tint[3];
+    if (bay) {
+      const { bay: b, more: m } = this;
+      b[k] = bay[0]; b[k + 1] = bay[1]; b[k + 2] = bay[2]; b[k + 3] = bay[3];
+      m[k] = more[0]; m[k + 1] = more[1]; m[k + 2] = more[2]; m[k + 3] = more[3];
+    }
+  }
+
+  /**
+   * `vertex` for whom calls it most: `p` = x, y, z, u, v in one list. Numbers with a fraction that are handed to a function one by one are each an
+   * object for the garbage collector.
+   */
+  put(p, normal, look, tint, bay, more) {
+    if (this.n === this.capacity) this._grow();
+    const { n, position } = this;
+    position[3 * n] = p[0];
+    position[3 * n + 1] = p[1];
+    position[3 * n + 2] = p[2];
+    if (this.normal) this._rest(p[3], p[4], normal, look, tint, bay, more);
+    return this.n++;
+  }
+
+  /** The corners of a convex polygon and its triangles: points, coordinates, and what they share. */
+  poly(corners, normal, uvs, look, tint) {
+    const n = corners.length;
+    const v = this.n;
+    while (v + n > this.capacity) this._grow();
+    const { position } = this;
+    for (let k = 0, j = 3 * v; k < n; k++, j += 3) {
+      const p = corners[k];
+      position[j] = p[0];
+      position[j + 1] = p[1];
+      position[j + 2] = p[2];
+    }
+    const { normal: to, uv, look: l, tint: t } = this;
     if (to) {
-      const k = 4 * n;
-      to[k] = Math.round(normal[0] * 127);
-      to[k + 1] = Math.round(normal[1] * 127);
-      to[k + 2] = Math.round(normal[2] * 127);
-      this.uv[2 * n] = clampCm(u);
-      this.uv[2 * n + 1] = clampCm(v);
-      const { look: l, tint: t } = this;
-      l[k] = look[0]; l[k + 1] = look[1]; l[k + 2] = look[2]; l[k + 3] = look[3];
-      t[k] = tint[0]; t[k + 1] = tint[1]; t[k + 2] = tint[2]; t[k + 3] = tint[3];
-      if (bay) {
-        const { bay: b, more: m } = this;
-        b[k] = bay[0]; b[k + 1] = bay[1]; b[k + 2] = bay[2]; b[k + 3] = bay[3];
-        m[k] = more[0]; m[k + 1] = more[1]; m[k + 2] = more[2]; m[k + 3] = more[3];
+      const nx = Math.round(normal[0] * 127);
+      const ny = Math.round(normal[1] * 127);
+      const nz = Math.round(normal[2] * 127);
+      for (let k = 0, j = 4 * v; k < n; k++, j += 4) {
+        const q = uvs[k];
+        to[j] = nx;
+        to[j + 1] = ny;
+        to[j + 2] = nz;
+        uv[j >> 1] = clampCm(q[0]);
+        uv[(j >> 1) + 1] = clampCm(q[1]);
+        l[j] = look[0]; l[j + 1] = look[1]; l[j + 2] = look[2]; l[j + 3] = look[3];
+        t[j] = tint[0]; t[j + 1] = tint[1]; t[j + 2] = tint[2]; t[j + 3] = tint[3];
       }
     }
-    return this.n++;
+    this.n += n;
+    const list = this.fine ? this.last : this.indices;
+    for (let k = 2; k < n; k++) list.push(v, v + k - 1, v + k);
   }
 
   /** Triangle by vertex index. */

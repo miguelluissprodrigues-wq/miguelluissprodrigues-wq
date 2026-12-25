@@ -23,7 +23,7 @@ function over(into, colour, cover) {
 }
 
 export class Raster {
-  /** @param {number} size largest side of a square, texels; between two `fill` calls nothing is kept, so many jobs may share one */
+  /** @param {number} size largest side of a square, texels; when `fill` or `shade` has returned false nothing is kept, and another job may have it */
   constructor(size) {
     this.most = size;
     /** Texels a side of the square in work; `begin` sets it. */
@@ -157,10 +157,13 @@ export class Raster {
    * Paint what the edges enclose over the texels and start afresh.
    * @param {Uint32Array} out `size`² texels @param {number} colour from `texel`
    * @param {number} [swell] added to the share of every texel the outline runs through: closes the hairlines between abutting polygons
+   * @param {number} [rows] most rows painted in this call
+   * @returns {boolean} whether rows are left: call again, before the next edge
    */
-  fill(out, colour, swell = 0) {
+  fill(out, colour, swell = 0, rows = Infinity) {
     const { runs } = this;
-    for (let row = this.top; row <= this.bottom; row++) {
+    const last = Math.min(this.bottom, this.top + rows - 1);
+    for (let row = this.top; row <= last; row++) {
       const base = row * this.size;
       const n = this._row(row);
       for (let r = 0; r < n; r++) {
@@ -172,21 +175,23 @@ export class Raster {
         else for (let k = from; k < to; k++) out[k] = colour;
       }
     }
-    this.top = this.size;
-    this.bottom = -1;
+    return this._left(last);
   }
 
   /**
    * Multiply the first channel by `1 − (1 − factor) · cover`; where shapes overlap they count once.
    * @param {number[]} [full] values of the channel that count once over several calls, too: nothing falls lower than `factor` times one of them
+   * @param {number} [rows] as `fill`
+   * @returns {boolean} as `fill`
    */
-  shade(out, factor, full = []) {
+  shade(out, factor, full = [], rows = Infinity) {
     const { runs } = this;
     const whole = new Uint8Array(256);              // value → the one it has been shaded from
     for (const v of full) whole.fill(v, Math.floor(v * factor), v + 1);
     const shift = LITTLE ? 0 : 24;
     const rest = ~(255 << shift);
-    for (let row = this.top; row <= this.bottom; row++) {
+    const last = Math.min(this.bottom, this.top + rows - 1);
+    for (let row = this.top; row <= last; row++) {
       const base = row * this.size;
       const n = this._row(row);
       for (let r = 0; r < n; r++) {
@@ -201,8 +206,18 @@ export class Raster {
         }
       }
     }
+    return this._left(last);
+  }
+
+  /** Rows up to `last` are done. */
+  _left(last) {
+    if (last < this.bottom) {
+      this.top = last + 1;
+      return true;
+    }
     this.top = this.size;
     this.bottom = -1;
+    return false;
   }
 
   /** The runs of equal cover of a row into `runs`, and its sums back to 0. @returns {number} how many */

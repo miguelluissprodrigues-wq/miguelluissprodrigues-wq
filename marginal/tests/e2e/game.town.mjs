@@ -27,6 +27,7 @@ function census(near) {
     const w = v.clone().project(c); if (Math.abs(w.x) > 0.97 || Math.abs(w.y) > 0.97) return false; const f = c.position; const { physics } = S;
     return !physics.raycast({ x: f.x, y: f.y, z: f.z }, { x: p.x - f.x, y: p.y + 1.1 - f.y, z: p.z - f.z }, d - 0.6, physics.GROUPS.STATIC | physics.GROUPS.TERRAIN | physics.GROUPS.VEHICLE);
   };
+  C.know = () => { for (const p of S.peds.list) known.add(p.id); };
   C.fresh = () => { known.clear(); for (const p of S.peds.list) known.add(p.id); still.clear(); };
   /** So many frames; who is new is looked for at once: he may step out from behind a wall a moment later. */
   C.go = (n) => { for (let i = 0; i < n; i++) { g.step(1); for (const p of S.peds.list) if (!known.has(p.id)) { known.add(p.id); if (!p.scripted && seen(p)) C.popped.push([p.preset, Math.round(p.x), Math.round(p.z), Math.round(Math.hypot(p.x - ctx.camera.position.x, p.z - ctx.camera.position.z)), p.state]); } } };
@@ -54,8 +55,9 @@ for (const [name, [quality, phone]] of Object.entries(PROFILES)) {
       await go2('meet.oldtown_square', 18.5); await look('oldtown');
       // Along the paths people use: from one of them to the next.
       const walked = await game.eval(async () => {
-        const g = window.__game; const { ctx } = g; const { player, physics } = ctx.systems; let m = 0; let last = { ...player.position }; let turn = player.heading; const { GROUPS, RAPIER } = physics; const ball = new RAPIER.Ball(0.4); const real = ctx.input.axis.bind(ctx.input); ctx.input.axis = (n) => (n === 'moveY' ? 1 : real(n));
-        for (let i = 0; i < 180; i++) { const p = player.position; if (i % 3 === 0) { let best = -1; let to = turn; for (const a of [0, 0.4, -0.4, 0.9, -0.9, 1.6, -1.6, 2.6]) { const h = turn + a; const hit = physics.shapeCast(ball, { x: p.x, y: p.y + 1, z: p.z }, null, { x: Math.sin(h), y: 0, z: -Math.cos(h) }, 9, GROUPS.STATIC | GROUPS.VEHICLE); const d = (hit ? hit.distance : 9) - Math.abs(a); if (d > best) { best = d; to = h; } } turn = to; } g.cmd['player.look'](turn, -0.1); window.__c.go(10); window.__c.look(1 / 6); if (i % 9 === 0) await g.settle(); m += Math.hypot(player.position.x - last.x, player.position.z - last.z); last = { ...player.position }; }
+        const g = window.__game; const { ctx } = g; const { player, physics } = ctx.systems; let m = 0; let last = { ...player.position }; let turn = player.heading; let was = turn; const { GROUPS, RAPIER } = physics; const ball = new RAPIER.Ball(0.4); const real = ctx.input.axis.bind(ctx.input); ctx.input.axis = (n) => (n === 'moveY' ? 1 : real(n));
+        for (let i = 0; i < 180; i++) { const p = player.position; if (i % 3 === 0) { let best = -1; let to = turn; for (const a of [0, 0.4, -0.4, 0.9, -0.9, 1.6, -1.6, 2.6]) { const h = turn + a; const hit = physics.shapeCast(ball, { x: p.x, y: p.y + 1, z: p.z }, null, { x: Math.sin(h), y: 0, z: -Math.cos(h) }, 9, GROUPS.STATIC | GROUPS.VEHICLE); const d = (hit ? hit.distance : 9) - Math.abs(a); if (d > best) { best = d; to = h; } } turn = to; } if (Math.abs(turn - was) > 0.3) { g.cmd['player.look'](turn, -0.1); g.step(2); window.__c.know(); } was = turn;      // a view thrown round in one frame shows whoever has just come behind his back
+          g.cmd['player.look'](turn, -0.1); window.__c.go(10); window.__c.look(1 / 6); if (i % 9 === 0) await g.settle(); m += Math.hypot(player.position.x - last.x, player.position.z - last.z); last = { ...player.position }; }
         ctx.input.axis = real; return m;
       });
       const c = await game.eval(() => ({ ...window.__c })); console.log(`  ${name} on foot ${walked.toFixed(0)} m: ${c.least} to ${c.most} people, ${(c.near / c.looks).toFixed(1)} within 40 m; popped ${JSON.stringify(c.popped)}, in the street ${JSON.stringify(c.stands)}`); await look('walk');

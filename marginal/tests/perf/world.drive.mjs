@@ -2,7 +2,7 @@
  * What the world systems (terrain, ocean, buildings, flora, streets, the class grid) cost a phone that drives: the real game in real time, the main thread slowed.
  *   node tests/perf/world.drive.mjs [--tier high] [--throttle 4] [--pace] [--seconds 90] [--parts parked,town,a5]
  * A frame: script, drawing, jobs; garbage of the world systems (jobs and hooks, heap growth inside them) and of the whole game; what the world sends to the GPU:
- * buffers and textures whose version has changed; slices of the world's jobs over 8 ms, by the clock, and how many of those a collection of garbage explains
+ * buffers whose version has changed, and the calls that send texels while an object of the world is drawn (the index lists of the batches, one for each camera); slices of the world's jobs over 8 ms, by the clock, and how many of those a collection of garbage explains
  * (the heap fell inside them). Milliseconds depend on the machine: the share of the time the main thread waited for a processor is printed with them.
  */
 import { open, column, mean, round, spread } from './lib.mjs';
@@ -47,7 +47,35 @@ function watch() {
     const s = ctx.systems[id];
     for (const hook of ['update', 'lateUpdate', 'frame', 'preRender']) if (s?.[hook]) s[hook] = take('hookBytes', s[hook], `${id}.${hook}`);
   }
-  /** Times each buffer and texture of the world has been written so far, all together; what is new since the last call goes to `sum.sent` by mesh. */
+  const isMine = (o) => {
+    let p = o;
+    while (p.parent && p.parent !== ctx.scene) p = p.parent;
+    return WORLD.includes(p.name.split('.')[0]);
+  };
+  // Texels: a batch keeps a list for every camera, so its versions do not tell. What is sent while it is drawn does.
+  let drawn = null;
+  let texels = 0;
+  const mine = new WeakMap();
+  const { renderer } = ctx;
+  const direct = renderer.renderBufferDirect;
+  renderer.renderBufferDirect = function direct_(camera, scene, geometry, material, object, group) {
+    let own_ = mine.get(object);
+    if (own_ === undefined) mine.set(object, own_ = isMine(object));
+    drawn = own_ ? object : null;
+    direct.call(this, camera, scene, geometry, material, object, group);
+    drawn = null;
+  };
+  for (const name of ['texSubImage2D', 'texSubImage3D', 'texImage2D']) {
+    const f = WebGL2RenderingContext.prototype[name];
+    WebGL2RenderingContext.prototype[name] = function sending(...a) {
+      if (drawn) {
+        texels++;
+        sum.sent['texels ' + drawn.name] = (sum.sent['texels ' + drawn.name] || 0) + 1;
+      }
+      return f.apply(this, a);
+    };
+  }
+  /** Times each buffer of the world has been written so far, all together; what is new since the last call goes to `sum.sent` by mesh. */
   const known = new WeakMap();
   const buffers = () => {
     let n = 0;
@@ -65,7 +93,7 @@ function watch() {
       root.traverse((o) => {
         if (!o.isMesh) return;
         for (const k in o.geometry.attributes) add(o.geometry.attributes[k], o.name);
-        add(o.geometry.index, o.name); add(o.instanceMatrix, o.name); add(o._matricesTexture, o.name); add(o._indirectTexture, o.name);
+        add(o.geometry.index, o.name); add(o.instanceMatrix, o.name);
       });
     }
     return n;
@@ -78,7 +106,8 @@ function watch() {
       const h = heap();
       if (h > last) sum.allBytes += h - last;
       last = h;
-      const n = buffers();
+      const n = buffers() + texels;
+      texels = 0;
       if (n) { sum.uploads += n; sum.sending++; }
       last = heap();
     },

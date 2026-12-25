@@ -93,7 +93,7 @@ Below 30 health the edge of the picture stays faintly red.
 | `reduced` | burst, falls, spatter; nothing new on or under the body (the arm hangs all the same) |
 | `off` | dust and sparks |
 
-**Full stays full.** The knob `combat.blood` of the pace keeper takes no kind of it away, on no tier: it thins the amount (`BLOOD.thin`: 60 % of the drops, 55 % of the marks and 60 % of the pools at once, pools wet half as long). Only the setting changes the level.
+**Full stays full.** The knob `combat.blood` of the pace keeper takes no kind of it away, on no tier: it thins the amount (`BLOOD.thin`: 70 % of the drops, 55 % of the marks and 60 % of the pools at once, pools wet half as long). Only the setting changes the level.
 The setting is on the page "Weapons" of the pause menu, with "Assisted aim".
 
 ## Events
@@ -130,8 +130,8 @@ the weapon waits until somebody shows himself, or fires where he looks when the 
 
 | | low | medium | high | ultra |
 |---|---|---|---|---|
-| particles, casings, holes | 110, 8, 14 | 220, 20, 40 | 320, 32, 64 | 420, 40, 90 |
-| drops of a burst | 7 | 12 | 16 | 20 |
+| particles, casings, holes | 130, 8, 14 | 220, 20, 40 | 320, 32, 64 | 420, 40, 90 |
+| drops of a burst | 12 | 15 | 16 | 20 |
 | pools, other marks | 5, 44 | 9, 100 | 14, 180 | 18, 240 |
 | stained vehicles | 2 | 4 | 6 | 8 |
 | light of the flash | no | yes | yes | yes |
@@ -154,6 +154,7 @@ together, median, under 0.05 ms idle, 0.2 ms in that fight, under 0.05 ms afterw
 
 ## Needs from others
 
+- `ui`: with all six weapons the strip on a desktop reaches under a long subtitle for its 1.5 s.
 - `police`: `Officer.buckle(limb)`: on one knee for a moment, then a limp; until then a round in the leg fells him through `officer.hurt(0, way, 3.6)`. A way to have the driver of a police vehicle hit.
 - `traffic`: drivers of `spawnScripted` that can be hit (now only its own, `agentOf(vehicle)`); a figure that leans over in the seat (`vehicles`).
 - `fx`, when it exists: it can listen to the same events; then `blood.js` and `fx.js` here have to go quiet (now they always draw; `Blood` and `Effects` are made in one line of `init`).

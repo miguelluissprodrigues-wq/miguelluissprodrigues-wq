@@ -170,7 +170,7 @@ export default function create(ctx) {
       });
       const top = Math.max(...r.parts.map((p) => (p.row.mid + p.row.half) * p.scale));
       const radius = Math.max(...r.parts.map((p) => Math.hypot(p.x, p.z) + p.row.radius * p.scale));
-      Object.assign(r, { radius, mid: top / 2 - 0.2, half: top / 2 + 0.2, mean: r.parts[0].row.mean, trunkR: 0, height: 1, crownR: 1, bottom: 0, star: 0, split: 0, triangles: 0 });
+      Object.assign(r, { radius, mid: top / 2 - 0.2, half: top / 2 + 0.2, reach: Math.hypot(radius, top / 2 + 0.2), mean: r.parts[0].row.mean, trunkR: 0, height: 1, crownR: 1, bottom: 0, star: 0, split: 0, triangles: 0 });
     }
     return list;
   }
@@ -179,6 +179,7 @@ export default function create(ctx) {
     const t = plants.types[r.type];
     r.parts = [{ geometry: r.geometry, x: 0, z: 0, turn: 0, scale: 1 }];
     Object.assign(r, { radius: p.radius * 1.03, mid: (p.y0 + p.y1) / 2, half: ((p.y1 - p.y0) / 2) * 1.03, mean: meanColour(p) });
+    r.reach = Math.hypot(r.radius, r.half);
     Object.assign(r, { trunkR: t.trunkR, height: t.height, crownR: t.crownR, bottom: t.proxy[0], star: t.proxy[1], split: t.proxy[0] > 0.6 ? t.height * (t.proxy[0] - 0.1) : 0 });
     r.stem = r.split ? 1.08 * widthBelow(p, r.split) : r.radius;
   }
@@ -626,7 +627,7 @@ export default function create(ctx) {
       for (let i = 0; i < count; i++) {
         const dx = a[4 * i] - x; const dy = a[4 * i + 1] - y; const dz = a[4 * i + 2] - z;
         const k = Math.floor(Math.sqrt(dx * dx + dy * dy + dz * dz) / BIN);
-        if (k < n) bins[k] += weigh(b[4 * i + 1], k);
+        if (k < n) bins[k] += weigh(b[4 * i + 1] | 0, k);
       }
     }
     let sum = 0;
@@ -646,11 +647,15 @@ export default function create(ctx) {
   /** The same in steps too small to see: the camera of somebody who stands still sways by millimetres, and no pool is sent again for that. */
   const fading = (a, b, v) => Math.floor(rise(a, b, v) * FADES) / FADES;
 
-  function inView(row, px, py, pz, s) {
+  /** Is plant i of a block in view? */
+  function inView({ a, b }, i) {
     const { planes } = frustum;
-    const m = rows[row];
-    const cy = py + m.mid * s;
-    const reach = Math.hypot(m.radius, m.half) * s + 0.5;
+    const m = rows[b[4 * i + 1] | 0];
+    const s = a[4 * i + 3];
+    const px = a[4 * i];
+    const cy = a[4 * i + 1] + m.mid * s;
+    const pz = a[4 * i + 2];
+    const reach = m.reach * s + 0.5;
     for (let k = 0; k < 4; k++) {
       const { normal, constant } = planes[k];
       if (normal.x * px + normal.y * cy + normal.z * pz + constant <= -reach) return false;
@@ -698,7 +703,7 @@ export default function create(ctx) {
     const closeMid = closeRadius * (1 + CLOSE_FADE) / 2;
     const { rings } = chosen;
     rings.clear();
-    chosen.block.length = 0;
+    let picked = 0;
     blocksNear(x, z, nearRadius);
     for (let h = 0; h < hit.n; h++) {
       const block = hit.blocks[h];
@@ -707,9 +712,9 @@ export default function create(ctx) {
       for (let i = 0; i < count; i++) {
         const px = a[4 * i]; const py = a[4 * i + 1]; const pz = a[4 * i + 2];
         const d2 = (px - x) ** 2 + (py - y) ** 2 + (pz - z) ** 2;
-        if (d2 >= nearRadius * nearRadius || !inView(b[4 * i + 1], px, py, pz, a[4 * i + 3])) continue;
+        if (d2 >= nearRadius * nearRadius || !inView(block, i)) continue;
         const d = Math.sqrt(d2);
-        const e = rings.add(d);
+        const e = rings.addTo(Math.min(rings.head.length - 1, Math.floor(d / rings.width)));
         if (e === chosen.i.length) {
           const [more, far] = [new Int32Array(2 * e), new Float32Array(2 * e)];
           more.set(chosen.i);
@@ -717,7 +722,9 @@ export default function create(ctx) {
           chosen.i = more;
           chosen.d = far;
         }
-        chosen.block.push(block);
+        if (e === chosen.block.length) chosen.block.push(block);
+        else chosen.block[e] = block;
+        picked = e + 1;
         chosen.i[e] = i;
         chosen.d[e] = d;
       }
@@ -728,7 +735,7 @@ export default function create(ctx) {
         const block = chosen.block[e];
         const i = chosen.i[e];
         const d = chosen.d[e];
-        const row = block.b[4 * i + 1];
+        const row = block.b[4 * i + 1] | 0;
         if (pools.close[row] && d < closeRadius) {
           const twigs = 1 - fading(closeMid, closeRadius, d);
           if (twigs > 0) pools.close[row].push(block, i, d < closeMid ? 1 : -twigs);
@@ -737,7 +744,7 @@ export default function create(ctx) {
         } else pools.near[row].push(block, i, 1.001 - fading(nearMid, nearRadius, d));
       }
     }
-    chosen.block.length = 0;                        // keep no block of a tile that left
+    for (let e = 0; e < picked; e++) chosen.block[e] = null;       // keep no block of a tile that left
     const { radius } = knobs.dress;
     blocksNear(x, z, radius, true);
     for (let h = 0; h < hit.n; h++) {
@@ -747,8 +754,8 @@ export default function create(ctx) {
       for (let i = 0; i < count; i++) {
         const px = a[4 * i]; const py = a[4 * i + 1]; const pz = a[4 * i + 2];
         const d2 = (px - x) ** 2 + (py - y) ** 2 + (pz - z) ** 2;
-        if (d2 >= radius * radius || !inView(b[4 * i + 1], px, py, pz, a[4 * i + 3])) continue;
-        pools.near[b[4 * i + 1]].push(block, i, 1.001 - fading(radius * 0.72, radius, Math.sqrt(d2)));
+        if (d2 >= radius * radius || !inView(block, i)) continue;
+        pools.near[b[4 * i + 1] | 0].push(block, i, 1.001 - fading(radius * 0.72, radius, Math.sqrt(d2)));
       }
     }
     for (const p of pools.meshes) p.end();
@@ -808,7 +815,8 @@ export default function create(ctx) {
     c.begin();
     blocksNear(x, z, reach);
     // Twice over the same plants: the proxies of those with leaves of their own go to the end of the list.
-    for (const last of [false, true]) {
+    for (let pass = 0; pass < 2; pass++) {
+      const last = pass === 1;
       if (last) c.far = c.n;
       for (let h = 0; h < hit.n; h++) {
         const block = hit.blocks[h];
@@ -817,7 +825,7 @@ export default function create(ctx) {
         for (let i = 0; i < count; i++) {
           const d = Math.sqrt((a[4 * i] - x) ** 2 + (a[4 * i + 1] - y) ** 2 + (a[4 * i + 2] - z) ** 2);
           if (d >= reach) continue;
-          const row = b[4 * i + 1];
+          const row = b[4 * i + 1] | 0;
           const leaves = d < leafy && pools.leafy[row] && (plants.types[rows[row].type].form !== 'shrub' || d < leafy * SHRUB_LEAVES);
           if (!!leaves !== last || (!leaves && !casts(row, Math.floor(d / BIN)))) continue;
           if (leaves) pools.leafy[row].push(block, i);

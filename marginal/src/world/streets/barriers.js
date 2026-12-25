@@ -2,6 +2,7 @@
  * Walls, fences, hedges and guard rails (DATA_FORMAT 7.8): continuous strips along the centre line with mitred
  * corners, draped on the ground. Three-free.
  */
+import { hypot, temp } from '../data/arena.js';
 import { hash32 } from '../data/hashes.js';
 import { mitres } from '../data/meshbuilder.js';
 import { CODE, rgb } from './writer.js';
@@ -22,20 +23,37 @@ const TILE_BLUE = rgb('#2C4F8C');
 const PLOT = 22;                                    // metres of garden wall per house, about
 const PILLAR = 0.34;
 
-/** Points of a polyline refined so that it follows the ground: a flat x, z list. */
+/** Points of a polyline refined so that it follows the ground: a flat x, z list, in `temp` (`data/arena.js`). */
 export function follow(world, line, step = STEP, error = 0.04) {
-  const out = [line[0], line[1]];
-  const refine = (x0, z0, x1, z1) => {
-    const l = Math.hypot(x1 - x0, z1 - z0);
-    if (l < 0.02) return;
-    const [xm, zm] = [(x0 + x1) / 2, (z0 + z1) / 2];
-    if (l > step || (l > 1.6 && Math.abs(world.heightAt(xm, zm) - (world.heightAt(x0, z0) + world.heightAt(x1, z1)) / 2) > error)) {
-      refine(x0, z0, xm, zm);
-      refine(xm, zm, x1, z1);
-    } else out.push(x1, z1);
-  };
-  for (let k = 2; k < line.length; k += 2) refine(line[k - 2], line[k - 1], line[k], line[k + 1]);
+  FOUND.n = 0;
+  found(line[0], line[1]);
+  for (let k = 2; k < line.length; k += 2) refine(world, line[k - 2], line[k - 1], line[k], line[k + 1], step, error);
+  const { at, n } = FOUND;
+  const out = temp.flat(n);
+  for (let k = 0; k < n; k++) out[k] = at[k];
   return out;
+}
+
+const FOUND = { at: new Float64Array(256), n: 0 };
+function found(x, z) {
+  if (FOUND.n + 2 > FOUND.at.length) {
+    const more = new Float64Array(2 * FOUND.at.length);
+    more.set(FOUND.at);
+    FOUND.at = more;
+  }
+  FOUND.at[FOUND.n++] = x;
+  FOUND.at[FOUND.n++] = z;
+}
+
+function refine(world, x0, z0, x1, z1, step, error) {
+  const l = hypot(x1 - x0, z1 - z0);
+  if (l < 0.02) return;
+  const xm = (x0 + x1) / 2;
+  const zm = (z0 + z1) / 2;
+  if (l > step || (l > 1.6 && Math.abs(world.heightAt(xm, zm) - (world.heightAt(x0, z0) + world.heightAt(x1, z1)) / 2) > error)) {
+    refine(world, x0, z0, xm, zm, step, error);
+    refine(world, xm, zm, x1, z1, step, error);
+  } else found(x1, z1);
 }
 
 /**
@@ -60,43 +78,51 @@ function sections(world, line) {
   const u = new Float64Array(n);
   for (let k = 0; k < n; k++) {
     y[k] = world.heightAt(line[2 * k], line[2 * k + 1]);
-    if (k) u[k] = u[k - 1] + Math.hypot(line[2 * k] - line[2 * k - 2], line[2 * k + 1] - line[2 * k - 1]);
+    if (k) u[k] = u[k - 1] + hypot(line[2 * k] - line[2 * k - 2], line[2 * k + 1] - line[2 * k - 1]);
   }
-  return { n, closed, line, m, y, u, at: (k, o, h) => [line[2 * k] + m[2 * k] * o, y[k] + h, line[2 * k + 1] + m[2 * k + 1] * o] };
+  return { n, closed, line, m, y, u, at: (k, o, h) => temp.three(line[2 * k] + m[2 * k] * o, y[k] + h, line[2 * k + 1] + m[2 * k + 1] * o) };
 }
 
 /** Unit direction of piece k → k + 1. */
 function along(s, k) {
   const { line, u } = s;
   const l = u[k + 1] - u[k];
-  return [(line[2 * k + 2] - line[2 * k]) / l, (line[2 * k + 3] - line[2 * k + 1]) / l];
+  return temp.two((line[2 * k + 2] - line[2 * k]) / l, (line[2 * k + 3] - line[2 * k + 1]) / l);
 }
 
-/** A strip between two rails of the cross-section, `[offset, height]`, facing `side` (+1 right, −1 left, 0 up). */
-function strip(w, s, [o0, h0], [o1, h1], side) {
-  let last = null;                                  // direction of the piece before, and its far corners
+/** A strip between two rails of the cross-section, offset o0 at height h0 and o1 at h1, facing `side` (+1 right, −1 left, 0 up). */
+function strip(w, s, o0, h0, o1, h1, side) {
+  let on = false;                                   // does the piece go on in the line of the one before it?
+  let lx = 0;
+  let lz = 0;
   let b = 0;
   let c = 0;
-  const corner = (k, o, h, n) => {
-    w.foot = s.y[k];                                // stains count from the ground right here
-    const p = s.at(k, o, h);
-    return w.vertex(p[0], p[1], p[2], n[0], n[1], n[2]);
-  };
+  const tall = Math.abs(h1 - h0);
+  const leans = side && tall > 1e-6 && Math.abs(o1 - o0) > 1e-6;
+  const slope = leans ? hypot(h1 - h0, o1 - o0) : 1;
+  const { line, u } = s;
+  const { point: p } = w;
+  p[6] = p[7] = 0;
   for (let k = 0; k < s.n - 1; k++) {
-    const [dx, dz] = along(s, k);
-    let n = [-dz * side, 0, dx * side];
-    if (!side) n = [0, 1, 0];
-    else if (Math.abs(h1 - h0) > 1e-6 && Math.abs(o1 - o0) > 1e-6) {
-      const l = Math.hypot(h1 - h0, o1 - o0);       // a face that leans inwards looks up a little
-      n = [(n[0] * Math.abs(h1 - h0)) / l, (-(o1 - o0) * side) / l, (n[2] * Math.abs(h1 - h0)) / l];
+    const l = u[k + 1] - u[k];
+    const dx = (line[2 * k + 2] - line[2 * k]) / l;
+    const dz = (line[2 * k + 3] - line[2 * k + 1]) / l;
+    p[3] = side ? -dz * side : 0;
+    p[4] = side ? 0 : 1;
+    p[5] = side ? dx * side : 0;
+    if (leans) {                                    // a face that leans inwards looks up a little
+      p[3] = (p[3] * tall) / slope;
+      p[4] = (-(o1 - o0) * side) / slope;
+      p[5] = (p[5] * tall) / slope;
     }
     // Pieces in one line share their corners.
-    const on = last && (!side || last[0] * dx + last[1] * dz > 0.9995);
-    const a = on ? b : corner(k, o0, h0, n);
-    const d = on ? c : corner(k, o1, h1, n);
-    b = corner(k + 1, o0, h0, n);
-    c = corner(k + 1, o1, h1, n);
-    last = [dx, dz];
+    on = k > 0 && (!side || lx * dx + lz * dz > 0.9995);
+    const a = on ? b : railPoint(w, s, k, o0, h0);
+    const d = on ? c : railPoint(w, s, k, o1, h1);
+    b = railPoint(w, s, k + 1, o0, h0);
+    c = railPoint(w, s, k + 1, o1, h1);
+    lx = dx;
+    lz = dz;
     // a b c d runs along the strip and up: its front is the right face, or the underside of a level strip.
     if (side > 0 || (!side && o1 < o0)) w.indices.push(a, b, c, a, c, d);
     else w.indices.push(a, c, b, a, d, c);
@@ -104,12 +130,29 @@ function strip(w, s, [o0, h0], [o1, h1], side) {
   w.foot = null;
 }
 
+/** A vertex on a rail of the cross-section, towards the normal in hand. */
+function railPoint(w, s, k, o, h) {
+  const { point: p } = w;
+  w.foot = s.y[k];                                  // stains count from the ground right here
+  p[0] = s.line[2 * k] + s.m[2 * k] * o;
+  p[1] = s.y[k] + h;
+  p[2] = s.line[2 * k + 1] + s.m[2 * k + 1] * o;
+  return w.put(p);
+}
+
+/** `caps` of a box from h0 to h1. */
+function boxCaps(w, s, half, h0, h1) {
+  if (!s.closed) caps(w, s, [[-half, h0], [half, h0], [half, h1], [-half, h1]]);
+}
+
 /** Closed end faces of an open strip whose outline is `[offset, height]` corners. */
 function caps(w, s, outline) {
   if (s.closed) return;
-  for (const [k, seg, sign] of [[0, 0, -1], [s.n - 1, s.n - 2, 1]]) {
-    const [dx, dz] = along(s, seg);
-    const p = outline.map(([o, h]) => s.at(k, o, h));
+  for (let sign = -1; sign < 2; sign += 2) {
+    const k = sign < 0 ? 0 : s.n - 1;
+    const [dx, dz] = along(s, sign < 0 ? 0 : s.n - 2);
+    const p = temp.list(outline.length);
+    for (let i = 0; i < p.length; i++) p[i] = s.at(k, outline[i][0], outline[i][1]);
     w.foot = s.y[k];
     for (let i = 3; i < p.length; i += 2) w.quad(p[0], p[i - 2], p[i - 1], p[i], dx * sign, 0, dz * sign);
   }
@@ -176,16 +219,21 @@ export function gatesOf(s, seed) {
 
 /** Points of a strip between two arc lengths, as a flat x, z list. */
 function stretch(s, from, to) {
-  const at = (d) => {
-    let k = 0;
-    while (k < s.n - 2 && s.u[k + 1] < d) k++;
-    const t = (d - s.u[k]) / (s.u[k + 1] - s.u[k]);
-    return [s.line[2 * k] + (s.line[2 * k + 2] - s.line[2 * k]) * t, s.line[2 * k + 1] + (s.line[2 * k + 3] - s.line[2 * k + 1]) * t];
-  };
-  const out = at(from);
-  for (let k = 1; k < s.n - 1; k++) if (s.u[k] > from + 0.02 && s.u[k] < to - 0.02) out.push(s.line[2 * k], s.line[2 * k + 1]);
-  out.push(...at(to));
+  FOUND.n = 0;
+  pointOf(s, from);
+  for (let k = 1; k < s.n - 1; k++) if (s.u[k] > from + 0.02 && s.u[k] < to - 0.02) found(s.line[2 * k], s.line[2 * k + 1]);
+  pointOf(s, to);
+  const out = temp.flat(FOUND.n);
+  for (let k = 0; k < out.length; k++) out[k] = FOUND.at[k];
   return out;
+}
+
+/** The point d metres along a strip, into `FOUND`. */
+function pointOf(s, d) {
+  let k = 0;
+  while (k < s.n - 2 && s.u[k + 1] < d) k++;
+  const t = (d - s.u[k]) / (s.u[k + 1] - s.u[k]);
+  found(s.line[2 * k] + (s.line[2 * k + 2] - s.line[2 * k]) * t, s.line[2 * k + 1] + (s.line[2 * k + 3] - s.line[2 * k + 1]) * t);
 }
 
 /** Pillars and closed leaves of the gates of a garden wall `h` high and `2t` thick. Closed: the collider has no gap either. */
@@ -200,7 +248,7 @@ function buildGates(out, world, s, gates, h, t, colour, id) {
     placed.push(d);
     const ends = stretch(s, d - PILLAR / 2, d + PILLAR / 2);
     const [x, z] = ends;
-    const [x1, z1] = ends.slice(-2);
+    const [x1, z1] = [ends[ends.length - 2], ends[ends.length - 1]];
     const [dx, dz] = [(x1 - x) / PILLAR, (z1 - z) / PILLAR];
     const [cx, cz] = [(x + x1) / 2, (z + z1) / 2];
     const y = world.heightAt(cx, cz);
@@ -211,7 +259,7 @@ function buildGates(out, world, s, gates, h, t, colour, id) {
     if (tile) {                                     // number on a glazed tile, on both sides
       for (const side of [-1, 1]) {
         const plate = (r, o) => {
-          const at = (a, up) => [cx + dx * a - dz * side * (half + o), y + Math.min(1.25, h - 0.12) + up, cz + dz * a + dx * side * (half + o)];
+          const at = (a, up) => temp.three(cx + dx * a - dz * side * (half + o), y + Math.min(1.25, h - 0.12) + up, cz + dz * a + dx * side * (half + o));
           w.quad(at(-r, -r), at(r, -r), at(r, r), at(-r, r), -dz * side, 0, dx * side);
         };
         w.look(CODE.PAINT, TILE_BLUE);
@@ -229,9 +277,9 @@ function buildGates(out, world, s, gates, h, t, colour, id) {
     const top = Math.max(1, h - 0.06);
     const rail = (h0, h1, half) => {
       w.look(CODE.PAINT, leaf, seed);
-      strip(w, g, [half, h0], [half, h1], 1);
-      strip(w, g, [-half, h0], [-half, h1], -1);
-      strip(w, g, [-half, h1], [half, h1], 0);
+      strip(w, g, half, h0, half, h1, 1);
+      strip(w, g, -half, h0, -half, h1, -1);
+      strip(w, g, -half, h1, half, h1, 0);
     };
     if (solidLeaf) rail(0.06, top, 0.022);
     else {
@@ -258,10 +306,10 @@ function panel(w, s, code, tint, h0, h1) {
     const d = s.at(k, 0, h1);
     const u = s.u[k] % 100;
     const v = u + s.u[k + 1] - s.u[k];
-    const i = w.vertex(...a, -dz, 0, dx, u, 0);
-    w.vertex(...b, -dz, 0, dx, v, 0);
-    w.vertex(...c, -dz, 0, dx, v, h1 - h0);
-    w.vertex(...d, -dz, 0, dx, u, h1 - h0);
+    const i = w.vertex(a[0], a[1], a[2], -dz, 0, dx, u, 0);
+    w.vertex(b[0], b[1], b[2], -dz, 0, dx, v, 0);
+    w.vertex(c[0], c[1], c[2], -dz, 0, dx, v, h1 - h0);
+    w.vertex(d[0], d[1], d[2], -dz, 0, dx, u, h1 - h0);
     w.indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
   }
 }
@@ -272,6 +320,7 @@ function panel(w, s, code, tint, h0, h1) {
  * @param {{ rich: boolean }} detail rich: copings, posts and profiles; else plain boxes
  */
 export function buildBarrier(out, world, data, i, detail) {
+  temp.reset();
   const b = data.barriers;
   const type = world.classes.barrierType[b.type[i]];
   const line = b.xz.subarray(2 * b.vertStart[i], 2 * b.vertStart[i + 1]);
@@ -285,24 +334,27 @@ export function buildBarrier(out, world, data, i, detail) {
   const seed = id & 255;
   const wall = (half, code, tint, top, r = s) => {
     w.look(code, tint, seed);
-    strip(w, r, [half, -SINK], [half, top], 1);
-    strip(w, r, [-half, -SINK], [-half, top], -1);
-    caps(w, r, [[-half, -SINK], [half, -SINK], [half, top], [-half, top]]);
+    strip(w, r, half, -SINK, half, top, 1);
+    strip(w, r, -half, -SINK, -half, top, -1);
+    boxCaps(w, r, half, -SINK, top);
   };
   const cap = (half, code, tint, from, to, r = s) => {
     w.look(code, tint, seed);
     if (detail.rich) {
-      strip(w, r, [half, from], [half, to], 1);
-      strip(w, r, [-half, from], [-half, to], -1);
-      caps(w, r, [[-half, from], [half, from], [half, to], [-half, to]]);
+      strip(w, r, half, from, half, to, 1);
+      strip(w, r, -half, from, -half, to, -1);
+      boxCaps(w, r, half, from, to);
     }
-    strip(w, r, [-half, to], [half, to], 0);
+    strip(w, r, -half, to, half, to, 0);
   };
   const sheet = (top) => {
     if (!out.shadow) return;
     for (let k = 0; k < s.n - 1; k++) {
-      const v = [s.at(k, 0, -SINK), s.at(k + 1, 0, -SINK), s.at(k + 1, 0, top), s.at(k, 0, top)].map((p) => out.shadow.raw(...p));
-      out.shadow.indices.push(v[0], v[1], v[2], v[0], v[2], v[3]);
+      const v = out.shadow.bare(s.at(k, 0, -SINK));
+      out.shadow.bare(s.at(k + 1, 0, -SINK));
+      out.shadow.bare(s.at(k + 1, 0, top));
+      out.shadow.bare(s.at(k, 0, top));
+      out.shadow.indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
     }
   };
 
@@ -340,11 +392,11 @@ export function buildBarrier(out, world, data, i, detail) {
       w.look(CODE.HEDGE, HEDGE[(id >>> 8) % 3], seed);
       const belly = t * 1.04;
       const shoulder = t * 0.72;
-      strip(w, s, [t * 0.86, -0.1], [belly, h * 0.55], 1);
-      strip(w, s, [-t * 0.86, -0.1], [-belly, h * 0.55], -1);
-      strip(w, s, [belly, h * 0.55], [shoulder, h], 1);
-      strip(w, s, [-belly, h * 0.55], [-shoulder, h], -1);
-      strip(w, s, [-shoulder, h], [shoulder, h], 0);
+      strip(w, s, t * 0.86, -0.1, belly, h * 0.55, 1);
+      strip(w, s, -t * 0.86, -0.1, -belly, h * 0.55, -1);
+      strip(w, s, belly, h * 0.55, shoulder, h, 1);
+      strip(w, s, -belly, h * 0.55, -shoulder, h, -1);
+      strip(w, s, -shoulder, h, shoulder, h, 0);
       caps(w, s, [[-t * 0.86, -0.1], [t * 0.86, -0.1], [belly, h * 0.55], [shoulder, h], [-shoulder, h], [-belly, h * 0.55]]);
       sheet(h);
       break;
@@ -354,10 +406,10 @@ export function buildBarrier(out, world, data, i, detail) {
       const top = h;
       const p = [[0.05, top - 0.31], [0.09, top - 0.23], [0.045, top - 0.155], [0.09, top - 0.08], [0.05, top]];
       w.look(CODE.METAL, ZINC, seed);
-      if (detail.rich) for (let k = 1; k < p.length; k++) strip(w, s, p[k - 1], p[k], 1);
-      else strip(w, s, p[0], p[4], 1);
-      strip(w, s, [0.02, p[0][1]], [0.02, top], -1);
-      strip(w, s, [0.02, top], [0.05, top], 0);
+      if (detail.rich) for (let k = 1; k < p.length; k++) strip(w, s, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], 1);
+      else strip(w, s, p[0][0], p[0][1], p[4][0], p[4][1], 1);
+      strip(w, s, 0.02, p[0][1], 0.02, top, -1);
+      strip(w, s, 0.02, top, 0.05, top, 0);
       posts(s, detail.rich ? 4 : 8, (x, y, z, dx, dz) => w.box(x - dz * -0.04, y - 0.2, z + dx * -0.04, dx, dz, 0.03, 0.05, top + 0.12, detail.rich));
       sheet(top);
       break;
@@ -371,9 +423,9 @@ export function buildBarrier(out, world, data, i, detail) {
       w.look(CODE.PAINT, tint, seed);
       posts(s, 2.5, (x, y, z, dx, dz) => w.box(x, y - 0.2, z, dx, dz, 0.025, 0.025, h + 0.23));
       if (low) {
-        strip(w, s, [0.03, h - 0.02], [0.03, h + 0.03], 1);
-        strip(w, s, [-0.03, h - 0.02], [-0.03, h + 0.03], -1);
-        strip(w, s, [-0.03, h + 0.03], [0.03, h + 0.03], 0);
+        strip(w, s, 0.03, h - 0.02, 0.03, h + 0.03, 1);
+        strip(w, s, -0.03, h - 0.02, -0.03, h + 0.03, -1);
+        strip(w, s, -0.03, h + 0.03, 0.03, h + 0.03, 0);
       }
     }
   }
@@ -384,6 +436,7 @@ const FAR = { gardenWall: CODE.RENDER, wall: CODE.RENDER, retainingWall: CODE.RU
 
 /** The far version: one upright sheet with a material for both sides. */
 export function buildBarrierFar(w, world, data, i) {
+  temp.reset();
   const b = data.barriers;
   const { name } = world.classes.barrierType[b.type[i]];
   if (!(name in FAR) || b.height[i] < 0.9) return;

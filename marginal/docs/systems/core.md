@@ -345,6 +345,9 @@ const remove = ctx.gfx.knobs.register({
 Register in `init`, remove in `dispose`. An id of the table takes the wired one over; a new id goes to the end of the ladder until `ORDER` in `knobs.js` names it, and `tests/unit/core.ladder.test.mjs` fails until it does. `apply` runs on `game:ready`, after `quality:change`, and when the level changes.
 Also: `list(tier?)`, `level(id)`, `hand(id)`, `setHand(id, level | null)`, `choices(id)`, `steps(tier?)`.
 
+The renderer's own share: `node tests/perf/gfx.frame.mjs [--tier high] [--places town,avenue] [--list] [--heap] [--check]` counts what a parked frame gives WebGL, by name, and with `--check` fails when a program is looked up, more than 200 uniform calls are made, the block of the frame lies otherwise than WebGL
+says, or a material has a value of its own under a shared name; `node tests/perf/gfx.start.mjs [--throttle 4]` lists every long frame of the first twenty seconds with the programs made and the pictures sent in it. Unit: `core.frameblock`, `core.still`, `core.newcomers`.
+
 `node tests/perf/pace.mjs` drives three minutes on a slowed processor with the keeper on and lists what it did and every frame over 250 ms; `tests/e2e/core.pace.mjs` is one minute of it.
 
 Tests: `phoneperf.pace`, `phoneperf.ladder`, `phoneperf.steady` (unit: simulated GPUs, hitches, caps; steady patterns, script, memory); `phoneperf.pages.mjs` (the pages, counter and report by touch); `phoneperf.knobs.mjs` (every step on the real map and back). On a small view the report leaves out
@@ -511,6 +514,8 @@ new ShaderMaterial({
   declarations out of every source (GLSL 3.00) before WebGL sees it, and three, which finds no uniform of that name, sets none. So **a name of `FIELDS` means the same in every shader**: `uTime`, `uNight`, `fogColor`, `viewMatrix`, `sunLights` … are the values of the
   frame, whatever a material has under that name; call a value of your own differently. A new value that every program needs goes into `FIELDS` and `_fill`. The values are read when a camera is used (`block.use`), the last time before the scene is drawn: one written later counts in the next frame.
   Arrays that only your materials have are still sent for every material (three keeps no copy of arrays): keep them few, or put them into a texture.
+  Measured with `gfx.frame.mjs` (a parked frame in town, draw calls muted, processor time of the main thread), before and now: High 297 and 92 uniform calls, 8.75 and 0 programs looked up, 7.5 and 2.3 ms, 111 and 38 kB of garbage, none of it from uploads any more; Medium 271 and
+  84 calls; Low 84 and 49 calls, 1.5 and 1.1 ms. On a drive slowed four times `setProgram` is 1.3 % of the script time, where it was 27 %, and drawing takes 17 to 25 % less.
 - `still(root) → wake()`: nothing below this object moves; the matrix walk of every frame stops there. What is added below later, at any depth, is seen by itself in the next frame; after moving something below by hand call `wake()`. The scene and what lies
   directly in it work out their matrices only when moved: before, all matrices of all objects were multiplied anew in every frame. Set `matrixAutoUpdate = false` on what never moves, too.
 - **Casters** need no depth material: plain, instanced, skinned and batched ones each get a shared one (`casters.js`). An object with an `onBeforeShadow` of its own calls `super`'s, or sets `customDepthMaterial` itself; else three looks its program up anew in every frame. The same holds
@@ -535,50 +540,48 @@ new ShaderMaterial({
   counts them from the sources WebGL was given, on every tier, by day, by night and in rain and with all that the scene holds compiled, prints the table
   and fails above the limit with the names of the largest uniforms; part `draws` holds the same limit. The counter is `tests/lib/uniforms.mjs`: it counts what is
   declared after the preprocessor, used or not, and never too little. Tables go into 16-bit floats, two to a number (`packHalves` in `terrain/looks.js`),
-  or into a texture; a uniform that a tier does not use stands inside an `#ifdef`. A plain lit material takes 19 rows on low, 53 on medium and 66 on high
-  before a system adds its own. Fragment + vertex vectors on 24 December, the largest variant of each. Not listed: the captured sky (57 + 21), `landmarks` (40 + 24 on low, 87 + 27 on
-  high; not in the manifest yet, counted in the harness), and programs below 30 (fragment) and 60 (vertex).
+  or into a texture; a uniform that a tier does not use stands inside an `#ifdef`. A plain lit material takes 3 rows on low and 7 above
+  before a system adds its own (19, 53 and 66 until the values of the frame went into the shared block, which has a limit of its own: 1.3 of 16 kB). Fragment + vertex vectors on 25 December, the largest variant of each. Not listed: the captured sky (45 + 11), `landmarks` (28 + 12) and
+  other small programs.
   A program without a name is called after the mesh it is on or its nearest named parent; `(shadow)` marks the one that draws the mesh into the shadow maps:
 
   | program | low | medium | high | ultra |
   |---|---|---|---|---|
-  | `terrain.lod0` | 91 + 91 | 125 + 93 | 138 + 93 | 138 + 93 |
-  | `terrain.lod0.holes` | 91 + 91 | 125 + 93 | 138 + 93 | 138 + 93 |
-  | `terrain.look.vertex` | 79 + 24 | 112 + 27 | 126 + 27 | 126 + 27 |
-  | `buildings.near.wall` | 57 + 24 | 91 + 27 | 104 + 27 | 104 + 27 |
-  | `buildings.mid.wall` | 57 + 24 | 91 + 27 | 104 + 27 | 104 + 27 |
-  | `vehicles.body` | 23 + 24 | 65 + 26 | 78 + 26 | 78 + 26 |
-  | `vehicles.solid` |  | 65 + 26 | 78 + 26 | 78 + 26 |
-  | `streets.lamp.near` | 23 + 24 | 57 + 26 | 70 + 26 | 70 + 26 |
-  | `streets.busShelter.glass` | 23 + 24 | 57 + 26 | 70 + 26 | 70 + 26 |
-  | `terrain.look.lawn` |  | 70 + 21 | 70 + 21 | 70 + 21 |
-  | `terrain.far` | 22 + 25 | 56 + 27 | 69 + 27 | 69 + 27 |
-  | `streets.solid` | 22 + 24 | 56 + 27 | 69 + 27 | 69 + 27 |
-  | `streets.panel` | 22 + 24 | 56 + 27 | 69 + 27 | 69 + 27 |
-  | `streets.mid` | 22 + 24 | 56 + 27 | 69 + 27 | 69 + 27 |
-  | `streets.gutter` |  | 56 + 27 | 69 + 27 | 69 + 27 |
-  | `streets.shadow` |  | 56 + 27 | 69 + 27 | 69 + 27 |
-  | `flora.plants` | 21 + 86 | 55 + 89 | 68 + 89 | 68 + 89 |
-  | `terrain.backdrop` | 20 + 24 | 54 + 26 | 67 + 26 | 67 + 26 |
-  | `ocean.basins` | 20 + 24 | 54 + 27 | 67 + 27 | 67 + 27 |
-  | `buildings.near.solid` | 20 + 24 | 54 + 27 | 67 + 27 | 67 + 27 |
-  | `buildings.mid.solid` | 20 + 24 | 54 + 27 | 67 + 27 | 67 + 27 |
-  | `flora.near.umbrellaPine0` | 20 + 25 | 54 + 28 | 67 + 28 | 67 + 28 |
-  | `flora.cover` | 20 + 40 | 54 + 43 | 67 + 43 | 67 + 43 |
-  | `characters.mid` | 20 + 24 | 54 + 26 | 67 + 26 | 67 + 26 |
-  | `characters.near` | 20 + 32 | 54 + 34 | 67 + 34 | 67 + 34 |
-  | `terrain.decals` | 19 + 24 | 53 + 27 | 66 + 27 | 66 + 27 |
-  | `buildings.near.bars` | 19 + 24 | 53 + 27 | 66 + 27 | 66 + 27 |
-  | `buildings.far.2_2` | 19 + 24 | 53 + 26 | 66 + 26 | 66 + 26 |
-  | `traffic.train` | 19 + 24 | 53 + 26 | 66 + 26 | 66 + 26 |
-  | `flora.grass` |  | 53 + 39 | 66 + 39 | 66 + 39 |
-  | `buildings.kit.shutter` |  |  | 66 + 26 |  |
-  | `buildings.kit.roller` |  |  |  | 66 + 26 |
-  | `buildings.kit.surround` | 19 + 24 | 53 + 26 |  |  |
-  | `ocean.sea` | 34 + 39 | 34 + 39 | 34 + 39 | 34 + 39 |
-  | `flora.blobs` | 19 + 110 |  |  |  |
-  | `flora.leafy.umbrellaPine0 (shadow)` |  | 6 + 64 | 6 + 64 | 6 + 64 |
-  | `flora.casters (shadow)` |  | 6 + 104 | 6 + 104 | 6 + 104 |
+  | `terrain.lod0` | 75 + 79 | 79 + 79 | 79 + 79 | 79 + 79 |
+  | `terrain.lod0.holes` | 75 + 79 | 79 + 79 | 79 + 79 | 79 + 79 |
+  | `terrain.look.vertex` | 63 + 12 | 67 + 12 | 67 + 12 | 67 + 12 |
+  | `buildings.near.wall` | 37 + 12 | 41 + 12 | 41 + 12 | 41 + 12 |
+  | `buildings.mid.wall` | 37 + 12 | 41 + 12 | 41 + 12 | 41 + 12 |
+  | `vehicles.body` | 4 + 12 | 23 + 12 | 23 + 12 | 23 + 12 |
+  | `vehicles.solid` |  | 23 + 12 | 23 + 12 | 23 + 12 |
+  | `streets.lamp.near` | 6 + 11 | 11 + 12 | 11 + 12 | 11 + 12 |
+  | `streets.busShelter.glass` | 6 + 11 | 11 + 12 | 11 + 12 | 11 + 12 |
+  | `terrain.look.lawn` |  | 63 + 11 | 63 + 11 | 63 + 11 |
+  | `terrain.far` | 6 + 12 | 10 + 13 | 10 + 13 | 10 + 13 |
+  | `streets.solid` | 6 + 12 | 11 + 12 | 11 + 12 | 11 + 12 |
+  | `streets.panel` | 6 + 12 | 11 + 12 | 11 + 12 | 11 + 12 |
+  | `streets.mid` | 6 + 12 | 11 + 12 | 11 + 12 | 11 + 12 |
+  | `streets.gutter` |  | 11 + 13 | 11 + 13 | 11 + 13 |
+  | `flora.plants` | 5 + 71 | 9 + 72 | 9 + 72 | 9 + 72 |
+  | `terrain.backdrop` | 4 + 11 | 9 + 12 | 9 + 12 | 9 + 12 |
+  | `ocean.basins` | 4 + 12 | 8 + 12 | 8 + 12 | 8 + 12 |
+  | `buildings.near.solid` | 4 + 12 | 8 + 12 | 8 + 12 | 8 + 12 |
+  | `buildings.mid.solid` | 4 + 12 | 8 + 12 | 8 + 12 | 8 + 12 |
+  | `flora.near.umbrellaPine0` | 4 + 11 | 9 + 12 | 9 + 12 | 9 + 12 |
+  | `flora.cover` | 4 + 27 | 8 + 28 | 8 + 28 | 8 + 28 |
+  | `characters.mid` | 4 + 12 | 8 + 12 | 8 + 12 | 8 + 12 |
+  | `characters.near` | 5 + 20 | 9 + 20 | 9 + 20 | 9 + 20 |
+  | `terrain.decals` | 3 + 12 | 8 + 12 | 8 + 12 | 8 + 12 |
+  | `buildings.near.bars` | 3 + 12 | 7 + 12 | 7 + 12 | 7 + 12 |
+  | `traffic.train` | 3 + 11 | 7 + 12 | 7 + 12 | 7 + 12 |
+  | `flora.grass` |  | 8 + 23 | 8 + 23 | 8 + 23 |
+  | `buildings.kit.shutter` |  |  | 7 + 12 |  |
+  | `buildings.kit.roller` |  |  |  | 7 + 12 |
+  | `buildings.kit.surround` | 3 + 11 | 7 + 12 |  |  |
+  | `ocean.sea` | 21 + 29 | 21 + 29 | 21 + 29 | 21 + 29 |
+  | `flora.blobs` | 3 + 95 |  |  |  |
+  | `flora.leafy.umbrellaPine0 (shadow)` |  | 1 + 55 | 1 + 55 | 1 + 55 |
+  | `flora.casters (shadow)` |  | 1 + 95 | 1 + 95 | 1 + 95 |
 - `tileMask.set('terrain' | 'buildings' | 'flora', ix, iz, on)`, `get(channel, ix, iz) → boolean` (false
   outside the world), `texture`. Unknown channels throw.
 - `stats() → { calls, triangles, programs, textures, geometries, gpuMB, canvasMB, extensions }` of the last drawn frame; `calls`

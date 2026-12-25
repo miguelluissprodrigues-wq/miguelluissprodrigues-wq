@@ -4,6 +4,8 @@
  * in the next tile, and picture and collider must agree whatever is loaded. Three-free.
  */
 
+import { hypot } from './arena.js';
+
 /** Height of a lowered kerb above the ground, metres. */
 export const LOW = 0.025;
 /** Length of the slope along the kerb on either side of the crossing. */
@@ -54,8 +56,14 @@ const zonesAt = (world, x, z) => gridOf(world).get(Math.floor(x / CELL) * 65536 
  */
 export function kerbDrop(world, x, z, beyond = BEYOND) {
   let most = 0;
-  for (const [cx, cz, dx, dz, half] of zonesAt(world, x, z)) {
-    const across = Math.abs((z - cz) * dx - (x - cx) * dz) - half;
+  const zones = zonesAt(world, x, z);
+  for (let k = 0; k < zones.length; k++) {
+    const zone = zones[k];
+    const cx = zone[0];
+    const cz = zone[1];
+    const dx = zone[2];
+    const dz = zone[3];
+    const across = Math.abs((z - cz) * dx - (x - cx) * dz) - zone[4];
     if (across < -INSIDE || across > beyond) continue;
     const along = Math.abs((x - cx) * dx + (z - cz) * dz) - HALF;
     if (along < RAMP) most = Math.max(most, along <= 0 ? 1 : 1 - along / RAMP);
@@ -68,26 +76,42 @@ export function kerbDrop(world, x, z, beyond = BEYOND) {
  * @returns {number[]}
  */
 export function dropCuts(world, x0, z0, x1, z1) {
-  const cuts = [];
-  const seen = new Set();
-  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / CELL));
+  const len = hypot(x1 - x0, z1 - z0);
+  const n = Math.max(1, Math.ceil(len / CELL));
+  let count = 0;
+  let seen = 0;
   for (let k = 0; k <= n; k++) {
-    for (const zone of zonesAt(world, x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n)) {
-      if (seen.has(zone)) continue;
-      seen.add(zone);
-      const [cx, cz, dx, dz, half] = zone;
-      const [a0, a1] = [(x0 - cx) * dx + (z0 - cz) * dz, (x1 - cx) * dx + (z1 - cz) * dz];
-      const [o0, o1] = [(z0 - cz) * dx - (x0 - cx) * dz, (z1 - cz) * dx - (x1 - cx) * dz];
-      const len = Math.hypot(x1 - x0, z1 - z0);
-      for (const a of [-HALF - RAMP, -HALF, HALF, HALF + RAMP]) {
-        const t = (a - a0) / (a1 - a0);
-        const o = Math.abs(o0 + (o1 - o0) * t) - half;
-        if (t * len > 0.05 && (1 - t) * len > 0.05 && o >= -INSIDE && o <= BEYOND) cuts.push(t);
+    const zones = zonesAt(world, x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n);
+    for (let i = 0; i < zones.length; i++) {
+      const zone = zones[i];
+      let old = false;
+      for (let j = 0; j < seen; j++) if (SEEN[j] === zone) old = true;
+      if (old) continue;
+      SEEN[seen++] = zone;
+      const cx = zone[0];
+      const cz = zone[1];
+      const dx = zone[2];
+      const dz = zone[3];
+      const a0 = (x0 - cx) * dx + (z0 - cz) * dz;
+      const a1 = (x1 - cx) * dx + (z1 - cz) * dz;
+      const o0 = (z0 - cz) * dx - (x0 - cx) * dz;
+      const o1 = (z1 - cz) * dx - (x1 - cx) * dz;
+      for (let m = 0; m < 4; m++) {
+        const t = (EDGES[m] - a0) / (a1 - a0);
+        const o = Math.abs(o0 + (o1 - o0) * t) - zone[4];
+        if (!(t * len > 0.05 && (1 - t) * len > 0.05 && o >= -INSIDE && o <= BEYOND)) continue;
+        let j = count++;                            // into its place
+        for (; j && FOUND[j - 1] > t; j--) FOUND[j] = FOUND[j - 1];
+        FOUND[j] = t;
       }
     }
   }
-  return cuts.sort((a, b) => a - b).filter((t, i) => !i || t - cuts[i - 1] > 1e-3);
+  if (!count) return NONE;                          // most kerbs are nowhere near a crossing
+  return FOUND.slice(0, count).filter((t, i) => !i || t - FOUND[i - 1] > 1e-3);
 }
+const EDGES = [-HALF - RAMP, -HALF, HALF, HALF + RAMP];
+const SEEN = [];
+const FOUND = [];
 
 /**
  * Height above the ground at which something thin stands that is placed on a raised surface: that of the surface, and as deep as the

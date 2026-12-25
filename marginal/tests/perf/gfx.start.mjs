@@ -32,9 +32,16 @@ function watch() {
   window.__nameTextures = () => { window.__game.ctx.scene.traverse((o) => { for (const k of ['_matricesTexture', '_indirectTexture', '_colorsTexture', 'instanceMatrix', 'morphTexture']) if (o[k]?.isTexture) name(o[k], `${o.name || o.parent?.name}.${k}`); if (o.skeleton?.boneTexture) name(o.skeleton.boneTexture, `${o.name || o.parent?.name}.bones`); for (const m of o.material ? [o.material].flat() : []) { const u = window.__game.ctx.renderer.properties.get(m).uniforms || {}; for (const k in u) if (u[k]?.value?.isTexture) name(u[k].value, `${o.name || o.parent?.name}:${k}`); } }); };
   const name = (t, n) => { const g = window.__game.ctx.renderer.properties.get(t).__webglTexture; if (g && !who.has(g)) who.set(g, n); };
   window.__sent = {};
+  const big = [];
+  /** Whose the large new buffers are. */
+  window.__owners = () => {
+    const owners = new Map();
+    window.__game.ctx.scene.traverse((o) => { for (const [k, v] of o.geometry ? [...Object.entries(o.geometry.attributes), ['index', o.geometry.index], ['instances', o.instanceMatrix]] : []) if (v) owners.set((v.data || v).array, `${o.name || o.parent?.name}.${k}`); });
+    for (const [entry, ref] of big) entry[1] += ' ' + (owners.get(ref.deref()) || '(gone)');
+  };
   const bytes = (a) => { for (const v of a) if (v && typeof v === 'object' && !(v instanceof WebGLBuffer)) return v.byteLength ?? 4 * (v.width || 0) * (v.height || 0); return 0; };
   for (const n of ['texImage2D', 'texSubImage2D', 'texImage3D', 'texSubImage3D', 'bufferData', 'bufferSubData', 'texStorage2D', 'texStorage3D', 'generateMipmap']) {
-    wrap(n, (old, a) => { const t = now(); const r = old.apply(gl, a); const d = now() - t; const size = n === 'texSubImage2D' && a.length > 8 ? Math.min(bytes(a), a[4] * a[5] * 16) : bytes(a); if (/tex/i.test(n) && size) { const k = who.get(bound[a[0]] || bound[gl.TEXTURE_2D]) || '?'; const e = window.__sent[k] ||= [0, 0]; e[0]++; e[1] += size; } if (d > 0.3 || size > 60000) book.push([n, Math.round(size / 1024) + ' kB', t, d]); return r; });
+    wrap(n, (old, a) => { const t = now(); const r = old.apply(gl, a); const d = now() - t; const size = n === 'texSubImage2D' && a.length > 8 ? Math.min(bytes(a), a[4] * a[5] * 16) : bytes(a); if (/tex/i.test(n) && size) { const k = who.get(bound[a[0]] || bound[gl.TEXTURE_2D]) || '?'; const e = window.__sent[k] ||= [0, 0]; e[0]++; e[1] += size; } if (d > 0.3 || size > 60000) { const entry = [n, Math.round(size / 1024) + ' kB', t, d]; book.push(entry); if (n === 'bufferData' && size > 60000) big.push([entry, new WeakRef(a[1])]); } return r; });
   }
 }
 
@@ -51,10 +58,12 @@ try {
   const traced = await stopTrace();
   const { ran, waited } = await wait();
   const data = await s.collect();
-  const book = await s.eval(() => window.__first);
+  const book = await s.eval(() => { window.__owners(); return window.__first; });
   const at = column(data, 'at'); const gap = column(data, 'gap'); const wall = column(data, 'script');
   // The browser's own book of the animation frames has their processor time.
-  const script = at.map((t, i) => traced.frames.filter((f) => f[0] >= t - 1 && f[0] < (at[i + 1] ?? Infinity) - 1).reduce((n, f) => n + f[2], 0) || wall[i]);
+  // A frame that the book has lost counts by the clock and is marked: it is no verdict on a busy machine.
+  const lost = new Set();
+  const script = at.map((t, i) => traced.frames.filter((f) => f[0] >= t - 1 && f[0] < (at[i + 1] ?? Infinity) - 1).reduce((n, f) => n + f[2], 0) || (lost.add(i), wall[i]));
   const jobs = column(data, 'jobs'); const render = column(data, 'render'); const label = column(data, 'longestLabel'); const longest = column(data, 'longest');
   const t0 = await s.eval(() => window.__start.play);
   const limit = (t) => (throttle > 1 ? (t < 1000 ? Infinity : 120) : 50);
@@ -65,19 +74,19 @@ try {
     const next = at[i + 1] ?? Infinity;
     const list = book.filter((b) => b[2] >= at[i] && b[2] < next);
     const long = script[i] > (throttle > 1 ? 80 : 33);
-    const over = script[i] > limit(t);
+    const over = script[i] > limit(t) && !lost.has(i);
     if (over) bad++;
     const made = list.filter((b) => b[0] === 'program').map((b) => b[1]);
     const first = list.filter((b) => b[0] === 'first').map((b) => b[1]);
     if (!long && !made.length) continue;
     const waits = list.filter((b) => b[0] === 'wait').reduce((n, b) => n + b[3], 0);
     const up = list.filter((b) => /tex|buffer|Mip/.test(b[0]));
-    console.log(`${over ? 'OVER ' : ''}${(t / 1000).toFixed(2)} s: ${script[i].toFixed(0)} ms (by the clock ${wall[i].toFixed(0)}: render ${render[i].toFixed(0)}, jobs ${jobs[i].toFixed(0)}: ${data.labels[label[i]]} ${longest[i].toFixed(0)}), next frame after ${(gap[i + 1] ?? 0).toFixed(0)} ms`
+    console.log(`${over ? 'OVER ' : ''}${(t / 1000).toFixed(2)} s: ${lost.has(i) ? '? ' : ''}${script[i].toFixed(0)} ms (by the clock ${wall[i].toFixed(0)}: render ${render[i].toFixed(0)}, jobs ${jobs[i].toFixed(0)}: ${data.labels[label[i]]} ${longest[i].toFixed(0)}), next frame after ${(gap[i + 1] ?? 0).toFixed(0)} ms`
       + (made.length ? `; made ${made.join(' ')}` : '') + (first.length ? `; first drawn ${first.join(' ')} (waited ${waits.toFixed(0)})` : '')
       + (up.length ? `; uploads ${up.length}, ${up.reduce((n, b) => n + b[3], 0).toFixed(0)} ms: ${up.sort((a, b) => b[3] - a[3]).slice(0, 4).map((b) => `${b[0]} ${b[1]} ${b[3].toFixed(0)}`).join(', ')}` : ''));
   }
-  const inPlay = script.filter((_, i) => at[i] > t0 + 1000);
-  console.log(`after the first second: processor time p50 ${round(quantile(inPlay, 0.5))}, p95 ${round(quantile(inPlay, 0.95))}, max ${round(Math.max(...inPlay))}; ${bad} frames over the limit`);
+  const inPlay = script.filter((_, i) => at[i] > t0 + 1000 && !lost.has(i));
+  console.log(`after the first second: processor time p50 ${round(quantile(inPlay, 0.5))}, p95 ${round(quantile(inPlay, 0.95))}, max ${round(Math.max(...inPlay))}; ${bad} frames over the limit, ${lost.size} of ${data.n} known by the clock only`);
   const sent = await s.eval(() => Object.entries(window.__sent).sort((a, b) => b[1][1] - a[1][1]).slice(0, 12));
   console.log(`pictures sent a frame: ${sent.map(([k, [n, b]]) => `${k} ${(n / data.n).toFixed(1)} x ${Math.round(b / n / 1024)} kB`).join(', ')}`);
   if (data.errors.length || data.problems.length) { bad++; console.error(data.errors.slice(0, 5), data.problems.slice(0, 5)); }

@@ -153,7 +153,7 @@ export const ACQUAINTANCES = [
     favours: [
       { id: 'source', do: 'follow', who: 'business', to: 'meet.view_pedra_do_sal', pay: 80, ask: ['He works for Quintela. I want to know whom he meets. Quietly.', 'Trabalha para o Quintela. Quero saber com quem se encontra. Sem barulho.'], thanks: ['Nobody? He walks alone? That\'s a headline, too.', 'Ninguém? Passeia sozinho? Também dá título.'] },
       { id: 'deadline', do: 'time', to: 'meet.drop_square', par: 1.6, pay: 50, ask: ['The printer closes in minutes. Take the pages!', 'A tipografia fecha daqui a minutos. Leva as páginas!'], thanks: ['Page five! Next to the horoscope!', 'Página cinco! Ao lado do horóscopo!'] },
-      { id: 'recorder', do: 'find', item: 'keys', at: 'meet.view_parede', r: 45, pay: 45, ask: ['I dropped my recorder on the cliff at Parede. Very small, very important.', 'Deixei cair o gravador na arriba da Parede. Muito pequeno, muito importante.'], thanks: ['Two hours of waves and one confession.', 'Duas horas de ondas e uma confissão.'] },
+      { id: 'recorder', do: 'find', item: 'recorder', at: 'meet.view_parede', r: 45, pay: 45, ask: ['I dropped my recorder on the cliff at Parede. Very small, very important.', 'Deixei cair o gravador na arriba da Parede. Muito pequeno, muito importante.'], thanks: ['Two hours of waves and one confession.', 'Duas horas de ondas e uma confissão.'] },
     ],
   },
   {
@@ -185,7 +185,7 @@ export const ACQUAINTANCES = [
 
 /** Things of the favours: name in a sentence. The model is chosen in `src/gameplay/activities/things.js`. */
 export const ITEMS = {
-  flowers: ['the flowers', 'as flores'], basket: ['the basket', 'a cesta'], parcel: ['the parcel', 'a encomenda'], bag: ['the bag', 'o saco'], box: ['the box', 'a caixa'], keys: ['the small thing that glints', 'a coisinha que brilha'],
+  flowers: ['the flowers', 'as flores'], basket: ['the basket', 'a cesta'], parcel: ['the parcel', 'a encomenda'], bag: ['the bag', 'o saco'], box: ['the box', 'a caixa'], keys: ['the keys', 'as chaves'], recorder: ['the recorder', 'o gravador'],
   crate: ['the crate', 'a caixa de fruta'], umbrella: ['the umbrella', 'o guarda-chuva'],
 };
 

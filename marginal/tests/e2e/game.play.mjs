@@ -261,7 +261,7 @@ class Play {
 
   /** At the wheel along a way among the others; `until(o)` ends it. */
   async drive(limit, { metres = Infinity, seconds = 120, until, queue = false } = {}) {
-    let o; let top = 0; let off = 0; let i = 0; let stood = 0; let idle = 0; let waited = 0;
+    let o; let top = 0; let off = 0; let i = 0; let stood = 0; let idle = 0; let waited = 0; let jam = 0;
     for (; i < seconds * 15; i++) {
       o = await this.game.eval((v) => window.__eyes.drive(v), limit / 3.6);
       if (i % 8 === 0) { await this.game.settle(); await this.game.eval(() => { window.__eyes.camera(); }); }
@@ -269,6 +269,8 @@ class Play {
       if (o.speed < 0.3) stood++;
       // Too close behind something that nobody drives, or against something: back a little, with the wheel the other way.
       idle = o.speed < 0.3 && (o.safe > 1.5 || (o.ahead && !o.ahead.driven && o.ahead.gap < 6)) ? idle + 1 : 0;
+      // Nose to nose with somebody who waits for him: he gives way after a quarter of a minute, as one would.
+      jam = o.speed < 0.3 && o.ahead?.driven && o.ahead.gap < 1.5 && o.lamp?.state !== 'red' ? jam + 1 : 0; if (jam > 220) { jam = 0; idle = 15; }
       if (idle > 14) { idle = 0; await this.hands.hold({ brake: true, steer: o.safe > 1.5 ? -o.steer : 0 }); await this.game.step(90); await this.hands.hold({ gas: true }); await this.game.step(20); }
       if (until && await until(o)) break;
       if (o.s >= metres || o.left < 6) break;

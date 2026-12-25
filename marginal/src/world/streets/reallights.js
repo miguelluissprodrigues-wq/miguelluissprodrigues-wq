@@ -19,7 +19,12 @@ export class RealLights {
     this.uniform = uniform;
     this.slots = Array.from({ length: Math.min(REAL, count) }, () => ({ handle: null, lamp: null, share: 0, wanted: false }));
     this.colour = new Color();
-    this.at = { x: Infinity, z: Infinity, yaw: 0 };
+    this.best = this.slots.map(() => null);         // the lamps that should have a light, best first, and their scores
+    this.scores = new Float64Array(this.slots.length);
+    this.queue = [];
+    this.asked = { position: null, color: this.colour, distance: 0.5, intensity: 0.5 };
+    this.cam = { x: 0.5, y: 0.5, z: 0.5 };
+    this.at = { x: Infinity, z: Infinity, fx: 0.5, fz: 0.5 };
     this.dirty = true;
   }
 
@@ -29,25 +34,43 @@ export class RealLights {
   }
 
   _choose(records, cam, fx, fz) {
-    const best = [];
+    const { slots, best, scores } = this;
+    let n = 0;
     for (const rec of records) {
       if (!rec.lamps) continue;
       const { tile } = rec;
       if (rectDistance(cam.x, cam.z, tile.x0, tile.z0, tile.x1, tile.z1) > REACH) continue;
-      for (const lamp of rec.lamps.list) {
+      const { list } = rec.lamps;
+      for (let k = 0; k < list.length; k++) {
+        const lamp = list[k];
         const dx = lamp.x - cam.x;
         const dz = lamp.z - cam.z;
-        const d = Math.hypot(dx, dz, (lamp.foot - cam.y) * 0.5);
+        const dy = (lamp.foot - cam.y) * 0.5;
+        const d = Math.sqrt(dx * dx + dz * dz + dy * dy);
         if (d > REACH) continue;
         // Lamps ahead count as nearer; one that has a light keeps it a little longer.
-        const score = d - (0.25 * (dx * fx + dz * fz)) - (this.slots.some((s) => s.lamp === lamp) ? 3 : 0);
-        best.push([score, lamp]);
+        const score = d - (0.25 * (dx * fx + dz * fz)) - (this._has(lamp) ? 3 : 0);
+        // Into its place among as many as there are lights.
+        if (n === slots.length && score >= scores[n - 1]) continue;
+        let j = n < slots.length ? n++ : n - 1;
+        for (; j && scores[j - 1] > score; j--) {
+          scores[j] = scores[j - 1];
+          best[j] = best[j - 1];
+        }
+        scores[j] = score;
+        best[j] = lamp;
       }
     }
-    best.sort((a, b) => a[0] - b[0]);
-    const wanted = best.slice(0, this.slots.length).map((b) => b[1]);
-    for (const s of this.slots) s.wanted = wanted.includes(s.lamp);
-    this.queue = wanted.filter((l) => !this.slots.some((s) => s.lamp === l));
+    for (let k = n; k < best.length; k++) best[k] = null;
+    for (const s of slots) s.wanted = !!s.lamp && best.includes(s.lamp);
+    this.queue.length = 0;
+    for (let k = 0; k < n; k++) if (!this._has(best[k])) this.queue.push(best[k]);
+  }
+
+  _has(lamp) {
+    const { slots } = this;
+    for (let k = 0; k < slots.length; k++) if (slots[k].lamp === lamp) return true;
+    return false;
   }
 
   /** Once a frame. @param {Iterable<object>} records tiles with their `lamps` */
@@ -60,9 +83,13 @@ export class RealLights {
     }
     this.lit = true;
     const e = this.ctx.camera.matrixWorld.elements;
-    const cam = { x: e[12], y: e[13], z: e[14] };
+    const { cam } = this;
+    cam.x = e[12];
+    cam.y = e[13];
+    cam.z = e[14];
     const l = Math.hypot(e[8], e[10]) || 1;
-    const [fx, fz] = [-e[8] / l, -e[10] / l];
+    const fx = -e[8] / l;
+    const fz = -e[10] / l;
     const far = Math.hypot(cam.x - this.at.x, cam.z - this.at.z);
     if (this.dirty || far > 1.5 || Math.abs(fx - this.at.fx) + Math.abs(fz - this.at.fz) > 0.2) {
       this._choose(records, cam, fx, fz);
@@ -89,10 +116,11 @@ export class RealLights {
       const { lamp } = s;
       const { radius } = LAMPS[lamp.model];
       this.colour.copy(WARM).lerp(SODIUM, lamp.tint);
-      s.handle.set({
-        position: lamp, color: this.colour, distance: reachOf(lamp),
-        intensity: candelaOf(lamp) * s.share * lampOn(lamp.seed, night) * this.gain,
-      });
+      const { asked } = this;
+      asked.position = lamp;
+      asked.distance = reachOf(lamp);
+      asked.intensity = candelaOf(lamp) * s.share * lampOn(lamp.seed, night) * this.gain;
+      s.handle.set(asked);
       u.set(lamp.x, lamp.z, s.handle.lit ? s.share : 0, radius);
     });
   }

@@ -28,7 +28,8 @@ export class Struggle {
     if (told.has(game)) return false;
     if (game.phase !== 'play' || time.paused || game.covered) { this.slow = this.good = 0; return false; }
     if (rdt > 1 / FEWEST) { this.slow += rdt; this.good = 0; } else if ((this.good += rdt) > CALM) this.slow = 0;
-    if (this.slow < LONG || !this.spent()) return false;
+    if (this.slow < LONG) return false;
+    if (!this.spent()) { this.slow = LONG - 1; return false; }              // asked once a second, not in every slow frame
     told.add(game);
     const lower = TIERS[TIERS.indexOf(config.quality) - 1];
     if (lower && !game.offer) game.offerQuality?.(lower);

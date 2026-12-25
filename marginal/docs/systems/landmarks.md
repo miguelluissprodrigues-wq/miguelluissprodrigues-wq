@@ -86,7 +86,8 @@ Medium) 12 of 22 on High. No reads in the vertex shader. Wire, nets, railings an
 - Triangles drawn, fullest place met (marina and citadel): 18.7 k on High, and 9.5 k in the shadow maps. Most that can be in the buffers at once, searched on a grid of 60 m over the whole map (vertices / indices, thousands):
   low 49 / 84, medium 53 / 90, high 63 / 108, ultra 70 / 118; the buffers (`KNOBS.room`) are a sixth larger and never grew in the tour.
 - GPU memory: about 8.5 MB on High (models 2.6, shadow 0.6, sign atlas 5.3), 7.3 MB on Low.
-- Building one part of a model takes under 2 ms in Node once the code is warm, 5 ms at its first run. In the browser, on a machine with a load of 13 on 4 cores, the longest slice after loading was 11 ms (a stretch in which the process did not run counts).
+- Job slices: warm, every part of every model takes under 2 ms in Node. The first run of a piece of code is slower, so `init` runs the common builders once over a made-up house (`rehearse` in `registry.js`, about 0.1 s behind the
+  loading screen). First sight of a large footprint may still cost 3 to 6 ms (ground samples, roof). In the browser on a machine with a load of 13 on 4 cores, before the rehearsal, the longest slice was 6 ms on Low and 11 to 18 ms on High.
 
 ## Tests
 
@@ -101,5 +102,5 @@ Medium) 12 of 22 on High. No reads in the vertex shader. Wire, nets, railings an
 - The citadel's wall is a 5 m barrier of the map that runs along the same line as these models; `streets` draws it, in white render where its number says so. `streets`.
 - Colliders are full prisms: Bia's workshop and the boat shed look open and cannot be entered. The spray tents are canopies in the data and are not solid: a car drives through, their panels stop nobody.
 - On Low there is no lamp light at the venues, only their glowing surfaces and glows.
-- Landmarks have no far model of their own but the lighthouses; beyond the tiles `buildings.far` shows the plain mass.
+- Of the landmarks only the lighthouses have a far model of their own; beyond the tiles `buildings.far` shows the plain mass.
 - Forte de Santo António da Barra stands behind high terrace walls of the map and is hardly seen from the street.

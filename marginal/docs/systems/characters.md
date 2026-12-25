@@ -33,9 +33,10 @@ who.dispose();
 | member | what |
 |---|---|
 | `object3D`, `height`, `preset`, `seed`, `person`, `alive`, `lod` | `object3D.scale` stays 1. `person` = the drawn description (`name` for the cast, `female`, `age`, `outfit`, …), read-only |
-| `setLocomotion(speed, turn = 0)` | m/s, rad/s with **+ to the right** (heading grows). Blends idle, walk, run, sprint (0 / 1.4 / 3.5 / 6 m/s), steps at the rate at which the feet stand still, leans into turns; the speed is clamped to 0…12 m/s, the turn to ±12 rad/s, and what is not a number counts as 0; on the spot it makes small steps when `turn` exceeds about 0.25 |
+| `setLocomotion(speed, turn = 0, way = 0)` | m/s, rad/s with **+ to the right** (heading grows). `way`: rad from where he faces to where he goes, + to the right: aside the pelvis turns two thirds of it and the feet the rest, beyond about 100° he steps back; the chest stays. Blends idle, walk, run, sprint (0 / 1.4 / 3.5 / 6 m/s), steps at the rate at which the feet stand still, leans into turns (at most 0.2 rad) and into starts and stops, on a spring; the speed is clamped to 0…12 m/s, the turn to ±12 rad/s, and what is not a number counts as 0; on the spot it makes small steps when `turn` exceeds about 0.25 |
 | `play(name, opts)` → Promise\<boolean> | true when a non-looping clip ended (it holds its last frame), false when something else took over, also `dispose` |
 | `stop({ fade = 0.25, layer })` | end a clip, back to locomotion |
+| `nudge` | `{ x, z }`, m: whoever draws the player beside the place that his body gives writes it here, so that his feet are kept with him |
 | `setPose(name)` | first frame at once, no blending, no cost per frame; ends with the next `play` or `stop` (which fade from the pose as from any other), or a `setLocomotion` that moves (see "who has the body") |
 | `lookAt(point \| null)` | world space, kept by reference. Head up to 1.3 rad, eyes lead; ignores what is behind |
 | `attach(object3D, bone)` → anchor | `head chest hips handL handR footL footR`. Axes: those of the person when standing with hanging arms (so a hand's −Y runs to the fingers, −Z to the thumb). Origin at the joint, for hands in the palm. Seen at the near and middle level only, and not while the hand it is fixed to is gone (it stays attached and comes back with `heal()`; to let a weapon fall, take it off the anchor before or after `sever`). Remove with `object3D.removeFromParent()`; attached objects are not disposed |
@@ -57,7 +58,7 @@ who.dispose();
   wave handsUp`. Ends by itself when the clip ends, else with `stop({ layer: 'upper' })`.
 - `side: 'L' | 'R'` — mirrors any clip. For `enterCar`/`exitCar`: the door side (`seat.door`).
 - `seat: { x, y, z }` — `enterCar`, `exitCar`: hip point in the character's frame.
-- `floor`, `wheel: { x, y, z, radius, tilt }` — `sit`, `drive`: depth of the floor below the hip point (0.33 in
+- `floor`, `wheel: { x, y, z, radius, tilt }` — `sit`, `drive`, and `enterCar`, `exitCar` for the driver's seat, where they end or begin as `drive` has them: depth of the floor below the hip point (0.33 in
   cars, 0.45 on a bench), and the steering wheel from the hip point (default hub (0, 0.40, −0.42), radius 0.18, tilt
   0.42: what the vehicle visuals use). Feet and hands are placed by IK, so all heights fit.
 - `dir: { x, z }`, `ground: { x, y, z }` — `knockdown`: the way the push goes in world space and the ground normal.
@@ -130,7 +131,7 @@ Clips for harm: `buckle` (a leg gives way: down on the knee of the `side`, up ag
 | `sit` | 6 loop | | `getUp` | 1.9 (front 1.8) | | `talk` | 5 loop |
 
 
-`buckle` 1.6 (on the knee at 0.42), `collapse` 1.15, `crouch` 5 loop, `sneak` 0.95 loop (1.1 m/s; use `setCrouch`).
+`roll` 0.95 (forward over the shoulder, once round, up again on the run; the way of it is the caller's), `buckle` 1.6 (on the knee at 0.42), `collapse` 1.15, `crouch` 5 loop, `sneak` 0.95 loop (1.1 m/s; use `setCrouch`).
 
 All are in place. `aim` is the stance; with `setHold` the hands go to the weapon itself, without it both hold a pistol on the line of sight. `phone` shows
 a handset at the near level (not for people with a trolley or a stick).
@@ -250,6 +251,10 @@ lying people out of the ground, `injury.js` keeps wounds and lost limbs. Behind 
 volume, the outer finger joints and the thumb, which follow the fist. A fade blends the poses and the turn of the whole body; look, blink, trolley and ground contact
 are laid on top afterwards. Mid and far figures share one
 geometry and read bones, colours, garment lengths and two wounds from a float texture with one row per person.
+
+**The player's feet and joints** (`footwork.js`, for a `hero` near or middle, while he stands in `characters.root`). The ball of a foot that is down keeps its place in the world until the clip lifts it; what it differs by then dies away on a spring while it is in the air. A
+foot that goes over the ground without being held is lifted 1 to 5 cm. Standing with a foot more than 4.5 cm or 0.4 rad off, he takes a step with it (0.26 s, one after the other). When a clip begins or ends the legs go on from where they were seen last, also into a seat. His tracks are read through four
+frames (`sampleFine`), so that joints do not change speed 30 times a second. A pose that a clip has changed after `update` is made again in `preRender`: place and pose belong to the same frame. Standing he breathes, his fingers move and every nine seconds he looks round (`_alive`).
 
 ## Events, commands, state
 

@@ -24,7 +24,7 @@ async function session(s, name) {
   });
   const look = async (id) => { await game.settle(); await game.step(1); await game.render(); await page.waitForTimeout(300); await shot(`chance-${name}-${id}`); const l = await survey(game); assert.deepEqual(l.bad, [], id + ': layout'); const v = await see(); assert.ok(v.inside, JSON.stringify(v)); assert.deepEqual(v.over, [], id); return v; };
   let stick = null;
-  const runs = async (on) => { if (!touch) { if (on) { await page.keyboard.down('ShiftLeft'); await page.keyboard.down('KeyW'); } else { await page.keyboard.up('KeyW'); await page.keyboard.up('ShiftLeft'); } return; } if (!on) { await stick?.up(); stick = null; return; } const { width, height } = page.viewportSize(); const x = width * 0.22; const y = height * (height > width ? 0.82 : 0.72); stick = await touch.down([x, y]); await stick.move(x, y - 70); };
+  const runs = async (on) => { if (!touch) { if (on) { await page.keyboard.down('ShiftLeft'); await page.keyboard.down('KeyW'); } else { await page.keyboard.up('KeyW'); await page.keyboard.up('ShiftLeft'); } return; } if (!on) { await stick?.up(); stick = null; return; } const { width, height } = page.viewportSize(); const x = width * 0.22; const y = height * (height > width ? 0.82 : 0.72); stick = await touch.down([x, y]); await stick.move([x, y - 70]); };
   const stage = (o) => game.eval(async (v) => { const T = window.__t; await T.stage(v); if (!v.units) T.hold(); }, { ...STRAIGHT, ...o });
   const hand = () => game.eval(() => { const g = window.__game; const T = window.__t; const p = T.at(0, 1.1); g.cmd['heat.set'](2, true); g.cmd['police.officer']('foot', p.x, p.z, T.h - 1.57); });
   const holding = () => game.eval(() => window.__game.ctx.systems.police.holding);
@@ -32,7 +32,7 @@ async function session(s, name) {
   await beat(name + ' order', async () => {
     await stage({ type: null, units: [['patrol', 17]] }); await game.eval(() => { window.__game.ctx.systems.heat.add('crash', { seen: true }); }); await game.eval(() => window.__t.go(6, () => window.__t.heard('police:order').length > 0)); await game.step(50);
     const v = await look('order'); assert.equal(v.kind, 'order'); assert.ok(v.fill > 0.5 && v.fill < 0.95, JSON.stringify(v)); assert.match(v.text, /Pol[ií]c/); assert.ok(v.why.length > 8, 'why: ' + v.why); console.log('  ', v.text, '|', v.why);
-    const over = await game.eval(() => window.__t.go(30, () => window.__game.ctx.systems.heat.level === 0)); assert.ok(over); assert.equal(await game.eval(() => window.__game.ctx.systems.heat.owed), 0); assert.equal(await game.eval(() => window.__t.heard('police:arrest').length), 0); await look('warned');
+    const over = await game.eval(() => window.__t.go(30, () => window.__game.ctx.systems.heat.level === 0)); assert.ok(over); assert.equal(await game.eval(() => window.__t.paid()), 0); assert.equal(await game.eval(() => window.__t.heard('police:arrest').length), 0); await look('warned');
   });
 
   await beat(name + ' bar', async () => {

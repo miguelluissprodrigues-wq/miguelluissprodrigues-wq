@@ -12,10 +12,11 @@ import { acquireMatlib } from '../../gfx/matlib/index.js';
 import { quadRect, rectDistance } from '../stream.js';
 import { Batch } from './batch.js';
 import { onlyShadow, stay } from './culling.js';
+import { Arena } from '../data/arena.js';
 import { layoutRecord, recordSteps } from './builder.js';
 import { placeFinder } from './character.js';
 import { FarBuildings } from './far.js';
-import { FootprintGrid, insideOuter, massIndex } from './footprint.js';
+import { extentOf, FootprintGrid, insideOuter, massIndex } from './footprint.js';
 import { softClasses } from './furnish.js';
 import { Kit } from './kit.js';
 import { createPictures } from './layers.js';
@@ -90,6 +91,7 @@ export default function create(ctx) {
   let landmarks = false;                            // debug: also draw what `landmarks` will draw
   let worst = { ms: 0, slice: 0, key: '' };         // slowest job so far
   const hit = {};
+  const arenas = [];                                // memory of jobs, one each (`data/arena.js`)
   const near = { maxDist: STREET };
 
   const massesOf = (bld) => {
@@ -102,6 +104,12 @@ export default function create(ctx) {
     let g = grids.get(data);
     if (!g) grids.set(data, g = new FootprintGrid(data));
     return g;
+  };
+
+  /** Does any footprint of a tile reach as far as a point? Of nine tiles most do not. */
+  const over = (bld, x, z) => {
+    const e = extentOf(bld);
+    return x >= e[0] && z >= e[1] && x <= e[2] && z <= e[3];
   };
 
   /** Highest eave of the mass at a point, not counting `self`; looks into neighbouring tiles too. */
@@ -126,7 +134,7 @@ export default function create(ctx) {
         for (let ix = at.ix - 1; ix <= at.ix + 1; ix++) {
           if (ix < 0 || iz < 0 || ix >= world.tilesX || iz >= world.tilesZ) continue;
           const t = world.getTile(ix, iz);
-          if (!t || t.bld === bld) continue;
+          if (!t || t.bld === bld || !over(t.bld, x, z)) continue;
           const other = search(t.bld, mass, x, z, -1);
           if (!Number.isNaN(other)) return other;
         }
@@ -147,7 +155,7 @@ export default function create(ctx) {
         for (let ix = at.ix - 1; ix <= at.ix + 1; ix++) {
           if (ix < 0 || iz < 0 || ix >= world.tilesX || iz >= world.tilesZ) continue;
           const t = world.getTile(ix, iz);
-          if (!t) continue;
+          if (!t || !over(t.bld, x, z)) continue;
           const y = gridOf(t.bld).eaveAt(x, z, t.bld === bld ? self : -1, solid ? canopy : -1);
           if (!(eave >= y) && !Number.isNaN(y)) eave = y;
         }
@@ -185,7 +193,9 @@ export default function create(ctx) {
     if (detail.apron) yield* ctx.world.surfaceGridJob(tile.ix, tile.iz);
     const targets = batchesOf(lod);
     const out = { wall: borrow('wall'), solid: borrow('solid'), shadow: targets[SHADOW] ? borrow('shadow') : null, bars: targets[3] ? borrow('solid') : null };
-    const here = { ...siteOf(bld), debug: debugTint(bld, lod), memo, keep: !!memo && !!lod };
+    // What is kept for the near level must not lie in memory that the next house uses.
+    const arena = memo ? null : arenas.pop() || new Arena();
+    const here = { ...siteOf(bld), debug: debugTint(bld, lod), memo, keep: !!memo && !!lod, arena: arena || undefined };
     const cell = (i) => {
       const v = bld.vertStart[bld.ringStart[i]];
       return Math.floor((bld.xz[2 * v] - tile.x0) / CELL) + 64 * Math.floor((bld.xz[2 * v + 1] - tile.z0) / CELL);
@@ -219,6 +229,7 @@ export default function create(ctx) {
       }
     } finally {
       for (const w of Object.values(out)) if (w) giveBack(w);
+      if (arena) arenas.push(arena);
     }
   }
 

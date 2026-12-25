@@ -126,7 +126,7 @@ export const HAPPENINGS = [
   },
   {
     id: 'busker', title: ['Fast fingers', 'Dedos leves'], foot: true, hours: [10, 24], dry: true, quiet: true, weight: 1.1, wait: 110, leave: 130, pay: 50, tip: 5, met: 'joca',
-    place: { spread: [[0.2, 1.1]], on: 'path', kinds: ['pavement', 'promenade', 'plaza'], from: 28, to: 90, room: 1.9 }, cars: {},
+    place: { spread: [[0.2, 1.1]], on: 'path', kinds: ['pavement', 'promenade', 'plaza'], from: 24, to: 75, room: 1.9 }, cars: {},
     people: { player: { look: ['casual', 44, { hat: { kind: 'straw', color: 0xC9B27A } }], name: ['The busker', 'O músico'], at: [0, 0, 0] }, one: { look: ['tourist', 3], at: [-1.7, 3, BACK] }, two: { look: ['casual', 26], at: [1.7, 3, BACK] }, three: { look: ['oldMan', 5], at: [0, 3.7, BACK], extra: true } },
     do: { watch: ['One of the listeners is working. Which one?', 'Um dos ouvintes está a trabalhar. Qual?'], chase: ['Catch the pickpocket', 'Apanha o carteirista'] },
     use: { tip: 'Tip him €5|Dar 5 €', hold: 'Hold this one|Segurar este', grab: 'Grab him|Agarrar' },
@@ -159,8 +159,8 @@ export const HAPPENINGS = [
     ends: { done: ['Every crate at its stall', 'Todas as caixas na banca'], bought: ['A peach a day', 'Um pêssego por dia'], off: ['The market packs up', 'O mercado arruma as tralhas'] },
   },
   {
-    id: 'fireworks', title: ['Fire over the bay', 'Fogo na baía'], hours: [21.6, 1], dry: true, quiet: true, weight: 2.4, wait: 110, leave: 420, pay: 30, met: 'caldas',
-    place: { spread: [[5.5, 1.5]], on: 'anchors', ids: ['meet.view_bay', 'meet.beach_conceicao', 'meet.view_marina', 'meet.fish_quay', 'meet.beach_tamariz', 'meet.view_azarujinha', 'meet.beach_avencas', 'meet.view_parede', 'meet.boca'], from: 25, to: 330, room: 1.1 },
+    id: 'fireworks', title: ['Fire over the bay', 'Fogo na baía'], hours: [21.6, 1], dry: true, quiet: true, weight: 2.4, wait: 185, leave: 420, pay: 30, met: 'caldas',
+    place: { spread: [[5.5, 1.5]], on: 'anchors', ids: ['meet.view_bay', 'meet.beach_conceicao', 'meet.view_marina', 'meet.fish_quay', 'meet.beach_tamariz', 'meet.view_azarujinha', 'meet.beach_avencas', 'meet.view_parede', 'meet.boca'], from: 25, to: 260, room: 1.1 },
     cars: {}, people: { master: { look: ['worker', 14, { hat: { kind: 'hardhat', color: 0xD9A441 } }], name: ['The fireworks man', 'O fogueteiro'], at: [0, 0, 0] }, one: { look: ['evening', 24], at: [-2.4, 1.6, 0], extra: true }, two: { look: ['casual', 55], at: [2.4, 1.6, 0], extra: true } },
     show: 75, near: 60,
     do: { watch: ['Watch the fireworks, or lend a hand', 'Vê o fogo, ou dá uma ajuda'], light: ['Light the last battery', 'Acende a última bateria'] },

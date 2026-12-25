@@ -13,7 +13,7 @@ const NEAR = 38;                         // m within which one reads what somebo
 
 export class Town {
   constructor(ctx) {
-    this.ctx = ctx; this.eye = new Eye(ctx); this.things = new Things(ctx); this.card = new Card(ctx); this.leaving = []; this.log = []; this._me = { x: 0, y: 0, z: 0, heading: 0, speed: 0, vehicle: null, foot: true, busy: false }; this.hung = new Set(); this.guiding = false;
+    this.ctx = ctx; this.eye = new Eye(ctx); this.things = new Things(ctx); this.card = new Card(ctx); this.leaving = []; this.log = []; this._me = { x: 0, y: 0, z: 0, heading: 0, speed: 0, vehicle: null, foot: true, busy: false }; this.hung = new Set(); this.dark = new WeakMap(); this.guiding = false;
   }
   get s() { return this.ctx.systems; }
   get marks() { return (this._marks ??= new Marks(this.ctx)); }
@@ -64,14 +64,17 @@ export class Town {
   tail(v) { const { length, wheelbase, overhangF } = v.spec.dims; return length - wheelbase / 2 - overhangF; }
   lamps(v, on = true) { if (v?.alive) v.setInput({ lights: on ? { hazard: true } : undefined }); }
 
+  /** Out of sight for three looks one after the other, from edge to edge and beyond. */
+  unseen(v, p) { const n = this.eye.sees(p.x, p.y, p.z, 2.4) || this.eye.sees(p.x, p.y, p.z, 3.2) ? 0 : (this.dark.get(v) ?? 0) + 1; this.dark.set(v, n); return n > 2; }
+
   /** It drives off to somewhere far, and is gone when nobody looks. `d`: a Driver, or null for one that stands and stays until then. */
   off(v, d = null) {
     if (!v?.alive || v === this.s.player.vehicle || v.owner === 'player') return; let t = 0; let next = 0; const { player } = this.s;
-    if (!d && v.owner === 'activities' && !v.driver) { this.leaving.push({ tick: () => { if (!v.alive || v.owner === 'player' || v === player.vehicle) return true; const p = this.pose(v); const m = this.far(p); if (m > 60 && !this.eye.sees(p.x, p.y, p.z, 2.6)) { this.note('out', v.type, p, 2.4); v.despawn(); return true; } return false; } }); return; }
+    if (!d && v.owner === 'activities' && !v.driver) { this.leaving.push({ tick: () => { if (!v.alive || v.owner === 'player' || v === player.vehicle) return true; const p = this.pose(v); const m = this.far(p); if (m > 60 && this.unseen(v, p)) { this.note('out', v.type, p, 2.4); v.despawn(); return true; } return false; } }); return; }
     const driver = d ?? this.driver(v, { ...this.pose(v) }); this.leaving.push({ tick: (h) => {
       if (!v.alive || v === player.vehicle || v.owner === 'player') return true; t += h; next -= h; const p = this.pose(v);
       if (next <= 0 && driver.alive && driver.order === 'idle') { next = 4; const { world } = this.ctx; const m = player.position; let best = null; for (const id of ['meet.station', 'meet.alcabideche_square', 'meet.drop_square', 'meet.deliver_juso', 'meet.sao_pedro_station', 'meet.guincho_dunes', 'meet.monte_view']) { const a = world.anchor(id); if (!a) continue; const l = hyp(a.x - m.x, a.z - m.z) + (id.length * t) % 700; if (hyp(a.x - p.x, a.z - p.z) > 400 && (!best || l < best.l)) best = { x: a.x, z: a.z, l }; } if (best) void driver.driveTo({ x: best.x, z: best.z }, { speed: 50 }); }
-      const l = this.far(p); if (l < 70 || this.eye.sees(p.x, p.y, p.z, 2.6)) return false; this.note('out', v.type, p, 2.4); if (driver.alive) driver.release?.(); v.owner = null; v.despawn(); return true;
+      const l = this.far(p); if (l < 70 || !this.unseen(v, p)) return false; this.note('out', v.type, p, 2.4); if (driver.alive) driver.release?.(); v.owner = null; v.despawn(); return true;
     } });
   }
   /** A thing that lies about until nobody looks. */
@@ -88,7 +91,7 @@ export class Town {
     const drop = () => { if (this.hung.delete(drop)) { off(); if (!small) character.stop({ layer: 'upper', fade: 0.2 }); } }; this.hung.add(drop); return drop;
   }
   /** Something to use. `at` is read every time. @returns {{ remove() }} */
-  use(at, prompt, run, { r = 2.1, when = null, vehicle = false, priority = 2 } = {}) { const position = { get x() { return at.x ?? 1e9; }, get y() { return at.y; }, get z() { return at.z ?? 1e9; } }; return this.s.player.interactables.add({ position, radius: r, height: 3, prompt, onUse: run, vehicle, priority, enabled: when }); }
+  use(at, prompt, run, { r = 2.1, when = null, vehicle = false, facing = false, priority = 2 } = {}) { const position = { get x() { return at.x ?? 1e9; }, get y() { return at.y; }, get z() { return at.z ?? 1e9; } }; return this.s.player.interactables.add({ position, radius: r, height: 3, prompt, onUse: run, vehicle, facing, priority, enabled: when }); }
 
   // ---- words, money, map --------------------------------------------------------------------------------
 

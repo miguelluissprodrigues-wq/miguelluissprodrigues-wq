@@ -859,7 +859,7 @@ export default function create(ctx) {
         if (armed) return;
         for (const o of officers) {
           const d = hyp(o.x - x, o.z - z);
-          if (o.down || d > 1.7 || Math.abs(wrap(Math.atan2(o.x - x, z - o.z) - heading)) > 0.9) continue;
+          if (o.down || d > 1.7 || (meter < 0.05 && Math.abs(wrap(Math.atan2(o.x - x, z - o.z) - heading)) > 0.9)) continue;      // whoever holds him is met from any side
           heat.add('officerPunch', { x: o.x, z: o.z });
           meter = Math.max(0, meter - POLICE.grab.shove);
           o.stagger({ x: (o.x - x) / (d || 1), z: (o.z - z) / (d || 1) }, POLICE.grab.reel);

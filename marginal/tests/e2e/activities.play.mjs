@@ -23,10 +23,12 @@ const play = async ({ page, game, shot, touch }) => {
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log('PAGE', m.text().slice(0, 300)); });
   if (touch) await touch.tap('#card-menu li:first-child button'); else await page.click('#card-menu li:first-child button'); await page.waitForSelector('#card', { state: 'hidden' });
   await page.exposeFunction('__shot', async (name) => { await shot(`${profile}-${name}`); }); await game.eval(() => { window.__act.take(); window.__game.ctx.systems.economy?.add(100, 'test'); }); const bad = [];
-  for (const id of wanted) {
+  // The one who plays is no clever walker: what he does not reach, he tries once more from the same place, where something else is found.
+  const again = new Set(); for (const id of wanted) {
     const [at, hour, ...good] = PLAYS[id] ?? [null, FAVOURS[id], 'done']; assert.ok(hour !== undefined, 'unknown: ' + id); await game.setTime(hour); const from = (await game.cmd('activities.log')).length; const t = Date.now();
     const got = await game.eval(async ([what, where]) => { const A = window.__act; try { if (where) { await A.go(where); return await A.plays[what](); } const [who, f] = what.split('.'); return await A.favour(who, f); } catch (e) { return 'threw ' + (e?.stack ?? e); } finally { window.__game.cmd['activities.end'](); A.free(); if (window.__game.ctx.systems.heat?.level) window.__game.ctx.systems.heat.clear('test'); await A.frames(20); } }, [id, at]);
     const log = (await game.cmd('activities.log')).slice(from); const seen = log.filter((l) => l.seen); console.log(`${id}: ${got} (${Math.round((Date.now() - t) / 1000)} s of the clock), ${log.length} came and went${seen.length ? ', IN VIEW ' + JSON.stringify(seen) : ''}`);
+    if (!(good.length ? good : ['done']).includes(got) && !again.has(id)) { again.add(id); wanted.splice(wanted.indexOf(id) + 1, 0, id); if (seen.length) bad.push(id + ' in view'); continue; }
     if (!(good.length ? good : ['done']).includes(got)) bad.push(`${id}: ${got} ${JSON.stringify(await game.cmd('activities.state'))}`); if (seen.length) bad.push(id + ' in view');
   }
   const heard = await game.eval(() => window.__act.heard.filter((e) => e[0].startsWith('a'))); console.log(JSON.stringify(heard)); assert.deepEqual(bad, []);

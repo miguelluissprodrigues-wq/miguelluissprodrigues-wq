@@ -26,3 +26,46 @@ export function hash32(a, b, c, d, e, f) {
   h = Math.imul(h, 0xc2b2ae35);
   return (h ^ (h >>> 16)) >>> 0;
 }
+
+/**
+ * `hash32(a, b, c, d)` into `HASH[0]`. A number of 32 bits that a function returns is an object for the garbage collector wherever the compiler does not
+ * build the one function into the other; the loops that plant ask for thousands of them a frame.
+ */
+export const HASH = new Uint32Array(1);
+export function hashOf4(a, b, c, d) {
+  let h = mix(0x9747b28c, a | 0);
+  h = mix(h, b | 0);
+  h = mix(h, c | 0);
+  h = mix(h, d | 0);
+  h ^= 16;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  HASH[0] = h ^ (h >>> 16);
+}
+
+/** `hash32(a, b, c)` into `HASH[0]`. */
+export function hashOf3(a, b, c) {
+  let h = mix(0x9747b28c, a | 0);
+  h = mix(h, b | 0);
+  h = mix(h, c | 0);
+  h ^= 12;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  HASH[0] = h ^ (h >>> 16);
+}
+
+/** `hash32(a, b)` into `HASH[0]`. */
+export function hashOf2(a, b) {
+  let h = mix(0x9747b28c, a | 0);
+  h = mix(h, b | 0);
+  h ^= 8;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  HASH[0] = h ^ (h >>> 16);
+}

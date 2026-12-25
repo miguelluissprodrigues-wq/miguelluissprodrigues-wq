@@ -4,7 +4,8 @@
  * paving between the two ribbons of an island platform too, is in `../data/platforms.js`. Three-free.
  */
 import { buildKerbMesh } from '../data/index.js';
-import { mitres } from '../data/meshbuilder.js';
+import { hypot, temp } from '../data/arena.js';
+import { MeshBuilder, mitres } from '../data/meshbuilder.js';
 import { pavingUnder, railDistance } from '../data/platforms.js';
 import { follow } from './barriers.js';
 import { paint } from './marks.js';
@@ -32,6 +33,16 @@ const bearing = (dx, dz) => Math.round((((Math.atan2(dz, dx) + Math.PI) % Math.P
  * with a kerb stone on the top whose arris is worn round, and a face at the back, where the ground is 12 cm lower.
  */
 export function* buildKerbs(out, world, data, i0, i1, stone) {
+  const lent = meshes.pop() || new MeshBuilder();
+  try {
+    yield* kerbSteps(out, world, data, i0, i1, stone, lent);
+  } finally {
+    meshes.push(lent);
+  }
+}
+const meshes = [];                                  // one a job
+
+function* kerbSteps(out, world, data, i0, i1, stone, lent) {
   const { kerbs } = data;
   for (let from = i0; from < i1;) {
     // One paving class at a time.
@@ -39,7 +50,7 @@ export function* buildKerbs(out, world, data, i0, i1, stone) {
     let to = from + 1;
     while (to < i1 && to - from < CHUNK && pavingUnder(world, kerbs, to) === id) to++;
     yield;
-    const m = buildKerbMesh(window(kerbs, from, to), 0, world);
+    const m = buildKerbMesh(window(kerbs, from, to), 0, world, false, lent);
     from = to;
     yield;
     if (!stone) {
@@ -81,19 +92,22 @@ function* faces(w, { positions: p, normals: n, indices }, g, lower) {
     if (base !== last) {
       if (last >= 0 && k % 96 === 0) yield;
       last = base;
-      const [ax, az, bx, bz] = [p[3 * base], p[3 * base + 2], p[3 * base + 3], p[3 * base + 5]];
-      w.look(CODE.GRANITE, STONE, bearing(bx - ax, bz - az));
+      w.look(CODE.GRANITE, STONE, bearing(p[3 * base + 3] - p[3 * base], p[3 * base + 5] - p[3 * base + 2]));
       first = w.n;
       for (let c = 0; c < 4; c++) {
         const q = 3 * (base + c);
-        w.vertex(p[q], p[q + 1] - (c > 1 ? lower : 0), p[q + 2], n[q], n[q + 1], n[q + 2]);
+        const at = w.point;
+        at[0] = p[q]; at[1] = p[q + 1] - (c > 1 ? lower : 0); at[2] = p[q + 2];
+        at[3] = n[q]; at[4] = n[q + 1]; at[5] = n[q + 2];
+        at[6] = at[7] = 0;
+        w.put(at);
       }
     }
     w.indices.push(first + v);
   }
 }
 
-const ENDS = { corner: new Float64Array(6) };
+const ENDS = { corner: new Float64Array(8), edge: new Float64Array(8) };
 
 /** Triangles of the walking surface, split into the round arris, the stone up to `KERB` metres from the edge, and paving. */
 function* tops(out, { positions: p, normals: n, uvs, indices, groups: { top } }, id) {
@@ -130,6 +144,9 @@ function* tops(out, { positions: p, normals: n, uvs, indices, groups: { top } },
   const w = out.solid;
   const { paved } = out;
   const cx = ENDS.corner;
+  const o = ENDS.edge;
+  cx[6] = o[6] = id;
+  cx[7] = o[7] = 0;
   /** The corner `k` of the mesh, on the way from `a` to `b` where that is `at` metres from the edge, into `cx`; `at` null: `b` itself. */
   const between = (a, b, at) => {
     const t = at === null ? 1 : (at - uvs[2 * a + 1]) / (uvs[2 * b + 1] - uvs[2 * a + 1]);
@@ -147,16 +164,21 @@ function* tops(out, { positions: p, normals: n, uvs, indices, groups: { top } },
     const ny = n[3 * a + 1];
     const nz = n[3 * a + 2] + rz * 0.9 * t;
     const q = Math.hypot(nx, ny, nz);
-    const o = [p[3 * a], p[3 * a + 1] - ARRIS * t, p[3 * a + 2]];
-    to[0] = w.vertex(o[0], o[1], o[2], nx / q, ny / q, nz / q, id);
+    o[0] = p[3 * a];
+    o[1] = p[3 * a + 1] - ARRIS * t;
+    o[2] = p[3 * a + 2];
+    o[3] = nx / q;
+    o[4] = ny / q;
+    o[5] = nz / q;
+    to[0] = w.put(o);
     between(a, b, ARRIS);
-    to[1] = w.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
-    to[2] = w.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
+    to[1] = w.put(cx);
+    to[2] = w.put(cx);
     between(a, b, KERB);
-    to[3] = w.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
-    to[4] = paved.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
+    to[3] = w.put(cx);
+    to[4] = paved.put(cx);
     between(a, b, null);
-    to[5] = paved.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
+    to[5] = paved.put(cx);
   };
   let start = new Int32Array(6);                    // the end of the section before: its vertices are used again
   let stop = new Int32Array(6);
@@ -169,9 +191,10 @@ function* tops(out, { positions: p, normals: n, uvs, indices, groups: { top } },
       // A whole section: three quads side by side.
       const dx = p[3 * e + 6] - p[3 * e];
       const dz = p[3 * e + 8] - p[3 * e + 2];
-      const l = Math.hypot(dx, dz) || 1;
+      const l = hypot(dx, dz) || 1;
       const seed = bearing(dx, dz);
       w.look(CODE.GRANITE, STONE, seed);
+      cx[6] = o[6] = id;                            // another job may have used them since
       if (lastAt !== e || lastSeed !== seed) across(start, e, e + 1, -dz / l, dx / l);
       across(stop, e + 2, e + 3, -dz / l, dx / l);
       for (let q = 0; q < 6; q += 2) {
@@ -200,6 +223,15 @@ function* tops(out, { positions: p, normals: n, uvs, indices, groups: { top } },
   }
 }
 
+const LINE = [0.5, 0.5, 0.5, 0.5];
+function lineOf(a, b, c, d) {
+  LINE[0] = a;
+  LINE[1] = b;
+  LINE[2] = c;
+  LINE[3] = d;
+  return LINE;
+}
+
 /** Two rows of setts on the carriageway beside kerb i, in a decal writer, where that is a road. Generator. */
 export function* buildGutter(w, world, kerbs, i) {
   const a = kerbs.vertStart[i];
@@ -208,26 +240,36 @@ export function* buildGutter(w, world, kerbs, i) {
   const m = mitres(pts, last > 4 && pts[0] === pts[last] && pts[1] === pts[last + 1]);
   const { surface } = world.classes;
   for (let v = 0; v < last; v += 2) {
-    const [x0, z0, x1, z1] = [pts[v], pts[v + 1], pts[v + 2], pts[v + 3]];
-    const l = Math.hypot(x1 - x0, z1 - z0);
+    const x0 = pts[v];
+    const z0 = pts[v + 1];
+    const x1 = pts[v + 2];
+    const z1 = pts[v + 3];
+    const l = hypot(x1 - x0, z1 - z0);
     yield;
+    temp.reset();
     if (l < 0.05) continue;
-    const [dx, dz] = [(x1 - x0) / l, (z1 - z0) / l];
+    const dx = (x1 - x0) / l;
+    const dz = (z1 - z0) / l;
     if (surface[world.surfaceAt((x0 + x1) / 2 - dz * 0.6, (z0 + z1) / 2 + dx * 0.6)].family !== 'road') continue;
     w.look(CODE.GUTTER, SETTS, bearing(dx, dz));
     w.frame = { x: x0 - (dz * GUTTER) / 2, z: z0 + (dx * GUTTER) / 2, dx, dz, d0: OPEN, d1: Infinity, half: GUTTER / 2 };
-    const line = follow(world, [x0, z0, x1, z1], 4, 0.012);
+    const line = follow(world, lineOf(x0, z0, x1, z1), 4, 0.012);
+    const { point } = w;
+    point[6] = point[7] = 0;
     let a0 = -1;
     let b0 = -1;
     for (let k = 0; k < line.length; k += 2) {
       const x = line[k];
       const z = line[k + 1];
-      const t = Math.hypot(x - x0, z - z0) / l;
+      const t = hypot(x - x0, z - z0) / l;
       const mx = x + (m[v] + (m[v + 2] - m[v]) * t) * GUTTER;
       const mz = z + (m[v + 1] + (m[v + 3] - m[v + 1]) * t) * GUTTER;
       world.normalAt(x, z, normal);
-      const a1 = w.vertex(x, world.heightAt(x, z) + 0.02, z, normal[0], normal[1], normal[2]);
-      const b1 = w.vertex(mx, world.heightAt(mx, mz) + 0.02, mz, normal[0], normal[1], normal[2]);
+      for (let c = 0; c < 3; c++) point[3 + c] = normal[c];
+      point[0] = x; point[1] = world.heightAt(x, z) + 0.02; point[2] = z;
+      const a1 = w.put(point);
+      point[0] = mx; point[1] = world.heightAt(mx, mz) + 0.02; point[2] = mz;
+      const b1 = w.put(point);
       if (k) {
         w.triangle(a0, b1, a1);
         w.triangle(a0, b0, b1);
@@ -247,6 +289,7 @@ export function* buildTactile(w, world, kerbs, i) {
     const [x0, z0, x1, z1] = [kerbs.xz[2 * v], kerbs.xz[2 * v + 1], kerbs.xz[2 * v + 2], kerbs.xz[2 * v + 3]];
     const l = Math.hypot(x1 - x0, z1 - z0);
     yield;
+    temp.reset();
     if (l < 0.5 || railDistance(world, (x0 + x1) / 2, (z0 + z1) / 2, 4) >= 4) continue;
     const [nx, nz] = [(z1 - z0) / l, -(x1 - x0) / l];   // left: towards the platform
     const at = (x, z, o) => [x + nx * o, z + nz * o];

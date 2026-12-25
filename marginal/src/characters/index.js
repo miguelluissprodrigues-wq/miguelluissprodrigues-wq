@@ -200,6 +200,8 @@ export default function create(ctx) {
       /** Height in metres, 1.50–1.95. */
       this.height = this.skel.height;
       this.preset = preset; this.seed = seed; this.hero = hero;
+      /** m by which whoever moves the player draws him beside the place his body gives, as of the last frame: his feet are kept with it. */
+      this.nudge = { x: 0, z: 0 };
       this.anim = new Animator(this.skel, this.person);
       this.object3D = new Group();
       this.object3D.name = 'character.' + preset;
@@ -364,7 +366,7 @@ export default function create(ctx) {
       const { floors } = this.anim;                            // measured close by only; elsewhere nobody keeps the last kerb under a foot
       if (this.lod !== NEAR || !(this.hero || this.distance < 9)) floors[0] = floors[1] = 0;
       else if (dt > 0 && !this.anim.frozen && (this.hero || (tick + this.slot) % 8 === 0)) this.footing();
-      if (this.hero) { const o = this.object3D; if (o.parent === root && this.lod !== FAR && this.lod !== HIDDEN) this.anim.stand(o.position.x, o.position.z, -2 * Math.atan2(o.quaternion.y, o.quaternion.w)); else if (o.parent === root || !this.anim.feet) this.anim.stand(NaN); else this.anim.feet.lost = true; }
+      if (this.hero) { const o = this.object3D; if (o.parent === root && this.lod !== FAR && this.lod !== HIDDEN) this.anim.stand(o.position.x + this.nudge.x, o.position.z + this.nudge.z, -2 * Math.atan2(o.quaternion.y, o.quaternion.w)); else if (o.parent === root || !this.anim.feet) this.anim.stand(NaN); else this.anim.feet.lost = true; }
       const dirty = this.anim.advance(dt);
       this.wait -= dt;
       if (!dirty) return;

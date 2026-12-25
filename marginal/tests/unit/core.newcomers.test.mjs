@@ -14,7 +14,7 @@ function stage() {
   const renderer = {
     properties, info: { programs }, target: 'x', getRenderTarget: () => renderer.target, setRenderTarget: (t) => { renderer.target = t; },
     compileAsync(own) {
-      own.traverse((o) => { const { kind } = o.material.userData; if (!programs.includes(kind)) programs.push(kind); properties.get(o.material).currentProgram = kind; });
+      own.traverse((o) => { const { kind } = o.material.userData; if (!programs.includes(kind)) programs.push(kind); Object.assign(properties.get(o.material), { currentProgram: kind, batching: false, instancing: o.isInstancedMesh === true, instancingColor: false, skinning: false }); });
       return new Promise((resolve) => { open.push(resolve); });
     },
   };
@@ -49,6 +49,10 @@ test('a new program is made before its mesh is seen; a known one costs no wait',
   await finish();
   assert.equal(c.layers.mask, 1);
   assert.equal(n.count, 2);
+  b.material.userData.kind = 'many walls';             // the same material on another kind of object is another program
+  const many = new InstancedMesh(geometry, b.material, 3);
+  house.add(many);
+  assert.equal(many.layers.mask, 0);
 });
 
 test('what is put together outside the scene is looked at when it goes in', () => {

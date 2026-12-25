@@ -305,20 +305,24 @@ export class PropMeshes {
       if (out) continue;
       const slot = d2 + dy * dy < near2 ? pool.near : pool.far;
       if (!slot) continue;
-      this._write(slot, m, data, o, x, y, z, d2, live);
-      if (pool.glass && slot === pool.near) this._write(pool.glass, m, data, o, x, y, z, d2, live);
+      this._write(slot, m, data, o, d2 < 160000, live);
+      if (pool.glass && slot === pool.near) this._write(pool.glass, m, data, o, d2 < 160000, live);
     }
   }
 
-  _write(slot, m, data, o, x, y, z, d2, live) {
+  /** Thing `o` of the numbers of a block into the next place of a slot; `close`: within 400 m, where the water moves it. */
+  _write(slot, m, data, o, close, live) {
     const i = slot.n++;
     if (i >= slot.capacity) return;
     const a = slot.mesh.instanceMatrix.array;
     const k = 16 * i;
+    const x = data[o];
+    const y = data[o + 1];
+    const z = data[o + 2];
     const s = data[o + 3];
     const c = data[o + 4];
     // Heading h: rotation about y by −h.
-    const afloat = m.float && live.water && d2 < 160000;
+    const afloat = m.float && live.water && close;
     if (afloat || a[k + 12] !== x || a[k + 13] !== y || a[k + 14] !== z || a[k + 10] !== c || a[k + 2] !== s || a[k + 1]) {
       slot.moved = true;
       a[k] = c;
@@ -437,30 +441,36 @@ export class PropMeshes {
 
 /** Boxes that stand for prop shadows, into a `shadow` writer. */
 export function castProp(w, model, x, y, z, heading) {
-  const [s, c] = [Math.sin(heading), Math.cos(heading)];
-  for (const [bx, by, bz, sx, sy, sz] of MODELS[model].shadow) {
-    const at = (i, j, k) => {
-      const lx = bx + (i * sx) / 2;
-      const lz = bz + (k * sz) / 2;
-      return w.raw(x + c * lx - s * lz, y + by + (j * sy) / 2, z + s * lx + c * lz);
-    };
-    const v = [];
-    for (const j of [-1, 1]) for (const [i, k] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) v.push(at(i, j, k));
-    const quad = (a, b, d, e) => w.indices.push(v[a], v[b], v[d], v[a], v[d], v[e]);
+  const s = Math.sin(heading);
+  const c = Math.cos(heading);
+  const boxes = MODELS[model].shadow;
+  for (let b = 0; b < boxes.length; b++) {
+    const [bx, by, bz, sx, sy, sz] = boxes[b];
+    const v = w.n;                                  // corners 0 to 3 round the foot, 4 to 7 round the top
+    for (let k = 0; k < 8; k++) {
+      const lx = bx + ((((k + 1) & 2) ? 1 : -1) * sx) / 2;
+      const lz = bz + ((k & 2 ? 1 : -1) * sz) / 2;
+      SPOT[0] = x + c * lx - s * lz;
+      SPOT[1] = y + by + ((k > 3 ? 1 : -1) * sy) / 2;
+      SPOT[2] = z + s * lx + c * lz;
+      w.bare(SPOT);
+    }
     // Slender things need two crossing blades, not a box.
     if (sx < 0.3 && sz < 0.3) {
-      quad(0, 2, 6, 4);
-      quad(1, 3, 7, 5);
+      shadowQuad(w, v, 0, 2, 6, 4);
+      shadowQuad(w, v, 1, 3, 7, 5);
       continue;
     }
     if (sy > OWN_SHADOW) {
-      quad(0, 1, 5, 4);
-      quad(1, 2, 6, 5);
-      quad(2, 3, 7, 6);
-      quad(3, 0, 4, 7);
+      shadowQuad(w, v, 0, 1, 5, 4);
+      shadowQuad(w, v, 1, 2, 6, 5);
+      shadowQuad(w, v, 2, 3, 7, 6);
+      shadowQuad(w, v, 3, 0, 4, 7);
     }
-    quad(4, 5, 6, 7);
+    shadowQuad(w, v, 4, 5, 6, 7);
   }
 }
+const SPOT = [0.5, 0.5, 0.5];
+const shadowQuad = (w, v, a, b, d, e) => w.indices.push(v + a, v + b, v + d, v + a, v + d, v + e);
 
 export { lampTint };

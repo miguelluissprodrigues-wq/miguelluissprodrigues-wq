@@ -34,7 +34,7 @@ precision highp sampler3D;
 uniform int uDetail;                                 // 0…2: how many of the finer layers are read
 uniform sampler3D uAir, uHaze;
 uniform sampler2D uNoise;
-uniform vec3 uSunDir, uMoonDir, uSunColor, uFogColor, uCamPos;
+uniform vec3 uSunDir, uMoonDir, uSunColor, uDomeHaze, uCamPos;
 uniform float uSunCoord, uLevel, uDisc, uMoonDisc, uGrey, uHazeTop, uPixel, uDither, uDepth;
 uniform float uCumulus, uCirrus, uLid, uBank;
 uniform vec3 uNightSky, uCloudLight, uCloudShade, uLidColor, uGround;
@@ -118,7 +118,7 @@ vec4 cumulus(vec3 d, float cosSun) {
   float silver = pow(max(cosSun, 0.0), 10.0) * (1.0 - a * 0.7);
   vec3 c = (uCloudLight * heap.r * (1.15 + 1.9 * silver) + uCloudShade * heap.g * 1.05) * k;
   // Air in front of the far ones.
-  c = mix(c, uFogColor * a, 1.0 - exp(-t * 0.000022));
+  c = mix(c, uDomeHaze * a, 1.0 - exp(-t * 0.000022));
   return vec4(c, 1.0 - a);
 }
 
@@ -214,7 +214,7 @@ void main() {
     veil = max(veil, uBank * mix(0.72, 1.0, bank));
   }
   if (d.y <= 0.0) veil = 1.0;
-  c = mix(c, uFogColor + gfxHazeSun(d), veil);
+  c = mix(c, uDomeHaze + gfxHazeSun(d), veil);
   through *= 1.0 - veil;
 
 #ifdef CAPTURE
@@ -223,7 +223,7 @@ void main() {
   int one = int(turn) % ${SKYLINE};
   float line = mix(uSkyline[one], uSkyline[(one + 1) % ${SKYLINE}], fract(turn));
   float soft = uPixel * 0.75;
-  c = mix(c, mix(uGround * 1.25, uFogColor, 0.3), step(0.0005, line) * (1.0 - smoothstep(line - soft, line + soft, d.y)));
+  c = mix(c, mix(uGround * 1.25, uDomeHaze, 0.3), step(0.0005, line) * (1.0 - smoothstep(line - soft, line + soft, d.y)));
   c = mix(c, uGround, 1.0 - smoothstep(-0.02 - soft, soft - 0.02, d.y));
   gl_FragColor = vec4(c, 1.0);
 #else
@@ -290,7 +290,7 @@ export class Dome {
     this.uniforms = {
       uAir: u(this._air), uHaze: u(this._haze), uNoise: u(picture),
       uSunDir: shared.uSunDir, uMoonDir: shared.uMoonDir, uSunColor: shared.uSunColor,
-      uFogColor: shared.uFogColor, uCamPos: shared.uCamPos,
+      uDomeHaze: shared.uFogColor, uCamPos: shared.uCamPos,
       uSunCoord: u(0), uLevel: u(1), uDisc: u(1), uMoonDisc: u(0), uGrey: u(0), uHazeTop: u(0.03),
       uPixel: u(0.001), uDither: u(0), uDepth: u(1.3),
       uDetail: u(2), uCumulus: u(0), uCirrus: u(0), uLid: u(0), uBank: u(0),
@@ -309,12 +309,12 @@ export class Dome {
       forceSinglePass: true,
     });
     /**
-     * Its own values where the cube needs others: pixel size, and a haze that does not follow the camera.
+     * Its own values where the cube needs others: pixel size, and a haze that does not follow the camera (hence its name: `uFogColor` is the same in every shader).
      */
     this._captureHaze = u(new Vector3());
     this._captureMaterial = new ShaderMaterial({
       ...common, defines: { CAPTURE: 1 }, blending: NoBlending, depthTest: false, toneMapped: false,
-      uniforms: { ...this.uniforms, uPixel: u(1 / 32), uFogColor: this._captureHaze, uSkyline: u(new Float32Array(SKYLINE)) },
+      uniforms: { ...this.uniforms, uPixel: u(1 / 32), uDomeHaze: this._captureHaze, uSkyline: u(new Float32Array(SKYLINE)) },
     });
     const { TERRAIN } = gfx.layers;
     this.sky = new Mesh(this._triangle, this.material);

@@ -71,14 +71,14 @@ export const VERBS = {
   /** Out of the vehicle he sits in. */
   leave: { args: {}, create: (o, run) => ({ tick: () => !run.stage.me().vehicle, skip: () => run.stage.unseat() }) },
 
-  /** Bring the vehicle he drives to a stand, anywhere, for so many seconds. */
+  /** Bring the vehicle he drives to a stand, anywhere, for so many seconds; `show`: an arrow over somebody he should look at meanwhile. */
   halt: {
-    args: { vehicle: 'vehicle!', seconds: 'number' },
+    args: { vehicle: 'vehicle!', seconds: 'number', show: 'actor' },
     create(o, run) {
       const s = {}; let t = 0;
       return {
         tick(h) { const v = needs(o, run, s); t = v && Math.abs(v.state.speed) < STILL ? t + h : 0; return t >= (o.seconds ?? 1); },
-        target: () => (s.out ? toVehicle(o, run) : null), hud: () => (s.out ? back(o, run) : null), skip() {},
+        target: () => { if (s.out) return toVehicle(o, run); if (!o.show) return null; const { x, y, z } = run.stage.actor(o.show); return { x, y, z, r: 1.2, over: true, straight: true }; }, hud: () => (s.out ? back(o, run) : null), skip() {},
       };
     },
   },
@@ -129,17 +129,18 @@ export const VERBS = {
   handover: {
     args: { vehicle: 'vehicle!', with: 'actor!', to: 'spot!', r: 'number', seconds: 'number', lines: 'lines' },
     create(o, run) {
-      const { stage } = run; const s = {}; const at = stage.spot(o.to); const r = o.r ?? 16; const all = o.seconds ?? 2.5; let t = 0; let said = false; let sent = false;
+      const { stage } = run; const s = {}; const at = stage.spot(o.to); const r = o.r ?? 16; const all = o.seconds ?? 2.5; let t = 0; let wait = 0; let said = false; let sent = false;
       return {
         tick(h) {
           const v = needs(o, run, s); if (!v) return false;
           const there = dist(stage.whereis(o.vehicle), at) < r;
-          if (!there || Math.abs(v.state.speed) > STILL) { t = 0; if (sent && !there) { sent = false; stage.send(o.with, null); } return false; }
+          if (!there || Math.abs(v.state.speed) > STILL) { t = wait = 0; if (sent && !there) { sent = false; stage.send(o.with, null); } return false; }
           if (!sent) { sent = true; stage.send(o.with, stage.back(o.vehicle)); }
           if (!said) { said = true; if (o.lines) run.say(o.lines); }
-          t += h;
-          if (t >= all && t - h < all) stage.sound('thump', stage.me());
-          return t >= all;
+          // Whoever takes it has to be there; somebody who finds no way is not waited for longer than eight seconds.
+          t = Math.min(t + h, all); wait += h; const who = stage.actor(o.with); const b = stage.back(o.vehicle);
+          if (t < all || (who && b && dist(who, b) > 2.6 && wait < 8)) return false;
+          stage.sound('thump', stage.me()); return true;
         },
         target: () => (s.out ? toVehicle(o, run) : { ...at, r }),
         hud: () => (s.out ? back(o, run) : t > 0 ? { text: 'missions.do.handing', meter: { label: 'missions.meter.handing', value: clamp01(t / all) } } : null),
@@ -294,7 +295,7 @@ export const VERBS = {
       return {
         tick(h) {
           const me = stage.me(); let most = 0;
-          for (const g of guards) most = Math.max(most, sees(g, me, (a, b) => stage.clear(a, b)));
+          for (const g of guards) most = Math.max(most, sees(g, me, (a, b) => stage.sight(a, b)));
           alarm = most > 0 ? Math.min(alarm + most * h, 1) : Math.max(alarm - h * 0.3, 0);
           if (alarm >= 1) { run.fail(o.fail ?? 'missions.fail.seen'); return false; }
           return !me.vehicle && dist(me, at) < (o.r ?? 1.8);

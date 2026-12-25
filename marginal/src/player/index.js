@@ -6,7 +6,8 @@
  * Events emitted: `player:spawn enterVehicle exitVehicle zone street state hurt down respawn heal knockdown attack prompt land alarm`,
  *   `crime` (`carTheft`, `carjack`), `vehicle:impact` (when a vehicle hits him).
  * Events consumed: `game:ready`, `game:teleport`, `vehicle:impact`, `vehicle:despawn`, `input:device`, `i18n:change`, `contact:start` of physics.
- * Owns the input base context, the camera and the subject. No quality knobs; on Low the driver of a closed car is not drawn.
+ * Owns the input base context, the camera and the subject. Setting: `drive.assist` (default true). Knob: `vehicles.light` (lamps.js); on Low the driver of a closed car
+ * is drawn only while he fires out of its window.
  */
 import { Quaternion } from 'three';
 import { VEHICLE_NAMES } from '../content/names.js';
@@ -15,6 +16,7 @@ import { CameraRig, FOOT_VIEWS, VEHICLE_VIEWS } from './cameras.js';
 import { SteerAssist, driveInput, freeSpot, standHeight } from './drive.js';
 import { Evicted } from './evicted.js';
 import { Interactables } from './interact.js';
+import { lampKnob } from './lamps.js';
 import { Whereabouts } from './places.js';
 import { STRINGS } from './strings.js';
 import { angleTo, boxOf, clamp, headingOf, headingOfQuat, toLocal, toWorld, upOf } from './util.js';
@@ -190,7 +192,8 @@ export default function create(ctx) {
     cabin.sit(vehicle);
   }
 
-  const canSee = (v) => ctx.config.quality !== 'low' || v.spec.wheels < 4 || v.spec.class === 'classic';
+  let leaning = false;
+  const canSee = (v) => leaning || ctx.config.quality !== 'low' || v.spec.wheels < 4 || v.spec.class === 'classic';
 
   function claim(vehicle) {
     ctx.systems.traffic?.release(vehicle);
@@ -238,7 +241,7 @@ export default function create(ctx) {
 
   /** Give the wheel away; the vehicle stays his until he takes another. */
   function release(vehicle) {
-    const drove = car === vehicle;
+    const drove = car === vehicle; leaning = false;
     if (drove) car = null;
     if (vehicle.alive) {
       vehicle.driver = null;
@@ -350,7 +353,7 @@ export default function create(ctx) {
     // ---- what the player wants
     if (active()) {
       driveInput(input, v.state.speed, drive);
-      if (input.device === 'kbm' && v.spec.wheels > 2) {
+      if (input.device === 'kbm' && v.spec.wheels > 2 && ctx.config.get('drive.assist', true) !== false) {
         const f = vel.x * Math.sin(h0) - vel.z * Math.cos(h0); const s = vel.x * Math.cos(h0) + vel.z * Math.sin(h0);
         drive.steer = assist.tick(drive.steer, f > 3 ? Math.atan2(s, f) : 0, v.state.speed, drive.handbrake > 0, h);
       }
@@ -603,6 +606,7 @@ export default function create(ctx) {
     } else {
       stroke = '';
       if (walker.phase === 'ground' && !down) who.setLocomotion(walker.speed, walker.turn);
+      who.setCrouch?.(command.crouch && walker.phase === 'ground' && !down && !cabin.busy ? 1 : 0);
       o.position.y += walker.liftBefore + (walker.lift - walker.liftBefore) * ctx.time.alpha;
     }
     if (armed && subject.aiming !== gun) { gun = subject.aiming; if (gun) who.play('aim', { layer: 'upper', fade: 0.15 }); else who.stop({ layer: 'upper', fade: 0.2 }); }
@@ -848,11 +852,17 @@ export default function create(ctx) {
      * aims, and that `attack` is left to `player:attack`.
      */
     setArmed(weapon) { armed = weapon || null; if (!armed && gun) { gun = false; who?.stop({ layer: 'upper' }); } },
-    /** Where the player looks: `{ origin, dir, yaw, pitch }`, for shots. */
-    aim() {
-      const p = ctx.camera.position; const cp = Math.cos(rig.pitch); const yaw = sightYaw();
-      return { origin: { x: p.x, y: p.y, z: p.z }, dir: { x: Math.sin(yaw) * cp, y: Math.sin(rig.pitch), z: -Math.cos(yaw) * cp }, yaw, pitch: rig.pitch };
+    /**
+     * Where the player looks, for shots. @param {object} [out] to reuse, by whoever asks every frame
+     * @returns {{ origin: { x, y, z }, dir: { x, y, z }, yaw: number, pitch: number }} `out`
+     */
+    aim(out = {}) {
+      const { origin = out.origin = {}, dir = out.dir = {} } = out; const p = ctx.camera.position; const cp = Math.cos(rig.pitch); const yaw = sightYaw();
+      origin.x = p.x; origin.y = p.y; origin.z = p.z; dir.x = Math.sin(yaw) * cp; dir.y = Math.sin(rig.pitch); dir.z = -Math.cos(yaw) * cp;
+      out.yaw = yaw; out.pitch = rig.pitch; return out;
     },
+    /** `combat` says that he holds a weapon out of the window: then he is drawn on Low, too. */
+    leanOut(on) { leaning = Boolean(on); },
     /** Read or choose the cameras: `view({ foot: 'near' | 'wide' | 'first', vehicle: 'chase' | 'close' | 'bonnet' | 'cinema' })`. */
     view(o = {}) {
       if (o.foot !== undefined) { const i = FOOT_VIEWS.indexOf(o.foot); if (i < 0) throw new RangeError('player.view: ' + o.foot); rig.foot = i; }
@@ -868,7 +878,11 @@ export default function create(ctx) {
       ctx.i18n?.register('player', STRINGS);
       const { characters } = ctx.systems;
       if (characters) who = characters.create({ preset: 'tico', seed: 1 });
-      if (ctx.gfx) ({ cockpitOf } = await import('../vehicles/visual/index.js'));
+      if (ctx.gfx) {
+        const visual = await import('../vehicles/visual/index.js');
+        ({ cockpitOf } = visual);
+        if (ctx.gfx.knobs) offs.push(lampKnob(ctx, visual.VEHICLE_KNOBS));
+      }
       walker = new Walker({ physics, world, seaAt, height: who?.height ?? 1.75, entity: player });
       cabin = new Cabin({
         physics, world, walker, vehicles: () => vehicles, who: () => who, home: () => ctx.systems.characters.root, cockpitOf: (type) => cockpitOf(type), locked: isLocked,

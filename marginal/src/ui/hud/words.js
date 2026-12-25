@@ -113,6 +113,12 @@ export class Notes {
     if (this.queue.length > 12) this.queue.shift();
   }
 
+  /** Take back what was added with this `from`: it no longer holds. */
+  drop(from) {
+    this.queue = this.queue.filter((n) => n.from !== from);
+    for (const n of this.shown) if (n.note.from === from) n.left = Math.min(n.left, OUT);
+  }
+
   /** How many fit now. */
   _most() {
     if (!this.room) return MOST;

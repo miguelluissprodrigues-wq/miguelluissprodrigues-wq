@@ -150,11 +150,13 @@ export const POLICE = {
   grab: { reach: 1.35, seconds: 0.9, loose: 4.6 },            // on foot: m, s, m/s of the player at which he tears himself away
   surrender: { still: 0.5, seconds: 1.4, calm: 1 },           // m/s, s until his hands go up, m/s below which nobody fires at one with empty hands
   baton: { reach: 1.5, every: 1.5, harm: [0, 0, 6, 9, 11, 11], leaves: 12 },
-  fire: { from: 6, to: 38, every: 1.6, stance: 0.55 },        // m, m, s, s that he stands for a shot
+  fire: { from: 6, to: 38, every: 1.6, stance: 0.55, apart: 11 },   // m, m, s, s that he stands for a shot; m at which they stop before one with a gun in his hand
   officer: { walk: 1.5, run: 5.7, height: 1.78, back: 14, forget: 70 },
   pit: { from: 9, to: 24 },                                   // m/s
   block: { ahead: [130, 330], gap: 3.9, room: 14, most: 18.5, keep: 130, life: 55 },   // m; `most`: widest road they can close
   spikes: { grip: 0.62, top: 0.6 },
+  lamps: 50,                                                  // m: by night only the nearest with a siren has his head lamps on within this
+  searchlight: 3200,                                          // cd at night, seen from 46 m
   warm: { follow: 2.5, known: 0.7 },                          // s after they lost him: so long they follow the way he took, and so long they still know it
   crumbs: { step: 2.5, count: 160, reach: 13 },
   look: 6,                                                    // ticks between two looks of one unit

@@ -5,7 +5,7 @@
 import { B, BIND_ARM } from '../skeleton.js';
 import { Builder, LAYERS, PATTERNS, clamp, gauss, lerp, linear, mixHex, smooth } from './builder.js';
 import { Frame, HIPS_LOW, legsOf, shell, sleeves, torso } from './body.js';
-import { HeadShape, ball, buildBeard, buildFace, buildHair, buildHead, hairCover } from './head.js';
+import { HeadShape, ball, buildBeard, buildFace, buildHair, buildHead, coversEars, hairCover, styleOf } from './head.js';
 import { buildGlasses, buildHat, hatCover } from './hats.js';
 import { buildFoot, buildHand } from './limbs.js';
 
@@ -27,6 +27,8 @@ const cloth = (g, extra) => ({
 });
 const like = (m, extra) => ({ ...m, ...extra, packed: null });
 const darker = (m, k = 0.25) => like(m, { color: mixHex(m.color, 0x0C0C10, k), tint: mixHex(m.tint ?? m.color, 0x0C0C10, k) });
+/** The same cloth where it is stiff and lies smooth: collars, lapels, bands. */
+const flat = (m) => like(m, { hang: 0, crease: 0.1 });
 const plain = (color, rough = 0.8, layer = null) => ({ color, rough, layer });
 const leather = (color, rough = 0.42) => ({ color, rough, layer: 'leather' });
 /** Bump of a neckline: 1 in front, falling off to `w` degrees on either side. */
@@ -77,10 +79,13 @@ export function* personSteps(person, skel, detail = 1) {
   const below = bottom.kind === 'trunks' ? { mat: cloth(bottom), off: 0.003 } : skirted ? { mat: darker(botMat, 0.3), off: 0.002 }
     : { mat: botMat, off: bottom.kind === 'leggings' ? 0.0025 : bottom.kind === 'shorts' ? 0.011 : cutB.off };
   const hangs = { tank: 0.9, knit: 0.9, shirt: 0.86 }[top.kind] ?? 0.876;                    // lower edge of a top that hangs out
-  const covered = coat ? (hh, d) => hh > 0.88 && d > edge(hh) + 16 : !tucked && !bareWaist ? (hh) => hh > hangs + 0.01 : null;   // under the coat, under a shirt that hangs out
-  const lower = [{ to: waist, ...below }];
-  if (belt && (tucked || coat) && !skirted) lower.push({ to: waist + (duty ? 0.045 : 0.032), mat: duty ? plain(0x141518, 0.55, 'webbing') : leather(belt.color ?? 0x3F2A1E), off: below.off + (duty ? 0.008 : 0.0045) });
-  const seat = torso(b, f, { parts: lower, end: lower[lower.length - 1].to, hidden: skirted ? () => true : covered });
+  const coatLow = { blazer: 0.79, overshirt: 0.835, cardigan: 0.84 }[coat?.kind];
+  /** Lower edge of what hangs over the trousers: they go on 4 cm under it, and are left out above that. */
+  const hem = vest ? 0.905 : zipped ? (over.kind === 'parka' ? 0.78 : 0.925) : coat ? coatLow : !tucked && !bareWaist ? hangs : null;
+  const covered = hem === null ? null : coat ? (hh, d, lo) => lo > Math.max(0.88, hem + 0.04) && d > Math.max(edge(lo), edge(2 * hh - lo)) + 16 : (hh, d, lo) => lo > hem + 0.04;
+  const lower = [{ to: waist, ...below, under: hem !== null && !coat ? hem : 0 }]; const belted = belt && (coat || (tucked && hem === null)) && !skirted;
+  if (belted) lower.push({ to: waist + (duty ? 0.045 : 0.032), mat: duty ? plain(0x141518, 0.55, 'webbing') : leather(belt.color ?? 0x3F2A1E), off: below.off + (duty ? 0.008 : 0.0045) });
+  const seat = yield* torso(b, f, { parts: lower, end: lower[lower.length - 1].to, hidden: skirted ? () => true : covered });
   seat.bottom.mat = below.mat;
   const legs = [];
   const sock = o.shoes.sock ? plain(o.shoes.sock, 0.95, 'knit') : null;
@@ -91,7 +96,7 @@ export function* personSteps(person, skel, detail = 1) {
     if (o.shoes.tall) legs.push({ to: 0.36, ...below, cuff: 0.07 }, { to: 0.05, mat: leather(o.shoes.color), off: 0.017, cuff: 0.058 });
     else if (bottom.bands) legs.push({ to: 0.36, ...below, cuff: cutB.cuff }, { to: 0.315, mat: GREY_BAND, off: below.off + 0.001, cuff: cutB.cuff + 0.001 }, { to: legEnd, ...below, cuff: cutB.cuff, close: true });
     else legs.push({ to: legEnd, ...below, cuff: cutB.cuff, close: true });
-  } else legs.push({ to: Math.min(0.78, bottom.length + 0.05), mat: darker(skin, 0.3), off: -0.012 });
+  } else legs.push({ to: Math.min(0.78, bottom.length + 0.05), mat: darker(skin, 0.3), off: -0.012, plain: true });
   if (!legEnd || legEnd > 0.09) { if (sock) legs.push({ to: 0.17, mat: skin, off: 0 }, { to: 0.075, mat: sock, off: 0.003 }); else legs.push({ to: 0.075, mat: skin, off: 0 }); }
   yield;
   legsOf(b, f, seat.bottom, legs, { front: suit });
@@ -101,39 +106,40 @@ export function* personSteps(person, skel, detail = 1) {
   const collar = ['shirt', 'polo', 'blouse'].includes(top.kind) && !top.high;
   const deep = (depth, w, base = 1.484, p = 2) => (a) => base - depth * frontal(a, w, p) - 0.012 * Math.abs(Math.cos(a)) ** 4;
   const necks = {
-    tee: deep(0.03, 80), polo: deep(0.03, 40), shirt: deep(top.open || (top.sleeve < 0.7 && !has('tie')) ? 0.075 : 0.022, 34, 1.49), blouse: deep(0.085, 48), knit: deep(0.0, 60, top.high ? 1.522 : 1.5), dressTop: deep(0.075, 72, 1.475, 3),
+    tee: deep(0.038, 58, 1.497, 1.7), polo: deep(0.03, 40), shirt: deep(top.open || (top.sleeve < 0.7 && !has('tie')) ? 0.075 : 0.022, 34, 1.49), blouse: deep(0.085, 48), knit: deep(0.0, 60, top.high ? 1.522 : 1.5), dressTop: deep(0.075, 72, 1.475, 3),
     tank: (a) => 1.478 - 0.115 * frontal(a, 62, 3) - 0.07 * behind(a, 62, 3),
-    swimsuit: (a) => 1.47 - 0.14 * frontal(a, 66, 3) - 0.2 * behind(a, 70, 3),
   };
   const wrap = (fn) => (a) => { const d = ((a / RAD) % 360 + 360) % 360; return fn((d > 270 ? d - 360 : d) * RAD); };
   const neck = wrap(necks[top.kind] || necks.tee); const bareNeck = { mat: skin, off: 0 };
+  const vee = outer ? wrap(vest ? deep(0.2, 32, 1.47, 1) : zipped ? deep(over.kind === 'parka' ? 0.03 : 0.1, 30, 1.51, 1) : deep(0.09, 32, 1.47, 1)) : null;     // front of what is worn over the top
   const upper = []; let from = tucked || bareWaist ? lower[lower.length - 1].to - 0.012 : dress ? 1.0 : 0.905; let tail = null;
+  if (tucked && !dress && !coat && !outer) f.tuck = from;
   if (top.kind === 'bare' && !outer && !coat) upper.push(bareNeck);
   else if (top.kind === 'bikini' && !coat && !outer) upper.push({ to: 1.215, mat: skin, off: 0 }, { to: 1.287, mat: topMat, off: loose }, bareNeck);
+  else if (top.kind === 'swimsuit' && !coat && !outer) upper.push({ to: 1.29, mat: topMat, off: loose }, bareNeck);
   else if (outer) {
     const { mat, off } = outer; const d = main.drape; const chain = (vee) => [{ mat, off, drape: d, edge: vee }, { mat: topMat, off: loose, edge: (a) => Math.max(vee(a) + 0.003, neck(a)) }, bareNeck];
     if (vest) {
-      from = 0.905; tail = { flare: 0.004, legs: 0.25 };
+      from = hem; tail = { flare: 0.004, legs: 0.25 };
       if (over.kind === 'hivis') upper.push({ to: 1.085, mat, off, drape: d }, { to: 1.13, mat: GREY_BAND, off: off + 0.001, drape: d }, { to: 1.2, mat, off, drape: d }, { to: 1.245, mat: GREY_BAND, off: off + 0.001, drape: d });
-      upper.push(...chain(wrap(deep(0.2, 32, 1.47, 1))));
+      upper.push(...chain(vee));
     } else if (zipped) {
-      const long = over.kind === 'parka'; from = long ? 0.78 : 0.925; tail = long ? { flare: 0.02, legs: 0.5 } : { flare: -0.004, legs: 0.15 };
+      const long = over.kind === 'parka'; from = hem; tail = long ? { flare: 0.02, legs: 0.5 } : { flare: -0.004, legs: 0.15 };
       if (!long) upper.push({ to: 0.965, mat: { ...darker(mat, 0.3), layer: 'knit', rough: 0.9 }, off: off - 0.003, drape: d });
       if (over.trim !== undefined && over.trim !== null) { const trim = like(overMat, { color: over.trim, tint: over.trim, pattern: over.bands ? PATTERNS.reflect : 0 }); upper.push({ to: 1.235, mat, off, drape: d }, { to: over.bands ? 1.275 : 1.262, mat: trim, off: off + 0.0006, drape: d }); }
-      upper.push(...chain(wrap(deep(long ? 0.03 : 0.1, 30, 1.51, 1))));
-    } else upper.push(...chain(wrap(deep(0.09, 32, 1.47, 1))));
+      upper.push(...chain(vee));
+    } else upper.push(...chain(vee));
   } else {
     upper.push({ mat: topMat, off: loose, drape, edge: neck, tight: tucked && !dress ? from + 0.05 : 0 }, bareNeck);
     if (!tucked && !coat) { from = hangs; tail = { flare: { knit: 0.006, tank: 0.022 }[top.kind] ?? 0.013, legs: 0.3 }; } else if (coat && !tucked) from = 0.92;
   }
-  const hiddenUnder = coat ? (hh, d) => hh < 1.474 && d > edge(hh) + 15 : null;
-  const body = torso(b, f, { parts: upper, from, tail, hidden: hiddenUnder });
+  const hiddenUnder = coat ? (hh, d, lo) => hh < 1.474 && d > Math.max(edge(lo), edge(Math.min(1.47, 2 * hh - lo))) + 16 : null;
+  const body = yield* torso(b, f, { parts: upper, from, tail, hidden: hiddenUnder });
   yield;
   let holes = body.holes;
   if (coat) {
-    const long = { blazer: 0.79, overshirt: 0.835, cardigan: 0.84 }[coat.kind];
     const rim = wrap((a) => 1.477 - 0.018 * frontal(a, 80) - 0.01 * Math.abs(Math.cos(a)) ** 4);
-    ({ holes } = torso(b, f, { parts: [{ mat: overMat, off: coatOff, drape: coatDrape, edge: rim }], from: long, open: edge, tail: { flare: 0.012, legs: 0.4 } }));
+    ({ holes } = yield* torso(b, f, { parts: [{ mat: overMat, off: coatOff, drape: coatDrape, edge: rim }], from: coatLow, open: edge, keys: coat.kind === 'blazer' ? [1.14, 1.01] : [], tail: { flare: 0.012, legs: 0.4 } }));
     yield;
   }
 
@@ -142,7 +148,7 @@ export function* personSteps(person, skel, detail = 1) {
   const arms = []; const lap = coat || zipped || whole; const gloves = has('gloves'); const wristOpen = !gloves;
   const long = lap ? lap.sleeve ?? 0.985 : 0;
   if (long) arms.push({ to: Math.min(0.985, long), mat: overMat, off: loose + 0.008, cuff: long > 0.8 ? 0.041 : 0.052, gather: zipped ? 0.24 : 0, close: long < 0.95 || wristOpen });
-  if (sleeve > (arms.length ? arms[0].to + 0.02 : 0)) arms.push({ to: Math.min(0.99, sleeve), mat: topMat, off: loose * (arms.length ? 0.5 : 0.8), cuff: sleeve > 0.8 ? 0.034 : sleeve > 0.5 ? 0.044 : 0.059, gather: top.kind === 'knit' && sleeve > 0.8 ? 0.2 : 0, close: true });
+  if (sleeve > (arms.length ? arms[0].to + 0.02 : 0)) arms.push({ to: Math.min(0.99, sleeve), mat: topMat, trunk: loose, off: loose * (arms.length ? 0.5 : 0.8), cuff: sleeve > 0.8 ? 0.034 : sleeve > 0.5 ? 0.044 : 0.059, gather: top.kind === 'knit' && sleeve > 0.8 ? 0.2 : 0, close: true });
   if (gloves && (!arms.length || arms[arms.length - 1].to < 0.9)) arms.push({ to: 0.9, mat: skin, off: 0 });
   const glove = gloves ? leather(gloves.color ?? 0x1E1F22, 0.6) : skin;
   if (!arms.length || arms[arms.length - 1].to < 0.98) arms.push({ to: 1, mat: glove, off: gloves ? 0.004 : 0 });
@@ -152,7 +158,7 @@ export function* personSteps(person, skel, detail = 1) {
   // --- hands, feet, head
   const kind = o.shoes.kind; const tone = o.shoes.color ?? person.skin; const shoeMat = kind === 'sneaker' ? plain(tone, 0.75, 'canvas' in FABRICS ? 'webbing' : null) : leather(tone, kind === 'shoe' ? 0.3 : 0.5);
   for (const s of [1, -1]) {
-    buildHand(b, f, s, glove, !gloves);
+    buildHand(b, f, s, glove, !gloves, gloves ? 0.004 : 0);
     yield;
     buildFoot(b, f, s, {
       ...o.shoes, mat: shoeMat, soleMat: plain(o.shoes.sole ?? mixHex(o.shoes.color ?? 0x333333, 0x14110F, 0.7), 0.85),
@@ -163,16 +169,16 @@ export function* personSteps(person, skel, detail = 1) {
   }
   const hat = o.hat || null; const helmet = hat?.kind === 'helmet'; const masked = has('balaclava');
   if (!helmet) {
-    const cover = hat ? hatCover(hat) : null; const line = hairCover(person.hair.style);
+    const cover = hat ? hatCover(hat) : null; const line = hairCover(styleOf(person));
     const hairy = line && hat?.kind !== 'scarf' ? line : cover !== null && cover > 0 ? () => cover + 0.02 : null;
-    const M = { skin, hideEars: hat?.kind === 'scarf' || !!masked || hat?.kind === 'tactical', hairy, mouth: !masked };
-    buildHead(b, h, person, M);
+    const M = { skin, hideEars: hat?.kind === 'scarf' || coversEars(styleOf(person)) || !!masked || hat?.kind === 'tactical', hairy, mouth: !masked, slit: masked ? [0.035, 0.105] : null };
+    yield* buildHead(b, h, person, M);
     yield;
     buildFace(b, h, person, M);
     yield;
     if (masked) mask(b, h, leather(masked.color ?? 0x17181B, 0.9));
     else {
-      if (hat?.kind !== 'scarf') buildHair(b, h, person, cover);
+      if (hat?.kind !== 'scarf') yield* buildHair(b, h, person, cover);
       if (person.beard && person.beard.kind !== 'stubble') buildBeard(b, h, person);
     }
     if (o.glasses) buildGlasses(b, h, o.glasses);
@@ -182,26 +188,28 @@ export function* personSteps(person, skel, detail = 1) {
   if (person.hair.tip !== undefined) tips(b, person, h);
 
   // --- hanging clothes
-  if (bottom.kind === 'skirt') shell(b, f, { top: 1.03, bottom: bottom.length, mat: botMat, off: 0.008, flare: bottom.flare, drape: 0.1, folds: bottom.flare > 0.02 ? 0.016 : 0, legs: 0.95 });
+  if (bottom.kind === 'skirt') shell(b, f, { top: 1.03, bottom: bottom.length, mat: botMat, off: 0.008, flare: bottom.flare, drape: 0.1, folds: bottom.flare > 0.02 ? 0.016 : 0, legs: 0.95, rows: 7 });
   if (dress) {
-    shell(b, f, { top: 1.09, bottom: dress.length, mat: botMat, off: 0.0095, flare: dress.flare, drape: 0.12, folds: 0.018, legs: 0.95, rows: 9 });
+    shell(b, f, { top: 1.09, bottom: dress.length, mat: botMat, off: 0.0095, flare: dress.flare, drape: 0.12, folds: 0.018, legs: 0.95, rows: 8 });
     if (!dress.straps) sash(b, f, darker(botMat, 0.35));
   }
   yield;
   if (over) overParts(b, f, over, overMat, { edge, off: main.off, drape: main.drape });
-  if (collar && !has('nocollar')) collarOf(b, f, topMat, top, loose, coat ? 0.62 : 1);
+  if (collar && !has('nocollar') && !(outer && top.kind === 'blouse')) collarOf(b, f, topMat, neck, top.open || top.kind === 'blouse' ? 26 : 12, loose, coat ? 0.7 : 1);
   yield;
   if (bottom.kind === 'dungarees') dungarees(b, f, botMat, loose);
   if (top.badge || over?.badge) badge(b, f, main.off + 0.004, main.drape);
   if (top.kind === 'bikini' || top.kind === 'swimsuit') {
     for (const s of [1, -1]) ribbon(b, f, [[1.28, 90 - s * 38, 0.004], [1.36, 90 - s * 44, 0.003], [1.45, 90 - s * 58, 0.003], [1.478, 90 - s * 95, 0.004], [1.44, 90 - s * 128, 0.003], [1.36, 90 - s * 140, 0.003], [1.28, 90 - s * 146, 0.004]], 0.012, topMat);
   }
-  if ((top.kind === 'shirt' || top.kind === 'polo') && !zipped && !vest && !whole) placket(b, f, topMat, top.kind === 'polo' || bottom.kind === 'dungarees' ? 1.36 : tucked ? waist + 0.02 : 0.9, loose, drape);
+  // Down to where the coat closes, the waistcoat begins, or the trousers.
+  const closed = coat ? { blazer: 1.15 }[coat.kind] ?? (tucked ? waist + 0.03 : 0.94) : vee ? vee(90 * RAD) + 0.008 : 0;
+  if ((top.kind === 'shirt' || top.kind === 'polo') && !has('tie')) placket(b, f, topMat, neck(90 * RAD) - 0.003, Math.max(closed, top.kind === 'polo' || bottom.kind === 'dungarees' ? 1.36 : tucked ? waist + 0.02 : 0.9), loose, drape);
   stitching(b, f, { bottom, botMat, below, top, topMat, tucked, coat, vest: vest || whole || zipped, loose, drape, suit, belt: belt || null, waist });
   yield;
   if (o.apron) apron(b, f, o.apron, loose, dress || bottom.kind === 'skirt' ? (bottom.flare || 0) * 0.6 : 0.022);
   yield;
-  for (const item of o.items) { accessory(b, f, h, person, item, { loose: main.off, drape: main.drape, skin, topMat, sleeveMat: arms[0].mat, sleeveOff: arms[0].off, waist, below }); yield; }
+  for (const item of o.items) { accessory(b, f, h, person, item, { loose: main.off, drape: main.drape, skin, topMat, sleeveMat: arms[0].mat, sleeveOff: arms[0].off, waist, below, belted, shirt: { off: loose, drape, top: neck(90 * RAD), low: closed || waist + 0.03 } }); yield; }
   // A telephone for the `phone` clip; the animator scales the bone to 0 otherwise.
   if (!has('trolley') && !has('stick')) box(b, [0, 0.1, 0], [0.005, 0.07, 0.035], plain(0x17181B, 0.3), [B.prop, 1]);
   yield;
@@ -210,7 +218,7 @@ export function* personSteps(person, skel, detail = 1) {
 
 /** Degrees from the middle of the chest to the front edge of an open coat, by height. */
 function openingOf(kind) {
-  return kind === 'blazer' ? (h) => 3.5 + 27 * smooth(1.12, 1.33, h) - 7 * smooth(1.36, 1.47, h) + 24 * smooth(1.04, 0.82, h)
+  return kind === 'blazer' ? (h) => -0.4 + 30.9 * smooth(1.14, 1.33, h) - 7 * smooth(1.36, 1.47, h) + 24 * smooth(1.01, 0.8, h)
     : kind === 'cardigan' ? (h) => 24 - 5 * smooth(1.36, 1.47, h) + 5 * smooth(1.1, 0.85, h) : (h) => 25 - 5 * smooth(1.34, 1.47, h) + 4 * smooth(1.1, 0.85, h);
 }
 
@@ -275,7 +283,7 @@ function ribbon(b, f, path, width, mat, { drape = 0, thick = 0.0025, weights = n
     const put = (k, up, sh) => b.vertex([0, 1, 2].map((j) => P[i][j] + s[j] * k * width / 2 + n[j] * up), mat, w, k * width / 2, i * 0.05, sh);
     lo.push(put(-1, thick, 1)); hi.push(put(1, thick, 1)); loIn.push(put(-1, -0.004, 0.6)); hiIn.push(put(1, -0.004, 0.6));
   });
-  b.strip(lo, hi, false); if (b.low || (!b.fine && width < 0.021)) return; b.strip(loIn, lo, false); b.strip(hi, hiIn, false);
+  b.strip(lo, hi, false); if (b.low || (!b.fine && width < 0.04)) return; b.strip(loIn, lo, false); b.strip(hi, hiIn, false);
 }
 const cross = (a, c) => [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]];
 const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
@@ -312,32 +320,41 @@ function sash(b, f, mat) {
   ribbon(b, f, Array.from({ length: 13 }, (_, i) => [1.085, i * 30, 0.014]), 0.03, mat);
 }
 
-function collarOf(b, f, mat, top, loose, thin) {
-  // From behind round to both sides of the opening.
-  const open = top.open || top.kind === 'blouse' ? 30 : 14;
-  b.crease();
-  const n = 14; const rows = [[1.488, loose * 0.5 + 0.004], [1.506, 0.008], [1.5, 0.0135 * thin], [thin < 1 ? 1.48 : 1.468, 0.0185 * thin]];
-  let prev = null;
-  for (const [h, off] of rows) {
-    const row = Array.from({ length: n + 1 }, (_, i) => {
-      const d = 90 + open / 2 + (360 - open) * i / n; const a = d * RAD; const fr = frontal((d > 270 ? d - 360 : d) * RAD, 70);
-      const low = h - fr * (h < 1.47 ? 0.028 : 0.02) * 1;
-      return b.vertex(f.trunk(low, a, off + fr * 0.004), mat, f.trunkWeights(Math.min(low, 1.47), f.trunk(low, a)[0] / f.shoulderX), a * 0.1, h, h < 1.47 ? 1 : 0.93);
-    });
-    if (prev) b.strip(row, prev, false);
-    prev = row;
-  }
-  // Inside, seen through the opening
-  b.crease();
-  const a = Array.from({ length: n + 1 }, (_, i) => { const d = (90 + open / 2 + (360 - open) * i / n) * RAD; return b.vertex(f.trunk(1.5, d, 0.0105), mat, f.trunkWeights(1.47, 0), 0, 0, 0.6); });
-  const c = Array.from({ length: n + 1 }, (_, i) => { const d = (90 + open / 2 + (360 - open) * i / n) * RAD; return b.vertex(f.trunk(1.465, d, 0.002), mat, f.trunkWeights(1.47, 0), 0, 0, 0.4); });
-  b.strip(a, c, false);
+/**
+ * A turned-down collar: a stand that grows out of the neckline and a leaf that falls over it, lying on the cloth. It follows the neckline, so that it stays on the
+ * shirt when that is open. `open`: degrees between its two ends in front.
+ */
+function collarOf(b, f, cloth, neck, open, loose, thin) {
+  const mat = flat(cloth);
+  const n = b.fine ? 26 : b.low ? 10 : 16; const near = (i) => { const t = 2 * i / n - 1; return 0.5 + 0.5 * Math.sign(t) * (1 - (1 - Math.abs(t)) ** 1.5); };    // closer together towards the ends
+  const at = Array.from({ length: n + 1 }, (_, i) => { const d = 90 + open / 2 + (360 - open) * near(i); const a = d * RAD; return { a, h: neck(a), front: frontal((d > 270 ? d - 360 : d) * RAD, 62) }; });
+  const on = (h) => loose * (1 - smooth(1.42, 1.5, h) * 0.5);
+  const row = (fn) => at.map((q) => { const [h, off, shade] = fn(q); return b.vertex(f.trunk(h, q.a, off), mat, f.trunkWeights(Math.min(h, 1.47), f.trunk(Math.min(h, 1.5), q.a)[0] / f.shoulderX), q.a * 0.134, h, shade ?? 1); });
+  const stand = (q) => 0.021 - 0.009 * q.front; const leaf = (q) => 0.006 + 0.03 * q.front ** 1.5;
+  const rows = [(q) => [q.h - 0.004, on(q.h) + 0.0005, 0.8], (q) => [q.h + stand(q), 0.005, 0.85], (q) => [q.h + stand(q) - 0.001, 0.0105 * thin, 1], (q) => [q.h + stand(q) * 0.3, on(q.h) + 0.0085 * thin, 1], (q) => [q.h - leaf(q), on(q.h - leaf(q)) + 0.005 * thin, 0.96]];
+  b.crease(); let prev = null;
+  // From the edge of the leaf up to the fold, then down on the inside.
+  for (const fn of [rows[4], rows[3], rows[2], rows[1]]) { const r = row(fn); if (prev) b.strip(prev, r, false); prev = r; }
+  b.crease(); b.strip(prev.map((v) => b.again(v, null, 0.7)), row((q) => [q.h - 0.012, 0.001, 0.45]), false);
 }
 
-function placket(b, f, mat, to, loose, drape) {
-  const H = Array.from({ length: 6 }, (_, i) => lerp(1.45, to, i / 5));
-  ribbon(b, f, H.map((h) => [h, 90, loose + 0.0012]), 0.026, darker(mat, 0.1), { drape, thick: 0.002 });
-  if (!b.low) for (const h of b.fine ? [1.41, 1.33, 1.25, 1.17, 1.09, 1.01] : [1.38, 1.27, 1.16]) if (h > to) { const p = f.trunk(h, 90 * RAD, loose + 0.004, drape); ball(b, p, [0.0045, 0.0045, 0.002], plain(0xE9E4D8, 0.3), f.trunkWeights(h, 0), b.fine ? 6 : 4, 2); }
+/** Strip with the buttons, from the neckline down. */
+function placket(b, f, mat, from, to, loose, drape) {
+  if (from - to < 0.02) return;
+  const n = Math.max(1, Math.round((from - to) / 0.09)); const H = Array.from({ length: n + 1 }, (_, i) => lerp(from, to, i / n));
+  ribbon(b, f, H.map((h) => [h, 90, loose + 0.003]), 0.026, flat(darker(mat, 0.07)), { drape, thick: 0.002 });
+  if (!b.low) for (const h of b.fine ? [1.41, 1.33, 1.25, 1.17, 1.09, 1.01] : [1.38, 1.27, 1.16]) if (h > to + 0.006 && h < from - 0.006) { const p = f.trunk(h, 90 * RAD, loose + 0.006, drape); ball(b, p, [0.0045, 0.0045, 0.002], plain(0xE9E4D8, 0.3), f.trunkWeights(h, 0), b.fine ? 6 : 4, 2); }
+}
+
+/** A tie: a knot between the points of the collar and a blade that widens, arched across and lying on the shirt; it ends where the coat closes or in a point over the belt. */
+function tieOf(b, f, mat, { off, drape, top, low }) {
+  const dark = darker(mat, 0.18); const end = low > 1.1 ? low - 0.025 : 1.035; const tip = low <= 1.1;
+  const cross = (h, w, up, m, shade = 1) => { const [rx] = f.trunk(h, 0, off); return [-1, -0.45, 0.45, 1].map((k) => { const p = f.trunk(h, (90 + k * w / 2 / Math.max(0.05, rx) * 57.3) * RAD, off + up + (Math.abs(k) < 1 ? 0.0045 : 0), drape); return b.vertex(p, m, f.trunkWeights(h, 0), k * w / 2, -h, Math.abs(k) < 1 ? shade : shade * 0.86); }); };
+  const lay = (list, m) => { b.crease(); let prev = null; for (const [h, w, up, shade] of list) { const r = cross(h, w, up, m, shade); if (prev) b.strip(r, prev, false); prev = r; } return prev; };
+  lay([[top + 0.012, 0.03, 0.003], [top + 0.004, 0.036, 0.0085], [top - 0.018, 0.027, 0.007], [top - 0.024, 0.02, 0.002, 0.7]], dark);
+  const n = b.low ? 2 : b.fine ? 7 : 4; const from = top - 0.021; const list = [];
+  for (let i = 0; i <= n; i++) { const t = i / n; const h = lerp(from, end, t); list.push([h, lerp(0.027, 0.076, clamp((from - h) / 0.38) ** 0.8), 0.0025 + 0.003 * gauss(t, 0.12), 1]); }
+  const last = lay(list, mat); if (tip) { const p = f.trunk(end - 0.032, 90 * RAD, off + 0.006, drape); const v = b.vertex(p, mat, f.trunkWeights(end, 0), 0, 0); for (let i = 0; i < 3; i++) b.tri(last[i + 1], last[i], v); }
 }
 
 function dungarees(b, f, mat, loose) {
@@ -352,7 +369,7 @@ function dungarees(b, f, mat, loose) {
 
 function overParts(b, f, over, mat, { edge, off: on, drape }) {
   const off = on + 0.0024;                                      // clear of the ripples of the cloth
-  const L = darker(mat, 0.14); const seam = darker(mat, 0.32); const zip = plain(0xB9BDC2, 0.3);
+  const L = flat(darker(mat, 0.1)); const seam = darker(mat, 0.32); const zip = plain(0xB9BDC2, 0.3);
   switch (over.kind) {
     case 'blazer': case 'overshirt': case 'cardigan': {
       const blazer = over.kind === 'blazer'; const at = (s, h, extra) => [h, 90 - s * (edge(h) + extra), off + 0.0055];
@@ -361,7 +378,7 @@ function overParts(b, f, over, mat, { edge, off: on, drape }) {
         else if (over.kind === 'overshirt') {
           lapel(b, f, s, [[1.482, 2, 22], [1.455, -1, 27], [1.41, 0, 18]].map(([h, i, w]) => [at(s, h, i), at(s, h, w)]), L, drape);
           if (!b.low) {
-            ribbon(b, f, Array.from({ length: 13 }, (_, i) => 1.44 - i * 0.05).map((h) => [h, 90 - s * (edge(h) + 5), off + 0.001]), 0.026, darker(mat, 0.07), { drape });
+            ribbon(b, f, Array.from({ length: 13 }, (_, i) => 1.44 - i * 0.05).map((h) => [h, 90 - s * (edge(h) + 5), off + 0.004]), 0.026, flat(darker(mat, 0.07)), { drape });
             const d = 90 - s * 47; shell(b, f, { top: 1.345, bottom: 1.245, mat: darker(mat, 0.06), off: off + 0.003, drape, span: [d - 12, d + 12], rows: 2, cols: 40, inside: false, legs: 0 });
             shell(b, f, { top: 1.355, bottom: 1.315, mat: darker(mat, 0.16), off: off + 0.0055, drape, span: [d - 13, d + 13], rows: 1, cols: 40, inside: false, legs: 0 });
           }
@@ -414,15 +431,27 @@ function overParts(b, f, over, mat, { edge, off: on, drape }) {
 function plate(b, f, over, mat, off, drape) {
   const o = off + 0.026; const dark = darker(mat, 0.25);
   for (const c of [90, 270]) {
-    shell(b, f, { top: 1.4, bottom: 1.06, mat, off: o, drape, span: (h) => { const w = 46 - 12 * smooth(1.28, 1.4, h); return [c - w, c + w]; }, rows: 5, cols: b.low ? 6 : 10, legs: 0 });
+    shell(b, f, { top: 1.4, bottom: 1.06, mat, off: o, drape, span: (h) => { const w = 46 - 12 * smooth(1.28, 1.4, h); return [c - w, c + w]; }, rows: 4, cols: b.low ? 6 : 9, legs: 0 });
     ribbon(b, f, [[1.402, c - 33, o - 0.004], [1.402, c, o - 0.004], [1.402, c + 33, o - 0.004]], 0.03, dark, { drape, thick: 0.004 });
-    ribbon(b, f, [[1.29, c - 30, o + 0.002], [1.29, c, o + 0.002], [1.29, c + 30, o + 0.002]], 0.05, over.trim !== undefined ? plain(over.trim, 0.6) : dark, { drape });
+    label(b, f, c, o + (c === 90 ? 0.017 : 0.0115), over.trim !== undefined ? plain(over.trim, 0.6) : null, mat, drape);
   }
   for (const s of [1, -1]) {
-    ribbon(b, f, [[1.385, 90 - s * 34, o], [1.45, 90 - s * 56, o - 0.012], [1.47, 90 - s * 90, o - 0.016], [1.445, 90 - s * 126, o - 0.012], [1.385, 90 - s * 146, o]], 0.055, mat, { drape: 0.5, thick: 0.006 });
+    ribbon(b, f, [[1.385, 90 - s * 31, o], [1.436, 90 - s * 42, o - 0.012], [1.468, 90 - s * 68, off + 0.006], [1.472, 90 - s * 100, off + 0.006], [1.436, 90 - s * 138, o - 0.012], [1.385, 90 - s * 149, o]], 0.05, mat, { drape: 0.5, thick: 0.006 });
     for (const h of [1.12, 1.2]) ribbon(b, f, [[h, 90 - s * 44, o - 0.003], [h, 90 - s * 90, off + 0.008], [h, 90 - s * 136, o - 0.003]], 0.045, dark, { drape });
   }
-  for (const d of b.low ? [90] : [58, 80, 102, 124]) { const p = f.trunk(1.13, d * RAD, o + 0.02, drape); ballBox(b, p, [0.028, 0.055, 0.022], dark, f.trunkWeights(1.16, p[0] / f.shoulderX), (90 - d) * RAD * 0.8); }
+  for (const d of b.low ? [90] : b.fine ? [58, 80, 102, 124] : [62, 90, 118]) { const p = f.trunk(1.13, d * RAD, o + 0.02, drape); ballBox(b, p, [0.028, 0.055, 0.022], dark, f.trunkWeights(1.16, p[0] / f.shoulderX), (90 - d) * RAD * 0.8); }
+}
+
+/** The panel with the three letters of the force on a vest, front and back: as large as the vest allows, to be read across a street. */
+const LETTERS = [[[0, 0, 1, 5], [1, 4, 3, 5], [2, 2, 3, 4], [1, 2, 2, 3]], [[0, 0, 1, 5], [2, 0, 3, 5], [1, 4, 2, 5], [1, 0, 2, 1]], [[0, 0, 1, 5], [1, 0, 3, 1]]];
+function label(b, f, c, off, ground, mat, drape) {
+  if (!ground) return;
+  const half = 0.142; const low = 1.222; const high = 1.372; const [rx] = f.trunk(1.29, 0, 0);
+  const at = (x, h, up) => { return f.trunk(h, c * RAD + Math.asin(clamp(x / rx, -0.98, 0.98)), off + up, drape); };
+  const quad = (x0, h0, x1, h1, up, m, n) => { b.crease(); const row = (h) => Array.from({ length: n + 1 }, (_, i) => { const p = at(lerp(x0, x1, i / n), h, up); return b.vertex(p, m, f.trunkWeights(h, 0), 0, 0); }); b.strip(row(h0), row(h1), false); };
+  quad(-half, low, half, high, 0, ground, b.low ? 4 : 5);
+  const cell = 0.0225; const letter = 3 * cell; const gap = 0.0215; const x0 = -(3 * letter + 2 * gap) / 2; const y0 = (low + high) / 2 - 2.5 * 0.0245; const ink = like(mat, { layer: null, hang: 0, crease: 0 });
+  LETTERS.forEach((list, k) => { for (const [a, e, g, i] of list) quad(x0 + k * (letter + gap) + a * cell, y0 + e * 0.0245, x0 + k * (letter + gap) + g * cell, y0 + i * 0.0245, 0.0045, ink, g - a > 1 ? 2 : 1); });
 }
 
 /** Hood of a rain jacket, down on the back. */
@@ -436,7 +465,7 @@ function hood(b, f, mat, off) {
 
 /** Balaclava: everything of the head but the eyes. */
 function mask(b, h, mat) {
-  b.crease(); const cols = Array.from({ length: b.low ? 14 : 24 }, (_, i) => (i + 0.5) * 2 * Math.PI / (b.low ? 14 : 24)); let prev = null; const rows = [-0.056, -0.045, -0.025, 0, 0.02, 0.036, 0.052, 0.092, 0.115, 0.14, 0.165, 0.185];
+  b.crease(); const cols = Array.from({ length: b.low ? 14 : 20 }, (_, i) => (i + 0.5) * 2 * Math.PI / (b.low ? 14 : 20)); let prev = null; const rows = [-0.056, -0.045, -0.025, 0, 0.02, 0.036, 0.052, 0.092, 0.115, 0.14, 0.165, 0.185];
   for (const y of rows) {
     const row = cols.map((a) => { const p = h.at(a, y, 0.0045, y < 0.05); return b.vertex(p, mat, y < -0.03 ? [B.head, 0.7, B.neck, 0.3] : [B.head, 1], a * 0.09, y); });
     if (prev) b.strip(prev, row, true, (i) => y === 0.092 && Math.sin((cols[i] + cols[(i + 1) % cols.length]) / 2) > 0.62 && i < cols.length / 2); prev = row;
@@ -485,7 +514,7 @@ function inHand(f, s, down, out, fwd) {
   return [p[0] + d[0] * down + u[0] * out, p[1] + d[1] * down + u[1] * out, p[2] - fwd];
 }
 
-function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, waist, below }) {
+function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, waist, below, belted, shirt }) {
   const on = (hh, d, o) => f.trunk(hh, d * RAD, o, drape);
   const W = (hh, d) => f.trunkWeights(hh, f.trunk(hh, d * RAD)[0] / f.shoulderX);
   switch (item.kind) {
@@ -532,11 +561,12 @@ function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, 
       break;
     }
     case 'belt': {
-      if (!(person.outfit.top?.tuck || person.outfit.bottom.high || (person.outfit.over && ['blazer', 'overshirt'].includes(person.outfit.over.kind)))) break;
+      if (!belted) break;
       const p = f.trunk(waist + 0.016, 90 * RAD, below.off + 0.008); box(b, p, [0.02, 0.015, 0.003], plain(0xC9C2AE, 0.25), [B.hips, 0.6, B.spine, 0.4]); break;
     }
     case 'dutybelt':
-      for (const [d, x, y] of [[8, 0.02, 0.06], [172, 0.018, 0.045], [140, 0.014, 0.035], [215, 0.016, 0.04], [320, 0.016, 0.035]]) { const p = f.trunk(1.03, d * RAD, 0.024 + below.off); ballBox(b, [p[0], p[1] - 0.012, p[2]], [0.016, y, x + 0.008], leather(0x141518, 0.5), [B.hips, 0.8, B.spine, 0.2], (180 - d) * RAD * 0 - (d - 0) * RAD); }
+      if (['jacket', 'parka'].includes(person.outfit.over?.kind)) break;        // it hangs over them
+      for (const [d, x, y] of [[28, 0.02, 0.06], [146, 0.018, 0.045], [122, 0.014, 0.035], [215, 0.016, 0.04], [320, 0.016, 0.035]]) { const p = f.trunk(1.03, d * RAD, 0.024 + below.off); ballBox(b, [p[0], p[1] - 0.012, p[2]], [0.016, y, x + 0.008], leather(0x141518, 0.5), [B.hips, 0.8, B.spine, 0.2], (180 - d) * RAD * 0 - (d - 0) * RAD); }
       break;
     case 'holster': {                                          // on the right thigh
       for (const hh of [0.72, 0.64]) legBand(b, f, 1, hh, 0.028, below.off + 0.004, plain(0x141518, 0.6, 'webbing'));
@@ -548,14 +578,14 @@ function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, 
       break;
     case 'balaclava': case 'nocollar': break;                  // drawn with the head
     case 'patch':                                              // a plain shield on both sleeves
-      for (const s of [1, -1]) { b.crease(); const m = plain(item.color ?? 0xE8603C, 0.7); const P = [[0.1, -0.35], [0.1, 0.35], [0.14, 0.35], [0.158, 0], [0.14, -0.35]].map(([d, a]) => b.vertex(f.arm3(s, d, a, sleeveOff + 0.0035, person.outfit.top?.sleeve < 0.7 && !person.outfit.over ? 0.0625 : 0.045), m, f.armWeights(s, d))); for (let i = 1; i < 4; i++) { b.tri(P[0], P[i], P[i + 1]); b.tri(P[0], P[i + 1], P[i]); } }
+      for (const s of [1, -1]) { b.crease(); const m = plain(item.color ?? 0xE8603C, 0.7); const P = [[0.1, -0.35], [0.1, 0.35], [0.14, 0.35], [0.158, 0], [0.14, -0.35]].map(([d, a]) => b.vertex(f.arm3(s, d, a, sleeveOff + 0.009, person.outfit.top?.sleeve < 0.7 && !person.outfit.over ? 0.068 : 0.05), m, f.armWeights(s, d))); for (let i = 1; i < 4; i++) { b.tri(P[0], P[i], P[i + 1]); b.tri(P[0], P[i + 1], P[i]); } }
       break;
     case 'epaulettes':
       for (const s of [1, -1]) ribbon(b, f, [[1.462, 90 - s * 86, loose + 0.004], [1.447, 90 - s * 91, loose + 0.0055], [1.425, 90 - s * 92, loose + 0.004]], 0.036, plain(item.color ?? 0x1B2F5C, 0.8, 'poplin'), { drape, thick: 0.004 });
       break;
     case 'sash': ribbon(b, f, [[1.03, 100, loose + 0.012], [1.16, 74, loose + 0.006], [1.32, 50, loose + 0.005], [1.44, 28, loose + 0.004], [1.462, 0, loose + 0.004], [1.42, -32, loose + 0.004], [1.25, -62, loose + 0.006], [1.05, -80, loose + 0.012]], 0.05, plain(item.color ?? 0xF1EEE4, 0.7, 'webbing'), { drape }); break;
     case 'radio': {
-      const p = on(1.37, 52, loose + 0.012); box(b, p, [0.018, 0.032, 0.013], plain(0x17181B, 0.5), W(1.37, 52), -0.5);
+      const vest = person.outfit.over?.kind === 'plate'; const p = vest ? on(1.33, 32, loose + 0.024) : on(1.37, 52, loose + 0.012); box(b, p, [0.018, 0.032, 0.013], plain(0x17181B, 0.5), W(1.37, 52), -0.5);
       tube(b, [[p[0] + 0.01, p[1] + 0.03, p[2]], [p[0] + 0.01, p[1] + 0.085, p[2] + 0.004]], 0.004, plain(0x17181B), W(1.37, 52), 5);
       break;
     }
@@ -566,10 +596,7 @@ function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, 
       break;
     case 'tie': {
       const mat = { ...plain(item.color ?? [0x8E3B34, 0x24508C, 0x2E5A5A, 0x55595F][person.seed % 4], 0.6), pattern: PATTERNS.pinstripe, tint: 0xD8D0C0, scale: 0.02 };
-      const o = loose + 0.006;
-      ribbon(b, f, [[1.462, 90, o - 0.001], [1.44, 90, o]], 0.034, mat, { drape });
-      ribbon(b, f, [[1.445, 90, o], [1.3, 90, o], [1.16, 90, o + 0.001]], 0.048, mat, { drape });
-      ribbon(b, f, [[1.16, 90, o + 0.001], [1.06, 90, o + 0.002]], 0.062, mat, { drape });
+      tieOf(b, f, mat, shirt);
       break;
     }
     case 'cravat': ball(b, f.trunk(1.462, 90 * RAD, 0.012), [0.03, 0.034, 0.018], { ...plain(0x24508C, 0.6), pattern: PATTERNS.dots, tint: 0xF3EBD2, scale: 0.02 }, W(1.45, 90), 8, 5); break;
@@ -621,7 +648,7 @@ function trolley(b, item) {
   for (const s of [1, -1]) {
     tube(b, [[s * 0.12, 0.09, 0], [s * 0.12, 0.8, 0], [s * 0.07, 0.94, 0]], 0.009, metal, w, 5);
     b.crease();
-    const rim = Array.from({ length: 14 }, (_, i) => { const a = i / 14 * 2 * Math.PI; return [Math.cos(a) * 0.085, Math.sin(a) * 0.085]; });
+    const rim = Array.from({ length: b.fine ? 14 : 9 }, (_, i, n = b.fine ? 14 : 9) => { const a = i / n * 2 * Math.PI; return [Math.cos(a) * 0.085, Math.sin(a) * 0.085]; });
     const out = rim.map(([y, z]) => b.vertex([s * 0.185, 0.085 + y, z], plain(0x1E1F22), w)); const inn = rim.map(([y, z]) => b.vertex([s * 0.155, 0.085 + y, z], plain(0x1E1F22), w));
     if (s > 0) b.strip(inn, out); else b.strip(out, inn);
     b.crease();

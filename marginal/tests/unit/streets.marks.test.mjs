@@ -1,11 +1,15 @@
 /** Road markings: dash phase, shapes inside their region, exact draping, arrows inside the lane, parking bays. */
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { buildMarkOutline } from '../../src/world/data/index.js';
-import { LIFT, buildBays, buildMark, dashes, drape, ears, edgePoint, markPolygons, markShapes } from '../../src/world/streets/marks.js';
+import { LIFT, buildBays, buildMark, dashes, drape, ears, edgePoint, linePoint, markPolygons, markShapes } from '../../src/world/streets/marks.js';
 import { Writer } from '../../src/world/streets/writer.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
+const DATA = fileURLToPath(new URL('../../data/', import.meta.url));
+const skip = existsSync(DATA + 'manifest.json') ? false : 'no data/';
 let world;
 const tiles = [];
 const type = (name) => world.classes.markType[world.ids.markType[name]];
@@ -241,4 +245,57 @@ test('lines and bars know their box: the shader can widen them where they end an
   // Arrows are no boxes: left as they are.
   const arrow = span(mark('arrowStraight', 30, 35, 1.5, 1.5));
   assert.ok(arrow.every((p) => p.d0 === 30000 && p.d1 === 30000 && p.v === 0 && p.half === 30000));
+});
+
+test('real map: the double line of the Marginal at Estoril has no hard corners, and its two halves keep side by side', { skip }, async () => {
+  const real = await loadFromDisk(DATA);
+  const { roads } = real;
+  const line = real.classes.markType[real.ids.markType.edgeLine];
+  const some = [...roads.edgesNear(1620, -430, 260)].filter((e) => roads.names[roads.edges.name[e]] === 'Avenida Marginal' && !roads.edges.lanesB[e] && roads.edges.length[e] > 8);
+  const halves = some.map((edge) => {
+    const marks = { type: [real.ids.markType.edgeLine], edge: [edge], s0: [1], s1: [roads.edges.length[edge] - 1], o0: [-2.9], o1: [-2.9], dir: [0] };
+    return markPolygons(real, marks, 0).map(({ frame }) => frame);
+  });
+  let sharpest = 0;
+  for (const frames of halves) {
+    for (let k = 1; k < frames.length; k++) {
+      const [a, b] = [frames[k - 1], frames[k]];
+      sharpest = Math.max(sharpest, Math.acos(Math.min(1, a.dx * b.dx + a.dz * b.dz)));
+      assert.ok(Math.hypot(a.x + a.dx * a.d1 - b.x, a.z + a.dz * a.d1 - b.z) < 0.02 || a.d1 === Infinity);
+    }
+  }
+  assert.ok(sharpest < 0.12, `${(sharpest * 57.3).toFixed(1)}° at once`);
+  // Each point of one line has the other on its left, a hand or more away.
+  let near = 0;
+  for (const one of halves) for (const other of halves) {
+    if (one === other) continue;
+    for (const p of one) {
+      for (let k = 0; k + 1 < other.length; k++) {
+        const [q, next] = [other[k], other[k + 1]];
+        const along = (p.x - q.x) * q.dx + (p.z - q.z) * q.dz;
+        if (along < 0 || along > Math.hypot(next.x - q.x, next.z - q.z) || p.dx * q.dx + p.dz * q.dz > -0.9) continue;
+        const left = (p.x - q.x) * q.dz - (p.z - q.z) * q.dx;
+        if (Math.abs(left) > 4) continue;
+        near++;
+        assert.ok(left > line.width + 0.05, `${left.toFixed(2)} m apart at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}`);
+      }
+    }
+  }
+  assert.ok(near > 10, `${near} looks`);
+});
+
+test('a rounded line leaves the corner by a hand at most and joins the straights', async () => {
+  const { edges } = world.roads;
+  const at = [0, 0, 0, 0]; const sharp = [0, 0, 0];
+  let most = 0;
+  for (let e = 0; e < edges.count; e++) {
+    let last = null;
+    for (let s = 0; s <= edges.length[e]; s += 0.25) {
+      linePoint(world, e, s, at); world.roads.pointAlong(e, s, sharp, 0);
+      most = Math.max(most, Math.hypot(at[0] - sharp[0], at[1] - sharp[1]));
+      if (last) { assert.ok(Math.hypot(at[0] - last[0], at[1] - last[1]) < 0.27, `edge ${e} at ${s}`); }
+      last = at.slice();
+    }
+  }
+  assert.ok(most > 0.05 && most <= 0.36, `${most} m`);
 });

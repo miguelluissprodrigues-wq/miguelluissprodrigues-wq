@@ -9,20 +9,21 @@ export const WOUNDS = 4;                                       // one person sho
 const DRY = 75;                                                // s until a wound is brown
 const REF = buildSkeleton(REFERENCE);
 
-/** Where a limb can come off: the joint, and every bone beyond it (the helper that rounds the joint stays with the body and closes the cut). `radius` of the cut in m. */
+/** Where a limb can come off: the joint, and every bone beyond it (the helper that rounds the joint stays with the body and closes the cut). `radius` of the cut in m; `next`: the bone the limb leads to. */
 export const LIMBS = {};
 for (const s of ['L', 'R']) {
-  LIMBS['arm' + s] = { joint: 'arm' + s, from: 'clav' + s, bones: ['arm', 'fore', 'hand', 'fing', 'elbow', 'tip', 'thumb'].map((n) => n + s), radius: 0.062, end: 'hand' + s };
-  LIMBS['fore' + s] = { joint: 'fore' + s, from: 'arm' + s, bones: ['fore', 'hand', 'fing', 'tip', 'thumb'].map((n) => n + s), radius: 0.05, end: 'hand' + s };
-  LIMBS['thigh' + s] = { joint: 'thigh' + s, from: 'hips', bones: ['thigh', 'shin', 'foot', 'toe', 'knee'].map((n) => n + s), radius: 0.1, end: 'foot' + s };
-  LIMBS['shin' + s] = { joint: 'shin' + s, from: 'thigh' + s, bones: ['shin', 'foot', 'toe'].map((n) => n + s), radius: 0.068, end: 'foot' + s };
+  LIMBS['arm' + s] = { joint: 'arm' + s, from: 'clav' + s, bones: ['arm', 'fore', 'hand', 'fing', 'elbow', 'tip', 'thumb'].map((n) => n + s), radius: 0.062, next: 'fore' + s, end: 'hand' + s };
+  LIMBS['fore' + s] = { joint: 'fore' + s, from: 'arm' + s, bones: ['fore', 'hand', 'fing', 'tip', 'thumb'].map((n) => n + s), radius: 0.05, next: 'hand' + s, end: 'hand' + s };
+  LIMBS['thigh' + s] = { joint: 'thigh' + s, from: 'hips', bones: ['thigh', 'shin', 'foot', 'toe', 'knee'].map((n) => n + s), radius: 0.1, next: 'shin' + s, end: 'foot' + s };
+  LIMBS['shin' + s] = { joint: 'shin' + s, from: 'thigh' + s, bones: ['shin', 'foot', 'toe'].map((n) => n + s), radius: 0.068, next: 'foot' + s, end: 'foot' + s };
 }
 for (const l of Object.values(LIMBS)) l.index = l.bones.map((n) => B[n]);
 
 /** Bones that can be hit: [bone, its end, radius]. */
 const PARTS = [['head', null, 0.09], ['hips', 'spine', 0.13], ['spine', 'chest', 0.125], ['chest', 'neck', 0.14],
   ...['L', 'R'].flatMap((s) => [['arm' + s, 'fore' + s, 0.047], ['fore' + s, 'hand' + s, 0.038], ['hand' + s, 'fing' + s, 0.03], ['thigh' + s, 'shin' + s, 0.08], ['shin' + s, 'foot' + s, 0.052]])];
-const ZONES = { head: /^head/, torso: /^(hips|spine|chest)/, arm: /^(arm|fore|hand)/, leg: /^(thigh|shin)/ };
+/** What a hit may call the part it met. */
+export const ZONES = { head: /^head/, torso: /^(hips|spine|chest)/, arm: /^(arm|fore|hand)/, leg: /^(thigh|shin)/ };
 
 const v = [0, 0, 0]; const w = [0, 0, 0];
 const inverse = (q, i, x, y, z, out) => { const c = [-q[i], -q[i + 1], -q[i + 2], q[i + 3]]; return rotate(c, 0, x, y, z, out); };
@@ -90,6 +91,14 @@ export class Injury {
     return true;
   }
 }
+/** Which way a limb leads from its joint now, in the frame of the person, a unit vector: the normal of the cut on the body. */
+export function cutAxis(P, limb, out) {
+  const a = B[LIMBS[limb].joint] * 3; const b = B[LIMBS[limb].next] * 3; let x = P[b] - P[a]; let y = P[b + 1] - P[a + 1]; let z = P[b + 2] - P[a + 2]; const l = Math.hypot(x, y, z);
+  if (l > 1e-6) { x /= l; y /= l; z /= l; } else { x = z = 0; y = -1; }
+  out[0] = x; out[1] = y; out[2] = z; return out;
+}
+/** Is a hand of the side (0 left, 1 right) gone? @param {string[]|null} cuts */
+export const handGone = (cuts, i) => !!cuts && (cuts.includes(i ? 'armR' : 'armL') || cuts.includes(i ? 'foreR' : 'foreL'));
 /** Everything beyond a joint is drawn in the joint: what is left of the surface closes over it. */
 export function collapse(skin, P, bones, joint) {
   const x = P[joint * 3]; const y = P[joint * 3 + 1]; const z = P[joint * 3 + 2];

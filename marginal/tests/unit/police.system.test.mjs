@@ -225,6 +225,13 @@ test('spikes: half the grip, until the repair', async () => {
   car.repair(); assert.equal(car.tuning.grip, grip); assert.equal(car.punctured, null);
 });
 
+test('a unit that comes to a stand on rails is a real vehicle again: who runs into it is stopped, not flung away', async () => {
+  const { car, units: [u] } = await scene({ units: [['patrol', -20]], s: 40 }); u.mode = 'free';
+  u.vehicle.setRails(true); u.stop(); r.step(0.2); assert.equal(u.vehicle.mode, 'dynamic');
+  car.setSpeed(9); let most = 0; r.step(3, () => { const v = car.body.linvel(); const w = u.vehicle.body.linvel(); most = Math.max(most, Math.hypot(v.x, v.y, v.z), Math.hypot(w.x, w.y, w.z)); });
+  assert.ok(r.kinds('heat:crime').includes('policeHit'), 'they met'); assert.ok(most < 12, `${most.toFixed(0)} m/s`); r.heat.clear('arrest');
+});
+
 test('what they cost: who stands is moved three times a second, a road block comes one thing a tick', async () => {
   await scene({ foot: true, s: 60 }); const q = pose(75); r.cmd['police.officer']('foot', q.x, q.z, 0); const o = r.police.officers.at(-1); r.step(1);
   let moves = 0; const { moveCharacter } = r.physics; r.physics.moveCharacter = (body, ...a) => { if (body === o.body) moves++; return moveCharacter(body, ...a); };

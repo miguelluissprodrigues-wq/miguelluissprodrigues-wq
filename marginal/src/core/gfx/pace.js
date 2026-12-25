@@ -14,6 +14,9 @@
  * - Up: the last step taken is given back after calm windows, more of them after every step that did not hold. A step that did not
  *   hold twice stays down for the session. A tier that was lost is tried once more after two minutes with room and nothing shed, if a
  *   second with its number of pixels holds the goal; lost twice, it is left alone.
+ * - Never a pause in play. A change between Medium, High and Ultra is light (`Config.applyQuality`). One across Low builds everything anew: it is
+ *   only wished for (`Pacer.wish`), stored for the next start, and offered in the pause menu. The game goes on with the steps of its tier. At once
+ *   it is made only for a game that crawls on when all else is used up (`Crawl`, `Pacer.crawls`): under twelve frames a second for ten seconds.
  * - When our own script fills the frame the picture is not what costs: only knobs that save draw calls go, then the tier, once.
  * - A steady 33 ms may be the system's cap (low power mode) and not a slow GPU. The scale goes to 0.65 for a second to find out: frames
  *   that get faster show the GPU. Else it is a cap, and 33 ms are the target until frames get faster.
@@ -70,11 +73,50 @@ const FAR = 1.35;                                  // times too long: windows ge
 /** Share of the time of a frame that goes with the pixels drawn, and time of a tier with nothing shed, High 1. Estimates. */
 const PER_PIXEL = 0.8;
 const TIER_TIME = { low: 0.15, medium: 0.45, high: 1, ultra: 1.25 };
+/**
+ * A game that crawls: under `rate` frames a second in every second of `seconds` in a row. Not counted: the first seconds of play and those after a
+ * teleport (uploads, shaders, the first tiles: `start`), and a moment after a pause, and after whatever was done against it (`settle`).
+ */
+export const CRAWL = { rate: 12, seconds: 10, start: 15, settle: 3 };
+/** A tier that was wished away is kept after all when it runs so many seconds in a row under this part of the frame time at which it is given up. */
+const KEPT = { seconds: 30, part: 0.9 };
 /** Megapixels of a tier on a phone (docs/PHONE.md §1). */
 export const TIER_PIXELS = { low: 0.9, medium: 1.5, high: 2.3, ultra: 2.8 };
 
 const round = (v) => Math.round(v * 20) / 20;
 const timeAt = (scale) => 1 - PER_PIXEL + PER_PIXEL * scale * scale;
+
+/** Does a change between the two build every system anew? */
+const crosses = (a, b) => (a === 'low') !== (b === 'low');
+
+/** Tells a game that nobody can play any more: then in the end even a loading pause is worth it. */
+export class Crawl {
+  constructor() {
+    this._wait = 0;
+    this.reset();
+  }
+
+  /** Start counting anew, in `wait` seconds at the earliest; a longer wait under way goes on. */
+  reset(wait = 0) {
+    this._wait = Math.max(this._wait, wait);
+    this._time = this._frames = this._long = 0;
+  }
+
+  /** @param {number} rdt s of the last frame @returns {boolean} it has crawled for long enough */
+  frame(rdt) {
+    if (this._wait > 0) {
+      this._wait -= Math.min(rdt, 1);              // a single freeze does not use it up
+      return false;
+    }
+    this._time += rdt;
+    this._frames++;
+    if (this._time < 1) return false;
+    // A single freeze, however long, is one second of these.
+    this._long = this._frames < CRAWL.rate * this._time ? this._long + Math.min(this._time, 1.5) : 0;
+    this._time = this._frames = 0;
+    return this._long >= CRAWL.seconds;
+  }
+}
 
 /**
  * The steps of a tier, first to go first.
@@ -101,6 +143,10 @@ export class Pacer {
     this.goal = goal;
     /** The system caps the page at 30 frames a second. */
     this.capped = false;
+    /** Tier beyond the Low boundary that would suit this device better, null: none. Never changed to in play; see `Pace`. */
+    this.wish = null;
+    this._before = null;                           // ceiling before the wish for a lower tier
+    this._keeps = 0;                               // when the present tier began to run well enough to be kept, 0: it does not
     /** Highest tier it may choose. */
     this.ceiling = TIERS.length - 1;
     /** Ids of the steps taken, in their order. */
@@ -114,6 +160,7 @@ export class Pacer {
     /** Goes up with every change of `scale` or `levels`. */
     this.revision = 0;
     this._t = 0;
+    this._changed = 0;                             // when a step or the tier last changed
     /** Tier → how often it was lost. */
     this.losses = new Map();
     this._frames = new Float32Array(1024);
@@ -169,7 +216,7 @@ export class Pacer {
   rest(seconds = 2) {
     this._skip = seconds;
     this._clear();
-    this._good = this._slow = this._atFloor = this._odd = this._room = 0;
+    this._good = this._slow = this._atFloor = this._odd = this._room = this._keeps = 0;
   }
 
   /** A new window. */
@@ -188,6 +235,7 @@ export class Pacer {
 
   /** Another tier is in effect. Steps that it has too stay taken when the pacer went down to it. */
   retier() {
+    this.wish = this._before = null;
     const keep = this._lowering;
     this._lowering = null;
     this.proven = null;
@@ -198,6 +246,7 @@ export class Pacer {
     this._patience = CALM;
     this.taken = keep || [];
     this.since = 0;
+    this._changed = this._t;
     this.revision++;
     this.rest(this._quick > 0 ? 0.5 : 3);
   }
@@ -219,6 +268,7 @@ export class Pacer {
 
   _note(why, ms, change) {
     this.log.push({ t: this._t, why, ms, down: [], up: [], ...change });
+    if (!change || !change.later) this._changed = this._t;
     if (this.log.length > 60) {                    // the jump at the start and the changes of tier are kept longest
       const i = this.log.findIndex((e) => !e.tier && e.why !== 'quick');
       this.log.splice(Math.max(i, 0), 1);
@@ -269,6 +319,29 @@ export class Pacer {
     return this._judge(w, tier, auto, saving, quick);
   }
 
+  /**
+   * The game crawls (`Crawl`). What costs no pause goes first, all of it: the tier down to Medium, then every step that is left.
+   * @param {boolean} [steps] false: nobody would give steps back here (a computer), so none is taken
+   * @returns {string|null} a tier to change to; Low is the last resort, null: steps were taken, or their effect is not known yet
+   */
+  crawls(tier, ms, steps = true) {
+    if (tier === 'low') return null;
+    if (tier !== 'medium') return this._lower(tier, 'medium', ms, 0);
+    if (steps) {
+      const down = this.steps(tier, true).map((s) => s.id).filter((id) => !this.taken.includes(id));
+      if (down.length) {
+        this.taken.push(...down);
+        this._note('slow', ms, { down });
+        this.rest(0.5);
+        return null;
+      }
+      if (this._t - this._changed < CRAWL.settle + CRAWL.seconds) return null;
+    }
+    if (this.wish !== 'low') this.losses.set(tier, (this.losses.get(tier) || 0) + 1);
+    this._note('slow', ms, { tier: 'low' });
+    return 'low';
+  }
+
   /** Is it our script that makes the frames of this window longer than `goal` ms? */
   _bind(goal) {
     const n = this._n + this._long;
@@ -283,7 +356,7 @@ export class Pacer {
     this._bind(BEAT);
     this._clear();
     this.since++;
-    this._good = this._room = this._look = this._probing = 0;
+    this._good = this._room = this._look = this._probing = this._keeps = 0;
     this._climbed = null;
     this.capped = false;
     this._notCap = NOT_CAPPED;
@@ -291,7 +364,8 @@ export class Pacer {
     if (++this._slow < 2) return null;
     const ratio = GOALS[this.goal].fast / ms;
     const next = this._below(tier);
-    if (auto && next) return this._lower(tier, next, ms, ratio);
+    const lower = auto && next ? this._lower(tier, next, ms, ratio) : null;
+    if (lower) return lower;
     const down = this.steps(tier, auto).map((s) => s.id).filter((id) => !this.taken.includes(id));
     if (down.length) {
       this.taken.push(...down);
@@ -358,6 +432,7 @@ export class Pacer {
     const halved = saving || this.capped;          // a frame lasts twice as long on purpose
     const ms = halved ? w.ms / 2 : w.ms;
     this._far = !halved && ms > goal.slow * FAR;
+    this._keep(tier, ms <= Math.max(goal.slow, goal.tier[tier] * KEPT.part), quick);
     if (ms <= goal.slow || (halved ? w.least / 2 : w.least) <= goal.slow) return this._calm(ms < goal.fast && (halved ? w.real / 2 : w.real) <= goal.slow, ms, tier, auto, !halved);
     if (!halved && !this._bound && w.steady && !this._notCap && (quick || this._slow >= 1)) {
       this._probing = w.ms;
@@ -368,6 +443,17 @@ export class Pacer {
     this._good = this._room = 0;
     if (++this._slow < 2 && !quick && !(this._climbed && this.since <= HELD)) return null;
     return this._down(ms, tier, auto && !saving, quick && !halved ? goal.fast * 0.97 / ms : 0);
+  }
+
+  /** The lower tier was wished for in a heavy place: when this one runs well again, with whatever steps it has taken, it was not lost. */
+  _keep(tier, well, quick) {
+    if (!well || quick) { this._keeps = 0; return; }
+    this._keeps ||= this._t;
+    if (!this.wish || this._above(tier, this.wish) || this._t - this._keeps < KEPT.seconds) return;
+    this.wish = null;
+    this.losses.set(tier, Math.max(0, (this.losses.get(tier) || 0) - 1));
+    this.ceiling = Math.max(this.ceiling, this._before ?? 0);
+    this._before = null;
   }
 
   /** The second at the lowest scale is over. */
@@ -396,6 +482,7 @@ export class Pacer {
   /** @param {number} ratio what the time of a frame must shrink to at once, 0: one step */
   _down(ms, tier, auto, ratio) {
     this._good = 0;
+    if (this.wish && this._above(tier, this.wish)) this.wish = null;       // no room for the tier above after all
     const back = this.since <= HELD + 1 ? this._climbed : null;
     this._climbed = null;
     if (back && !this.taken.includes(back)) {      // the step given back did not hold
@@ -463,14 +550,36 @@ export class Pacer {
     this._patience = Math.min(this._patience * 2, PATIENCE);
   }
 
+  /** The tier below, null when there is none or when it is wished for already: then this one makes do with its steps. */
   _below(tier) {
-    return TIERS[TIERS.indexOf(tier) - 1] || null;
+    const next = TIERS[TIERS.indexOf(tier) - 1] || null;
+    return next && next === this.wish ? null : next;
+  }
+
+  _above(tier, other) {
+    return TIERS.indexOf(other) > TIERS.indexOf(tier);
+  }
+
+  /** A tier that only a loading pause could bring is not changed to while he plays. @returns {null} */
+  _later(next, ms, why) {
+    if (this.wish !== next) {
+      this.wish = next;
+      this._note(why, ms, { later: next });
+    }
+    return null;
   }
 
   /** @param {number} ratio as in `_down` @param {number} [now] what the steps taken have left of a frame */
   _lower(tier, next, ms, ratio, now = 1, why = 'slow') {
-    this.ceiling = Math.min(this.ceiling, TIERS.indexOf(next));
     this.losses.set(tier, (this.losses.get(tier) || 0) + 1);
+    if (crosses(tier, next)) {
+      this._before = this.ceiling;
+      this.ceiling = Math.min(this.ceiling, TIERS.indexOf(tier));
+      this._slow = this._atFloor = 0;
+      this._confirm = false;
+      return this._later(next, ms, why);
+    }
+    this.ceiling = Math.min(this.ceiling, TIERS.indexOf(next));
     const steps = this.steps(next, true);
     const keep = [];
     if (ratio) {                                   // from the start: only as far as it must
@@ -502,6 +611,7 @@ export class Pacer {
       return null;
     }
     this.ceiling = TIERS.indexOf(next);
+    if (crosses(tier, next)) return this._later(next, ms, 'calm');
     this._note('calm', ms, { tier: next });
     this._quick = QUICK;                           // measured as at the start
     return next;
@@ -545,6 +655,7 @@ export class Pacer {
       }
       return null;
     }
+    if (crosses(tier, TIERS[next])) return this._later(TIERS[next], ms, 'calm');
     this._good = 0;
     this._note('calm', ms, { tier: TIERS[next] });
     return TIERS[next];
@@ -627,7 +738,7 @@ export function buildOf(stack = new Error().stack) {
 
 /**
  * The rung that held in the last session here, with this build and not too long ago, or null: `{ tier, goal, taken, lost, losses, data }`.
- * `lost`: a tier that is left alone; `losses`: `{ tier, n, t }`, how often a tier was lost and when for the last time; `data`: build of the
+ * `lost`: a tier that is left alone; `losses`: `{ tier, n, t, all }`, how often a tier was lost and when for the last time, and `all` of them by tier; `data`: build of the
  * map. When the time of the lost tier is over everything is measured afresh.
  */
 export function heldRung(storage, build = '') {
@@ -638,6 +749,12 @@ export function heldRung(storage, build = '') {
   if (fresh(s.losses.t)) return s;
   return s.lost ? null : { ...s, losses: null };
 }
+
+/** Words of the page of the pause menu. */
+const OFFERS = {
+  en: { lower: 'Lower quality now', higher: 'Higher quality now', change: 'Change now', note: 'Everything is loaded again, which takes some seconds. Otherwise it changes when you next start the game.', working: 'Changing the quality…' },
+  pt: { lower: 'Baixar a qualidade já', higher: 'Subir a qualidade já', change: 'Mudar já', note: 'Carrega tudo de novo, o que demora alguns segundos. Senão, muda quando voltares a abrir o jogo.', working: 'A mudar a qualidade…' },
+};
 
 export class Pace {
   /** @param {object} ctx @param {import('./knobs.js').Knobs|null} [knobs] */
@@ -651,7 +768,9 @@ export class Pace {
     if (ctx.scheduler) this.hitches.watch(ctx.scheduler);
     /** ms of script a frame, smoothed. */
     this.script = 0;
+    this.crawl = new Crawl();
     this._changing = false;
+    this._wish = null;                             // of the pacer, as stored and offered
     this._revision = -1;                           // of the pacer, and of the knobs, as shown
     this._version = -1;
     this._told = '';
@@ -662,7 +781,7 @@ export class Pace {
     let stored = heldRung(ctx.storage, this._build);
     this._lost = stored && TIERS.includes(stored.lost) ? stored.lost : null;       // tier that could not be held here
     this._losses = (stored && stored.losses) || null;
-    if (this._losses) this.pacer.losses.set(this._losses.tier, this._losses.n);
+    if (this._losses) for (const [tier, n] of Object.entries(this._losses.all || { [this._losses.tier]: this._losses.n })) this.pacer.losses.set(tier, n);
     this.pacer.ceiling = this._highest();
     if (stored) ctx.config.held = stored.tier;
     const { events } = ctx;
@@ -670,11 +789,15 @@ export class Pace {
       this._lost = this._losses = null;
       this.pacer.losses.clear();
       this.pacer.ceiling = this._highest();
+      this.pacer.wish = this._wish = null;
+      ctx.game?.offerQuality?.(null);
     };
     events.on('quality:change', () => {
       this.pacer.retier();
+      this._wish = null;
       this.pacer.ceiling = Math.min(this.pacer.ceiling, this._highest());       // a lost context may have been the reason
       this._show(true);
+      this._passes();
     });
     events.on('core:play', () => {
       const { config } = ctx;
@@ -688,9 +811,14 @@ export class Pace {
         this._show();
       }
       this.pacer.start();
+      this.crawl.reset(CRAWL.start);
     });
-    events.on('game:ready', () => this._show(true));
-    events.on('game:resume', () => this.pacer.rest());
+    events.on('game:teleport', () => this.crawl.reset(CRAWL.start));
+    ctx.i18n?.register('pace', OFFERS);
+    events.on('game:ready', () => { this._show(true); this._entries(); });
+    events.on('game:resume', () => { this.pacer.rest(); this.crawl.reset(CRAWL.settle); });
+    // On a phone the pacer has made it, elsewhere the rule of `main.js`.
+    events.on('quality:offer', ({ tier }) => { if (tier && !this._wish) this._offered(tier); this._entries(); });
     events.on('config:change', ({ key }) => {
       if (key === 'core.autoTier') {               // the player gives the choice back
         forget();
@@ -708,20 +836,101 @@ export class Pace {
     });
   }
 
+  /**
+   * A light change makes programs anew for these passes, 20 to 70 ms each on a slow phone and more than one in the first frame that draws them. So
+   * they rest until all systems have been told, and come back one a frame.
+   */
+  _passes() {
+    const { knobs } = this;
+    const { game, config } = this.ctx;
+    if (!knobs || !game?.addTurn) return;
+    for (const def of knobs.list()) {
+      if (def.id !== 'post.smaa' && def.id !== 'post.ao') continue;
+      if (knobs.level(def.id) === 0 && game.addTurn(() => def.apply(knobs.level(def.id), config.quality))) def.apply(1, config.quality);
+    }
+  }
+
   /** Build of the map. */
   _data() {
     return this.ctx.world?.manifest?.build ?? '';
   }
 
+  /** The rung for the next start: the one that held here, or a tier that is waiting for it, whole. */
   _store() {
-    const { storage, config } = this.ctx;
-    const { goal, proven } = this.pacer;
+    const { storage, config, game } = this.ctx;
+    const { goal, proven, taken } = this.pacer;
     this.pacer.proven = null;
-    const s = { v: VERSION, tier: config.quality, goal, taken: proven, lost: config.autoTier ? this._lost : null, losses: config.autoTier ? this._losses : null, build: this._build, data: this._data() };
+    const s = { v: VERSION, tier: game?.offer || config.quality, goal, taken: game?.offer ? [] : proven || [...taken], lost: config.autoTier ? this._lost : null, losses: config.autoTier ? this._losses : null, build: this._build, data: this._data() };
     const text = JSON.stringify(s);
     if (text === this._told) return;
     this._told = text;
     storage?.set(STORE, { ...s, t: Date.now() });
+  }
+
+  /** The pause menu, while a tier is offered: a page of `ui`, or of core's own menu, that says what it takes, with one row. */
+  _entries() {
+    const { game, systems } = this.ctx;
+    this._page?.remove();
+    this._page = null;
+    if (!game.offer) return;
+    const run = () => {
+      this.ctx.events.emit('ui:notify', { text: this.ctx.i18n.t('pace.working'), kind: 'info', seconds: 20 });
+      game.takeOffer().catch((error) => this.ctx.debug.error('core', error, 'pace'));
+    };
+    const page = { title: game.offer === 'low' ? 'pace.lower' : 'pace.higher', rows: () => [{ type: 'action', key: 'pace.change', note: 'pace.note', id: 'change', close: true, run }] };
+    if (systems?.ui?.addPage) this._page = systems.ui.addPage('quality-now', page);
+    else if (game.shell?.page && !game.shell.released) this._page = game.shell.page('quality-now', page);
+  }
+
+  /** `next` is or will be in effect instead of the present tier: which tiers were lost, and when. */
+  _book(next) {
+    const { config } = this.ctx;
+    const { losses } = this.pacer;
+    const entry = (tier, t) => ({ tier, n: losses.get(tier) || 1, t, all: Object.fromEntries(losses) });
+    if (TIERS.indexOf(next) < TIERS.indexOf(config.quality)) {
+      this._lost = config.quality;
+      this._losses = entry(this._lost, Date.now());
+    } else if (this._lost && TIERS.indexOf(next) >= TIERS.indexOf(this._lost)) {                                // tried once more
+      this._lost = TIERS.slice(TIERS.indexOf(next) + 1).find((t) => losses.get(t)) || null;               // one above may be lost, too
+      if (this._lost) this._losses = entry(this._lost, this._losses.t);
+    }
+  }
+
+  /** The pacer wishes for a tier that would need a pause, or no longer does. */
+  _wished(tier) {
+    const { game, config } = this.ctx;
+    this._wish = tier;
+    if (tier) this._book(tier);
+    else if (this._lost === config.quality) {        // it was not lost after all; one above it may be
+      const { losses } = this.pacer;
+      this._lost = TIERS.slice(TIERS.indexOf(config.quality) + 1).find((t) => losses.get(t)) || null;
+      this._losses = this._lost && { ...this._losses, tier: this._lost, n: losses.get(this._lost), all: Object.fromEntries(losses) };
+    }
+    game.offerQuality(tier);
+    this._store();
+  }
+
+  /** Not on a phone: the tier waits for the next start. One that was lost there twice is not offered again. */
+  _offered(tier) {
+    const { game, config } = this.ctx;
+    if (config.fixedPixelRatio) return;
+    const { losses } = this.pacer;
+    if (TIERS.indexOf(tier) < TIERS.indexOf(config.quality)) losses.set(config.quality, (losses.get(config.quality) || 0) + 1);
+    else if ((losses.get(tier) || 0) >= RETRY.losses) { game.offerQuality(null); return; }
+    this._book(tier);
+    this._store();
+  }
+
+  /** Another tier, now. @param {boolean} [pause] even if every system must be made anew */
+  _change(next, pause = false) {
+    const { game } = this.ctx;
+    this._changing = true;
+    game.setQuality(next, { auto: true, now: pause }).catch((error) => this.ctx.debug.error('core', error, 'pace')).finally(() => {
+      this._changing = false;
+      this.pacer.rest();
+      this.crawl.reset(CRAWL.settle);
+      this._show();
+    });
   }
 
   /** Index of the highest tier that the crash guard, and the test drawings once they were made, allow. */
@@ -771,6 +980,15 @@ export class Pace {
       this._second = 0;
       knobs.apply({ held: true });
     }
+    if (config.autoTier && !config.fixedPixelRatio && !this._changing && config.quality !== 'low' && this.crawl.frame(raw)) {
+      this.crawl.reset(CRAWL.settle);
+      const next = pacer.crawls(config.quality, raw * 1000, config.phone);
+      if (next) {
+        this._book(next);
+        this._change(next, next === 'low');
+      } else this._show();
+      return config.phone;
+    }
     if (!config.phone) return false;
     if (config.fixedPixelRatio || this._changing) return true;
     const f = this._frame;
@@ -783,20 +1001,15 @@ export class Pace {
       pacer.ceiling = TIERS.indexOf(config.quality);           // the device or the crash guard does not allow it: do not ask again
       pacer.losses.delete(next);
     } else if (next) {
-      if (TIERS.indexOf(next) < TIERS.indexOf(config.quality)) {
-        this._lost = config.quality;
-        this._losses = { tier: this._lost, n: pacer.losses.get(this._lost), t: Date.now() };
-      } else if (this._lost && TIERS.indexOf(next) >= TIERS.indexOf(this._lost)) {                                // tried once more
-        this._lost = TIERS.slice(TIERS.indexOf(next) + 1).find((t) => pacer.losses.get(t)) || null;               // one above may be lost, too
-        if (this._lost) this._losses = { tier: this._lost, n: pacer.losses.get(this._lost), t: this._losses.t };
-      }
-      this._changing = true;
-      game.setQuality(next, { auto: true }).catch((error) => this.ctx.debug.error('core', error, 'pace')).finally(() => {
-        this._changing = false;
-        pacer.rest();
-        this._show();
-      });
+      this._book(next);
+      this._change(next);
     } else {
+      if (pacer.wish && config.allowed(pacer.wish) === config.quality) {
+        pacer.ceiling = TIERS.indexOf(config.quality);
+        pacer.losses.delete(pacer.wish);
+        pacer.wish = null;
+      }
+      if (pacer.wish !== this._wish) this._wished(pacer.wish);
       this._show();
       if (pacer.proven) this._store();
     }

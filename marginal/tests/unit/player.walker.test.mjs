@@ -147,6 +147,21 @@ test('climbs a wall of 1.2 m with the jump button, not one of 2 m', async () => 
   s.end();
 });
 
+test('up, down and across the steepest ground that holds him, at every pace: never into it', async () => {
+  // 21°, 31° and 40°, with ripples whose edges are the seams on which the controller stops.
+  for (const grade of [0.38, 0.6, 0.84]) {
+    const height = (x, z) => 60 + x * grade + 0.05 * Math.sin(x * 1.7) * Math.cos(z * 1.3);
+    const s = await onFoot({ height, y: height(0, 0) });
+    let worst = 0;
+    for (let k = 0; k < 8; k++) for (const pace of [{ push: 0.5 }, { push: 1 }, { push: 1, sprint: true }]) {
+      const a = (k * Math.PI) / 4; s.w.place(0, height(0, 0), 0, a); s.physics.sync();
+      s.go(3, { dx: Math.sin(a), dz: -Math.cos(a), ...pace }, (p) => { worst = Math.max(worst, s.world.heightAt(p.x, p.z) - p.y); });
+    }
+    assert.ok(worst < 0.09, `${grade}: ${worst.toFixed(3)} m under the ground`);
+    s.end();
+  }
+});
+
 test('slides off ground that is too steep', async () => {
   const s = await onFoot({ height: (x) => 60 + Math.max(-40, Math.min(0, -x * 1.6)), at: [10, 0], y: 44.1 });
   const p = s.go(2);

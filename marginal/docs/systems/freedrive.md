@@ -1,17 +1,17 @@
 # freedrive — free roam
 
-`src/dev/freedrive.js`, system id `freedrive`, needs `physics`, `vehicles` and `player`; asks `traffic`, `environment`, `characters`, `peds` when they are there. What the player
-can have without a story yet: a car that waits for him, a vehicle of any type brought to him, a jump to a named place, the hour and the weather, and a few
-people round the place until `peds` is in the manifest. **Walking, driving, cameras, input and the readout belong to `player`.** It goes when missions, garage and map offer
+`src/dev/freedrive.js`, system id `freedrive`, needs `physics`, `vehicles` and `player`; asks `traffic`, `environment`, `characters`, `peds`, `combat` when they are there. What the player
+can have without a story yet: a car that waits for him, a vehicle of any type brought to him, a jump to a named place, the hour and the weather, a weapon, and a few
+people round the place until `peds` is in the manifest. **Walking, driving, cameras and input belong to `player`, what is to be read to `ui`.** It goes when missions, garage and map offer
 all of this. Metres, seconds, radians, m/s.
 
 In the harness: `tests/harness/index.html?sys=physics,debugworld,freedrive,vehicles,characters,player&at=spawn.default`.
 
 ## What the player sees
 
-- **The car that waits.** On `player:spawn`, when he is on foot and no vehicle of his stands within 30 m: a red `hatch_a` within 15 m, unlocked (`vehicle.free`: no crime), its place told in a line for 7 s. After a jump on foot, too. He asked for nothing, so nothing is said when there is no room for it.
-- **The page "Free roam"** of the pause menu: *Go to* (15 anchors, `PLACES`), *Have a vehicle brought* (all 19 types), *Time of day* (quarter hours), *Weather* (at once, held for 12 game hours).
-  Choosing a place or a vehicle goes back to the game. Quality and battery saver are on "Picture", the language in the menu itself, cameras and head lamps on the player's page "Playing".
+- **The car that waits.** On `player:spawn`, when he is on foot and no vehicle of his stands within 30 m: a red `hatch_a` within 15 m, unlocked (`vehicle.free`: no crime), its place told in a line for 7 s (`ui` shows it as a note, and takes the note away with the line). After a jump on foot, too. He asked for nothing, so nothing is said when there is no room for it.
+- **The page "Free roam"** of the pause menu: *Go to* (15 anchors, `PLACES`), *Have a vehicle brought* (all 19 types), *Have a weapon* (each of `SLOTS` but the fists, into his hand with the rounds of a found one; only with `combat`; a new game begins unarmed), *Time of day* (quarter hours), *Weather* (at once, held for 12 game hours).
+  Choosing a place, a vehicle or a weapon goes back to the game. Quality, battery saver, language and "Blood and gore" (page "Weapons") are under "Settings", cameras and head lamps on the player's page "Playing".
 - **A jump** takes the vehicle he drives along, to the nearest public lane; on the race track to the anchor itself.
 - **Where a vehicle is put** (`kerbSpot`): a free marked or kerb bay, or beside the kerb with the nose in the direction of the traffic, up to 30 m away (15 for the waiting car); his side of the street first, 9 m from junctions and 7 m
   from crossings, where 5.4 m of a two-way street or 3.1 m of a one-way street stay free if there is such a place. Else hard level ground beside him, else lawn or pavement, else the best kerb within 45 m on another level (more than 3 m above or below him, as on the rocks under the sea front of Parede; the line then ends
@@ -52,4 +52,4 @@ A waiting car more than 270 m away belongs to nobody, and `traffic` takes it awa
 ## Tests
 
 `tests/unit/game.freedrive.test.mjs` (kerb places on both maps, waiting car, bringing, changing, saves; at each of the 15 places a car, a motorcycle and twelve ways on foot). `tests/e2e/game.play.mjs` (the first minutes, by keyboard and by thumb on four phone profiles; the opening on the reference phone on High; places on rocks and slopes; motorcycle, three-wheeler, van and bus; sound),
-`game.skeleton.mjs` (controls, touch, gamepad, pause, rescue), `game.freedrive.mjs` (lap, day, tiers, every vehicle, reload). Pictures: `tests/out/game/`.
+`game.fight.mjs` (each weapon of the page), `game.skeleton.mjs` (controls, touch, gamepad, pause, rescue), `game.freedrive.mjs` (lap, day, tiers, every vehicle, reload). Pictures: `tests/out/game/`.

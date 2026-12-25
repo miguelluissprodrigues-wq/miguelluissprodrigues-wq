@@ -9,20 +9,23 @@
 import { Group, Mesh, Quaternion, Vector3 } from 'three';
 import { AIM, CAR, ENEMY, HARM, PEOPLE, PICKUP, SLOTS, WEAPONS, WOUND, ZONES } from '../../content/weapons.js';
 import { HEAT } from '../../content/police.js';
-import { bodyOf, isLeg, isRight, limbOf } from './anatomy.js';
+import { bodyOf, isLeg, isRight, limbAt, limbOf } from './anatomy.js';
 import { BLOOD_TIERS, Blood } from './blood.js';
 import { Cars, toLocal, toWorld } from './cars.js';
 import { Effects } from './fx.js';
 import { Fighter } from './fighter.js';
 import { Hero } from './hero.js';
 import { CombatHud } from './hud.js';
-import { anatomy, weaponGeometry } from './models.js';
+import { CARRIED, GRIP } from '../../characters/hold.js';
+import { handGone } from '../../characters/injury.js';
+import { anatomy, gripOf, roundGeometry, weaponGeometry } from './models.js';
 import { Pickups } from './pickups.js';
 import { Arm, RAD, bearing, clamp, crimeOf, damageAt, energyOf, inArc, meet, missOf, partOf, reactionTo, scatter, severs, tyreOn, wrap } from './rules.js';
+import { Rider } from './rider.js';
 import { STRINGS } from './strings.js';
 
-const UP = new Vector3(0, 1, 0); const HELD = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
-const v0 = new Vector3(); const v1 = new Vector3(); const v2 = new Vector3(); const v3 = new Vector3(); const q0 = new Quaternion(); const q1 = new Quaternion();
+const LOW = 0.72;                               // share of his height that is left of one who crouches
+const v0 = new Vector3(); const v1 = new Vector3(); const q0 = new Quaternion();
 const at = { x: 0, y: 0, z: 0 }; const rot = { x: 0, y: 0, z: 0, w: 1 }; const vel = { x: 0, y: 0, z: 0 };
 const NOBODY = [];
 const isVehicle = (o) => Boolean(o?.spec && o.state && typeof o.damage === 'function');
@@ -31,9 +34,10 @@ export default function create(ctx) {
   const { events, world, systems } = ctx;
   let physics = null; let started = false; let hud = null; let fx = null; let root = null; let material = null; let hero = null; let pickups = null; let page = null; let cars = null; let blood = null;
   let saved = null; let ticks = 0; let clock = 0; let was = 0; let lastCrime = -9; let busy = false; let said = -99; let noneAt = -99;
-  const draw = ctx.rng?.stream?.('combat') ?? null; const random = () => (draw ? draw.next() : Math.random());
+  let draw = ctx.rng?.stream?.('combat') ?? null; const random = () => (draw ? draw.next() : Math.random());
   const holders = new Map();                     // actor → { arms: Map, now, group, aimT, dir, back }
   const geometries = new Map(); const fighters = []; const gunners = []; const custom = []; const fallen = [];
+  const riders = new WeakMap(); const crippled = new WeakMap(); const charged = new WeakMap();      // vehicle → who sits where, once hit; officer → { right }: an arm that hangs; victim → the last crime told of him
   const life = new WeakMap(); const warned = new WeakMap(); const offs = [];
   const player = () => systems.player;
   const isOfficer = (o) => Boolean(o && systems.police?.isOfficer?.(o));
@@ -45,21 +49,34 @@ export default function create(ctx) {
   function holder(actor) {
     if (!actor || typeof actor !== 'object') throw new TypeError('combat: an actor');
     let h = holders.get(actor);
-    if (!h) holders.set(actor, h = { arms: new Map(), now: null, group: null, mesh: null, aimT: 0, dir: null, back: 0, again: 0, draw: 0 });
+    if (!h) holders.set(actor, h = { arms: new Map(), now: null, group: null, mesh: null, round: null, grip: null, who: null, up: 0, out: false, aimT: 0, dir: null, back: 0, again: 0, draw: 0 });
     return h;
   }
   const armOf = (actor) => { const h = holders.get(actor); return h?.now ? h.arms.get(h.now) ?? null : null; };
   const sorted = (actor) => { const h = holders.get(actor); return h ? SLOTS.filter((id) => h.arms.has(id)).map((id) => h.arms.get(id)) : []; };
 
-  function geometry(id) { if (!geometries.has(id)) geometries.set(id, weaponGeometry(id)); return geometries.get(id); }
+  /** @param {''|'bare'|'folded'|'round'} [how] without its magazine, without its stock, or what the left hand brings to it */
+  function geometry(id, how = '') {
+    const key = how ? id + '|' + how : id; let g = geometries.get(key);
+    if (g === undefined) geometries.set(key, g = how === 'round' ? roundGeometry(id) : weaponGeometry(id, { mag: how !== 'bare', stock: how !== 'folded' })); return g;
+  }
 
-  /** The model in the hand. */
-  function dress(actor, h) {
-    const who = actor.character ?? null; const { now } = h;
-    if (h.mesh && (h.mesh.userData.id !== now || h.who !== who)) { h.group.removeFromParent(); h.mesh = h.group = null; }
-    if (!now || h.mesh || !who?.attach || !material || !geometry(now)) return;
-    h.group = new Group(); h.mesh = new Mesh(geometry(now), material); h.mesh.userData.id = now; h.mesh.castShadow = ctx.config.quality !== 'low'; h.group.add(h.mesh); h.who = who;
-    h.group.quaternion.copy(HELD); who.attach(h.group, 'handR');
+  /** The model in the hand, and what the person knows of it. `id`: the one that is seen, or null. */
+  function dress(actor, h, id = isPlayer(actor) && actor.vehicle ? null : h.now, wheel = false) {
+    const who = actor.character ?? null;
+    if (h.mesh && (h.mesh.userData.id !== id || h.who !== who || h.wheel !== wheel)) strip(h);
+    if (!id || h.mesh || !who?.attach || !material || !geometry(id)) return;
+    h.group = new Group(); h.mesh = new Mesh(geometry(id, wheel ? 'folded' : ''), material); h.mesh.userData.id = id; h.mesh.castShadow = ctx.config.quality !== 'low'; h.group.add(h.mesh); h.who = who; h.wheel = wheel; h.hand = 'handR'; h.shown = true;
+    h.grip = gripOf(id, wheel); h.group.quaternion.fromArray(GRIP[h.grip?.long ? 'long' : 'short']); who.attach(h.group, 'handR'); who.setHold?.(h.grip);
+  }
+  function strip(h) { h.group?.removeFromParent(); h.round?.removeFromParent(); h.who?.setHold?.(null); h.mesh = h.group = h.round = null; }
+
+  /** What the hands do while he loads: his left one brings the rounds. `share` of the time, −1: he does not. */
+  function loading(h, id, share) {
+    h.who.loadAt?.(share); const c = share >= 0 && h.grip ? CARRIED[h.grip.load] : null; const old = Boolean(c) && share > c[0] && share < c[1]; const fresh2 = Boolean(c) && share > c[2] && share < c[3];
+    if ((old || fresh2) && !h.round) { const g = geometry(id, 'round'); if (g) { h.round = new Mesh(g, material); h.round.quaternion.fromArray(GRIP.rounds); h.who.attach(h.round, 'handL'); } }
+    if (h.round) h.round.visible = old || fresh2;
+    if (h.grip?.load === 'magazine' && id !== 'pistol') h.mesh.geometry = geometry(id, c && share > c[0] && share < c[3] ? 'bare' : h.wheel ? 'folded' : '');
   }
 
   function choose(actor, id) {
@@ -83,21 +100,27 @@ export default function create(ctx) {
 
   // ---- places -------------------------------------------------------------------------------------
 
+  /** Bent low: the player, or a fighter behind what covers him. */
+  const crouches = (actor) => (isPlayer(actor) ? Boolean(actor.crouching) && !actor.vehicle : actor.low === true);
+  /** The window he fires from: −1 left, 1 right. His own one also for what lies ahead. `x`: + to the right */
+  const sideOf = (seat, x) => (x < (seat.x < 0 ? 0.2 : seat.x > 0 ? -0.2 : 0) ? -1 : 1);
+
   /** The vehicle somebody fires from, or null. */
   const rideOf = (actor) => (isVehicle(actor) ? actor : isPlayer(actor) ? actor.vehicle : null);
 
-  function where(actor) {
-    const v = isVehicle(actor) ? actor : null; if (v) { if (v.body && physics.isAlive(v.body)) { const p = v.body.translation(at); return { x: p.x, y: p.y, z: p.z }; } return { x: 0, y: 0, z: 0 }; }
-    const p = actor.position ?? actor.object3D?.position ?? actor; return { x: p.x, y: p.y, z: p.z };
+  /** @param {object} [out] to reuse, by whoever asks every frame */
+  function where(actor, out = {}) {
+    const v = isVehicle(actor) ? actor : null; if (v) { if (v.body && physics.isAlive(v.body)) { const p = v.body.translation(at); out.x = p.x; out.y = p.y; out.z = p.z; } else out.x = out.y = out.z = 0; return out; }
+    const p = actor.position ?? actor.object3D?.position ?? actor; out.x = p.x; out.y = p.y; out.z = p.z; return out;
   }
 
   /** Where the round of somebody leaves from. `yaw`: the way he fires, for the window of a vehicle. */
-  function eyes(actor, yaw = 0) {
+  function eyes(actor, yaw = 0, out = {}) {
     const v = rideOf(actor);
-    if (!v) { const p = where(actor); return { x: p.x, y: p.y + (1.42 * (actor.character?.height ?? actor.height ?? 1.75)) / 1.75, z: p.z }; }
+    if (!v) { where(actor, out); out.y += ((1.42 * (actor.character?.height ?? actor.height ?? 1.75)) / 1.75) * (crouches(actor) ? LOW : 1); return out; }
     v.body.translation(at); v.body.rotation(rot); const { dims } = v.spec; const h = Math.atan2(-2 * (rot.x * rot.z + rot.w * rot.y), 1 - 2 * (rot.x * rot.x + rot.y * rot.y));
-    const side = Math.sin(wrap(yaw - h)) < 0 ? -1 : 1; const seat = v.seats?.[0] ?? { z: 0 };
-    return v.spec.wheels < 4 ? toWorld(at, rot, side * 0.3, 1.32, (seat.z ?? 0) - 0.3, {}) : toWorld(at, rot, side * (dims.width / 2 + 0.14), dims.height * 0.74, (seat.z ?? 0) - 0.25, {});
+    const seat = v.seats?.[0] ?? { x: 0, z: 0 }; const side = sideOf(seat, Math.sin(wrap(yaw - h)));
+    return v.spec.wheels < 4 ? toWorld(at, rot, side * 0.3, 1.32, (seat.z ?? 0) - 0.3, out) : toWorld(at, rot, side * (dims.width / 2 + 0.14), dims.height * 0.74, (seat.z ?? 0) - 0.25, out);
   }
 
   // ---- whom a round can meet ---------------------------------------------------------------------
@@ -114,10 +137,10 @@ export default function create(ctx) {
     if (marksAt === ticks) return marks;
     marksAt = ticks; marks.length = 0; own.clear(); const level = systems.heat?.level ?? 0; const p = player();
     if (p?.character) own.add(p.character);
-    if (p && !p.vehicle && p.health > 0 && p.state !== 'down') { const q = p.position; marks.push(mark(p, 'player', q.x, q.y, q.z, p.character?.height ?? 1.75, false)); }
+    if (p && !p.vehicle && p.health > 0 && p.state !== 'down') { const q = p.position; marks.push(mark(p, 'player', q.x, q.y, q.z, (p.character?.height ?? 1.75) * (p.crouching ? LOW : 1), false)); }
     if (p?.vehicle && p.vehicle.spec.wheels < 4 && p.health > 0) { const q = p.position; marks.push(mark(p, 'player', q.x, q.y + 0.3, q.z, 1.4, false)); }
     for (const o of systems.police?.officers ?? NOBODY) { if (o.who) own.add(o.who); if (o.alive && !o.down) marks.push(mark(o, 'officer', o.x, o.y, o.z, o.who?.height ?? 1.78, level >= 2)); }
-    for (const f of fighters) { if (f.who) own.add(f.who); if (f.alive && !f.down) marks.push(mark(f, 'fighter', f.x, f.y, f.z, f.height, f.threat)); }
+    for (const f of fighters) { if (f.who) own.add(f.who); if (f.alive && !f.down) marks.push(mark(f, 'fighter', f.x, f.y, f.z, f.height * (f.low ? LOW : 1), f.threat)); }
     for (const o of systems.peds?.list ?? NOBODY) { if (o.character) own.add(o.character); if (o.alive !== false && o.state !== 'down' && o.state !== 'ride') marks.push(mark(o, 'ped', o.x, o.y, o.z, o.height ?? 1.7, false)); }
     for (const o of custom) { if (o.character) own.add(o.character); if (o.enabled === false || o.down) continue; const q = o.position; marks.push(mark(o, 'target', q.x, q.y, q.z, o.height ?? 1.75, o.threat !== false)); }
     for (const f of fallen) own.add(f.who);
@@ -127,17 +150,21 @@ export default function create(ctx) {
   }
 
   /** Those who want to hurt the player; vehicles of the police and of gunmen count as `heavy`. */
-  const hostile = [];
+  const hostile = []; const spot0 = { x: 0, y: 0, z: 0 };
   function threats() {
-    hostile.length = 0; const list = hostile; for (const m of people()) if (m.threat) list.push(m); const ride = player()?.vehicle;
-    const add = (v) => { if (!v?.alive || v === ride || v.state.wrecked || list.some((m) => m.entity === v)) return; const q = where(v); const m = mark(v, 'vehicle', q.x, q.y, q.z, v.spec.dims.height, true); m.heavy = true; list.push(m); };
-    if ((systems.heat?.level ?? 0) >= 2) for (const u of systems.police?.units ?? []) if (u.vehicle && u.mode !== 'patrol' && u.mode !== 'leave') add(u.vehicle);
-    for (const g of gunners) add(g.vehicle);
-    return list;
+    hostile.length = 0; for (const m of people()) if (m.threat) hostile.push(m);
+    if ((systems.heat?.level ?? 0) >= 2) for (const u of systems.police?.units ?? NOBODY) if (u.vehicle && u.mode !== 'patrol' && u.mode !== 'leave') heavy(u.vehicle);
+    for (const g of gunners) heavy(g.vehicle);
+    return hostile;
+  }
+  function heavy(v) {
+    if (!v?.alive || v === player()?.vehicle || v.state.wrecked) return;
+    for (const m of hostile) if (m.entity === v) return;
+    where(v, spot0); const m = mark(v, 'vehicle', spot0.x, spot0.y, spot0.z, v.spec.dims.height, true); m.heavy = true; hostile.push(m);
   }
 
   /** The same one as he stands now; null when he is no threat any more. */
-  const fresh = (m) => threats().find((o) => o.entity === m.entity) ?? null;
+  function fresh(m) { for (const o of threats()) if (o.entity === m.entity) return o; return null; }
 
   const sightOpts = { out: {}, exclude: null, filter: null };
   /** Free line from the player to a mark? */
@@ -146,44 +173,47 @@ export default function create(ctx) {
     return l < 1 || !physics.raycast(o, { x: dx, y: dy, z: dz }, l - 0.5, STATIC | TERRAIN, sightOpts);
   }
 
-  const rayOut = {}; const lo = {}; const ld = {}; const NONE = { x: 0, y: 0, z: 0 };
+  const rayOut = {}; const rayOpts = { exclude: null, out: rayOut }; const met = { distance: 0, zone: '' }; const lo = {}; const ld = {}; const NONE = { x: 0, y: 0, z: 0 };
   /**
    * The first thing on a line. @param {{ x, y, z }} o @param {{ x, y, z }} d unit @param {number} reach m
-   * @param {{ by?: object, only?: object|null }} who `only`: of people he meets nobody but this one (and the player)
+   * @param {object} [by] who fires @param {object|null} [only] of people he meets nobody but this one (and the player) @param {object} [out] to reuse, by whoever asks every frame
    */
-  function trace(o, d, reach, { by = null, only = null } = {}) {
+  function trace(o, d, reach, by = null, only = null, out = { normal: { x: 0, y: 0, z: 0 } }) {
     const { TERRAIN, STATIC, KERB, VEHICLE, PROP } = physics.GROUPS; const ride = by && rideOf(by);
-    const hit = physics.raycast(o, d, reach, TERRAIN | STATIC | KERB | VEHICLE | PROP, { exclude: ride?.body ?? null, out: rayOut });
-    let best = { distance: hit ? hit.distance : reach, what: hit ? (hit.tag.kind === 'vehicle' ? 'vehicle' : 'solid') : null, entity: hit?.tag.entity ?? null, tag: hit?.tag ?? null, normal: hit ? { ...hit.normal } : null };
-    if (d.y < -1e-4 && o.y > 0) { const t = -o.y / d.y; if (t < best.distance && world.heightAt(o.x + d.x * t, o.z + d.z * t) < -0.05) best = { distance: t, what: 'water', entity: null, tag: null, normal: { x: 0, y: 1, z: 0 } }; }
+    const hit = physics.raycast(o, d, reach, TERRAIN | STATIC | KERB | VEHICLE | PROP, (rayOpts.exclude = ride?.body ?? null, rayOpts));
+    const best = out; const n = best.normal; best.distance = hit ? hit.distance : reach; best.what = hit ? (hit.tag.kind === 'vehicle' ? 'vehicle' : 'solid') : null; best.entity = hit?.tag.entity ?? null; best.tag = hit?.tag ?? null; best.wheel = -1; best.mark = null; best.zone = null;
+    if (hit) { n.x = hit.normal.x; n.y = hit.normal.y; n.z = hit.normal.z; }
+    if (d.y < -1e-4 && o.y > 0) { const t = -o.y / d.y; if (t < best.distance && world.heightAt(o.x + d.x * t, o.z + d.z * t) < -0.05) { best.distance = t; best.what = 'water'; best.entity = best.tag = null; n.x = n.z = 0; n.y = 1; } }
     for (const v of systems.vehicles?.list ?? []) {                              // tyres stand below the hull that physics knows
       if (v === ride || !v.body || !v.wheels || !physics.isAlive(v.body)) continue;
       v.body.translation(at); const t = (at.x - o.x) * d.x + (at.y - o.y) * d.y + (at.z - o.z) * d.z; if (t < -4 || t > best.distance + 5) continue;
       if (Math.hypot(o.x + d.x * t - at.x, o.z + d.z * t - at.z) > v.spec.dims.length) continue;
       v.body.rotation(rot); toLocal(at, rot, o.x, o.y, o.z, lo); toLocal(NONE, rot, d.x, d.y, d.z, ld);
       const w = tyreOn(v.spec.dims, v.wheels, lo, ld); if (!w || w.distance > best.distance + (best.entity === v ? 0.28 : 0)) continue;
-      best = { distance: w.distance, what: 'tyre', entity: v, wheel: w.wheel, tag: null, normal: { x: -d.x, y: 0.2, z: -d.z } };
+      best.distance = w.distance; best.what = 'tyre'; best.entity = v; best.wheel = w.wheel; best.tag = null; n.x = -d.x; n.y = 0.2; n.z = -d.z;
     }
     for (const m of people()) {
       if (m.entity === by || (only && m.entity !== only && m.kind !== 'player') || (ride && m.kind === 'player' && isPlayer(by))) continue;
-      const h = meet(o, d, m, best.distance); if (h) best = { distance: h.distance, what: 'person', entity: m.entity, mark: m, zone: h.zone, tag: null, normal: { x: -d.x, y: 0, z: -d.z } };
+      if (!meet(o, d, m, best.distance, met)) continue;
+      best.distance = met.distance; best.what = 'person'; best.entity = m.entity; best.mark = m; best.zone = met.zone; best.tag = null; n.x = -d.x; n.y = 0; n.z = -d.z;
     }
     best.x = o.x + d.x * best.distance; best.y = o.y + d.y * best.distance; best.z = o.z + d.z * best.distance;
     return best;
   }
 
   /** What the middle of the picture lies on, beyond the player. */
+  const sight = {}; const aimed = { x: 0, y: 0, z: 0, mark: null }; const aimHit = { normal: { x: 0, y: 0, z: 0 } }; const from = { x: 0, y: 0, z: 0 };
   function aimPoint() {
-    const p = player(); const a = p.aim(); const { origin: o, dir: d } = a; const skip = Math.max(0, (p.position.x - o.x) * d.x + (p.position.y + 1.4 - o.y) * d.y + (p.position.z - o.z) * d.z) + 0.3;
-    const from = { x: o.x + d.x * skip, y: o.y + d.y * skip, z: o.z + d.z * skip }; const t = trace(from, d, 140, { by: p });
-    const far = t.what ? 0 : 1; return { x: t.x + d.x * far, y: t.y + d.y * far, z: t.z + d.z * far, mark: t.mark ?? null };
+    const p = player(); const { origin: o, dir: d } = p.aim(sight); const skip = Math.max(0, (p.position.x - o.x) * d.x + (p.position.y + 1.4 - o.y) * d.y + (p.position.z - o.z) * d.z) + 0.3;
+    from.x = o.x + d.x * skip; from.y = o.y + d.y * skip; from.z = o.z + d.z * skip; const t = trace(from, d, 140, p, null, aimHit);
+    const far = t.what ? 0 : 1; aimed.x = t.x + d.x * far; aimed.y = t.y + d.y * far; aimed.z = t.z + d.z * far; aimed.mark = t.mark; return aimed;
   }
 
   // ---- a shot --------------------------------------------------------------------------------------
 
   /** Where the model's muzzle is now, or a hand's length before `o`. */
   function muzzle(actor, h, o, d) {
-    if (h.mesh && !rideOf(actor) && h.who?.object3D.visible) { const m = anatomy(h.now).muzzle; h.group.updateWorldMatrix(true, false); v0.set(...m).applyMatrix4(h.group.matrixWorld); if (Math.hypot(v0.x - o.x, v0.y - o.y, v0.z - o.z) < 1.6) return { x: v0.x, y: v0.y, z: v0.z }; }
+    if (h.mesh && h.group.visible && h.up > 0.6 && h.who?.object3D.visible) { const m = anatomy(h.mesh.userData.id).muzzle; h.group.updateWorldMatrix(true, false); v0.set(...m).applyMatrix4(h.group.matrixWorld); if (Math.hypot(v0.x - o.x, v0.y - o.y, v0.z - o.z) < 1.6) return { x: v0.x, y: v0.y, z: v0.z }; }
     const k = rideOf(actor) ? 0.25 : 0.7; return { x: o.x + d.x * k, y: o.y + d.y * k, z: o.z + d.z * k };
   }
 
@@ -194,12 +224,12 @@ export default function create(ctx) {
     if (!arm.fire()) return null;
     const { def } = arm; const h = holder(actor); const p = where(actor); const o = eyes(actor, bearing(dir.x, dir.z)); h.dir = { ...dir }; h.aimT = 1.3; h.back = 1; h.fired = clock;
     const m = muzzle(actor, h, o, dir); const mine = isPlayer(actor); const harm = new Map(); let best = null; const n = def.pellets ?? 1;
-    if (def.every >= 0.2 && actor.character && !rideOf(actor)) { actor.character.play('shoot', { layer: 'upper', fade: 0.02 }); h.again = 0.3; }
+    if (def.every >= 0.2 && actor.character && !rideOf(actor) && !h.grip?.long) { actor.character.play('shoot', { layer: 'upper', fade: 0.02 }); h.again = 0.3; }
     fx?.flash(m, dir, def.pellets || def.kick[0] > 2 ? 1.5 : arm.id === 'smg' ? 0.8 : 1);
     if (fx && arm.id !== 'revolver') { const s = v1.set(-dir.z, 0, dir.x).normalize(); fx.casing({ x: m.x - dir.x * 0.18, y: m.y, z: m.z - dir.z * 0.18 }, s); }
     sound(def.sound, m, { wet: 0.3 });
     for (let i = 0; i < n; i++) {
-      const d = scatter(dir, spread, random(), random(), {}); const t = trace(o, d, def.reach, { by: actor, only }); const amount = damageAt(def, t.distance);
+      const d = scatter(dir, spread, random(), random(), {}); const t = trace(o, d, def.reach, actor, only); const amount = damageAt(def, t.distance);
       if (n === 1 || i % 3 === 0) fx?.tracer(m, t);
       if (t.what === 'person') {
         const e = harm.get(t.entity) ?? { amount: 0, zone: t.zone, in: { head: 0, torso: 0, arm: 0, leg: 0 }, t, d }; const k = amount * ZONES[t.zone]; e.amount += k; e.in[t.zone] += k; if (t.zone === 'head' ? e.in.head === k : e.zone !== 'head' && e.in[t.zone] > e.in[e.zone]) { e.zone = t.zone; e.t = t; e.d = d; } harm.set(t.entity, e); if (i < 2 && (!blood || blood.level === 'off')) fx?.impact(t, t.normal, 'cloth');
@@ -215,7 +245,7 @@ export default function create(ctx) {
     }
     if (mine) { if (met) hud?.mark(fell); for (const f of fighters) if (f.alive && f.state === 'guard' && Math.hypot(f.x - p.x, f.z - p.z) < (f.hostile ? ENEMY.hear : 10)) f.provoke(p); }
     if (arm.dry && !mine) arm.reload();
-    return { target: met ?? best.entity, zone: harm.get(met)?.zone ?? null, distance: best.distance, what: best.what, wheel: best.wheel, fell };
+    return { target: met && !met.seated ? met : best.entity, zone: harm.get(met)?.zone ?? null, distance: best.distance, what: best.what, wheel: best.wheel, fell };
   }
 
   /** A round in a vehicle. */
@@ -232,8 +262,26 @@ export default function create(ctx) {
     if (part !== 'glass' && v.visual?.deform && (v.dentAt ?? -9) < clock - 0.25) { v.dentAt = clock; v.visual.deform(p, { x: -n.x, y: -n.y, z: -n.z }, 0.018); }
     v.damage(share); if (v.state.health < CAR.burn && part === 'engine') cars.ignite(v, by);
     if (v === player()?.vehicle && !isPlayer(by) && v.spec.wheels > 3 && random() < (part === 'glass' ? HARM.throughGlass : part === 'body' && p.y > 0.55 ? HARM.cabin : 0)) { const e = harm.get(player()) ?? { amount: 0, zone: 'torso', t, d }; e.amount += amount * 0.8; harm.set(player(), e); }
+    const who = v === player()?.vehicle || (part !== 'glass' && !(part === 'body' && p.y > 0.55)) ? null : riderOf(v, p, toLocal(NONE, rot, d.x, d.y, d.z, {}));
+    if (who && random() < (part === 'glass' ? HARM.throughGlass : HARM.cabin) * (who.foe ? HARM.gunman : 1)) { const e = harm.get(who) ?? { amount: 0, zone: 'torso', t, d }; e.amount += amount * 0.8; harm.set(who, e); if (blood && blood.level !== 'off' && part === 'glass') blood.stain(v, t, 0.3, t.normal); }
     if (i === 0) events.emit('combat:hit', { target: v, amount: share * 100, by, kind: 'shot', zone: part, limb: null, point: { x: t.x, y: t.y, z: t.z }, normal: t.normal, dir: d, energy: energyOf(amount), x: t.x, y: t.y, z: t.z });
     if (isPlayer(by) && v.spec.service === 'police' && i === 0 && clock - (v.toldAt ?? -9) > 1.5) { v.toldAt = clock; crime('policeHit', t, 2, { vehicle: v }); }
+  }
+
+  /** Whoever of those inside sits nearest to a line, both in the frame of the vehicle: a gunman, a driver of the traffic, his passengers. Null: nobody, or a vehicle that others look after. */
+  function riderOf(v, p, d) {
+    const gunman = gunners.find((g) => g.vehicle === v) ?? null; const ours = !v.police && Boolean(systems.traffic?.agentOf?.(v)); if ((!gunman && !ours) || v.spec.wheels < 4) return null;
+    let seat = -1; let least = 0.9; const l = Math.hypot(d.x, d.z) || 1;
+    for (let i = 0; i < v.seats.length; i++) { const s = v.seats[i]; if (s.occupant !== 'dummy' && !(gunman && i === 0)) continue; const k = Math.abs((s.x - p.x) * d.z - (s.z - p.z) * d.x) / l; if (k < least) { least = k; seat = i; } }
+    if (seat < 0 || (!ours && seat > 0)) return null;
+    let list = riders.get(v); if (!list) riders.set(v, list = []);
+    const now = list[seat]; if (now && !(now.state === 'down' && v.seats[seat].occupant === 'dummy')) { now.foe = Boolean(gunman) && seat === 0; return now; }
+    return list[seat] = new Rider(v, seat, () => {                                // he slumps out of sight; without its driver the car rolls out
+      if (seat === 0) for (let i = gunners.length - 1; i >= 0; i--) if (gunners[i].vehicle === v) gunners[i].stop();
+      if (!systems.traffic?.agentOf?.(v)) return;
+      if (seat === 0) { systems.traffic.release(v); v.setInput({ throttle: 0, brake: 0.12, steer: v.input?.steer ?? 0, handbrake: 0, horn: false }); }
+      v.setOccupant(seat, null);
+    }, Boolean(gunman) && seat === 0);
   }
 
   /** One line of the law, about the player. */
@@ -243,47 +291,67 @@ export default function create(ctx) {
 
   /** Health away from whoever or whatever it is. `amount` as it counts, zone and all. @returns {boolean} whether he fell */
   function hurtNow(target, amount, { source = null, kind = 'other', zone = null, dir = null, push = 2, weapon = null, x, y, z, normal = null, part = amount, distance = 0, pellets = 1 } = {}) {
-    if (!target || !(amount >= 0)) return false;
-    const p = where(target); const spot = { x: x ?? p.x, y: y ?? p.y + 1, z: z ?? p.z }; let fell = false; let told = false; const mine = isPlayer(source); const gun = kind === 'shot';
+    if (!target || !(amount >= 0) || (!isVehicle(target) && !isPlayer(target) && (target.alive === false || goneFor(target)))) return false;           // the dead have had it
+    const lay = lies(target);
+    const p = where(target); const spot = { x: x ?? p.x, y: y ?? p.y + 1, z: z ?? p.z }; let fell = false; let felled = false; let told = false; const mine = isPlayer(source); const gun = kind === 'shot';
     const points = amount; let limb = null; const flat = () => { const l = Math.hypot(way.x, way.z) || 1; return { x: -way.x / l, y: 0, z: -way.z / l }; };
     const say = () => { told = true; events.emit('combat:hit', { target, amount, by: source, kind, zone, limb, weapon, point: spot, normal: normal ?? flat(), dir: dir ? { x: dir.x, y: dir.y ?? 0, z: dir.z } : { x: way.x, y: 0, z: way.z }, energy: energyOf(points), ...spot }); };
     const way = dir ? { x: dir.x, z: dir.z } : source ? (() => { const s = where(source); const l = Math.hypot(p.x - s.x, p.z - s.z) || 1; return { x: (p.x - s.x) / l, z: (p.z - s.z) / l }; })() : { x: 0, z: 0 };
-    const foe = target instanceof Fighter && target.threat; const officer = isOfficer(target); let react = null; let body = null;
+    const foe = (target instanceof Fighter && (target.threat || (lay && target.hostile))) || Boolean(target.foe); const officer = isOfficer(target); let react = null; let body = null;
     if (!isVehicle(target) && !isPlayer(target)) {
       react = reactionTo(zone, part, gun); body = bodyOf(target); if (react === 'dead') amount = Math.max(amount, WOUND.head.amount);
-      if (body && blood && (gun || amount >= 20)) {
-        limb = limbOf(body.hurt?.({ ...spot, amount: part, zone }));       // `characters` draws the wound; a limb that takes much fails
+      if (body && (gun || amount >= 20)) {                                        // `characters` draws the wound, where it is to be seen at all; a limb that takes much fails
+        limb = blood?.level === 'full' ? limbOf(body.hurt?.({ ...spot, amount: part, zone })) : limbAt(body, spot, zone);
         if (limb && (react === 'arm' || react === 'leg')) body.setInjury?.({ [(isLeg(limb) ? 'leg' : 'arm') + limb.at(-1)]: 1 });
       }
-    } else if (isPlayer(target) && !target.vehicle && blood && (gun || amount >= 12)) target.character?.hurt?.({ ...spot, amount: Math.min(amount, 13), zone });
+    } else if (isPlayer(target) && !target.vehicle && blood?.level === 'full' && (gun || amount >= 12)) target.character?.hurt?.({ ...spot, amount: Math.min(amount, 13), zone });
     if (isVehicle(target)) { if (mine) target.lastHitByPlayer = ctx.time.now; target.damage(amount / 100); say(); return target.state.wrecked; }
     if (isPlayer(target)) {
       if (target.health <= 0) return false;
       target.hurt(amount, { cause: kind, by: source }); fell = target.health <= 0;
       if (!fell && !target.vehicle && target.state === 'foot') { if (push >= 5 || (!gun && push >= 3.6)) target.knockDown(way, { speed: Math.min(push, 4.5), cause: kind, by: source }); else if (!target.aiming) target.character?.play('hit', { layer: 'upper', fade: 0.06 }); }
     } else if (officer) {
-      const before = target.down; say(); fell = target.down && !before;                         // `police` takes the health away when it hears of the hit
+      say(); fell = target.down && !lay;                                          // `police` takes the health away when it hears of the hit
+      if (!target.down && !isOfficer(source)) {
+        if (react === 'arm') { const right = onRight(target, limb, spot, p); crippled.set(target, { right: right || Boolean(crippled.get(target)?.right) }); if (right) drop(target); } else if (react === 'leg') {
+          if (typeof target.buckle === 'function') target.buckle(limb); else if (target.hurt(0, way, 3.6)) fell = felled = true;       // until `police` lets a leg give way he goes down and gets up again
+        }
+      }
     } else if (target instanceof Fighter) {
-      fell = target.hurt(amount, way, push, source, react === 'dead'); if (!fell && react === 'leg') target.buckle(limb); else if (!fell && react === 'arm') target.maim(!isLeg(limb) && isRight(limb));
+      fell = target.hurt(amount, way, push, source, react === 'dead'); if (!fell && react === 'leg') target.buckle(limb); else if (!fell && react === 'arm') target.maim(onRight(target, limb, spot, p));
       if (source) for (const f of fighters) if (f !== target && f.alive && Math.hypot(f.x - target.x, f.z - target.z) < 32) f.provoke(source.position ?? null);
       if (fell) drop(target);
     } else if (custom.includes(target)) fell = Boolean(target.hurt(amount, way, push, source));
     else {
-      const left = (life.get(target) ?? PEOPLE.health) - amount; life.set(target, left); const stay = left <= 0; const over = stay || push >= 3.6 || react === 'leg'; const who = target.character ?? target;
-      if (typeof target.knock === 'function') { if (over) { target.knock({ dx: way.x, dz: way.z, speed: push, by: source, stay }); fell = true; } else { who.play?.('hit', { layer: 'upper', fade: 0.06 }); if (source) target.startFlee?.(where(source)); } } else if (who.play) {
-        if (over) { fell = true; const n = world.normalAt(p.x, p.z); who.stop?.({ layer: 'upper', fade: 0.1 }); who.play(react === 'dead' && systems.characters?.clips?.includes('collapse') ? 'collapse' : 'knockdown', { dir: way, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.08 }); const o = who.object3D; fallen.push({ who, t: 0, stay, x: o.position.x, y: o.position.y, z: o.position.z, h: o.rotation.y, rising: 0, vx: way.x * push * 0.5, vz: way.z * push * 0.5 }); } else who.play('hit', { fade: 0.06 });
+      const left = (life.get(target) ?? PEOPLE.health) - amount; life.set(target, left); const stay = left <= 0; const over = stay || (!lay && (push >= 3.6 || react === 'leg')); const who = target.character ?? target;
+      if (typeof target.knock === 'function') { if (over) { target.knock({ dx: way.x, dz: way.z, speed: push, by: source, stay }); fell = true; } else if (!lay) { who.play?.('hit', { layer: 'upper', fade: 0.06 }); if (source) target.startFlee?.(where(source)); } } else if (who.play) {
+        const old = fallen.find((f) => f.who === who);
+        if (over && old) { fell = true; old.stay = true; old.t = 0; if (old.rising > 0) { old.rising = 0; who.play('knockdown', { fade: 0.15 }); } } else if (over) { fell = true; const n = world.normalAt(p.x, p.z); who.stop?.({ layer: 'upper', fade: 0.1 }); who.play(react === 'dead' && systems.characters?.clips?.includes('collapse') ? 'collapse' : 'knockdown', { dir: way, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.08 }); const o = who.object3D; fallen.push({ who, t: 0, stay, x: o.position.x, y: o.position.y, z: o.position.z, h: o.rotation.y, rising: 0, vx: way.x * push * 0.5, vz: way.z * push * 0.5 }); } else if (!lay) who.play('hit', { fade: 0.06 });
       }
     }
     marksAt = -1;
     if (!told) say();
-    if (fell) { const stay = isPlayer(target) || goneFor(target); if (body && stay) limb = maimed(body, { zone, amount: part, distance, pellets, kind }, limb, way, energyOf(points)); events.emit('combat:down', { target, by: source, kind, stay, limb, ...where(target) }); if (!isPlayer(target)) sound('thump', p, { delay: 0.35 }); }
+    const stay = isPlayer(target) || goneFor(target);
+    if (fell) { if (body && stay) limb = maimed(body, { zone, amount: part, distance, pellets, kind }, limb, way, energyOf(points)); events.emit('combat:down', { target, by: source, kind, stay, limb, ...where(target) }); if (!isPlayer(target)) sound('thump', p, { delay: 0.35 }); }
     if (!isPlayer(target) || amount > 4) sound('hurt', spot, { gain: 0.6, pitch: 0.92 + 0.2 * random() });
-    if (mine && !isPlayer(target) && !(target.threat && custom.includes(target)) && kind !== 'debug') { const c = crimeOf({ gun, down: fell, officer, foe, def: weapon ? WEAPONS[weapon] : null }); if (c) crime(c, p, c === 'killing' ? 3 : c === 'assault' ? 2 : 1, { victim: target }); }
+    if (mine && !isPlayer(target) && !(target.threat && custom.includes(target)) && kind !== 'debug') { const c = lay && !fell ? null : crimeOf({ gun: kind !== 'blow', down: fell, stay: fell && stay, officer, felled, foe, def: weapon ? WEAPONS[weapon] : null }); if (c && news(target, c, kind)) crime(c, p, c === 'killing' || c === 'officerDown' ? 3 : c === 'assault' ? 2 : 1, { victim: target }); }
     return fell;
   }
 
+  /** Fire and the like harm somebody many times a second: one line of the law about it every two seconds, or when it gets worse. */
+  function news(victim, what, kind) {
+    const old = charged.get(victim); if (kind !== 'shot' && kind !== 'blow' && old?.what === what && clock - old.t < 2) return false;
+    if (old) { old.what = what; old.t = clock; } else charged.set(victim, { what, t: clock }); return true;
+  }
+
+  /** Is it his right arm? By the limb of his body, or without one by the side on which he was met. */
+  const onRight = (o, limb, spot, p) => (limb ? !isLeg(limb) && isRight(limb) : (spot.x - p.x) * Math.cos(o.heading ?? 0) + (spot.z - p.z) * Math.sin(o.heading ?? 0) > 0.03);
+
+  /** Does he lie there already? */
+  const lies = (o) => (isVehicle(o) || isPlayer(o) ? false : o.down !== undefined ? Boolean(o.down) : o.state === 'down' || fallen.some((f) => f.who === o));
+
   /** Does he stay where he fell? */
-  const goneFor = (o) => (o instanceof Fighter ? o.dead : isOfficer(o) ? o.health <= 0 : custom.includes(o) ? Boolean(o.dead ?? o.health <= 0) : (life.get(o) ?? 1) <= 0);
+  const goneFor = (o) => (o instanceof Fighter ? o.dead : isOfficer(o) ? o.health <= 0 : custom.includes(o) ? Boolean(o.dead ?? o.health <= 0) : (o.stays === true && o.state === 'down') || (life.get(o) ?? 1) <= 0);
 
   /** Of one who dies: whether a limb goes with it. @returns {string|null} the limb that is off, or that was hit */
   function maimed(body, blow, limb, way, energy) {
@@ -333,9 +401,12 @@ export default function create(ctx) {
   /** Let the weapon in the hand fall; it can be taken for a while. */
   function drop(actor) {
     const a = armOf(actor); if (!a) return null;
-    const p = where(actor); const h = holders.get(actor); h.arms.delete(a.id); choose(actor, null);
+    const p = where(actor); const h = holders.get(actor); let from = null;
+    if (h.mesh?.userData.id === a.id && h.who.object3D.parent) { h.group.updateWorldMatrix(true, false); h.group.matrixWorld.decompose(v0, q0, v1); if (Math.hypot(v0.x - p.x, v0.z - p.z) < 1.5) from = { x: v0.x, y: v0.y, z: v0.z, q: q0.toArray() }; }
+    h.arms.delete(a.id); choose(actor, null);
     if (a.def.kind !== 'gun' || !pickups) return null;
-    return pickups.add({ item: a.id, rounds: Math.max(a.def.clip, Math.round(a.def.give * PICKUP.ammo)), x: p.x + 0.3, z: p.z + 0.3, y: physics.groundAt(p.x + 0.3, p.z + 0.3, p.y + 1), heading: random() * 6, seconds: PICKUP.dropped });
+    const x = from?.x ?? p.x + 0.3; const z = from?.z ?? p.z + 0.3;                  // out of his hand to the ground
+    return pickups.add({ item: a.id, rounds: Math.max(a.def.clip, Math.round(a.def.give * PICKUP.ammo)), x, z, y: physics.groundAt(x, z, p.y + 1), heading: random() * 6, seconds: PICKUP.dropped, dropped: true, from });
   }
 
   function take(item, rounds) {
@@ -392,34 +463,42 @@ export default function create(ctx) {
     if (!warned.has(o)) { warned.set(o, clock); crime('threat', m, 1, { victim: o }); }
   }
 
+  const onView = { x: 0, y: 0, gap: 0, threat: false, held: false };
   function onScreen(x, y, z, lock, spread) {
     const c = ctx.camera; const { gfx } = ctx; const w = gfx?.width ?? 1280; const h = gfx?.height ?? 720; v0.set(x, y, z);
     if (lock) v0.set(lock.x, lock.y + lock.height * 0.6, lock.z);
     v0.project(c); if (v0.z > 1 || Math.abs(v0.x) > 1 || Math.abs(v0.y) > 1 || v0.z < -1) return null;
-    return { x: ((v0.x + 1) / 2) * w, y: ((1 - v0.y) / 2) * h, gap: clamp((Math.tan(spread * RAD) / Math.tan((c.fov * RAD) / 2)) * (h / 2), 5, 60), threat: Boolean(lock), held: Boolean(lock) };
+    onView.x = ((v0.x + 1) / 2) * w; onView.y = ((1 - v0.y) / 2) * h; onView.gap = clamp((Math.tan(spread * RAD) / Math.tan((c.fov * RAD) / 2)) * (h / 2), 5, 60); onView.threat = onView.held = Boolean(lock); return onView;
   }
 
   // ---- pictures ------------------------------------------------------------------------------------------------
 
-  /** The weapon lies along the line of fire while it is up. After the poses are made. */
+  /** How far the weapon is up, where it points, how far loading has come: the person of `characters` holds it so (docs/systems/characters.md, `setHold`). */
   function point(actor, h, dt) {
-    const mine = isPlayer(actor); const p = mine ? actor : null; h.back = Math.max(0, h.back - dt * 9);
+    const mine = isPlayer(actor); const p = mine ? actor : null; const ride = p?.vehicle ?? null; const { who } = h; h.back = Math.max(0, h.back - dt * 9);
+    if (h.group && !mine && who?.anim && handGone(who.anim.cuts, 1)) { drop(actor); return; }
+    let arm = h.arms.get(h.now) ?? null;
+    if (ride) { arm = hero.driveArm(); if (!arm || !(hero.keep > 0 || h.up > 0 || arm.loading > 0)) { if (h.mesh) { h.up = 0; strip(h); } if (h.out) p.leanOut?.(h.out = false); return; } if (!h.out) p.leanOut?.(h.out = true); }
+    if (h.mesh ? h.mesh.userData.id !== arm?.id || h.wheel !== Boolean(ride) : arm) { h.up = 0; dress(actor, h, arm?.id ?? null, Boolean(ride)); }
     if (!h.group) return;
-    h.group.visible = !(mine && (p.vehicle || p.phase === 'swim' || p.state === 'busy' || p.state === 'down')) && !(p?.character && !p.character.object3D.visible);
-    const arm = h.arms.get(h.now); const gun = arm?.def.kind === 'gun';
-    const up = gun && (mine ? p.aiming || h.aimT > 0.95 : h.aimT > 0);
-    h.up = clamp((h.up ?? 0) + (up ? dt : -dt) * 8, 0, 1);
-    h.group.position.set(0, 0, 0); h.group.quaternion.copy(HELD);
-    if (h.up <= 0 || !h.group.visible) return;
-    let d = h.dir; if (mine && hero.point) { const o = eyes(p); d = { x: hero.point.x - o.x, y: hero.point.y - o.y, z: hero.point.z - o.z }; const l = Math.hypot(d.x, d.y, d.z); if (l < 1) d = p.aim().dir; }
-    if (!d) return;
-    v1.set(d.x, d.y, d.z).normalize(); if (arm.loading > 0) v1.y -= 0.75 * Math.min(1, arm.loading * 3); v1.normalize();
-    // −Z of the model along the line, its +Y up.
-    v2.crossVectors(v1, UP).normalize(); v0.crossVectors(v2, v1); basis.makeBasis(v2, v0, v3.copy(v1).negate()); q0.setFromRotationMatrix(basis);
-    h.group.parent.updateWorldMatrix(true, false); h.group.parent.getWorldQuaternion(q1).invert(); q1.multiply(q0);
-    h.group.quaternion.slerp(q1, h.up); h.group.position.copy(v0.set(0, 0, 0.045 * h.back * Math.min(1.6, arm.def.kick[0])).applyQuaternion(h.group.quaternion));
+    h.group.visible = !(mine && !ride && (p.phase === 'swim' || p.state === 'busy' || p.state === 'down')) && !(p?.character && !p.character.object3D.visible);
+    if (h.group.visible !== h.shown) { h.shown = h.group.visible; h.who.setHold?.(h.shown ? h.grip : null); }     // put away in a scene: the arms are his own
+    const loads = arm.loading > 0; const gun = arm.def.kind === 'gun';
+    const up = gun && !loads && (ride ? hero.keep > 0 : mine ? p.aiming || h.aimT > 0.95 : h.aimT > 0 || actor.aiming > 0.05);
+    h.up = clamp((h.up ?? 0) + (up ? dt : -dt) * 6.5, 0, 1);
+    if (!gun || !h.who.aimAt) return;
+    loading(h, arm.id, loads && (!ride || h.up < 0.1) ? clamp(1 - arm.loading / arm.def.reload, 0, 1) : -1);
+    let d = h.dir; let pane = 0; let side = 'R';
+    if (ride) {
+      d = hero.way; const f = ride.forward; const x = -d.x * f.z + d.z * f.x; const seat = ride.seats[0]; const left = sideOf(seat, x + (h.hand === 'handL' ? -0.1 : 0.1)) < 0; side = left && !loads ? 'L' : 'R';
+      if (loads && h.up > 0) side = h.hand === 'handL' ? 'L' : 'R';                  // first back in, then it changes hands
+      const hand = 'hand' + side; if (h.hand !== hand) { h.hand = hand; h.who.attach(h.group, hand); }
+      if (ride.spec.wheels > 3 && seat.x * (left ? -1 : 1) > 0) pane = ride.spec.dims.width * 0.46 - Math.abs(seat.x);
+    } else if (mine && hero.point) { const o = eyes(p, 0, spot0); d = line; d.x = hero.point.x - o.x; d.y = hero.point.y - o.y; d.z = hero.point.z - o.z; if (Math.hypot(d.x, d.y, d.z) < 1) d = p.aim(sight).dir; } else if (!mine && actor.sees && actor.last) { const o = eyes(actor, 0, spot0); d = line; d.x = actor.last.x - o.x; d.y = target().y + 1.1 - o.y; d.z = actor.last.z - o.z; }
+    if (!d) { d = line; d.x = Math.sin(actor.heading ?? 0); d.y = 0; d.z = -Math.cos(actor.heading ?? 0); }
+    h.who.aimAt(h.up, d.x, d.y, d.z, h.back * Math.min(1, arm.def.kick[0] / 2.2), side, pane);
   }
-  const basis = new Group().matrix.clone();
+  const line = { x: 0, y: 0, z: 0 };
 
   /** Far from him, where nobody will miss it. */
   const away = (o) => { const p = player().position; return Math.hypot(o.x - p.x, o.z - p.z) > PEOPLE.far; };
@@ -458,7 +537,7 @@ export default function create(ctx) {
     give(actor, id, ammo) {
       const def = WEAPONS[id]; if (!def) throw new RangeError('no such weapon: ' + id);
       if (ammo !== undefined && !(ammo >= 0)) throw new TypeError('combat.give: ammo is ' + ammo);
-      const h = holder(actor); if (id === 'fists') return false;
+      const h = holder(actor); if (id === 'fists' || (def.kind === 'gun' && crippled.get(actor)?.right)) return false;            // an officer whose right arm hangs holds none
       const n = ammo ?? def.give ?? 0; const has = h.arms.get(id); if (has) { const got = has.add(n); if (isPlayer(actor)) tell(); return got > 0; }
       const arm = new Arm(id); arm.add(n); h.arms.set(id, arm);
       if (!isPlayer(actor)) { choose(actor, id); arm.cool = 0; } else tell();
@@ -469,7 +548,7 @@ export default function create(ctx) {
       const h = holders.get(actor); const had = Boolean(h?.arms.size);
       if (isPlayer(actor)) hero?.rest();
       if (h && had) { if (all) h.arms.clear(); else { const what = id ?? h.now; if (!what || !h.arms.delete(what)) return false; } if (!h.arms.has(h.now)) choose(actor, null); }
-      if (isPlayer(actor)) { if (all) actor.setArmed(null); tell(); } else if (h && all) { h.group?.removeFromParent(); holders.delete(actor); }
+      if (isPlayer(actor)) { if (all) actor.setArmed(null); tell(); } else if (h && all) { strip(h); holders.delete(actor); }
       return had;
     },
     /** Into the hand; `'fists'` or null puts it away. @returns {boolean} */
@@ -499,6 +578,7 @@ export default function create(ctx) {
         if (vehicle) { fast = Math.abs(vehicle.state.speed); y += random() < 0.25 ? vehicle.spec.dims.wheelRadius : vehicle.spec.dims.height * 0.68; vehicle.body.linvel(vel); x += vel.x * 0.02; z += vel.z * 0.02; } else { fast = Math.abs(goal.speed ?? 0); y += (goal.character?.height ?? goal.height ?? 1.75) * 0.66; }
         const dx = x - o.x; const dy = y - o.y; const dz = z - o.z; const l = Math.hypot(dx, dy, dz) || 1; d = { x: dx / l, y: dy / l, z: dz / l };
       }
+      if (crippled.has(actor)) skill *= WOUND.arm.skill;
       const ride = rideOf(actor); if (ride) { const f = ride.forward; if (!inArc(Math.atan2(f.x, -f.z), bearing(d.x, d.z))) return null; }
       const h = holder(actor); if (!ride && !isPlayer(actor) && !(h.aimT > 0)) actor.character?.play('aim', { layer: 'upper', fade: 0.1 });
       return loose(actor, arm, d, spread ?? (isPlayer(actor) ? arm.def.spread : missOf(arm.def, { skill, targetSpeed: fast, speed: ride ? Math.abs(ride.state.speed) * 0.2 : actor.speed ?? 0 })), { only: isPlayer(actor) || direct ? null : goal });
@@ -538,19 +618,19 @@ export default function create(ctx) {
     /** Things of others that can be hit: `{ position, height?, threat?, enabled?, character?, down?, hurt(amount, dir, push, by) → fell }`. */
     targets: { list: custom, add(o) { if (!o?.position || typeof o.hurt !== 'function') throw new TypeError('targets.add: position and hurt()'); custom.push(o); marksAt = -1; return { remove() { const i = custom.indexOf(o); if (i >= 0) custom.splice(i, 1); marksAt = -1; } }; } },
     pickups: { get list() { return pickups?.list ?? []; }, add: (o) => pickups.add(o) },
-    stats: () => ({ holders: holders.size, fighters: fighters.map((f) => ({ id: f.id, state: f.state, health: f.health, x: f.x, z: f.z, sees: f.sees, weapon: armOf(f)?.id ?? null })), gunners: gunners.length, pickups: pickups?.list.map((p) => ({ item: p.item, x: p.x, y: p.y, z: p.z })) ?? [], bits: fx?.bits.length ?? 0, blood: blood ? { level: blood.level, marks: blood.marks.mesh.count, pools: blood.pools.map((o) => ({ x: o.x, y: o.y, z: o.z, r: o.r })), limbs: blood.parts.length, stains: blood.stains.length } : null, flats: cars.flats.size, fires: cars.fires.size, lock: hero?.lock ? { kind: hero.lock.kind, x: hero.lock.x, z: hero.lock.z } : null, raise: hero?.raise ?? 0 }),
+    stats: () => ({ holders: holders.size, fighters: fighters.map((f) => ({ id: f.id, state: f.state, health: f.health, x: f.x, z: f.z, sees: f.sees, weapon: armOf(f)?.id ?? null })), gunners: gunners.length, pickups: pickups?.list.map((p) => ({ item: p.item, x: p.x, y: p.y, z: p.z })) ?? [], bits: fx?.count ?? 0, blood: blood ? { level: blood.level, marks: blood.marks.mesh.count, pools: blood.pools.map((o) => ({ x: o.x, y: o.y, z: o.z, r: o.r })), limbs: blood.parts.length, stains: blood.stains.length } : null, flats: cars.flats.size, fires: cars.fires.size, lock: hero?.lock ? { kind: hero.lock.kind, x: hero.lock.x, z: hero.lock.z } : null, raise: hero?.raise ?? 0 }),
 
     init() {
       ({ physics } = systems); if (!physics || !systems.player) throw new Error('combat needs physics and player');
       ctx.i18n?.register('combat', STRINGS);
       cars = new Cars({ physics, others: () => Boolean(systems.fx), mended: (v) => { fx?.mend(v); blood?.clean(v); }, burning(v, h, by) { const p = player(); if (p.vehicle === v && !v.state.wrecked) p.hurt(CAR.heat * h, { cause: 'fire', by }); } });
       if (ctx.gfx) { root = new Group(); root.name = 'combat'; ctx.scene.add(root); material = ctx.gfx.registerMaterial(ctx.gfx.litMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.25 })); fx = new Effects(ctx, root); blood = new Blood({ ctx, physics, root, fx, random, fighters }); knob(); }
-      pickups = new Pickups({ ctx, physics, geometry, material, root, take, owns: (id) => WEAPONS[id]?.kind === 'gun' && Boolean(holders.get(player())?.arms.has(id)) });
+      pickups = new Pickups({ ctx, physics, geometry, material, root, take, landed: (o) => sound('impact.light', o, { gain: 0.25, pitch: 1.4 }), owns: (id) => WEAPONS[id]?.kind === 'gun' && Boolean(holders.get(player())?.arms.has(id)) });
       const shared = { ctx, combat, player, arms: sorted, threats, fresh, clear, aimPoint, eyes, random, reload, sound, blow, tell, threaten, onScreen, hud: null, loose, none() { if (clock - noneAt > 3) { noneAt = clock; note('combat.dry', {}, 'warning'); } } };
       hero = new Hero(shared);
       if (ctx.uiRoot && typeof document !== 'undefined') hud = shared.hud = new CombatHud(ctx, {
         aim: () => { hero.aimOn = !hero.aimOn; if (!hero.aimOn) hero.keep = 0; }, weapon: () => hero.cycle(1), holster: () => { if (!player().vehicle) combat.select(player(), null); }, reload: () => reload(player()),
-        fire: (on) => { hero.wheelFire = on; }, drag: (dx, dy, t) => hero.drag(dx, dy, t), lift: () => hero.lift(),
+        fire: (on) => hero.press(on), drag: (dx, dy, t) => hero.drag(dx, dy, t), lift: () => hero.lift(),
       });
       const on = (type, fn) => offs.push(events.on(type, fn));
       on('game:ready', () => { started = true; if (saved) apply(); marksAt = -1; });
@@ -572,7 +652,7 @@ export default function create(ctx) {
       if (!started) return;
       ticks++; clock += h;
       for (const [actor, o] of holders) {
-        if (actor.alive === false) { o.group?.removeFromParent(); holders.delete(actor); continue; }
+        if (actor.alive === false) { strip(o); holders.delete(actor); continue; }
         for (const a of o.arms.values()) if (a === o.arms.get(o.now) || isPlayer(actor)) { const done = a.tick(h); if (done === 'round') sound('empty', where(actor), { gain: 0.7, pitch: 0.8 }); }
         if (o.blow) land(actor, o, h);
         if (o.again > 0 && (o.again -= h) <= 0 && (isPlayer(actor) ? actor.aiming : o.aimT > 0) && !actor.down) actor.character?.play('aim', { layer: 'upper', fade: 0.06 });
@@ -590,7 +670,7 @@ export default function create(ctx) {
       if (fx) { cars.update(dt, systems.vehicles?.list ?? [], ctx.camera.position, fx); blood.update(dt); fx.update(dt); }
     },
 
-    lateUpdate(dt) { if (started) for (const [actor, h] of holders) if (h.group) point(actor, h, dt); },
+    lateUpdate(dt) { if (started) for (const [actor, h] of holders) if (h.group || (isPlayer(actor) && actor.vehicle)) point(actor, h, dt); },
 
     serialize() {
       if (!started) return saved ?? undefined;
@@ -601,7 +681,7 @@ export default function create(ctx) {
     dispose() {
       started = false; for (const off of offs.splice(0)) off();
       hero?.rest(); combat.enemies.clear(); for (const g of [...gunners]) g.stop(); cars?.clear();
-      for (const h of holders.values()) h.group?.removeFromParent(); holders.clear();
+      for (const h of holders.values()) strip(h); holders.clear();
       pickups?.dispose(); blood?.dispose(); unknob?.(); fx?.dispose(); hud?.dispose(); page?.remove(); root?.removeFromParent(); material?.dispose(); for (const g of geometries.values()) g?.dispose(); geometries.clear();
       systems.ui?.setWeapon?.(undefined);
     },
@@ -622,13 +702,13 @@ export default function create(ctx) {
   function wheelInput() {
     if (typeof window === 'undefined' || !ctx.canvas) return;
     const listen = (type, fn) => { window.addEventListener(type, fn); offs.push(() => window.removeEventListener(type, fn)); };
-    listen('mousedown', (e) => { const { input } = ctx; if (e.button === 0 && input.context === 'vehicle' && (input.pointerLocked || (input.pointer?.refused && e.target === ctx.canvas))) hero.wheelFire = true; });
+    listen('mousedown', (e) => { const { input } = ctx; if (e.button === 0 && input.context === 'vehicle' && (input.pointerLocked || (input.pointer?.refused && e.target === ctx.canvas))) hero.press(true); });
     listen('mouseup', (e) => { if (e.button === 0 && ctx.input.device !== 'touch') hero.wheelFire = false; });
   }
   function padInput() {
     if (ctx.input.device !== 'gamepad' || !player().vehicle || typeof navigator === 'undefined') return;
     let now = 0; try { for (const g of navigator.getGamepads?.() ?? []) if (g?.mapping === 'standard') now |= (g.buttons[1]?.pressed ? 1 : 0) | (g.buttons[15]?.pressed ? 2 : 0); } catch { return; }
-    if ((now & 1) !== (pad & 1)) hero.wheelFire = Boolean(now & 1); if ((now & 2) && !(pad & 2)) hero.cycle(1); pad = now;
+    if ((now & 1) !== (pad & 1)) hero.press(Boolean(now & 1)); if ((now & 2) && !(pad & 2)) hero.cycle(1); pad = now;
   }
 
   /** What the pace keeper may take away on a phone: pools and lost limbs. */
@@ -659,7 +739,7 @@ export default function create(ctx) {
   function commands() {
     const { debug } = ctx; if (!debug?.register) return;
     debug.register('combat.give', (id, ammo) => combat.give(player(), id, ammo)); debug.register('combat.kit', () => { kit(); return combat.owned(player()); }); debug.register('combat.select', (id) => combat.select(player(), id));
-    debug.register('combat.disarm', () => combat.disarm(player(), { all: true })); debug.register('combat.spar', (n, o) => spar(n, o).map((f) => f.id)); debug.register('combat.clear', () => { combat.enemies.clear(); for (const g of [...gunners]) g.stop(); custom.length = 0; });
+    debug.register('combat.seed', (n = 0) => { draw = ctx.rng?.stream?.('combat', n) ?? draw; hero.rest(); hero.t = 0; }); debug.register('combat.disarm', () => combat.disarm(player(), { all: true })); debug.register('combat.spar', (n, o) => spar(n, o).map((f) => f.id)); debug.register('combat.clear', () => { combat.enemies.clear(); for (const g of [...gunners]) g.stop(); custom.length = 0; });
     debug.register('combat.state', () => { const a = armOf(player()); return { ...combat.stats(), owned: combat.owned(player()), arm: a ? { id: a.id, clip: a.clip, reserve: a.reserve, loading: a.loading, bloom: a.bloom } : null }; });
     debug.register('combat.enemy', (o) => combat.enemies.spawn(o)?.id ?? null); debug.register('combat.gunner', (id, o) => { combat.gunner(systems.vehicles.list.find((v) => v.id === id), o); return true; });
     debug.register('combat.flatten', (id, i) => cars.flatten(systems.vehicles.list.find((v) => v.id === id), i)); debug.register('combat.ignite', (id) => cars.ignite(systems.vehicles.list.find((v) => v.id === id)));

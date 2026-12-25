@@ -59,11 +59,11 @@ export async function simRig({ root, at = [0, 0], reach = 700, seed = 3, crossin
   };
 }
 
-/** The whole system. @param {{ root?: string, at?: [number, number], quality?: string, clock?: number, lod0?: number, systems?: object }} [o] */
-export async function trafficRig({ root, at = [0, 0], quality = 'high', clock = 18, lod0 = 350, systems = {} } = {}) {
+/** The whole system. @param {{ root?: string, at?: [number, number], quality?: string, phone?: boolean, clock?: number, lod0?: number, systems?: object }} [o] */
+export async function trafficRig({ root, at = [0, 0], quality = 'high', phone = false, clock = 18, lod0 = 350, systems = {} } = {}) {
   const r = await rig({ at, root, lod0, lod1: 900 });
   const { ctx } = r;
-  Object.assign(ctx.config, { quality });
+  Object.assign(ctx.config, { quality, phone });
   Object.assign(ctx.time, { day: 1, clock, now: 0, alpha: 1 });
   ctx.env = { weather: { wetness: 0, kind: 'clear', rain: 0, fog: 0, cloud: 0.1 }, night: 0, dusk: 0 };
   ctx.rng = createRng(1);

@@ -81,6 +81,7 @@ function collect(sim, a, reach, seconds) {
     const dx = x - o.x; const dz = z - o.z;
     const d = hyp(dx, dz);
     const v = hyp(o.vx, o.vz);
+    if (o.agent && o.agent.v <= 0.5) continue;           // below, as one of us
     if (v > 0.5) {
       if (!o.person && d < v * Math.min(seconds, 7) + 12 && o.vx * dx + o.vz * dz > 0.6 * v * d) quiet = false;
       if (d > 14) continue;
@@ -90,7 +91,7 @@ function collect(sim, a, reach, seconds) {
   for (const o of sim.agents) {
     if (o === a || (o.v > 0.5 && o !== a.ahead?.agent)) continue;
     const b = sim._box(o, o.box);
-    if (Math.abs(b.x - x) < reach && Math.abs(b.z - z) < reach) put(b.x, b.z, b.s, b.c, b.hl, b.hw, null, o);
+    if (Math.abs(b.x - x) < reach && Math.abs(b.z - z) < reach) put(b.x, b.z, b.s, b.c, b.hl, b.hw, o.phys?.vehicle ?? o, o);
   }
   return quiet;
 }
@@ -368,6 +369,31 @@ function take(sim, a, j, p, shift, mid, seconds, waited) {
   return true;
 }
 
+const NEAR = 25;
+const WAY = { x: 0, z: 0, s: 0, c: 0, hl: 0, hw: 0 };
+const BACKING = 3;                     // s for which those who drive are looked ahead before somebody backs up
+
+/** Will somebody who drives be where `ME` is within `seconds`, if he goes on as he does? */
+function comes(sim, a, seconds) {
+  for (const o of sim.agents) {
+    if (o === a || o.v <= 0.3) continue;
+    const b = sim._box(o, o.box);
+    if (Math.abs(b.x - ME.x) > NEAR + o.L || Math.abs(b.z - ME.z) > NEAR + o.L) continue;
+    const l = Math.min(o.v * seconds, NEAR) / 2;
+    WAY.x = b.x + b.s * l; WAY.z = b.z - b.c * l; WAY.s = b.s; WAY.c = b.c; WAY.hl = b.hl + l; WAY.hw = b.hw + 0.1;
+    if (boxesOverlap(ME, WAY)) return true;
+  }
+  return false;
+}
+
+/** Somebody comes up behind him while he backs up: does he have to stop? */
+export function behindHim(sim, a) {
+  const b = sim._box(a, a.box);
+  ME.hl = b.hl; ME.hw = b.hw + 0.2; ME.s = b.s; ME.c = b.c;
+  ME.x = b.x - b.s * 1.5; ME.z = b.z + b.c * 1.5;
+  return comes(sim, a, 1.2);
+}
+
 /** Too close to get out: back, if there is space behind; if there is none, those behind have to make it, the last one first. */
 export function backUp(sim, a, need, depth = 0) {
   if (a.v > 0.15 || a.backs > 2 || a.reverse > -Infinity) return false;
@@ -384,7 +410,7 @@ export function backUp(sim, a, need, depth = 0) {
       if (b.agent && depth < 9 && b.agent.ahead?.agent === a && b.agent.ahead.gap < need + 3) { b.agent.keep = sim.time + 12; backUp(sim, b.agent, need, depth + 1); }
       return false;
     }
-    for (const o of sim.agents) if (o !== a && o.v > 0.5 && boxesOverlap(ME, sim._box(o, o.box))) return false;
+    if (comes(sim, a, BACKING)) return false;
   }
   a.reverse = a.X - back;
   a.reverseEnd = sim.time + 9;

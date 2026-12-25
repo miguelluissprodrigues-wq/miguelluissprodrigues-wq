@@ -14,7 +14,8 @@ import {
 import { Animator, clipInfo } from './animator.js';
 import { CLIP_NAMES } from './clips.js';
 import { registerDebug } from './debug.js';
-import { Injury, LIMBS, WOUNDS } from './injury.js';
+import { GRIP } from './hold.js';
+import { Injury, LIMBS, WOUNDS, ZONES, cutAxis, handGone } from './injury.js';
 import { BONE_TEXELS, crowdMaterial, nearMaterial } from './materials.js';
 import { CROWD_BONES, CROWD_WOUNDS, PARAM, POSE_WIDTH, buildCrowdGeometry, crowdLook } from './mesh/crowd.js';
 import { DETAIL_LAYERS, DETAIL_SIZE, drawDetail } from './mesh/detail.js';
@@ -26,18 +27,19 @@ import { B, BONE_COUNT, REFERENCE, buildSkeleton } from './skeleton.js';
  * near, mid, far: distances in metres up to which a level is used; nearMax, midMax, farMax: how many at most
  * (the nearest win, the rest take the next level or are not drawn); shadow: distance of casters; rates: poses per second of
  * near people beyond 14 m, mid and far; detail, hero: fineness of the near mesh and of the player's; own: how many at most cast their own mesh;
- * pieces: limbs that lie about at most.
+ * pieces: limbs that lie about at most; wounds: how many of a near person's are drawn (each costs a read a pixel).
  */
 export const TIERS = {
-  low: { near: 11, nearMax: 2, mid: 26, midMax: 5, far: 90, farMax: 38, shadow: 0, rates: [30, 15, 7], detail: 0, hero: 0, own: 0, pieces: 2 },
-  medium: { near: 18, nearMax: 14, mid: 55, midMax: 40, far: 160, farMax: 200, shadow: 40, rates: [30, 20, 8], detail: 1, hero: 2, own: 2, pieces: 4 },
-  high: { near: 26, nearMax: 24, mid: 75, midMax: 60, far: 220, farMax: 300, shadow: 60, rates: [30, 24, 10], detail: 1, hero: 2, own: 3, pieces: 6 },
-  ultra: { near: 40, nearMax: 40, mid: 110, midMax: 100, far: 300, farMax: 400, shadow: 60, rates: [60, 30, 12], detail: 1, hero: 2, own: 4, pieces: 8 },
+  low: { near: 11, nearMax: 2, mid: 26, midMax: 5, far: 90, farMax: 38, shadow: 0, rates: [30, 15, 7], detail: 0, hero: 0, own: 0, pieces: 2, wounds: 2 },
+  medium: { near: 18, nearMax: 14, mid: 55, midMax: 40, far: 160, farMax: 200, shadow: 40, rates: [30, 20, 8], detail: 1, hero: 2, own: 2, pieces: 4, wounds: 2 },
+  high: { near: 26, nearMax: 24, mid: 75, midMax: 60, far: 220, farMax: 300, shadow: 60, rates: [30, 24, 10], detail: 1, hero: 2, own: 3, pieces: 6, wounds: 4 },
+  ultra: { near: 40, nearMax: 40, mid: 110, midMax: 100, far: 300, farMax: 400, shadow: 60, rates: [60, 30, 12], detail: 1, hero: 2, own: 4, pieces: 8, wounds: 4 },
 };
 const HIDDEN = 0; const NEAR = 1; const MID = 2; const FAR = 3;
 const OWN_SHADOW = 5; const MID_SHADOW = 14;   // m: the nearest cast their own mesh, then the middle figure does it, then the far one
 const KEPT_MESHES = 40;                    // near meshes kept after their people are gone
 const MAX_RANGES = 160;                    // changed rows sent one by one; more: the whole texture
+const CUT = [0, 0, 0]; const SIDES = ['L', 'R'];
 const HEAD = new Vector3(); const FEET = [B.footL, B.footR];
 const nearer = (a, b) => a.distance - b.distance;
 const REF = buildSkeleton(REFERENCE);
@@ -69,7 +71,7 @@ export default function create(ctx) {
     t.onUpdate = () => { whole = false; written = 0; };        // called after an upload
     whole = true; written = 0;
     uPose.value = t;
-    if (crowd) { resize(crowd.mid, n); resize(crowd.far, n); resize(crowd.midShadow, n); resize(crowd.farShadow, n); }
+    if (crowd) for (const mesh of Object.values(crowd)) resize(mesh, n);
   }
   // three sends only the listed ranges when there are any. While the whole texture has yet to be sent (a new one, or
   // too many rows since the last drawing, which may be many ticks ago) none may be listed.
@@ -107,19 +109,24 @@ export default function create(ctx) {
     root.add(mesh);
     return mesh;
   }
-  /** Figures that are drawn in the shadow pass only: `count` is 0 except between the two hooks. */
-  function shadowMesh(from) {
+  /** The same figure once more, with instances of its own. */
+  function twin(from, name, mat) {
     const g = new BufferGeometry();
     for (const [n, a] of Object.entries(from.geometry.attributes)) if (n !== 'aSlot') g.setAttribute(n, a);
     g.setIndex(from.geometry.index); g.boundingSphere = from.geometry.boundingSphere;
-    const mesh = new InstancedMesh(g, from.material, 1);
-    mesh.name = from.name + '.shadow'; mesh.boundingSphere = g.boundingSphere; mesh.customDepthMaterial = from.customDepthMaterial;
-    mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; mesh.castShadow = true;
+    const mesh = new InstancedMesh(g, mat, 1);
+    mesh.name = from.name + name; mesh.boundingSphere = g.boundingSphere; mesh.customDepthMaterial = from.customDepthMaterial;
+    mesh.frustumCulled = false; mesh.receiveShadow = from.receiveShadow; mesh.count = 0; mesh.visible = false;
+    resize(mesh, capacity);
+    root.add(mesh);
+    return mesh;
+  }
+  /** Figures that are drawn in the shadow pass only: `count` is 0 except between the two hooks. */
+  function shadowMesh(from) {
+    const mesh = twin(from, '.shadow', from.material); mesh.castShadow = true;
     mesh.userData.casters = 0;
     mesh.onBeforeShadow = () => { mesh.count = mesh.userData.casters; };
     mesh.onAfterShadow = () => { mesh.count = 0; };
-    resize(mesh, capacity);
-    root.add(mesh);
     return mesh;
   }
   function putInstance(mesh, i, c) {
@@ -231,6 +238,30 @@ export default function create(ctx) {
     /** Steering-wheel angle in radians, + to the right, for the `drive` clip. */
     setSteer(angle) { this.anim.steer = angle || 0; }
 
+    /** Bent low, 0…1: he stands and goes crouched while no clip has the body. */
+    setCrouch(share) { this.anim.wantCrouch = Math.min(1, Math.max(0, share)) || 0; }
+
+    /**
+     * A firearm in his hands: they keep to it in every gait, the left one at the fore-end of a `long` one. Null: nothing. The model is yours: `attach` it to 'handR' (out of a
+     * window on the left: 'handL') with its palm at the origin, turned by `system.grip.long` or `.short`; barrel along −Z, up +Y.
+     * @param {{ long: boolean, fore: number[], butt: number[], well: number[], load: 'magazine'|'cylinder'|'shells' }|null} what kept by reference. Metres in the frame of the
+     *   weapon: `fore` the palm of the left hand, `butt` [y, z] of the end of the stock, `well` where it takes rounds; `load` how it is loaded
+     */
+    setHold(what) { this.anim.setHold(what); }
+    /**
+     * Raise what he holds, every frame that it changes. @param {number} up 0…1 @param {number} x @param {number} y @param {number} z way of the barrel in the world, any length
+     * @param {number} [kick] 0…1, blow of the last shot @param {'L'|'R'} [side] at the wheel: which arm goes out @param {number} [pane] m from the seat to the window there; 0: no window
+     */
+    aimAt(up, x, y, z, kick = 0, side = 'R', pane = 0) {
+      const { hold } = this.anim; if (!hold) return;
+      const l = Math.hypot(x, y, z); hold.up = Math.min(1, Math.max(0, up)) || 0; hold.kick = kick; hold.side = hold.seated && side === 'L' ? 0 : 1; hold.pane = pane;
+      if (!(l > 1e-6)) return;
+      const e = this.object3D.matrixWorld.elements; const { d } = hold;
+      d[0] = (e[0] * x + e[1] * y + e[2] * z) / l; d[1] = (e[4] * x + e[5] * y + e[6] * z) / l; d[2] = (e[8] * x + e[9] * y + e[10] * z) / l;
+    }
+    /** How far loading has come, 0…1; −1: he does not load. A weapon that takes single rounds goes from 0 to 1 for each of them. */
+    loadAt(share) { const { hold } = this.anim; if (hold) hold.loaded = share; }
+
     /**
      * Fix an object to a bone: 'head' 'chest' 'hips' 'handL' 'handR' 'footL' 'footR'. Axes of the character while
      * it stands with hanging arms; origin at the joint, for hands in the palm. @returns {Object3D} the anchor
@@ -239,7 +270,7 @@ export default function create(ctx) {
       if (!Object.hasOwn(ANCHORS, bone)) throw new Error('unknown bone: ' + bone);
       this.anchors ||= {}; this.anchorList ||= [];
       let a = this.anchors[bone];
-      if (!a) { a = new Object3D(); a.name = 'anchor.' + bone; a.matrixAutoUpdate = false; a.userData.bone = B[ANCHORS[bone]]; this.anchors[bone] = a; this.anchorList.push(a); this.object3D.add(a); this.place(a); }
+      if (!a) { a = new Object3D(); a.name = 'anchor.' + bone; a.matrixAutoUpdate = false; a.userData.bone = B[ANCHORS[bone]]; this.anchors[bone] = a; this.anchorList.push(a); this.object3D.add(a); this.place(a); this.showAnchors(this.lod !== FAR); }
       a.add(object3D);
       return a;
     }
@@ -272,6 +303,9 @@ export default function create(ctx) {
      * @returns {{ bone: string, side: 'L'|'R'|null }|null} what was hit
      */
     wound({ x, y, z, radius = 0.045, zone = null }) {
+      if (![x, y, z].every(Number.isFinite)) throw new Error(`a wound needs a place: ${x}, ${y}, ${z}`);
+      if (!(radius > 0 && radius < 1)) throw new Error('radius of a wound: ' + radius);
+      if (zone && !Object.hasOwn(ZONES, zone)) throw new Error(`unknown zone: ${zone}, use one of ${Object.keys(ZONES).join(' ')} or null`);
       if (!this.alive) return null;
       this.object3D.updateWorldMatrix(true, false); p3.set(x, y, z).applyMatrix4(inv.copy(this.object3D.matrixWorld).invert());
       const at = this.harm().locate(p3.x, p3.y, p3.z, zone); this.injury.add(at, radius); this.nearStale = this.rowStale = true;
@@ -283,8 +317,18 @@ export default function create(ctx) {
       if (at?.side && amount >= 14) this.setInjury(/^(thigh|shin)/.test(at.bone) ? { ['leg' + at.side]: 1 } : { ['arm' + at.side]: 1 });
       return at;
     }
-    /** How far an arm hangs and a leg fails, 0…1: `{ armL, armR, legL, legR }`; what is not named stays. */
-    setInjury(o) { const a = this.anim; for (const [i, s] of [[0, 'L'], [1, 'R']]) { if (o['arm' + s] !== undefined) a.wantSlack[i] = o['arm' + s]; if (o['leg' + s] !== undefined) a.wantLame[i] = o['leg' + s]; } a.dirty = true; }
+    /** How far an arm hangs and a leg fails, 0…1: `{ armL, armR, legL, legR }`; what is not named stays. More or less is clamped, an unknown name or what is not a number throws. */
+    setInjury(o) {
+      const a = this.anim;
+      for (const [name, v] of Object.entries(o)) {
+        const i = SIDES.indexOf(name[3]); const what = name.slice(0, 3);
+        if (name.length !== 4 || i < 0 || (what !== 'arm' && what !== 'leg')) throw new Error(`unknown limb: ${name}, use one of armL armR legL legR`);
+        if (v === undefined) continue;
+        if (typeof v !== 'number' || Number.isNaN(v)) throw new Error(`setInjury: ${name} is ${v}`);
+        (what === 'arm' ? a.wantSlack : a.wantLame)[i] = Math.min(1, Math.max(0, v));
+      }
+      a.dirty = true;
+    }
     /**
      * Take a limb off: 'armL' at the shoulder, 'foreL' at the elbow, 'thighL' at the hip, 'shinL' at the knee; the same with R. Only while `combat.gore` is 'full'.
      * @returns {{ object3D, length, radius, dispose() }|null} the piece, in the scene where the limb was: origin in the joint, −Y along the limb in the bind
@@ -296,12 +340,14 @@ export default function create(ctx) {
       if (this.stale) this.pose();
       const near = this.mesh ? pieceOf(this, limb) : null;
       if (!this.harm().cut(limb)) { near?.dispose(); return null; }
-      this.anim.cuts = [...this.injury.off]; this.redraw();
+      this.anim.cuts = [...this.injury.off]; this.redraw(); this.showAnchors(this.lod === NEAR || this.lod === MID);
       return near;
     }
     /** Whole again: no wounds, nothing hangs, every limb is there. */
-    heal() { this.setInjury({ armL: 0, armR: 0, legL: 0, legR: 0 }); this.anim.cuts = null; if (this.injury) { this.injury = null; this.redraw(); } }
+    heal() { this.setInjury({ armL: 0, armR: 0, legL: 0, legR: 0 }); this.anim.cuts = null; if (this.injury) { this.injury = null; this.redraw(); this.showAnchors(this.lod === NEAR || this.lod === MID); } }
     harm() { return this.injury ||= new Injury(this.person, this.skel, this.anim); }
+    /** What is fixed to a hand goes out of sight with it; whoever attached it may take it to the piece or drop it. */
+    showAnchors(on) { if (this.anchorList) for (const a of this.anchorList) { const b = a.userData.bone; a.visible = on && !(b === B.handL ? handGone(this.anim.cuts, 0) : b === B.handR && handGone(this.anim.cuts, 1)); } }
     redraw() { this.wait = 0; this.stale = this.rowStale = this.nearStale = true; this.anim.evaluate(); this.posed(); }
 
     // --- internal
@@ -313,7 +359,9 @@ export default function create(ctx) {
         if (this.alpha === f.to) { this.fading = null; f.resolve(); }
       }
       if (this.target && !this.anim.frozen) this.aim(); else if (this.hero && !this.anim.frozen) this.look();
-      if (this.lod === NEAR && dt > 0 && !this.anim.frozen && (this.hero || (this.distance < 9 && (tick + this.slot) % 8 === 0))) this.footing();
+      const { floors } = this.anim;                            // measured close by only; elsewhere nobody keeps the last kerb under a foot
+      if (this.lod !== NEAR || !(this.hero || this.distance < 9)) floors[0] = floors[1] = 0;
+      else if (dt > 0 && !this.anim.frozen && (this.hero || (tick + this.slot) % 8 === 0)) this.footing();
       const dirty = this.anim.advance(dt);
       this.wait -= dt;
       if (!dirty) return;
@@ -383,12 +431,13 @@ export default function create(ctx) {
       const { skin } = this.anim; const d = this.bones; const { injury } = this; let hurt = 0;
       for (let i = 0; i < BONE_COUNT; i++) {
         const f = i * 12; const o = i * 16;
-        d[o] = skin[f]; d[o + 1] = skin[f + 4]; d[o + 2] = skin[f + 8];
+        d[o] = skin[f]; d[o + 1] = skin[f + 4]; d[o + 2] = skin[f + 8]; d[o + 3] = d[o + 7] = d[o + 11] = 0;
         d[o + 4] = skin[f + 1]; d[o + 5] = skin[f + 5]; d[o + 6] = skin[f + 9];
         d[o + 8] = skin[f + 2]; d[o + 9] = skin[f + 6]; d[o + 10] = skin[f + 10];
         d[o + 12] = skin[f + 3]; d[o + 13] = skin[f + 7]; d[o + 14] = skin[f + 11]; d[o + 15] = 1;
       }
-      if (injury && gore()) for (const w of injury.wounds) { const o = (BONE_COUNT * 4 + hurt++) * 4; d[o] = w.x; d[o + 1] = w.y; d[o + 2] = w.z; d[o + 3] = Math.round(w.r * 1000) + Injury.dry(w); }
+      if (this.anim.cuts) for (const name of this.anim.cuts) markCut(d, name, cutAxis(this.anim.P, name, CUT));
+      if (injury && gore()) for (let k = Math.max(0, injury.wounds.length - knobs.wounds); k < injury.wounds.length; k++) { const w = injury.wounds[k]; const o = (BONE_COUNT * 4 + hurt++) * 4; d[o] = w.x; d[o + 1] = w.y; d[o + 2] = w.z; d[o + 3] = Math.round(w.r * 1000) + Injury.dry(w); }
       d[3] = this.shownAlpha; d[7] = hurt;                      // unused by the skinning; the shader reads the fade and the number of wounds here
       this.boneTexture.needsUpdate = true;
       this.nearStale = false;
@@ -424,15 +473,28 @@ export default function create(ctx) {
   }
   /** 'full', 'reduced' or 'off': only 'full' shows wounds and lost limbs. */
   const gore = () => ctx.config.get('combat.gore', 'full') === 'full';
+  let gory = true;
+  /** The setting was changed: without it nobody lacks a limb and none lies about; with it again what was lost is lost. */
+  function goreChanged() {
+    gory = !gory;
+    if (!gory) while (pieces.length) pieces[0].dispose();
+    for (const c of list) if (c.injury) { c.anim.cuts = gory && c.injury.off.size ? [...c.injury.off] : null; c.redraw(); c.showAnchors(c.lod === NEAR || c.lod === MID); }
+  }
+
+  /**
+   * In the bone texture of a near mesh the bones of a lost limb are all zeros, for everything beyond the cut is drawn in the joint. The row that the skinning does not
+   * use then says so: 0 in place of the 1, and before it which way the cut faces, for `materials.js` has no other normal there and paints the wound.
+   */
+  function markCut(d, name, axis) { for (const b of LIMBS[name].index) { const o = b * 16; d[o + 3] = axis[0]; d[o + 7] = axis[1]; d[o + 11] = axis[2]; d[o + 15] = 0; } }
 
   /** A limb as a thing of its own: the mesh of the person, of which all but the limb is drawn in the joint. */
   function pieceOf(c, limb) {
     const def = LIMBS[limb]; const { P, skin } = c.anim; const joint = B[def.joint]; const j = joint * 3; c.anim.helpers();
-    const data = new Float32Array(BONE_TEXELS * 4); const k = c.skel.bindP; const keep = new Set(def.index);
+    const data = new Float32Array(BONE_TEXELS * 4); const k = c.skel.bindP; const keep = new Set(def.index); cutAxis(P, limb, CUT);
     for (let b = 0; b < BONE_COUNT; b++) {
       const f = b * 12; const o = b * 16; const on = keep.has(b);
       for (let r = 0; r < 3; r++) { for (let q = 0; q < 3; q++) data[o + q * 4 + r] = on ? skin[f + r * 4 + q] : 0; data[o + 12 + r] = on ? skin[f + r * 4 + 3] - P[j + r] : 0; }
-      data[o + 15] = 1;
+      data[o + 15] = on ? 1 : 0; if (!on && b) { data[o + 3] = -CUT[0]; data[o + 7] = -CUT[1]; data[o + 11] = -CUT[2]; }
     }
     const w = BONE_COUNT * 16; data[w] = k[j]; data[w + 1] = k[j + 1]; data[w + 2] = k[j + 2]; data[w + 3] = Math.round(def.radius * 1300); data[3] = 1; data[7] = 1;
     const t = boneRow(data); const mesh = skinned(c.entry.geometry, t); mesh.name = 'characters.piece'; mesh.visible = true; mesh.castShadow = knobs.shadow > 0;
@@ -467,7 +529,7 @@ export default function create(ctx) {
       if (c.inView) order.push(c);
     }
     order.sort(nearer);
-    let near = 0; let mid = 0; let far = 0; let built = 0; let midShade = 0; let farShade = 0; let ownShade = 0;
+    let near = 0; let mid = 0; let far = 0; let built = 0; let midShade = 0; let farShade = 0; let ownShade = 0; let midFade = 0; let farFade = 0;
     for (const c of order) {
       const slack = c.lod === NEAR ? 1.12 : 1; const slack2 = c.lod === MID || c.lod === NEAR ? 1.08 : 1;
       let l = FAR;
@@ -490,7 +552,8 @@ export default function create(ctx) {
         if (c.nearStale) c.writeBones();
         c.mesh.castShadow = c.distance < Math.min(c.hero ? 12 : OWN_SHADOW, knobs.shadow) && c.alpha > 0.5 && ownShade < knobs.own; if (c.mesh.castShadow) ownShade++;
         const want = c.shownAlpha < 0.99 ? fadingMaterial : material; if (c.mesh.material !== want) c.mesh.material = want;
-      } else putInstance(l === MID ? crowd.mid : crowd.far, (l === MID ? mid : far) - 1, c);
+      } else if (c.shownAlpha < 0.99) putInstance(l === MID ? crowd.midFading : crowd.farFading, l === MID ? midFade++ : farFade++, c);
+      else putInstance(l === MID ? crowd.mid : crowd.far, (l === MID ? mid - midFade : far - farFade) - 1, c);
       const shade = c.distance < knobs.shadow && c.alpha > 0.5 && !(l === NEAR && c.mesh.castShadow);
       if (shade) { if (c.distance < MID_SHADOW) putInstance(crowd.midShadow, midShade++, c); else putInstance(crowd.farShadow, farShade++, c); }
       if (l !== NEAR || shade) {
@@ -501,9 +564,10 @@ export default function create(ctx) {
     for (const c of list) {
       c.lod = c.next;
       if (c.mesh) c.mesh.visible = c.lod === NEAR;
-      if (c.anchorList) { const on = c.lod === NEAR || c.lod === MID; for (const a of c.anchorList) a.visible = on; }
+      c.showAnchors(c.lod === NEAR || c.lod === MID);
     }
-    fill(crowd.mid, mid, false); fill(crowd.far, far, false); fill(crowd.midShadow, midShade, true); fill(crowd.farShadow, farShade, true);
+    fill(crowd.mid, mid - midFade, false); fill(crowd.far, far - farFade, false); fill(crowd.midFading, midFade, false); fill(crowd.farFading, farFade, false);
+    fill(crowd.midShadow, midShade, true); fill(crowd.farShadow, farShade, true);
     counts.near = near; counts.mid = mid; counts.far = far;
   }
   const counts = { near: 0, mid: 0, far: 0 };
@@ -512,6 +576,8 @@ export default function create(ctx) {
     id: 'characters',
     /** Group that holds everybody; put a character back here after it sat in a vehicle. */
     root,
+    /** Turn of a firearm in the hand, `{ long, short }` as [x, y, z, w]: see `character.setHold`. */
+    grip: GRIP,
     /** Names for `character.sever`. */
     limbs: Object.keys(LIMBS),
     /** Live characters, in no particular order. */
@@ -528,6 +594,8 @@ export default function create(ctx) {
       material = nearMaterial(ctx, tints.near, { detail, fine }); fadingMaterial = nearMaterial(ctx, tints.near, { detail, fine }, true);
       grow(128);
       crowd = { mid: crowdMesh(false, crowdMaterial(ctx, uPose, tints.mid)), far: crowdMesh(true, crowdMaterial(ctx, uPose, tints.far)) };
+      // Who dissolves is drawn by a second call with the screen door; everybody else is opaque without a `discard`.
+      crowd.midFading = twin(crowd.mid, '.fading', crowdMaterial(ctx, uPose, tints.mid, true)); crowd.farFading = twin(crowd.far, '.fading', crowdMaterial(ctx, uPose, tints.far, true));
       crowd.midShadow = shadowMesh(crowd.mid); crowd.farShadow = shadowMesh(crowd.far);
       ctx.scene.add(root);
       ctx.events.on('quality:change', ({ quality }) => { knobs = TIERS[quality]; });
@@ -538,7 +606,7 @@ export default function create(ctx) {
       if (keeper) {
         offs.push(keeper.register({ id: 'characters.near', system: 'characters', label: 'characters.knobs.near', levels: [word + 'full', word + 'less', word + 'least'], start: { medium: 0, high: 0, ultra: 0 },
           saves: [null, { reads: 0, triangles: 45000, calls: 10, share: 0.02 }, { reads: 0, triangles: 20000, calls: 5, share: 0.01 }], apply(level) { reach = [1, 0.6, 0.36][level]; } }));
-        offs.push(keeper.register({ id: 'characters.fine', system: 'characters', label: 'characters.knobs.fine', levels: [word + 'on', word + 'off'], start: { medium: 0, high: 0, ultra: 0 }, saves: [null, { reads: 1, triangles: 0, calls: 0, share: 0.005 }], apply(level) { fine.value = level ? 0 : 1; } }));
+        offs.push(keeper.register({ id: 'characters.fine', system: 'characters', label: 'characters.knobs.fine', levels: [word + 'on', word + 'off'], raise: true, start: { medium: 1, high: 0, ultra: 0 }, saves: [null, { reads: 1, triangles: 0, calls: 0, share: 0.005 }], apply(level) { fine.value = level ? 0 : 1; } }));
       }
       if (drawn) await drawn;
     },
@@ -560,7 +628,7 @@ export default function create(ctx) {
       debug.update(dt);
       for (const c of list) c.advance(dt);
     },
-    preRender() { select(); debug.preRender(); },
+    preRender() { if (gore() !== gory) goreChanged(); select(); debug.preRender(); },
 
     dispose() {
       ended = true;

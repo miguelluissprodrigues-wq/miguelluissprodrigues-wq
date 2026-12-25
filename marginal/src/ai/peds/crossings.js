@@ -13,6 +13,15 @@ export const PED_GROUP = 2;
 const NEAR_JUNCTION = 25;                          // m from the end of the edge: the crossing goes with the junction's signal
 const COMFORT = 2.5;                               // m/s²: the braking one may expect of a driver at a zebra
 
+/** May one step into the street at (x, z), where there is no crossing? Nobody comes within the next `seconds` and `wide` metres of there. */
+export function quiet(x, z, seconds, vehicles, wide = 5) {
+  for (const v of vehicles) {
+    const speed = Math.abs(v.speed); if (speed < 0.6) continue; const s = v.speed < 0 ? -1 : 1; const rx = x - v.x; const rz = z - v.z; const f = (rx * v.fx + rz * v.fz) * s;
+    if (f > -v.half - 1 && f < v.half + 1.5 + speed * seconds && Math.abs(rx * v.fz - rz * v.fx) < wide + 0.1 * Math.max(0, f)) return false;
+  }
+  return true;
+}
+
 export class Crossings {
   /** @param {object} world @param {() => object | undefined} traffic the traffic system, when there is one */
   constructor(world, traffic) {
@@ -28,8 +37,9 @@ export class Crossings {
   /** What drivers ask: people on the carriageway, and, on a zebra without a signal, those who wait to cross. */
   count(c) {
     if (!(c >= 0 && c < this.on.length)) return 0;
-    const { crossings } = this.roads;
-    return this.on[c] + (crossings.flags[c] & this.marked && crossings.signal[c] < 0 ? this.waiting[c] : 0);
+    const { crossings } = this.roads; const waiting = this.waiting[c];
+    // Close to a junction they wait for the signal of the street: nobody need stop for them while it is green for drivers.
+    return this.on[c] + (waiting && crossings.flags[c] & this.marked && crossings.signal[c] < 0 && this.signal(c) !== false ? waiting : 0);
   }
 
   /** `true` go, `false` wait, `null` no signal rules here. */

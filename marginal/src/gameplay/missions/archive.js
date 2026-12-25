@@ -39,11 +39,12 @@ export class Archive {
   build() {
     const canvas = document.createElement('canvas'); canvas.width = 384; canvas.height = 256; const c = canvas.getContext('2d'); this.list.forEach((q, i) => paint(c, q, (i % 4) * 96, Math.floor(i / 4) * 128, 96));
     const map = new CanvasTexture(canvas); map.colorSpace = SRGBColorSpace; map.anisotropy = 4; map.onUpdate = () => { canvas.width = canvas.height = 0; map.onUpdate = null; }; this.map = map;
-    // A leaning stone with the picture on its face; the stone takes the plain ground between two lines of the first picture.
+    // A leaning stone with the picture on both sides; the stone takes the plain ground between two lines of the first picture.
     const parts = this.list.map((q, i) => {
       const stone = new BoxGeometry(0.62, 0.95, 0.14); stone.translate(0, 0.475, 0); const uv = stone.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, 9 / 384, 1 - 60 / 256);
       const face = new PlaneGeometry(0.54, 0.72); face.translate(0, 0.54, 0.075); const f = face.attributes.uv; for (let k = 0; k < f.count; k++) f.setXY(k, ((i % 4) + 0.01 + f.getX(k) * 0.98) / 4, 1 - (Math.floor(i / 4) + 0.01 + (1 - f.getY(k)) * 0.98) / 2);
-      const g = mergeGeometries([stone, face]); stone.dispose(); face.dispose(); return g;
+      // The same on its back, for who comes from there.
+      const back = face.clone().rotateY(Math.PI); const g = mergeGeometries([stone, face, back]); stone.dispose(); face.dispose(); back.dispose(); return g;
     });
     this.each = parts[0].attributes.position.count; this.geometry = mergeGeometries(parts); this.shape = this.geometry.attributes.position.array.slice(); this.normals = this.geometry.attributes.normal.array.slice(); for (const g of parts) g.dispose();
     this.material = this.ctx.gfx.registerMaterial(this.ctx.gfx.litMaterial({ map, roughness: 0.35 })); this.mesh = new Mesh(this.geometry, this.material); this.mesh.name = 'missions.tiles'; this.mesh.castShadow = true; this.mesh.frustumCulled = false; this.place(); this.ctx.scene.add(this.mesh);

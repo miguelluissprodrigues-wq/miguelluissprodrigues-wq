@@ -56,7 +56,12 @@ const drive = (game, [x, z], seconds) => game.eval(async ([tx, tz, limit]) => {
         out.gpuMB = Math.max(out.gpuMB, s.gpuMB);
       }
       const p = g.cmd['vehicles.progress'](car.id);
-      if (!p || p.done) break;
+      if (!p || p.done) { out.ended = p ? 'done' : 'no order'; break; }
+    }
+    if (out.top < 20) {                            // what holds it?
+      const s = g.cmd['freedrive.state']();
+      out.held = { x: s.x, z: s.z, heading: s.heading, solid: g.ctx.systems.vehicles.solidAt(s.x, s.z), frozen: car.frozen, input: { ...car.input }, driver: String(car.driver?.id ?? car.driver), alive: car.alive,
+        near: (g.ctx.systems.traffic?.carsNear(s.x, s.z, 12) || []).map((c) => [c.type, Math.round(c.x), Math.round(c.z), !!c.vehicle]) };
     }
   } finally {
     scheduler._slice = slice;                      // the book of hitches times them, too
@@ -138,6 +143,8 @@ for (const quality of tiers) {
       hold(quality, `${place.name} in all`, { 'MB in all': all }, limits);
       check(moving, `${quality} ${place.name}: no way to drive`);
       if (moving) {
+        // The figures of a car that stands are not those of a drive.
+        check(moving.top >= 20, `${quality} ${place.name} drive: ${moving.top} km/h at most, ${JSON.stringify(moving.held)}`);
         // `triangles` of a drive are those of all stages but the shadow pass.
         hold(quality, `${place.name} drive`, {
           calls: moving.calls, ...(quality === 'low' ? { triangles: moving.triangles + moving.shadow } : { 'main triangles': moving.triangles, 'shadow triangles': moving.shadow }), gpuMB: moving.gpuMB,

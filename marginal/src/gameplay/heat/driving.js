@@ -11,10 +11,13 @@ export class DrivingWatch {
   /** @param {object} world @param {(signal: number, group: number) => string} lamp @param {(kind: string) => void} on */
   constructor(world, lamp, on) {
     Object.assign(this, { world, lamp, on });
-    this.t = 0; this.age = { speeding: 0, wrongWay: 0, wrongSide: 0, pavement: 0 }; this.quiet = new Map(); this.line = null;
+    this.t = 0; this.age = { speeding: 0, wrongWay: 0, wrongSide: 0, pavement: 0 }; this.quiet = new Map(); this.line = null; this.off = false;
     this.hit = {}; this.near = { maxDist: 14, heading: 0, y: 0, headingTol: Math.PI };
     this.public = this.world.roads.flagMask('private');
   }
+
+  /** He has got in, perhaps where no road is: to roll off a forecourt or out of a park is no offence until he has reached the street. */
+  begin() { this.reset(); this.off = true; }
 
   reset() { for (const k of Object.keys(this.age)) this.age[k] = 0; this.line = null; }
 
@@ -31,11 +34,13 @@ export class DrivingWatch {
     const { roads, classes } = this.world;
     this.near.heading = undefined; this.near.y = p.y;
     const e = roads.nearestEdge(p.x, p.z, this.near, this.hit);
-    if (speed < DRIVING.slow) { this.reset(); return; }
     const { edges } = roads;
+    const lane = Boolean(e) && Math.abs(e.offset) < edges.width[e.edge] / 2 + 0.4;
+    if (lane) this.off = false;
+    if (speed < DRIVING.slow) { this.reset(); return; }
     const surface = classes.surface[this.world.surfaceAt(p.x, p.z)].name;
     const on = e && Math.abs(e.offset) < edges.width[e.edge] / 2 + 1;
-    if (this._last('pavement', RAISED.has(surface) && !(e && Math.abs(e.offset) < edges.width[e.edge] / 2 + 0.4), step)) this._say('pavement');
+    if (this._last('pavement', !this.off && RAISED.has(surface) && !lane, step)) this._say('pavement');
     if (!on || edges.flags[e.edge] & roads.flagMask('circuit')) { this.age.speeding = this.age.wrongWay = this.age.wrongSide = 0; this.line = null; return; }
     const limit = edges.speed[e.edge] || 50;
     if (this._last('speeding', speed * 3.6 > limit * DRIVING.over + DRIVING.plus, step)) this._say('speeding');

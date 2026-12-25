@@ -3,6 +3,8 @@
  * It runs when a person is made, so that a wrong word shows at the `create` that contains it, not when the mesh is built.
  */
 
+import { linear, mixHex } from './mesh/builder.js';
+
 /** `kind` by part. */
 export const KINDS = {
   top: ['tee', 'polo', 'shirt', 'blouse', 'knit', 'tank', 'bikini', 'swimsuit', 'bare'],
@@ -23,6 +25,10 @@ const NUMBERS = ['sleeve', 'length', 'flare', 'scale'];
 /** Lengths that a mesh cannot be made without. */
 const DEFAULTS = { shorts: { length: 0.54 }, skirt: { length: 0.5, flare: 0.03 }, dress: { length: 0.45, flare: 0.05 } };
 
+const LIFT = 4.6; const GREY = 0xC3CDD3;
+const light = (c) => { const [r, g, b] = linear(c); return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05; };
+/** `color`, mixed with a light grey until it is `LIFT` times as light as `dark`. */
+function lighter(color, dark) { for (let k = 0; k < 1; k += 0.05) { const c = mixHex(color, GREY, k); if (light(c) >= LIFT * light(dark)) return c; } return GREY; }
 const fail = (where, what, words) => { throw new Error(`outfit ${where}: ${what}${words ? ', use one of ' + words.join(' ') : ''}`); };
 
 function garment(where, g) {
@@ -50,6 +56,8 @@ export function checkOutfit(o) {
     garment(part, g);
     for (const [n, v] of Object.entries(DEFAULTS[g.kind] || {})) g[n] ??= v;
   }
+  // What shows under a protective vest is lighter than the vest: the one is read against the other, from afar too.
+  if (o.over?.kind === 'plate') for (const g of [o.top, o.bottom]) if (g && g.color !== undefined) g.color = lighter(g.color, o.over.color ?? 0x1B2430);
   if (o.apron) { garment('apron', o.apron); if (o.apron.length === undefined) o.apron.length = 0.45; }
   if (o.items && !Array.isArray(o.items)) fail('items', 'expected a list');
   for (const i of o.items || []) { if (!KINDS.items.includes(i.kind)) fail('items', `unknown item '${i.kind}'`, KINDS.items); garment('items ' + i.kind, i); }

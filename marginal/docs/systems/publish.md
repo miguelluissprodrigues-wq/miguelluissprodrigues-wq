@@ -18,7 +18,7 @@ with 1, says what, and leaves no package. Same input, same bytes: the list holds
 
 | in `dist/` | from |
 |---|---|
-| `index.html` | the repository's, unchanged |
+| `index.html` | the repository's; its root element gets `data-build`, the first 16 hex digits of the SHA-256 of `src/app.js`, by which the pace keeper knows a new build (`buildOf` in `src/core/gfx/pace.js`) |
 | `src/boot/importmap.js` | unchanged: three.js and Rapier come from the CDN, never from the package |
 | `src/boot/start.js` | the repository's; the one string `'src/main.js'` becomes `'src/app.js'` (it, not `index.html`, names the entry module) |
 | `src/app.js` | `src/main.js`, the systems of the manifest and all they import |

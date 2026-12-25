@@ -1,6 +1,6 @@
 /**
  * freedrive — free roam: what the player can have without a story yet. A car that waits for him where he begins, a vehicle of any type
- * brought to the kerb beside him, a jump to a named place, the hour and the weather, and a few people round the place while there is no
+ * brought to the kerb beside him, a jump to a named place, the hour and the weather, a weapon, and a few people round the place while there is no
  * `peds`. One page of the pause menu; walking, driving, cameras and the readout belong to `player`. API and numbers: docs/systems/freedrive.md.
  *
  * Exports for tests: `PLACES`, `kerbSpots`, `kerbSpot`.
@@ -9,6 +9,7 @@
  */
 import { VEHICLES } from '../content/vehicles.js';
 import { VEHICLE_NAMES } from '../content/names.js';
+import { SLOTS } from '../content/weapons.js';
 import { freeSpot, standHeight } from '../player/drive.js';
 
 const FIRST = 'hatch_a'; const FIRST_COLOR = 0xB23A2A;      // a red one, to be found among the others
@@ -46,7 +47,7 @@ export const PLACES = [
 
 const STRINGS = {
   en: {
-    title: 'Free roam', place: 'Go to', vehicle: 'Have a vehicle brought', time: 'Time of day', weather: 'Weather',
+    title: 'Free roam', place: 'Go to', vehicle: 'Have a vehicle brought', weapon: 'Have a weapon', time: 'Time of day', weather: 'Weather',
     clear: 'Clear', cloudy: 'Cloudy', overcast: 'Overcast', fog: 'Fog', rain: 'Rain',
     waits: { ahead: 'Yours: {name}, {metres} m ahead of you', right: 'Yours: {name}, {metres} m to your right', left: 'Yours: {name}, {metres} m to your left', behind: 'Yours: {name}, {metres} m behind you' },
     above: '{line}, on the road above', below: '{line}, on the road below',
@@ -62,7 +63,7 @@ const STRINGS = {
     },
   },
   pt: {
-    title: 'Passeio livre', place: 'Ir para', vehicle: 'Mandar vir um veículo', time: 'Hora do dia', weather: 'Tempo',
+    title: 'Passeio livre', place: 'Ir para', vehicle: 'Mandar vir um veículo', weapon: 'Ter uma arma', time: 'Hora do dia', weather: 'Tempo',
     clear: 'Limpo', cloudy: 'Nuvens', overcast: 'Encoberto', fog: 'Nevoeiro', rain: 'Chuva',
     waits: { ahead: 'É teu: {name}, {metres} m à tua frente', right: 'É teu: {name}, {metres} m à tua direita', left: 'É teu: {name}, {metres} m à tua esquerda', behind: 'É teu: {name}, {metres} m atrás de ti' },
     above: '{line}, na estrada lá em cima', below: '{line}, na estrada lá em baixo',
@@ -390,6 +391,12 @@ export default function create(ctx) {
     gather(p.x, p.z);
   }
 
+  /** A weapon into his hand, with rounds for it. */
+  function arm(id) {
+    const { combat } = ctx.systems;
+    if (combat.give(player, id)) combat.select(player, id);
+  }
+
   const clock = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 
   function rows() {
@@ -407,6 +414,11 @@ export default function create(ctx) {
         options: () => TYPES.map((value) => ({ value, text: nameOf(value) })),
         set: (type) => bring(type),
       },
+      ...(ctx.systems.combat ? [{
+        type: 'list', key: 'freedrive.weapon', close: true, get: () => null,
+        options: () => SLOTS.filter((id) => id !== 'fists').map((id) => ({ value: id, key: 'combat.name.' + id })),
+        set: arm,
+      }] : []),
       ...(environment ? [
         { type: 'range', key: 'freedrive.time', min: 0, max: 23.75, step: 0.25, big: 0.5, get: () => ctx.time.clock % 24, set: (h) => environment.setTime(h), format: clock },
         {
@@ -438,7 +450,7 @@ export default function create(ctx) {
       ctx.i18n.register('freedrive', STRINGS);
       page = ctx.game.shell.page('freedrive', { title: 'freedrive.title', rows });
       ctx.events.on('player:spawn', start);                // it follows `game:ready`; `player` comes later in the registry
-      ctx.events.on('game:teleport', ({ x, z }) => { if (started && Math.hypot(x - centre.x, z - centre.z) > MOVE_PEOPLE) gather(x, z); });
+      ctx.events.on('game:teleport', ({ x, z }) => { if (!started || Math.hypot(x - centre.x, z - centre.z) <= MOVE_PEOPLE) return; say(''); gather(x, z); });
       ctx.events.on('player:enterVehicle', ({ vehicle }) => { say(''); if (vehicle === gift) gift = null; });
       ctx.events.on('i18n:change', () => say(''));
       // With all pages in it the menu is longer than a phone held wide. Core sets it back to the top before it is on display, which

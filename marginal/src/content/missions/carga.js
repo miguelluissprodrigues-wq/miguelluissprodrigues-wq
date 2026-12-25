@@ -3,6 +3,8 @@ const STORE = { anchor: 'venue.mare_store', right: 1.6, ahead: 8 };
 const YARD = { anchor: 'venue.mare_store', right: 0.8, ahead: 11, face: Math.PI };
 const QUAY = { kerb: 'meet.fish_quay' };
 const ONE = { lane: 'meet.drop_layby' }; const TWO = { lane: 'meet.drop_beach' }; const THREE = { lane: 'meet.drop_square' };
+/** The same, on the side from which it goes on. */
+const FROM_ONE = { ...ONE, toward: 'meet.drop_beach' }; const FROM_TWO = { ...TWO, toward: 'meet.drop_square' };
 const KIOSK = { anchor: 'venue.nortada', right: 4.6, ahead: 3.4, loose: true };
 const TABLE = { anchor: 'venue.nortada', right: 6.4, ahead: 5.4, face: 2.6, loose: true };
 
@@ -16,13 +18,13 @@ export default {
     { id: 'load', do: 'load', vehicle: 'van', pile: { anchor: 'venue.mare_store', right: -2, ahead: 9.4 }, count: 3 },
     { id: 'layby', do: 'handover', vehicle: 'van', with: 'xana', to: ONE, r: 21, checkpoint: { in: 'van', vehicles: { van: QUAY } }, actors: { xana: { at: { anchor: 'meet.drop_layby', loose: true } } },
       begin: {
-        ice: { do: 'timer', par: { from: 'meet.fish_quay', to: [ONE, TWO, THREE], factor: 0.8, plus: 25 }, fail: 'missions.fail.spoiled' },
+        ice: { do: 'timer', par: { from: 'meet.fish_quay', to: [ONE, TWO, THREE], factor: 1.05, plus: 30 }, stops: ['layby', 'beach', 'square'], fail: 'missions.fail.spoiled' },
         fish: { do: 'care', vehicle: 'van', kind: 'cargo', label: 'missions.meter.cargo', fail: 'missions.fail.cargo', hurts: 'tico.sorry' },
       },
       say: ['ze.go', 'tico.count'], lines: ['xana.finally', 'tico.traffic', 'xana.bream'] },
-    { id: 'beach', do: 'handover', vehicle: 'van', with: 'rui', to: TWO, r: 18, checkpoint: { in: 'van', vehicles: { van: ONE } }, actors: { rui: { at: { anchor: 'meet.drop_beach', loose: true } } }, gone: ['xana'],
+    { id: 'beach', do: 'handover', vehicle: 'van', with: 'rui', to: TWO, r: 18, checkpoint: { in: 'van', vehicles: { van: FROM_ONE } }, actors: { rui: { at: { anchor: 'meet.drop_beach', loose: true } } }, gone: ['xana'],
       say: ['tico.one'], lines: ['rui.eyes', 'tico.boat', 'rui.tell'] },
-    { id: 'square', do: 'handover', vehicle: 'van', with: 'odete', to: THREE, r: 19, checkpoint: { in: 'van', vehicles: { van: TWO } }, gone: ['rui'],
+    { id: 'square', do: 'handover', vehicle: 'van', with: 'odete', to: THREE, r: 19, checkpoint: { in: 'van', vehicles: { van: FROM_TWO } }, gone: ['rui'],
       actors: { odete: { at: { anchor: 'meet.drop_square', loose: true } }, fortunata: { at: { anchor: 'meet.drop_square', right: 2.6, ahead: -1.4, loose: true } } }, say: ['tico.last'], lines: ['odete.good'] },
     { id: 'fortunata', do: 'talk', with: 'fortunata', end: ['ice', 'fish'], checkpoint: { at: { anchor: 'meet.drop_square', ahead: 6, face: Math.PI, loose: true }, vehicles: { van: THREE } },
       lines: ['odete.wait', 'fortunata.mare', 'tico.know', 'fortunata.tins', 'tico.bank', 'fortunata.bank', 'fortunata.door'] },

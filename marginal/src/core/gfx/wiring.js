@@ -49,19 +49,12 @@ export function wireKnobs(ctx, gfx, knobs) {
     saves: [none, { calls: 12, triangles: 30000, share: 0.03 }, { calls: 4, triangles: 10000, share: 0.01 }],
   });
   add('shadow.size', { levels: words('full', 'less'), start: FROM_MEDIUM, apply: shadow('size'), saves: [none, { share: 0.01 }] });
-  const rings = { near: [1, 0.72, 0.5], far: [1, 0.75], now: { near: 0, far: 0 } };
-  const ring = (which) => (level) => {
-    const { stream, config } = ctx;
-    rings.now[which] = level;
-    const { near, far } = rings.now;
-    stream.knobs = () => {
-      const own = config.knobs;
-      return near || far ? { lod0Radius: Math.round(own.lod0Radius * rings.near[near]), lod1Radius: Math.round(own.lod1Radius * rings.far[far]) } : own;
-    };
-  };
+  // From how far tiles come. Those that stand stay to the full radius, so that nothing is built twice when a step is given back.
+  const rings = { near: [1, 0.72, 0.5], far: [1, 0.75, 0.55] };
+  const ring = (which) => (level) => { ctx.stream.trim[which] = rings[which][level]; };
   add('world.far', {
-    levels: words('full', 'less'), start: EVERYWHERE, ready: () => !!ctx.stream, apply: ring('far'),
-    saves: [none, { calls: 6, triangles: 40000, share: 0.01 }],
+    levels: words('full', 'less', 'least'), start: EVERYWHERE, ready: () => !!ctx.stream, apply: ring('far'),
+    saves: [none, { calls: 6, triangles: 40000, share: 0.01 }, { calls: 5, triangles: 30000, share: 0.01 }],
   });
   add('world.near', {
     levels: words('full', 'less', 'least'), start: FROM_MEDIUM, ready: () => !!ctx.stream, apply: ring('near'),

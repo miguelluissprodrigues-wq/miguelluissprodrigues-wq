@@ -6,6 +6,7 @@
  * `stay` at a spot or standing · `dodge` · `cower` · `hands` · `call` on the phone to the police · `down` · `rise` ·
  * `ride` in a vehicle · `busy` a clip played by a script.
  */
+import { hyp } from './pause.js';
 import { steer } from './steer.js';
 import { SEAT } from './spots.js';
 
@@ -26,12 +27,13 @@ export class Party {
     this.likes = likes; this.to = to; this.from = from; this.cross = cross;
     /** A fixed plan ends; others go on for ever. */
     this.fixed = fixed;
+    this.random = () => sim.random();              // made once: a function made in `at` would be garbage at every look at the way
   }
   /** Directed edge number i of the way, −1 after the end of a fixed one. */
   at(i) {
     while (i - this.base >= this.plan.length) {
       if (this.fixed) return -1;
-      this.plan.push(this.sim.net.choose(this.plan[this.plan.length - 1], () => this.sim.random(), this));
+      this.plan.push(this.sim.net.choose(this.plan[this.plan.length - 1], this.random, this));
     }
     return this.plan[i - this.base];
   }
@@ -49,13 +51,20 @@ export class Ped {
     this.lift = 0; this.deckY = y; this.speed = 0; this.turn = 0;
     this.alive = true; this.scripted = false; this.state = 'stay'; this.t = 0; this.age = 0;
     this.group = null; this.i = 0; this.d = 0; this.side = 0; this.lane = 0; this.row = 0; this.sum = 0; this.onto = false;
-    this.pace = 1.4; this.aim = heading; this.slow = 1; this.think = this.id % 6;
-    this.stuck = 0; this.lost = 0; this.thin = false; this.turnedBack = 0; this.waited = 0;
+    this.pace = 1.4; this.aim = heading; this.slow = 1; this.steps = 1;
+    this.stuck = 0; this.lost = 0; this.corner = 0; this.since = 0; this.markX = x; this.markZ = z; this.thin = false; this.turnedBack = 0; this.waited = 0;
     this.spot = null; this.slot = 0; this.until = Infinity; this.visit = null; this.gone = false;
     this.target = null; this.after = null; this.limit = 0; this.running = false;
     this.fear = null; this.calm = 0; this.report = null; this.immune = 0; this.bumped = 0; this.look = null; this.lookFor = 0; this.gesture = 0;
     this.body = null; this.steered = false; this.fall = 0; this.unsteer = 0; this.out = { x: 0, y: 0, z: 0, grounded: false };
-    this.slide = null; this.ease = null; this.vehicle = null; this.seat = -1; this.health = 1;
+    /** Far from the player one tick stands for `stride` steps; `phase` counts them. */
+    this.stride = 1; this.next = 1; this.phase = 0; this.wait = this.id % 6;
+    // Everything that is set later stands here too: one shape for all, or the compiler gives up on them again and again.
+    this.limp = 0; this.permit = -1; this.fading = false; this.goneAt = Infinity; this.near2 = 0; this.dodged = -1; this.dodgedAt = 0; this.flight = 0; this.fixedEnd = Infinity; this.nextAct = Infinity;
+    this.seated = false; this.lying = false; this.stays = false; this.fearAfter = null; this.rod = null; this.dipping = null; this.hit = null; this.actor = null; this.hurtFrom = null; this.onArrive = null; this.fail = null;
+    this.slide = null; this.ease = null; this.vehicle = null; this.seat = -1; this.health = 1; this.blind = -1;
+    /** `show`: a clip that begins as soon as they stand still; `hold`: seconds to stand and let a vehicle pass; `scare`: what frightened somebody under orders, and when. */
+    this.show = null; this.hold = 0; this.scare = null; this.scareAt = -99;
     /** Live world position; keep the object, read it when needed. */
     this.position = { x, y: 0, z };
     this.settleHeight();
@@ -75,7 +84,7 @@ export class Ped {
     const de = group.at(i); this.sim.net.point(de, d, this.laneOn(de), PT);
     this.x = this.px = PT[0]; this.z = this.pz = PT[1]; this.h = this.ph = this.aim = PT[2];
     this.deckY = this.sim.net.onDeck(de) ? this.sim.net.deckHeight(de, d) : NaN; this.state = 'walk'; this.settleHeight();
-    this.onto = this.sim.net.isCrossing(de);
+    this.onto = this.sim.net.inRoad(de);
   }
   edge() { return this.group ? this.group.at(this.i) : -1; }
   laneOn(de) { const m = Math.max(0, this.sim.net.halfWidth(de) - 0.35); return this.lane > m ? m : this.lane < -m ? -m : this.lane; }
@@ -99,9 +108,10 @@ export class Ped {
 
   // ---------------------------------------------------------------- one tick
   tick(h) {
-    const { sim } = this;
+    const { sim } = this; this.phase = 0; this.steps = this.stride; this.stride = this.next;
     this.px = this.x; this.py = this.y; this.pz = this.z; this.ph = this.h; this.t += h; this.age += h;
-    if (this.limp > 0) this.limp -= h; if (this.immune > 0) this.immune -= h; if (this.bumped > 0) this.bumped -= h; if (this.unsteer > 0) this.unsteer -= h;
+    if (this.limp > 0) this.limp -= h; if (this.immune > 0) this.immune -= h; if (this.bumped > 0) this.bumped -= h; if (this.unsteer > 0) this.unsteer -= h; if (this.hold > 0) this.hold -= h;
+    if (this.show && this.speed < 0.4) this.begin();
     if (this.lookFor > 0) { this.lookFor -= h; if (this.lookFor <= 0) { this.look = null; this.character.lookAt?.(null); } }
     if (this.gesture > 0) { this.gesture -= h; if (this.gesture <= 0) this.character.stop?.({ layer: 'upper' }); }
     switch (this.state) {
@@ -111,8 +121,8 @@ export class Ped {
       case 'settle': this.easing(h); break;
       case 'stay': case 'busy': this.stay(h); break;
       case 'dodge': this.want(this.aim, 3.4, h, 14); if (this.t > this.limit) this.resume(); break;
-      case 'cower': case 'hands': this.want(this.h, 0, h); if (this.t > this.limit) { this.character.stop?.(); this.startFlee(this.fear || { x: this.x, z: this.z }); } break;
-      case 'call': this.want(this.h, 0, h); if (this.t > this.limit) { this.character.stop?.(); const r = this.report; this.report = null; if (r) sim.reported(this, r); this.resume(); } break;
+      case 'cower': case 'hands': this.want(this.h, 0, h); if (this.t > this.limit) { this.show = null; this.character.stop?.(); if (this.scripted) { this.fear = null; this.resume(); } else this.startFlee(this.fear || { x: this.x, z: this.z }); } break;
+      case 'call': this.want(this.h, 0, h); if (this.t > this.limit) { this.show = null; this.character.stop?.(); const r = this.report; this.report = null; if (r) sim.reported(this, r); this.resume(); } break;
       case 'down': case 'rise': this.lie(h); break;
       default: break;
     }
@@ -147,9 +157,9 @@ export class Ped {
   }
   controlled(dx, dz, h) {
     const { physics } = this.sim; this.fall -= 9.81 * h; const o = this.out;
-    physics.moveCharacter(this.body, { x: dx, y: this.fall * h, z: dz }, o);
+    NEXT.x = dx; NEXT.y = this.fall * h; NEXT.z = dz; physics.moveCharacter(this.body, NEXT, o);
     if (o.grounded) this.fall = 0;
-    const made = Math.hypot(o.x, o.z); const asked = this.speed * h;
+    const made = hyp(o.x, o.z); const asked = this.speed * h;
     if (made < asked * 0.5) this.speed = Math.max(0.15, Math.min(this.speed, made / h));
     this.x += o.x; this.z += o.z; this.lift = this.sim.raiseAt(this.x, this.z);
     const y = this.footing(); this.y += o.y;
@@ -165,10 +175,10 @@ export class Ped {
   /** Choose a heading round whatever is near; every few ticks. */
   consider(heading, speed, half, side, along) {
     const { sim } = this;
-    if (sim.count % sim.thinkEvery !== this.think % sim.thinkEvery && this.t > 0.1) return;
+    this.wait -= this.steps; if (this.wait > 0 && this.t > 0.1) return; this.wait = sim.thinkEvery;
     WANT.heading = heading; WANT.speed = speed; WANT.half = half; WANT.side = side; WANT.along = along;
     sim.near.query(this.x, this.z, speed > 2 ? 4.5 : 3.2, OTHERS, 12);
-    if (sim.player && Math.hypot(sim.player.x - this.x, sim.player.z - this.z) < 3) OTHERS.push(sim.player);
+    if (sim.player && hyp(sim.player.x - this.x, sim.player.z - this.z) < 3) OTHERS.push(sim.player);
     if (this.stuck > 4) OTHERS.length = 0;
     CARS.length = 0; for (const v of sim.vehicles) if (Math.abs(v.x - this.x) < v.half + 2.5 && Math.abs(v.z - this.z) < v.half + 2.5 && Math.abs(v.speed) < 3 && Math.abs(v.y - this.y) < 2) CARS.push(v);
     steer(this, WANT, OTHERS, CARS, Number.isNaN(this.deckY) ? sim.walls : null, STEER);
@@ -179,39 +189,48 @@ export class Ped {
     const { sim, group: g } = this; const { net } = sim; let de = g.at(this.i);
     if (de < 0) { this.arrived(); return; }
     net.project(de, this.x, this.z, this.d, 3, PR); this.d = PR[0]; this.side = PR[1]; const off = PR[2]; let L = net.length(de);
-    if (off > 6) { if (++this.lost > 2) { this.leave(); if (this.lost > 3) { this.want(this.h, 0, h); return; } } const q = this.link({ likes: g.likes, from: g.from, to: g.to }); if (q) this.go(q.x, q.z, () => this.resumeWalk()); else this.leave(); return; }
+    if (off > 6 && this.scripted) { this.actor?.interrupt(); this.rest(); return; }
+    if (off > 6) { this.regain(g, h); return; }
     // The next edge, once this one is done or the next is nearer.
     let next = g.at(this.i + 1); let held = false;
     if (next === (de ^ 1)) {                          // a dead end: turn round before it
-      if (L - this.d < 1 + (this.id % 5) * 0.25) { this.sum += this.d; this.i++; this.d = L - this.d; this.side = -this.side; de = next; next = g.at(this.i + 1); this.sum -= this.d; g.trim(); }
+      if (L - this.d < 1 + (this.id % 5) * 0.25) { this.sum += this.d; this.i++; this.since = 0; this.markX = NaN; this.d = L - this.d; this.side = -this.side; de = next; next = g.at(this.i + 1); this.sum -= this.d; g.trim(); }
     } else if (next >= 0) {
-      const rest = L - this.d; let over = rest < 0.45;
+      // Right at the corner for too long: the lane cuts it so that nobody comes nearer to the end. On to the next edge.
+      const rest = L - this.d; this.corner = rest < 1.7 ? this.corner + h : 0; let over = rest < 0.45 || this.corner > 2.5;
       if (!over && rest < 2) { net.project(next, this.x, this.z, 0, 2, PR); over = PR[0] > 0.25 && PR[2] < off; }
-      if (net.isCrossing(next) && !net.isCrossing(de)) {
-        const c = net.crossing(next);
-        if (c >= 0 && this.permit !== next && rest < 2.6) {
-          if (sim.mayCross(this, c, net.length(next))) this.permit = next; else { held = true; if (rest < 0.9) { this.state = 'kerb'; this.waited = 0; this.t = 0; return; } }
+      if (net.inRoad(next) && !net.inRoad(de)) {
+        const c = net.isCrossing(next) ? net.crossing(next) : -1; const asks = c >= 0 || !net.isCrossing(next);
+        if (asks && this.permit !== next && rest < 2.6) {
+          this.waited = 0;                                 // of another street, if any
+          if (sim.mayCross(this, c, next)) this.permit = next; else { held = true; if (rest < 0.9) { this.state = 'kerb'; this.t = 0; return; } }
         }
-        if (c >= 0 && this.permit !== next) { held = true; over = false; }
+        if (asks && this.permit !== next) { held = true; over = false; }
       }
       if (over) {
-        this.sum += L; this.i++; this.d = Math.max(0, PR[2] < 2 && PR[0] < 2 ? PR[0] : 0); de = next; L = net.length(de); next = g.at(this.i + 1);
+        this.sum += L; this.i++; this.corner = 0; this.since = 0; this.markX = NaN; this.d = Math.max(0, PR[2] < 2 && PR[0] < 2 ? PR[0] : 0); de = next; L = net.length(de); next = g.at(this.i + 1);
         this.deckY = net.onDeck(de) ? net.deckHeight(de, this.d) : NaN; if (Number.isNaN(this.deckY)) this.lift = Math.max(0, Math.min(0.14, this.y - sim.world.heightAt(this.x, this.z)));
-        this.onto = net.isCrossing(de); if (!this.onto) this.permit = -1; g.trim(); if (!this.onto) sim.passing(this, de);
+        this.onto = net.inRoad(de); if (!this.onto) this.permit = -1; g.trim(); if (!this.onto) sim.passing(this, de);
       }
     } else if (L - this.d < 0.4) { this.arrived(); return; }
-    if (this.fixedEnd !== undefined && this.i - g.base === g.plan.length - 1 && this.d >= this.fixedEnd - 0.3) { this.arrived(); return; }
+    if (this.fixedEnd < Infinity && this.i - g.base === g.plan.length - 1 && this.d >= this.fixedEnd - 0.3) { this.arrived(); return; }
     if (net.onDeck(de)) this.deckY = net.deckHeight(de, this.d);
     // A planned visit on this edge?
     if (this.visit && this.visit.edge === de >> 1) { const s = de & 1 ? L - this.visit.s : this.visit.s; if (Math.abs(s - this.d) < 0.8) { sim.enterSpot(this); return; } }
     // Aim at a point some way ahead.
     let ahead = this.d + 1.2 + 0.5 * this.speed; let i = this.i; let on = de;
-    while (ahead > net.length(on)) {
-      const n = g.at(i + 1); if (n < 0 || (held && i === this.i)) { ahead = net.length(on); break; }
-      ahead -= net.length(on); on = n; i++;
+    for (let more = 0; more < 3; more++) {
+      let end = false;
+      while (ahead > net.length(on)) {
+        const n = g.at(i + 1); if (n < 0 || n === (on ^ 1) || (held && i === this.i)) { ahead = net.length(on); end = true; break; }
+        ahead -= net.length(on); on = n; i++;
+      }
+      net.point(on, ahead, this.laneOn(on), PT);
+      // Never at a point beside one's feet: one would walk in circles round it.
+      if (end || (PT[0] - this.x) ** 2 + (PT[1] - this.z) ** 2 > 0.8) break; ahead += 0.7;
     }
-    net.point(on, ahead, this.laneOn(on), PT);
-    const heading = Math.hypot(PT[0] - this.x, PT[1] - this.z) > 0.15 ? headingTo(PT[0] - this.x, PT[1] - this.z) : this.h;
+    if (this.hold > 0) { this.want(this.h, 0, h); return; }
+    const heading = hyp(PT[0] - this.x, PT[1] - this.z) > 0.15 ? headingTo(PT[0] - this.x, PT[1] - this.z) : this.h;
     net.point(de, this.d, 0, PT);
     let speed = this.fear ? this.flight : this.pace * this.keepTogether();
     if (held) speed = Math.min(speed, Math.max(0.35, (L - this.d - 0.6) * 1.2)); else if (this.onto && !this.fear) speed = Math.max(speed, 1.25);
@@ -219,7 +238,13 @@ export class Ped {
     this.consider(heading, speed, Math.max(L - this.d < 1.6 || this.d < 0.8 ? 1.5 : 0.6, net.halfWidth(de)), this.side, PT[2]);
     this.want(this.aim, speed, h);
     this.unstick(speed, h);
-    if (this.fear) { this.calm -= h; if (this.calm <= 0) this.calmDown(); }
+    if (this.fear) { this.calm -= h; if (this.calm <= 0) this.calmDown(); } else if (this.report && !this.onto) this.call();      // calm came in the middle of a street
+  }
+
+  /** Far from the way: to the nearest one. Not in `walk`, where the function made here would cost garbage at every step. */
+  regain(g, h) {
+    if (++this.lost > 2) { this.leave(); if (this.lost > 3) { this.want(this.h, 0, h); return; } }
+    const q = this.link({ likes: g.likes, from: g.from, to: g.to }); if (q) this.go(q.x, q.z, () => this.resumeWalk()); else this.leave();
   }
 
   /** Factor on the pace that keeps a party side by side. */
@@ -235,13 +260,17 @@ export class Ped {
   }
 
   unstick(speed, h) {
-    const made = Math.hypot(this.x - this.px, this.z - this.pz) / h;
+    const made = hyp(this.x - this.px, this.z - this.pz) / h;
     if (speed > 0.3 && made < 0.3 * speed) this.stuck += h; else this.stuck = Math.max(0, this.stuck - 2 * h);
     this.thin = this.stuck > 1.2; if (this.thin) this.lane *= 1 - 1.5 * h;
+    // Moving, but not getting anywhere for ten seconds.
+    if ((this.since += h) > 10) { if (speed > 0.3 && hyp(this.x - this.markX, this.z - this.markZ) < 1.5) this.stuck = 8; this.since = 0; this.markX = this.x; this.markZ = this.z; }
     if (this.stuck > 3 && this.steered) { this.steered = false; this.unsteer = 6; }
     if (this.stuck > 7) {
       this.stuck = 0; this.turnedBack++; this.sim.stats.stuck++;
-      if (this.group.fixed) return;
+      // Wedged between things that stand on the way: nobody else need try.
+      const e = this.edge() >> 1; if (!this.onto && Number.isNaN(this.deckY) && this.sim.walls.clearance(this.x, this.z) < 0.3) this.sim.blocked(e);
+      if (this.group.fixed) { if (this.scripted && this.turnedBack > 3) { this.actor?.interrupt(); this.rest(); } return; }      // no way through
       if (this.onto || this.turnedBack > 3) { this.leave(); if (this.onto) return; }
       this.reverse({ likes: this.group.likes, from: this.group.from, to: null });
     }
@@ -249,11 +278,11 @@ export class Ped {
 
   kerb(h) {
     const { sim, group: g } = this; const { net } = sim; const next = g.at(this.i + 1);
-    if (next < 0 || !net.isCrossing(next)) { this.state = 'walk'; return; }
-    const c = net.crossing(next); this.waited += h; this.slow = 1;
+    if (next < 0 || !net.inRoad(next)) { this.state = 'walk'; return; }
+    const c = net.isCrossing(next) ? net.crossing(next) : -1; this.waited += h; this.slow = 1;
     net.point(next, 0, 0, PT); this.want(PT[2], 0, h);
-    sim.crossings.note(c, false);
-    if (((sim.count + this.id) % 8) === 0 && sim.mayCross(this, c, net.length(next))) { this.permit = next; this.state = 'walk'; this.t = 0; return; }
+    this.wait -= this.steps; if (this.wait > 0) return; this.wait = 8;
+    if (sim.mayCross(this, c, next)) { this.permit = next; this.waited = 0; this.state = 'walk'; this.since = this.t = 0; this.markX = NaN; return; }
     if (this.waited > 60 && !g.fixed) { this.state = 'walk'; this.reverse({ likes: g.likes, from: g.from, to: g.to, cross: 0.05 }); }
   }
 
@@ -261,16 +290,17 @@ export class Ped {
   /** Walk straight to a point, then `after()`. @param {{ speed?: number, fail?: Function, y?: number }} [o] */
   go(x, z, after, { speed = this.pace, fail = null, near = 0.12 } = {}) {
     this.target = { x, z, speed, near }; this.after = after; this.fail = fail; this.state = 'goto'; this.t = 0; this.slow = 1;
-    this.limit = 4 + 2.2 * Math.hypot(x - this.x, z - this.z) / Math.max(0.5, speed);
+    this.limit = 4 + 2.2 * hyp(x - this.x, z - this.z) / Math.max(0.5, speed);
   }
   approach(h) {
-    const q = this.target; const dx = q.x - this.x; const dz = q.z - this.z; const l = Math.hypot(dx, dz);
+    const q = this.target; const dx = q.x - this.x; const dz = q.z - this.z; const l = hyp(dx, dz);
     if (l < q.near || this.t > this.limit) { const there = l < Math.max(0.6, q.near * 2); if (!there && !this.fail && !this.scripted) this.leave(); const f = there || !this.fail ? this.after : this.fail; this.after = null; this.fail = null; this.target = null; this.state = 'stay'; f?.(); return; }
+    if (this.hold > 0) { this.t -= h; this.want(this.h, 0, h); return; }
     const wet = Number.isNaN(this.deckY) && this.sim.world.heightAt(this.x, this.z) < 0 ? 0.5 : 1;
     const speed = Math.min(q.speed, 0.3 + l * 1.6) * wet;
     if (l > 0.8) this.consider(headingTo(dx, dz), speed, Infinity, 0, 0); else { this.aim = headingTo(dx, dz); this.slow = 1; }
     this.want(this.aim, speed, h, l < 0.8 ? 9 : undefined);
-    const made = Math.hypot(this.x - this.px, this.z - this.pz) / h; if (made < 0.2 * speed) this.stuck += h; else this.stuck = Math.max(0, this.stuck - h);
+    const made = hyp(this.x - this.px, this.z - this.pz) / h; if (made < 0.2 * speed) this.stuck += h; else this.stuck = Math.max(0, this.stuck - h);
     this.thin = this.stuck > 1.2;
     if (this.fear) this.calm -= h;
   }
@@ -288,7 +318,7 @@ export class Ped {
     this.go(s.front.x, s.front.z, () => {
       this.until = seconds; this.deckY = s.y;
       if (sit || spot.kind === 'towel') this.ease = { x: this.x, y: this.y, z: this.z, h: this.h, tx: s.x, ty: this.y + (sit ? SEAT : 0), tz: s.z, th: s.heading, s: 0, seconds: 0.7, turn: 0.45, then: () => { this.state = 'stay'; this.t = 0; }, begun: () => (sit ? this.seatOn(0.6, true) : this.act(0.6)) };
-      if (sit || spot.kind === 'towel') { this.state = 'settle'; this.speed = 0; } else { this.aim = s.heading; this.state = 'stay'; this.t = 0; this.act(0.3); }
+      if (sit || spot.kind === 'towel') { this.state = 'settle'; this.speed = 0; } else { this.aim = s.heading; this.state = 'stay'; this.t = 0; this.nextAct = Infinity; this.show = 'act'; }
     }, { fail: () => { this.freeSpot(); this.resume(); } });
   }
   seatOn(fade, easing = false) {
@@ -351,7 +381,7 @@ export class Ped {
       this.go(q.x, q.z, () => (this.fear ? this.startFlee(this.fear) : this.resumeWalk()), { speed: this.fear ? this.flight : this.pace, near: 0.4 });
     }, quick ? 0.35 : 0.7);
   }
-  resumeWalk() { if (!this.group) { this.leave(); return; } this.state = 'walk'; this.t = 0; this.stuck = 0; this.slow = 1; const de = this.edge(); this.deckY = de >= 0 && this.sim.net.onDeck(de) ? this.sim.net.deckHeight(de, this.d) : NaN; }
+  resumeWalk() { if (!this.group) { this.leave(); return; } this.state = 'walk'; this.since = 0; this.markX = this.x; this.markZ = this.z; this.t = 0; this.stuck = 0; this.slow = 1; const de = this.edge(); this.deckY = de >= 0 && this.sim.net.onDeck(de) ? this.sim.net.deckHeight(de, this.d) : NaN; }
   /** Back to what they did before something short. */
   resume() {
     if (this.scripted) { this.state = 'stay'; this.until = Infinity; this.sim.actorResumed(this); return; }
@@ -364,14 +394,29 @@ export class Ped {
   leave() { this.gone = true; }
 
   // ---------------------------------------------------------------- reactions
+  /** The clip that had to wait until they stood: the figure drops a standing clip at the first step. */
+  begin() {
+    const clip = this.show; const { state } = this;
+    if (clip === 'act') { if (state !== 'stay' || !this.spot) this.show = null; else if (this.speed === 0 && Math.abs(wrap(this.aim - this.h)) < 0.01) { this.show = null; this.act(0.3); } return; }
+    this.show = null; if (state === 'hands' || state === 'cower' || state === 'call') { this.speed = 0; this.character.play(clip, { fade: 0.22 }); }
+  }
+  /** Is this one of the reactions that are played standing? */
+  get frozen() { return this.state === 'hands' || this.state === 'cower' || this.state === 'call'; }
+  /** Stand where they are, after an order has been broken off. */
+  rest() { if (this.busyBody()) return; if (this.state === 'busy') this.character.stop?.({ fade: 0.2 }); if (this.state !== 'settle') this.state = 'stay'; this.until = Infinity; this.aim = this.h; }
   glance(x, y, z, seconds) { if (this.fear) return; this.look ||= { x, y, z }; this.look.x = x; this.look.y = y; this.look.z = z; this.lookFor = seconds; this.character.lookAt?.(this.look); }
   gesticulate(clip, seconds) { this.character.play(clip, { layer: 'upper', fade: 0.2 }); this.gesture = seconds; }
   busyBody() { return this.state === 'down' || this.state === 'rise' || this.state === 'ride' || !this.alive; }
 
   /** Run away from a point. */
   startFlee(from, seconds = 9 + 6 * this.sim.random()) {
-    if (this.busyBody() || this.state === 'settle') return;
-    const first = !this.fear; this.fear = { x: from.x, z: from.z }; if (first) { this.calm = seconds; this.flight = 3.9 + 1.5 * this.sim.random() - (this.preset.startsWith('old') ? 2 : 0); this.sim.fled(this); }
+    if (this.busyBody()) return;
+    // Somebody under orders does not run with the crowd: the order ends, and who gave it decides. Let go at once, he runs.
+    if (this.scripted) { this.scare = { x: from.x, z: from.z }; this.scareAt = this.age; if (this.state !== 'hands') { this.actor?.interrupt(); this.rest(); } return; }
+    if (this.state === 'settle') return;
+    // Running from there already: no new plan for every shot.
+    if (this.fear && from !== this.fear && this.state === 'walk' && this.t > 0.2 && hyp(from.x - this.fear.x, from.z - this.fear.z) < 12) { this.fear.x = from.x; this.fear.z = from.z; this.calm = Math.max(this.calm, seconds * 0.7); return; }
+    const first = !this.fear; this.fear = { x: from.x, z: from.z }; if (first) { this.calm = seconds; this.flight = 3.9 + 1.5 * this.sim.random() - (this.preset.startsWith('old') ? 2 : 0); if (this.limp > 0) this.flight = 1.5; this.sim.fled(this); }
     this.report ||= null; this.visit = null;
     if (this.spot || this.seated || this.lying) { this.leaveSpot(true); return; }
     this.character.stop?.({ fade: 0.15 });
@@ -380,41 +425,44 @@ export class Ped {
     net.project(de, this.x, this.z, this.d, 6, PR); this.d = PR[0];
     net.point(de, this.d, 0, PT); const away = Math.sin(PT[2]) * (this.x - from.x) - Math.cos(PT[2]) * (this.z - from.z);
     if (away < 0) this.reverse({ from: this.fear, cross: 0.5 }); else this.alone({ from: this.fear, cross: 0.5 });
-    de = this.edge(); if (!net.isCrossing(de)) this.permit = -1;
+    de = this.edge(); if (!net.inRoad(de)) this.permit = -1;
     this.state = 'walk'; this.t = 0; this.slow = 1;
   }
   calmDown() { this.fear = null; if (this.group) this.group.from = null; if (this.report && !this.onto) this.call(); }
   /** Stand and phone the police. */
   call() {
     if (this.sim.nowhereToStand(this)) { this.calm = 1.5; this.fear = { x: this.report.x, z: this.report.z }; this.flight = Math.min(this.flight || 3, 3); return; }
-    this.state = 'call'; this.t = 0; this.limit = 5.5; this.character.play('phone', { fade: 0.3 }); this.sim.shout(this, 'phone');
+    this.state = 'call'; this.t = 0; this.limit = 5.5; this.hush(); this.show = 'phone'; this.sim.shout(this, 'phone');
   }
-  cower(from, seconds = 5) { if (this.busyBody() || this.seated || this.lying || this.onto) return false; this.fear = { x: from.x, z: from.z }; this.flight = 4; this.calm = 8; this.state = 'cower'; this.t = 0; this.limit = seconds; this.character.play('cower', { fade: 0.25 }); return true; }
+  /** No gesture of the arms any more. */
+  hush() { if (this.gesture > 0) { this.gesture = 0; this.character.stop?.({ layer: 'upper' }); } }
+  cower(from, seconds = 5) { if (this.scripted || this.busyBody() || this.seated || this.lying || this.onto) return false; this.fear = { x: from.x, z: from.z }; this.flight = 4; this.calm = 8; this.state = 'cower'; this.t = 0; this.limit = seconds; this.hush(); this.show = 'cower'; return true; }
   /** Hands up before somebody who aims; call it again while it lasts. */
   threatened(from) {
     if (this.busyBody()) return;
     if (this.state === 'hands') { this.t = 0; this.aimAt(from); return; }
     if (this.seated || this.lying || this.state === 'settle') { this.startFlee(from); return; }
-    this.freeSpot(); this.sim.takeRod(this); this.fear = { x: from.x, z: from.z }; this.flight = 4.5; this.calm = 10; this.state = 'hands'; this.t = 0; this.limit = 2.5; this.character.play('handsUp', { fade: 0.2 }); this.aimAt(from); this.sim.shout(this, 'hands');
+    if (this.scripted) { this.scare = { x: from.x, z: from.z }; this.scareAt = this.age; this.actor?.interrupt(); if (this.state === 'busy') this.character.stop?.({ fade: 0.1 }); }
+    this.freeSpot(); this.sim.takeRod(this); this.after = null; this.fail = null; this.target = null; this.visit = null; this.hush(); this.fear = { x: from.x, z: from.z }; this.flight = 4.5; this.calm = 10; this.state = 'hands'; this.t = 0; this.limit = 2.5; this.show = 'handsUp'; this.aimAt(from); this.sim.shout(this, 'hands');
   }
   aimAt(from) { this.h = wrap(this.h + Math.max(-0.2, Math.min(0.2, wrap(headingTo(from.x - this.x, from.z - this.z) - this.h)))); }
-  /** Jump out of the way, towards (dx, dz). */
-  dodge(dx, dz) {
-    if (this.busyBody() || this.seated || this.lying || this.state === 'settle' || this.state === 'dodge') return false;
+  /** Jump out of the way, towards (dx, dz), for `seconds`. */
+  dodge(dx, dz, seconds = 0.75) {
+    if (this.scripted || this.busyBody() || this.seated || this.lying || this.state === 'settle' || this.state === 'dodge') return false;
     if (this.spot) { this.freeSpot(); this.sim.takeRod(this); this.character.stop?.({ fade: 0.1 }); }
-    this.after = null; this.target = null; this.aim = headingTo(dx, dz); this.state = 'dodge'; this.t = 0; this.limit = 0.75; this.slow = 1; this.speed = Math.max(this.speed, 1.6); return true;
+    this.after = null; this.target = null; this.aim = headingTo(dx, dz); this.state = 'dodge'; this.t = 0; this.limit = seconds; this.slow = 1; this.speed = Math.max(this.speed, 1.6); return true;
   }
 
   /** Fall. @param {{ dx, dz, speed?: number, by?: object, stay?: boolean }} o direction of the push and speed of what hit (m/s) */
-  knock({ dx, dz, speed = 4, by = null, stay = speed > 11 }) {
+  knock({ dx, dz, speed = 4, by = null, stay = speed > 11 } = {}) {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz) || !Number.isFinite(speed)) throw new TypeError('knock down: dx, dz and speed must be numbers');
     if (!this.alive || this.state === 'ride') return false;
-    const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; const wasDown = this.state === 'down';
+    const l = hyp(dx, dz) || 1; dx /= l; dz /= l; const wasDown = this.state === 'down';
     if (this.seated) { this.y -= SEAT; }
-    this.seated = this.lying = false; this.freeSpot(); this.sim.takeRod(this); this.ease = null; this.after = null; this.fail = null; this.target = null; this.visit = null; this.steered = false;
-    if (this.gesture > 0) { this.gesture = 0; this.character.stop?.({ layer: 'upper' }); }
+    this.seated = this.lying = false; this.freeSpot(); this.sim.takeRod(this); this.ease = null; this.after = null; this.fail = null; this.target = null; this.visit = null; this.steered = false; this.show = null; this.hush();
     if (!this.scripted) { if (this.group) { this.sim.net.project(this.edge(), this.x, this.z, this.d, 6, PR); this.d = PR[0]; if (this.group.members.length > 1) this.alone(); } }
-    const v = Math.min(11, 1 + speed * 0.62); this.slide = { x: dx * v, z: dz * v };
-    this.state = 'down'; this.t = 0; this.speed = 0; this.turn = 0; this.stays = this.stays || stay; this.limit = this.stays ? 30 : 2.5 + 3 * this.sim.random(); this.report = null;
+    this.hurtFrom = { x: this.x - dx * 5, z: this.z - dz * 5 }; const v = Math.min(11, 1 + speed * 0.62); this.slide = { x: dx * v, z: dz * v };
+    this.state = 'down'; this.t = 0; this.speed = 0; this.turn = 0; this.stays = this.stays || !!stay; this.limit = this.stays ? 75 : 2.5 + 3 * this.sim.random(); this.report = null;
     if (!wasDown) { const n = this.sim.world.normalAt(this.x, this.z); this.character.play('knockdown', { dir: { x: dx, z: dz }, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.08 }); }
     this.health = this.stays ? 0 : Math.max(0.1, this.health - speed / 14);
     this.sim.knocked(this, by, speed); return true;
@@ -422,7 +470,7 @@ export class Ped {
   lie(h) {
     if (this.slide) {
       const s = this.slide; this.x += s.x * h; this.z += s.z * h; const k = Math.exp(-3.2 * h); s.x *= k; s.z *= k;
-      this.sim.walls.resolve(this, 0.3); if (Math.hypot(s.x, s.z) < 0.15) this.slide = null; this.level(h);
+      this.sim.walls.resolve(this, 0.3); if (hyp(s.x, s.z) < 0.15) this.slide = null; this.level(h);
     }
     if (this.state === 'down') {
       if (this.t < this.limit) return;
@@ -432,7 +480,8 @@ export class Ped {
       this.character.stop?.(); this.limp = 60; this.pace = 0.75; this.fear = null;
       if (this.scripted) { this.resume(); return; }
       if (this.group) this.group.speed = 0.75;
-      const q = this.link(); if (q) this.go(q.x, q.z, () => this.resumeWalk(), { near: 0.5 }); else this.leave();
+      // Away from whoever did it, as fast as a hurt person can.
+      this.fear = this.hurtFrom; this.flight = 1.5; this.calm = 14; const q = this.link({ from: this.fear, cross: 0.5 }); if (q) this.go(q.x, q.z, () => this.resumeWalk(), { near: 0.5, speed: this.flight }); else this.leave();
     }
   }
 
@@ -440,12 +489,14 @@ export class Ped {
   /** Pose of the figure between the last two ticks. */
   draw(alpha) {
     if (this.state === 'ride') return;
+    if (this.stride > 1) alpha = Math.min(1, (this.phase + alpha) / this.stride);
     const o = this.character.object3D; o.position.set(this.px + (this.x - this.px) * alpha, this.py + (this.y - this.py) * alpha, this.pz + (this.z - this.pz) * alpha);
     o.rotation.y = -(this.ph + wrap(this.h - this.ph) * alpha);
     if (this.seated || this.lying || this.state === 'down' || this.state === 'rise' || this.state === 'settle' || this.state === 'busy') return;
     // Limping: the pace goes up and down with the steps.
     const v = this.limp > 0 && this.speed > 0.1 ? this.speed * (1 + 0.25 * Math.sin(this.age * 6)) : this.speed;
-    this.character.setLocomotion(v, this.turn);
+    // Whoever stands with his hands up does not take the last bit of a step: the figure would drop the clip.
+    if (this.frozen && !this.show) this.character.setLocomotion(0, 0); else this.character.setLocomotion(v, this.turn);
   }
 
   dispose() {

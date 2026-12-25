@@ -3,6 +3,7 @@
  * of plain cars, the spike strip, cones, the helicopter with its light. Shared geometry and materials; flashing lamps are two unlit colours.
  */
 import { AdditiveBlending, BoxGeometry, BufferAttribute, CanvasTexture, Color, ConeGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, SphereGeometry } from 'three';
+import { POLICE } from '../../content/police.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const NAVY = 0x11244f; const CORAL = 0xe8603c;             // navy and coral
@@ -158,7 +159,7 @@ export class Kit {
         beam.position.set(h.x, h.y - 1.3, h.z); down.x = dx / len; down.y = dy / len; down.z = dz / len;
         beam.quaternion.setFromUnitVectors(DOWN, TO.set(down.x, down.y, down.z)); beam.scale.set(8, len, 8); beamM.opacity = 0.035 * night;
         pool.position.set(h.light.x, h.light.y + 0.25, h.light.z); pool.scale.set(9, 1, 9); poolM.opacity = (lamp && ctx.config.quality !== 'low' ? 0.02 : 0.12) * night;
-        lamp?.set({ position: beam.position, direction: down, color: LIGHT, intensity: h.leaving ? 0 : 3200 * night, distance: 140, angle: 0.17 });
+        lamp?.set({ position: beam.position, direction: down, color: LIGHT, intensity: h.leaving ? 0 : POLICE.searchlight * night, distance: 140, angle: 0.17 });
       },
       dispose() { for (const o of [hull, main, tail, beamG, beamM, poolG, poolT, poolM, l.geometry, q.geometry]) o.dispose(); lamp?.release(); },
     };

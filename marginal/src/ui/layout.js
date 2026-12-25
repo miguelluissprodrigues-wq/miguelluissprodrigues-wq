@@ -53,6 +53,10 @@ export function rectOf(id, w, h, inset = { top: 0, right: 0, bottom: 0, left: 0 
   return { x, y, w: r.w * k, h: r.h * k };
 }
 
+/** Height over the deck of the buttons that `combat` puts into the view, and a gap, CSS px. */
+const ARMS_EDGE = 148;
+const px = (n) => Math.round(n) + 'px';
+
 /** Height of the column under the tile map, CSS px: its plates cannot shrink below readable text. */
 export const eastBottom = (em, top) => top + 2.4 * em + 21.6 * em + 0.4 * em + Math.max(2.2 * em, 15) + 0.2 * em + Math.max(2 * em, 15) + 0.4 * em + Math.max(2.2 * em, 18);
 
@@ -66,20 +70,26 @@ const STATION = { w: 262, h: 48 };
 /**
  * Everything that depends on the size of the view, the insets and the touch controls.
  * @param {object} o `w`, `h` of the view (without the deck), `inset`, `touch`, `context` 'foot' | 'vehicle', and the settings of the
- *   touch controls as `controlRects` takes them: `scheme size left off`
+ *   touch controls as `controlRects` takes them: `scheme size left off`; `deck`: height of the deck with the inset `bottom` under it; `armed`: he can fire from the wheel
  * @returns {{ mode: 'desk'|'wide'|'tall', em: number, chart: number, vars: Record<string, string>, cluster: { right: number, bottom: number, k: number } | null,
  *   notes: { top?: number, bottom: number, card: number, gap: number } | null }}
  *   `desk`: no touch controls over the view; `wide`: they lie over it; `tall`. `chart`: size of the tile map, 1 or a little less. `vars`: CSS variables. `notes`: from where to where they may
  *   stand (`tall`: they begin under the bars, wherever that is) and the greatest height of one; null: three fit.
  */
-export function arrange({ w, h, inset, touch, context, scheme, size, left, off }) {
+export function arrange({ w, h, inset, touch, context, scheme, size, left, off, deck = 0, bottom: home = 0, armed = false }) {
   const em = emOf(w, h);
   if (layoutOf(w, h) === 'tall') {
-    const south = h - inset.bottom - (context === 'vehicle' ? 13.6 : 2.4) * em - southHeight(em);
-    return { mode: 'tall', em, chart: 1, vars: {}, cluster: null, notes: { bottom: south - 8, ...noteSize(em) } };
+    let low = inset.bottom + (context === 'vehicle' ? 13.6 : 2.4) * em;
+    const vars = {};
+    if (armed && deck > 0 && context === 'vehicle') {
+      // In a low deck the buttons of `combat` find no room over the steering and stand at the lower edge of the view: the words go above them.
+      const r = controlRects({ w, h: deck, inset: { ...inset, bottom: home }, tall: true, context, scheme, size, left });
+      if ((r.steerL ?? r.slider).y - r.pause.y - r.pause.h - 16 < 52) { low = Math.max(low, ARMS_EDGE); vars['--south-b'] = px(low); }
+    }
+    const south = h - low - southHeight(em);
+    return { mode: 'tall', em, chart: 1, vars, cluster: null, notes: { bottom: south - 8, ...noteSize(em) } };
   }
   if (!touch) return { mode: 'desk', em, chart: 1, vars: {}, cluster: null, notes: null };
-  const px = (n) => Math.round(n) + 'px';
   // Pause and map stand left of the tile map; the others in a second row under them.
   const map = Math.ceil(24 * em + 8);
   const vars = { '--touch-map-right': map + 'px', '--touch-pause-right': map + 64 + 'px' };

@@ -26,11 +26,11 @@ export class Batch {
   /**
    * @param {string} name
    * @param {import('three').Material} material
-   * @param {{ pieces: number, vertices: number, indices: number, casts?: boolean, distant?: (camera) => boolean }} o first capacities;
-   *   `casts`: draws in the shadow pass only; `distant`: does this camera of a shadow map look at what is far away? Then only
+   * @param {{ pieces: number, vertices: number, indices: number, round?: number, casts?: boolean, distant?: (camera) => boolean }} o first capacities;
+   *   `round`: ranges are multiples of so many vertices, and twice as many indices; small where nothing is ever replaced; `casts`: draws in the shadow pass only; `distant`: does this camera of a shadow map look at what is far away? Then only
    *   the first `core` indices of every piece are drawn
    */
-  constructor(name, material, { pieces, vertices, indices, casts = false, distant = null }) {
+  constructor(name, material, { pieces, vertices, indices, round = ROUND, casts = false, distant = null }) {
     this.material = material;
     this.mesh = new BatchedMesh(pieces, vertices, indices, material);
     this.mesh.name = name;
@@ -53,6 +53,7 @@ export class Batch {
         };
       }
     }
+    this.round = round;
     this.pieces = pieces;
     this.vertices = vertices;
     this.indices = indices;
@@ -71,8 +72,8 @@ export class Batch {
    */
   * addSteps(piece) {
     if (!piece) return null;
-    const v = roundUp(piece.vertices, ROUND);
-    const n = roundUp(piece.index.length, 2 * ROUND);
+    const v = roundUp(piece.vertices, this.round);
+    const n = roundUp(piece.index.length, 2 * this.round);
     let best = this._hole(v, n);
     if (best < 0) {
       yield* this._room(v, n);

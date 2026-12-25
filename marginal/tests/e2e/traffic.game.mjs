@@ -1,27 +1,34 @@
 /**
- * Driving among traffic in the game itself: `index.html`, the whole manifest, the real map, on Low (the reference phone on its
- * side) and on High (a desktop).
+ * Driving among traffic in the game itself: `index.html`, the whole manifest, the real map, on Low and High on the reference phone on
+ * its side, with the numbers of vehicles a phone gets, and on High on a desktop.
  *   lap      twice round the 8.1 km of `game.freedrive`, with a driver at the wheel of the player's car who keeps to the law
  *   meet     the player's car stands in a lane, creeps in front of others, comes the wrong way, runs into a parked car
  *   views    places and hours of docs/systems/traffic.md: vehicles in view and pictures (tests/out/traffic/game-*.png)
- * TRAFFIC_GAME=part[,part] and TRAFFIC_TIER=low|high take some, TRAFFIC_LAPS the number of laps, TRAFFIC_VIEW=name[,name] some views. SKIPPED without `data/`.
+ * TRAFFIC_GAME=part[,part] and TRAFFIC_TIER=low|phone|high take some (`phone`: High there), TRAFFIC_LAPS the number of laps, TRAFFIC_VIEW=name[,name] some views. SKIPPED without `data/`.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { PHONE_BUDGETS } from '../../src/core/config.js';
-import { KNOBS } from '../../src/ai/traffic/knobs.js';
+import { tableOf } from '../../src/ai/traffic/knobs.js';
 import { run } from './lib/browser.mjs';
 import { PHONES, runPhone } from './lib/phone.mjs';
 
 try { await access(new URL('../../data/manifest.json', import.meta.url)); } catch { console.log('SKIPPED: no data/manifest.json'); process.exit(0); }
-const { TRAFFIC_GAME: PARTS, TRAFFIC_TIER: TIERS = 'low,high', TRAFFIC_LAPS = 2, TRAFFIC_VIEW: VIEW } = process.env;
+const { TRAFFIC_GAME: PARTS, TRAFFIC_TIER: TIERS = 'low,phone,high', TRAFFIC_LAPS = 2, TRAFFIC_VIEW: VIEW } = process.env;
 const wanted = (part) => !PARTS || PARTS.split(',').includes(part);
 
+/** Vehicles that have a body beyond the number of the tier, because the player may touch them. */
+const TOUCHED = 6;
+const onPhone = (tier) => tier !== 'high';
+const limitsOf = (tier) => tableOf({ phone: onPhone(tier) })[tier === 'low' ? 'low' : 'high'];
+
 /** `index.html` with the whole manifest, after Play. */
-const open = (quality, fn) => {
+const open = (tier, fn) => {
+  const quality = tier === 'low' ? 'low' : 'high';
   const o = { task: 'traffic.game', page: 'index', world: 'data', quality };
   const start = async (session) => {
     const { page, game } = session;
+    if (onPhone(tier)) await game.eval(() => { const { ctx, cmd } = window.__game; ctx.config.phone = true; cmd['traffic.clear'](0, 0, 1e5); });      // no test is one until it says so: the town filled up without
     if (session.touch) await session.touch.tap('#card-menu li:first-child button'); else await page.click('#card-menu li:first-child button');
     await page.waitForSelector('#card', { state: 'hidden' });
     await game.cmd('freedrive.reset');                    // the game begins on foot, these tests at the wheel
@@ -29,7 +36,7 @@ const open = (quality, fn) => {
     await game.settle();
     await fn(session);
   };
-  return quality === 'low' ? runPhone(PHONES.pro.wide, o, start) : run({ ...o, viewport: { width: 1280, height: 720 } }, start);
+  return onPhone(tier) ? runPhone(PHONES.pro.wide, o, start) : run({ ...o, viewport: { width: 1280, height: 720 } }, start);
 };
 
 /** Books on everything that must not happen, kept in the page and filled by `watch.step(ticks)`. */
@@ -38,7 +45,7 @@ const watch = (game) => game.eval(() => {
   const { ctx } = g;
   const { traffic, vehicles, physics, freedrive } = ctx.systems;
   const { appear, reach } = window.__knobs;
-  const log = { struck: [], hits: [], between: 0, popped: [], rails: 1e9, stuck: { still: 0 }, most: { cars: 0, real: 0, parked: 0, bodies: 0 }, ticks: 0, promoted: 0 };
+  const log = { struck: [], hits: [], between: 0, pairs: [], popped: [], rails: 1e9, stuck: { still: 0 }, most: { cars: 0, real: 0, parked: 0, bodies: 0 }, ticks: 0, promoted: 0 };
   const speed = new Map();
   const was = new Map();                                // where everybody was a tick ago: who goes has no place any more
   const standing = new WeakMap();                       // record of a slot → is something drawn there?
@@ -62,7 +69,13 @@ const watch = (game) => game.eval(() => {
   ctx.events.on('traffic:despawn', ({ car }) => { const last = was.get(car); if (!w.quiet && last) { const [x, z] = last; if (seen(x, z)) log.popped.push(['went', Math.round(x), Math.round(z), car.reason]); } });
   ctx.events.on('vehicle:impact', ({ vehicle, other, impulse, normal }) => {
     const b = other.entity;
-    if (vehicle.agent && b?.agent) { log.between += 0.5; return; }
+    if (vehicle.agent && b?.agent) {
+      log.between += 0.5;
+      const p = vehicle.body.translation(); const a = vehicle.agent;
+      const [seg] = [a.segs[a.front].seg];
+      log.pairs.push(`tick ${log.ticks}: ${vehicle.type}#${a.id} at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}, ${a.v.toFixed(1)} m/s, ${a.reason}, beside ${a.off.toFixed(2)} of ${a.lat.toFixed(2)}, ${seg.kind} of ${seg.edge ?? seg.to.edge}${a.bypass ? ', going round' : ''}${a.ghost ? ', changing' : ''}${a.reverse > -Infinity ? ', backing' : ''}, blow ${(impulse / vehicle.mass).toFixed(2)}`);
+      return;
+    }
     if (vehicle !== freedrive.car || !b || !(b.agent || b.slot || b.owner)) return;
     // Whose speed closed the gap? Both as they were before the blow, along the line of the blow.
     const n = normal ?? { x: 0, z: 0 };
@@ -104,7 +117,7 @@ const watch = (game) => game.eval(() => {
     },
   };
 });
-const begin = async (game, quality) => { await game.eval((k) => { window.__knobs = k; }, KNOBS[quality]); await watch(game); };
+const begin = async (game, quality) => { await game.eval((k) => { window.__knobs = k; }, limitsOf(quality)); await watch(game); };
 const books = (game) => game.eval(() => window.__watch.log);
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 
@@ -112,7 +125,7 @@ const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 function inside(quality, s, where) {
   if (quality === 'low') assert.ok(sum(s.calls) <= 150 && sum(s.triangles) <= 400000, `${where}: ${JSON.stringify(s)}`);
   else assert.ok(s.calls.main <= 450 && s.calls.shadow <= 200 && s.calls.post <= 25 && s.triangles.main <= 2.2e6 && s.triangles.shadow <= 350000, `${where}: ${JSON.stringify(s)}`);
-  assert.ok(s.gpuMB <= PHONE_BUDGETS[quality].gpu, `${where}: ${s.gpuMB} MB`);
+  assert.ok(s.gpuMB <= PHONE_BUDGETS[quality === 'low' ? 'low' : 'high'].gpu, `${where}: ${s.gpuMB} MB`);
 }
 
 async function lap({ game, shot }, quality, round) {
@@ -128,13 +141,14 @@ async function lap({ game, shot }, quality, round) {
       window.__driver ??= traffic.spawnScripted(car, { driver: car.driver });
       const out = { seconds: 0, metres: 0, off: 0, frozen: 0, jumps: 0, still: 0, longest: 0, moving: 0, looks: 0, empty: 0, backed: 0, where: null, calls: 0 };
       let there = null;
+      const place2 = (a) => { const q = a.body ?? traffic._sim.pose(a, a.X, {}); return [q.x, q.z]; };
       window.__driver.driveTo({ x: tx, z: tz }, { speed: 80 }).then((ok) => { there = ok; });
       let last = g.cmd['freedrive.state']();
-      let peak = null;
+      let peak = null; let ticks = 0;
       while (there === null && out.seconds < 900 && out.still < 240) {
         window.__watch.step(6);
         out.seconds += 0.1;
-        const tick = Math.round(out.seconds * 10);
+        const tick = ++ticks;
         if (tick % 5 === 0) await g.settle();
         const s = g.cmd['freedrive.state']();
         const d = Math.hypot(s.x - last.x, s.z - last.z);
@@ -145,6 +159,11 @@ async function lap({ game, shot }, quality, round) {
         if (out.still > 60 && !out.held) {                                         // for the report: who stands round him
           out.held = traffic.carsNear(s.x, s.z, 14).map((c) => { const a = traffic.agentOf(c.vehicle); return [c.type, Math.round(c.x), Math.round(c.z), a?.reason, Math.round(a?.still ?? 0)].join(' '); })
             .concat(ctx.systems.vehicles.list.filter((v) => !v.agent && v !== car && Math.hypot(v.object3D.position.x - s.x, v.object3D.position.z - s.z) < 14).map((v) => `${v.type} of ${v.owner} ${Math.round(v.object3D.position.x)} ${Math.round(v.object3D.position.z)} wrecked ${v.state.wrecked}`));
+          // and who is at the head of the queue, however far
+          const say = (a) => { if (!a.segs.length) return `${a.type}#${a.id} is gone and still in the lane`; const [seg] = [a.segs[a.front].seg]; const g = a.gates.find((q) => !q.ok); const at = a.body ?? traffic._sim.pose(a, a.X, {}); return `${a.type}#${a.id} ${Math.round(at.x)} ${Math.round(at.z)} ${a.reason} ${Math.round(a.still)} s, edge ${seg.edge ?? seg.to.edge}, beside ${a.off.toFixed(1)}, gate ${g?.kind} ${g?.deny} ${g?.by}, in the way ${a.block ? a.block.agent?.id ?? (a.block.vehicle?.owner || a.block.vehicle?.type || (a.block.person ? 'somebody on foot' : '?')) : 'none'}`; };
+          let head = traffic._sim.agents.filter((a) => a.still > 40).sort((m, n) => Math.hypot(...[0, 1].map((i) => place2(m)[i] - [s.x, s.z][i])) - Math.hypot(...[0, 1].map((i) => place2(n)[i] - [s.x, s.z][i])))[0];
+          for (let i = 0; i < 40 && head?.reason === 'leader' && head.ahead; i++) head = head.ahead.agent;
+          out.head = head ? [say(head), ...traffic._sim.agents.filter((a) => a !== head && a.still > 20 && a.reason !== 'leader' && a.reason !== 'signal').slice(0, 6).map(say)] : [];
           out.wheel = [window.__driver.a.phys.input, window.__driver.stuck, window.__driver.backing, window.__driver.a.X, s.heading].map((q) => JSON.stringify(q)).join(' ');
         }
         out.off = Math.max(out.off, Math.abs(s.y - physics.groundAt(s.x, s.z, s.y + 1)));
@@ -155,10 +174,15 @@ async function lap({ game, shot }, quality, round) {
           out.looks++; out.moving += c.moving; if (!c.moving) out.empty++;
         }
         if (tick % 300 === 0) {
-          g.render();
-          const f = g.stats();
-          const n = f.calls.main + f.calls.shadow + f.calls.post;
-          if (n > out.calls) { out.calls = n; peak = f; }
+          g.render();                                    // the first in half a minute draws every cascade of the shadow, as after a jump; in play they take turns
+          for (let i = 0; i < 4; i++) {
+            window.__watch.step(1);
+            g.render();
+            const f = g.stats();
+            const n = f.calls.main + f.calls.shadow + f.calls.post;
+            if (n > out.calls) { out.calls = n; peak = f; }
+          }
+          out.seconds += 4 / 60;
         }
       }
       const s = g.cmd['freedrive.state']();
@@ -199,16 +223,16 @@ for (const quality of TIERS.split(',')) {
       const t = await game.cmd('traffic.stats');
       console.log(`${quality} laps: ${JSON.stringify(log)}`);
       console.log(`${quality} traffic: ${JSON.stringify(t)}`);
-      const k = KNOBS[quality];
+      const k = limitsOf(quality);
       const [one, two] = [held[0], held[held.length - 1]];
-      assert.ok(two.geometries <= one.geometries + 12 && two.textures <= one.textures + 3 && two.vehicles <= k.dynamic + k.parked, 'nothing is left lying about');
+      assert.ok(two.geometries <= one.geometries + 12 && two.textures <= one.textures + 3 && two.vehicles <= k.dynamic + TOUCHED + k.parked, 'nothing is left lying about');
       assert.deepEqual(log.struck, [], 'nobody of the traffic drove into the player');
       assert.deepEqual(log.popped, [], 'nobody came or went in view');
-      assert.equal(log.between, 0, 'no contact between two of the traffic');
+      assert.equal(log.between, 0, `no contact between two of the traffic: ${log.pairs.join('; ')}`);
       assert.ok(log.rails > 3, `a vehicle without a body ${log.rails} m from the player's`);
       assert.ok(log.stuck.still <= 90, `stuck in view: ${JSON.stringify(log.stuck)}`);
       // Those that were touched or stood beside somebody are vehicles of their own for a while, beside the ones the tier draws.
-      assert.ok(log.most.cars <= k.cars && log.most.real <= k.dynamic && log.most.parked <= k.parked + 16 && log.most.bodies <= k.bodies, JSON.stringify(log.most));
+      assert.ok(log.most.cars <= k.cars && log.most.real <= k.dynamic + TOUCHED && log.most.parked <= k.parked + 16 && log.most.bodies <= k.bodies, JSON.stringify(log.most));
     });
   }
 
@@ -233,7 +257,7 @@ for (const quality of TIERS.split(',')) {
       for (const place of [[1664, -397], [1487, -587]]) {
         await game.eval(() => { window.__watch.quiet = true; });
         await game.teleport(...place, 0); await game.settle();
-        await game.cmd('traffic.force', KNOBS[quality].cars * 2);
+        await game.cmd('traffic.force', limitsOf(quality).cars * 2);
         await game.step(300);
         const at = await put(place);
         await game.eval(() => { window.__watch.quiet = false; });
@@ -265,7 +289,7 @@ for (const quality of TIERS.split(',')) {
       // ---- it creeps along at 15 km/h: nobody runs into it
       await game.eval(() => { window.__watch.quiet = true; });
       await game.teleport(1664, -397, 0); await game.settle(); await game.step(300);
-      await game.cmd('traffic.force', KNOBS[quality].cars * 1.5); await game.step(300);
+      await game.cmd('traffic.force', limitsOf(quality).cars * 1.5); await game.step(300);
       await put([1664, -397], 4);
       await game.eval(() => { window.__watch.quiet = false; });
       const slow = await game.eval(async () => {
@@ -294,7 +318,7 @@ for (const quality of TIERS.split(',')) {
       assert.ok(slow.behind > 0 && slow.closest > 0.3, 'they keep behind it');
       assert.ok(log.rails > 2, `a vehicle without a body ${log.rails} m from the player's`);
       assert.deepEqual(log.struck, [], 'nobody drove into the player');
-      assert.equal(log.between, 0);
+      assert.equal(log.between, 0, log.pairs.join('; '));
 
       // ---- on the wrong side, fast: whoever comes has a body in time
       await game.eval(() => { window.__watch.quiet = true; });
@@ -390,7 +414,7 @@ for (const quality of TIERS.split(',')) {
         await game.view(best); await game.settle();
         let total = 0; let empty = 0;
         for (let i = 0; i < 12; i++) { await game.step(150); const c = await game.cmd('traffic.visible'); total += c.moving; if (!c.moving) empty++; }
-        await game.step(2); await game.render(); await shot(`game-${quality}-${name}`);
+        await game.step(2); await game.render(); for (let i = 0; i < 4; i++) { await game.step(1); await game.render(); } await shot(`game-${quality}-${name}`);
         const seen = await game.cmd('traffic.visible'); const s = await game.stats(); const t = await game.cmd('traffic.stats');
         console.log(`${quality} ${name}: moving in view, mean over 30 s ${(total / 12).toFixed(1)}, empty ${empty} of 12, now ${JSON.stringify(seen)}, cars ${t.cars}, real ${t.real}, parked ${t.parked}, calls ${JSON.stringify(s.calls)}, triangles ${JSON.stringify(s.triangles)}, gpuMB ${s.gpuMB}`);
         inside(quality, s, name);

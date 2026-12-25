@@ -22,7 +22,7 @@ Metres, seconds, m/s, radians (compass bearings). An invented force: white, navy
 | `traffic` | `moto_a` in the livery `police` | 90 / 40 | white helmet, hi-vis waistcoat, tall boots | from level 2; enters on large streets, stays 12 m behind, never pushes; the rider gets off to grab |
 | `foot` | – | 50 / 14 | polo, cap | stands and strolls at public places (`POSTS`, 11 anchors); runs, calls it in |
 | `detective` | `sedan_a` `unmarked`, two | 80 / 45 | plain clothes, waistcoat, sun glasses, badge on a cord | from level 3; siren only within 70 m, takes the place beside him |
-| `intervention` | `van_a` in the livery `police`, three | 75 / 45 | light grey overall, navy vest with reflecting bands, bands at the ankles, coral helmet | from level 4; van in road blocks, spike strips |
+| `intervention` | `van_a` in the livery `police`, three | 75 / 45 | from `characters`: slate overall, navy plate vest with a white label, helmet with visor, mask, knee pads (without that preset: grey overall, banded vest, coral helmet) | from level 4; van in road blocks, spike strips |
 
 Dress: the preset named in `preset` (`policePatrol policeTraffic policeFoot policeDetective policeIntervention`) as soon as `characters` has it, until then the preset `police` with the parts of `outfit`. Vehicle: `visual.setLivery` where the vehicle models have it
 (`LIVERIES`), else lamps and a band of `kit.js`; a type of `prefer` (`police_moto_a police_plain_a police_van_a`) as soon as the catalogue has it.
@@ -39,6 +39,7 @@ Dress: the preset named in `preset` (`policePatrol policeTraffic policeFoot poli
 
 - **Coming and going.** From a lane 85 to 260 m away (inside the ring of solid ground), hidden from the camera by its angle or by something solid, never within 160 m before his bumper. Who falls 250 m behind while others are close goes off duty and somebody else is sent.
   Given up, they drive away by the rules and go when nobody can see it. Nothing is ever moved or made faster: they use the vehicles of the catalogue.
+- **Rails.** Where the ground is not solid yet (beyond some 200 m) a unit runs on rails. One that comes to a stand on them becomes a real vehicle as soon as the ground is solid: a body on rails that stands is pushed by nothing, and whoever ran into one was flung off at 400 m/s.
 - **Driving.** Peace, way off, rails: `traffic.spawnScripted` and `driveTo`. A pursuit: (1) on his trail when within 13 m of it, (2) straight to a place round him when a car could go there and he is within 34 m, (3) else by the streets (`routeTrack`) to where he will be. Speeds from the bends ahead at 5.6 to 6.4 m/s²
   sideways, less in the wet. Seven offsets are tried round what stands or drives in the way. Against something for 1.3 s: back, other wheel.
 - **On foot** he is chased on foot and by car: cars pass him and stop before him, somebody gets out. Officers run 5.7 m/s, he 6.4.
@@ -104,19 +105,20 @@ On a phone (`config.phone`, `PHONE_TIERS`) fewer at once, all else as above:
 `police.stats()`, `police.spawn(kind, x?, z?, heading?)`, `police.officer(kind, x, z, heading)`, `police.block(metres?)`, `police.arrest()`, `police.clear()`,
 `police.show(on?)`: sight lines (blue: sees him, grey: free, red: not), the way he will probably take (green), his trail (pink), where each driver goes (yellow).
 
-## Measured (24 Dec 2026, `data/`, Chromium with software rendering on a shared 4-core machine)
+## Measured (25 Dec 2026, `data/`, Chromium with software rendering on a shared 4-core machine)
 
-`heat.pursuit.mjs`: the player's car (a coupé, driven by a scripted driver who does 95 km/h where he can) from place to place through Cascais and Estoril in the traffic of 17:30, first half at level 3, second at level 4.
-In all runs: no unit moved more than its speed allows, none turned on the spot, none came into being in view, none stood useless for 8 s.
+`heat.pursuit.mjs`: the player's car (a coupé, driven by a scripted driver who does 95 km/h where he can) from place to place through Cascais and Estoril in the traffic of 17:30, a third of the time each at levels 3, 4 and 5.
+In both runs no unit moved more than its speed allows, none turned on the spot, none came into being in view, none stood useless for 8 s.
 
 | | 300 s, Low | 120 s, High |
 |---|---|---|
-| units sent, road blocks, arrests (with 3.2 s in place of 3.6) | 55, 7, 6 | 31, 4, 3 |
-| `police` a tick, median / 95 % / longest | 0.34 / 1.1 / 7.5 ms | 0.69 / 1.7 / 14 ms |
-| whole tick of the game, median / 95 % | 3.7 / 11 ms | 6.4 / 17 ms |
-| heaviest of the frames drawn | 55 calls, 163 k triangles, 128 MB | 87 + 41 + 22 calls, 850 k + 105 k triangles, 442 MB |
+| units sent, road blocks, arrests | 65, 12, 4 | 43, 9, 2 |
+| `police` a tick, median / 95 % / longest | 0.16 / 0.42 / 6.2 ms | 0.31 / 1.0 / 21 ms (other tests ran beside it) |
+| whole tick of the game, median / 95 % | 1.9 / 4.3 ms | 5.3 / 13.6 ms |
+| heaviest of the frames drawn | 52 calls, 165 k triangles, 142 MB | 78 + 26 + 36 calls, 1.0 M + 96 k + 88 k triangles, 465 MB |
 
-The longest ticks are those in which a way is planned (one a tick at most). By the streets at any speed they average 40 to 45 km/h in town, bends and traffic included (Node, twelve ways, car and motorcycle).
+Garbage of `police` a tick, Node, Low, warm, with that of the physics bindings: 13 KB at level 3 (it was 125), 42 KB at level 5.
+
 Escaping, Node, Low, a scripted driver of middling skill (80 km/h at most, brakes for the bends, goes round what stands in the way) who turns from side street to side street, at most 180 s: free in 8 of 10 runs at level 2, in 17 of 30 at level 3 (5 arrested, the others still pursued). **No person has played it**: how hard it is for a thumb is not known.
 
 ## Known limits
@@ -129,6 +131,8 @@ Escaping, Node, Low, a scripted driver of middling skill (80 km/h at most, brake
 - The helicopter has no body, casts no shadow, and is one draw call each for hull, rotors and lamps (5, and 2 for the light).
 - At level 5 the larger streets round him are closed, not every one: residential streets and those wider than 18.5 m stay open. A road block does not close pavements, lawns or a carriageway behind an island.
 - Officers do nothing about crimes of others.
+- At night on High the headlamps of several units close behind him burn the road out to white (the lamps of the vehicle models add up; the searchlight, `POLICE.searchlight`, hardly shows in it).
+- `game.teleport` waits for solid ground that physics looks for every tenth frame: a test without a frame loop has to step while it waits (see `heat.pursuit.mjs`).
 
 ## Tests
 

@@ -93,16 +93,19 @@ export function probe(draw = false) {
       if (!ctx.stream) return;
       let oldest = null;
       let old2 = null;
+      let by300 = null;
+      let rule = null;                              // of these without what he has passed and decals: `scheduler.waiting`
       let tile = 0;
       const byP = [0, 0, 0, 0, 0];
       for (const j of this._queue) {
         byP[Math.min(4, j.priority)]++;
         if (!j.rec) continue;
-        if (j.tile) { tile++; if (!oldest || j.rec.t < oldest.t) oldest = j.rec; }
+        if (j.tile) { tile++; if (!oldest || j.rec.t < oldest.t) oldest = j.rec; if (j.distance <= 300 && (!by300 || j.rec.t < by300.t)) by300 = j.rec; if (j.distance <= 300 && !j.passed && !((j.q ?? null) !== null && j.priority > 1) && (!rule || j.rec.t < rule.t)) rule = j.rec; }
         if (!old2 || j.rec.t < old2.t) old2 = j.rec;
       }
       const { focus } = ctx.stream;
-      sp.frames.push([t1, t0 - last, sp.spent, t1 - t0, ms, this._queue.length, tile, oldest ? t1 - oldest.t : 0, oldest ? oldest.l : '', focus.x, focus.z, ...byP, ctx.stream._wanted, old2 ? t1 - old2.t : 0, old2 ? old2.l : '', ctx.time.paused ? 1 : 0, ...sp.up]);
+      sp.frames.push([t1, t0 - last, sp.spent, t1 - t0, ms, this._queue.length, tile, oldest ? t1 - oldest.t : 0, oldest ? oldest.l : '', focus.x, focus.z, ...byP, ctx.stream._wanted, old2 ? t1 - old2.t : 0, old2 ? old2.l : '', ctx.time.paused ? 1 : 0, ...sp.up, by300 ? t1 - by300.t : 0, by300 ? by300.l : '', rule ? t1 - rule.t : 0, rule ? rule.l : '']);
+      for (const t of ctx.stream.active.values()) if (!t.data.empty && ctx.world.getTile(t.ix, t.iz) !== t.data) (sp.lost ||= {})[t.key] = 1;
       sp.up[0] = sp.up[1] = sp.up[2] = 0;
       const lot = ctx.systems.traffic?._parking;
       if (lot && t1 - (sp.looked || 0) > 300) {          // parked cars that should stand there and do not: how many, how near

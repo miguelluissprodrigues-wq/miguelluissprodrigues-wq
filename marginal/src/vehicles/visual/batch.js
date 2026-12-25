@@ -35,6 +35,8 @@ function upload(buffer, range, from, to) {
   buffer.needsUpdate = true;
 }
 
+/** Metres beyond the first cascade from which a vehicle still throws a shadow into it, the sun being low. */
+const LONG = 20;
 /** A pool that has been empty for so many seconds is given back: geometry, instance data, two objects of the scene. */
 const EMPTY = 40;
 const TURN = Math.PI * 2;
@@ -143,7 +145,7 @@ export class VehicleBatch {
     mesh.castShadow = !lib.low && level < 2;
     pool = list[level] = { mesh, glass, model, data, capacity, count: 0, casters: 0, want: 0, holds: new Array(capacity).fill(null), versions: new Float64Array(capacity), from: Infinity, to: 0, used: 0, type, level, ranges: [{ start: 0, count: 0 }, { start: 0, count: 0 }] };
     this._all.push(pool);
-    // Only the vehicles near the camera cast; they come first in the pool.
+    // Only the vehicles near the camera cast; they come first in the pool. `userData.close`: how many of them the first cascade can show.
     const before = mesh.onBeforeShadow; const after = mesh.onAfterShadow;
     mesh.onBeforeShadow = (r, o, c, sc, g) => { mesh.count = pool.casters; before(r, o, c, sc, g); };
     mesh.onAfterShadow = (r, o, c, sc, g) => { mesh.count = pool.count; after(r, o, c, sc, g); };
@@ -172,7 +174,7 @@ export class VehicleBatch {
     const { now } = this.ctx.time;
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
-    for (const pool of this._all) { pool.count = 0; pool.casters = 0; pool.want = 0; pool.from = Infinity; pool.to = 0; }
+    for (const pool of this._all) { pool.mesh.userData.close = 0; pool.count = 0; pool.casters = 0; pool.want = 0; pool.from = Infinity; pool.to = 0; }
     const order = this._order;
     order.length = 0;
     for (const item of this._items.values()) {
@@ -196,10 +198,11 @@ export class VehicleBatch {
       order.push(item);
     }
     for (const item of order) this._want(item);
-    for (let pass = 0; pass < 2; pass++) {                    // the casters first
+    const close = Math.min(k.shadow, (this.ctx.gfx.lights?.sun?.shadow?.splits?.[0] ?? k.shadow) + LONG);
+    for (let pass = 0; pass < 3; pass++) {                    // the casters first, and of those the ones the nearest cascade needs
       for (const item of order) {
         const casts = item.distance < k.shadow;
-        if (casts !== (pass === 0)) continue;
+        if ((item.distance < close ? 0 : casts ? 1 : 2) !== pass) continue;
         const pool = this._pools.get(item.type)[item.level];
         const at = pool.count++;
         if (pool.holds[at] !== item || pool.versions[at] !== item.version) {   // parked cars stand where they stood
@@ -210,6 +213,7 @@ export class VehicleBatch {
           pool.to = at + 1;
         }
         if (casts) pool.casters++;
+        if (pass === 0) pool.mesh.userData.close = pool.casters;
       }
     }
     let idle = null;

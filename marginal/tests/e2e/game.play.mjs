@@ -13,20 +13,21 @@ import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { run } from './lib/browser.mjs';
 import { PHONES, runPhone } from './lib/phone.mjs';
+import { PLAY, survey } from './game.tools.mjs';
 
 try { await access(new URL('../../data/manifest.json', import.meta.url)); } catch { console.log('SKIPPED: no data/manifest.json'); process.exit(0); }
 const only = process.env.GAME_PLAY?.split(',');
 const DESKTOP = { width: 1280, height: 720 };
-const PLAY = '#card-menu li:first-child button';
 
 /** Runs in the page: what the hands are told by the eyes. */
 function eyes() {
   const g = window.__game; const { ctx } = g; const { world } = ctx;
   const S = () => ctx.systems;
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-  const E = window.__eyes = { impacts: [], crimes: [], looks: 0, hidden: 0, inside: 0, worst: [] };
+  const E = window.__eyes = { impacts: [], crimes: [], alerts: [], looks: 0, hidden: 0, inside: 0, worst: [] };
   ctx.events.on('vehicle:impact', ({ vehicle, impulse, other }) => { if (vehicle === S().player.vehicle) E.impacts.push({ dv: +(impulse / vehicle.mass).toFixed(1), kind: other.kind, who: other.entity?.type ?? other.source }); });
   ctx.events.on('crime', (e) => E.crimes.push(e.kind));
+  ctx.events.on('heat:change', (e) => E.alerts.push([e.level, e.reason]));
 
   /** The camera: is it in something solid, is something solid between it and him? Posts and trunks do not count; the player's own system lets them pass at speed. */
   E.camera = () => {
@@ -136,28 +137,6 @@ function eyes() {
   };
 }
 
-/** What a finger can reach and an eye can read: nothing overlaps, nothing is cut off, nothing is too small. */
-const layout = (game) => game.eval(() => {
-  const bad = []; const boxes = []; const { dataset } = document.getElementById('app'); const app = document.getElementById('app').getBoundingClientRect(); const style = getComputedStyle(document.getElementById('app'));
-  const safe = Object.fromEntries(['top', 'right', 'bottom', 'left'].map((k) => [k, parseFloat(style.getPropertyValue('--safe-' + k)) || 0]));
-  const seen = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0;
-  for (const e of document.querySelectorAll('#ui button, #touch button, #touch [data-touch]')) {
-    if (!seen(e) || boxes.some((b) => b.e.contains(e) || e.contains(b.e))) continue;
-    const list = e.closest('#shell .scroll')?.getBoundingClientRect(); const mid = e.getBoundingClientRect(); if (list && (mid.top < list.top - 1 || mid.bottom > list.bottom + 1)) continue;   // scrolled away
-    const r = e.getBoundingClientRect(); const name = e.dataset.touch || e.dataset.id || e.getAttribute('aria-label') || e.className;
-    if (dataset.touch !== undefined && (r.width < 47.5 || r.height < 47.5)) bad.push(`${name}: ${r.width.toFixed(0)} × ${r.height.toFixed(0)}`);
-    if (r.left < safe.left - 1 || r.right > app.width - safe.right + 1 || r.top < safe.top - 1 || r.bottom > app.height - safe.bottom + 1) bad.push(`${name} beyond the edge ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);
-    if (e.scrollWidth > e.clientWidth + 1) bad.push(`${name}: its words need ${e.scrollWidth} px of ${e.clientWidth}`);
-    boxes.push({ e, r, name });
-  }
-  for (const e of document.querySelectorAll('#shell .lines div')) if (seen(e) && e.textContent) { const range = document.createRange(); range.selectNodeContents(e); boxes.push({ e, r: range.getBoundingClientRect(), name: 'text ' + e.textContent }); }
-  for (let i = 0; i < boxes.length; i++) for (let k = 0; k < i; k++) {
-    const a = boxes[i].r; const b = boxes[k].r;
-    if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1 && a.width && b.width) bad.push(`${boxes[i].name} over ${boxes[k].name}`);
-  }
-  return { bad, shown: boxes.filter((b) => b.e.dataset.touch).map((b) => b.e.dataset.touch).sort() };
-});
-
 /** Keys or fingers behind the same words: `hold({ gas, brake, steer })`, `walk(on)`, `press(action)`, `tap(selector)`. */
 class Hands {
   constructor(session, phone) { Object.assign(this, { page: session.page, touch: session.touch, game: session.game, phone }); this.down = {}; }
@@ -206,9 +185,9 @@ class Play {
     const { game, shot } = this;
     await game.settle(); await game.render();
     await shot(`play-${this.name}-${++this.beats}-${what}`);
-    const s = await this.him(); const c = await game.eval(() => window.__eyes.camera()); const l = await layout(game);
+    const s = await this.him(); const c = await game.eval(() => window.__eyes.camera()); const l = await survey(game);
     this.log.push(what);
-    console.log(`${this.name} ${this.beats} ${what}: ${s.state}${s.type ? ' ' + s.type : ''} at ${s.x.toFixed(0)}, ${s.z.toFixed(0)}, camera ${c.distance.toFixed(1)} m; ${l.shown.join(' ')}`);
+    console.log(`${this.name} ${this.beats} ${what}: ${s.state}${s.type ? ' ' + s.type : ''} at ${s.x.toFixed(0)}, ${s.z.toFixed(0)}, camera ${c.distance.toFixed(1)} m; ${l.touch.join(' ')} | ${l.hud.join(' ')}`);
     if (state) assert.equal(s.state, state, what);
     assert.deepEqual(l.bad, [], `${this.name} ${what}: layout`);
     assert.ok(!c.inside, `${what}: the camera is in a wall`);
@@ -223,9 +202,14 @@ class Play {
     }
     if (this.phone && s.context !== 'menu') {
       const want = s.context === 'vehicle' ? ['brake', 'cameraNext', 'enterExit', 'handbrake', 'horn', 'pause', 'steerL', 'steerR', 'throttle'] : ['attack', 'jump', 'pause'];
-      for (const id of want) assert.ok(l.shown.includes(id), `${what}: ${id} is on the screen: ${l.shown}`);
-      for (const id of s.context === 'vehicle' ? ['map', 'jump', 'attack'] : ['map', 'throttle', 'steerL']) assert.ok(!l.shown.includes(id), `${what}: ${id} answers nothing here`);
-    } else if (!this.phone) assert.deepEqual(l.shown, []);
+      for (const id of [...want, 'map']) assert.ok(l.touch.includes(id), `${what}: ${id} is on the screen: ${l.touch}`);
+      for (const id of s.context === 'vehicle' ? ['jump', 'attack'] : ['throttle', 'steerL', 'aim']) assert.ok(!l.touch.includes(id), `${what}: ${id} answers nothing here`);
+    } else if (!this.phone) assert.deepEqual(l.touch, []);
+    // The display: map, plates, clock and money always, the cluster at the wheel; in the menu nothing of it.
+    if (s.context === 'menu') assert.ok(!l.hud.length, `${what}: the display stands beside the menu: ${l.hud}`); else {
+      for (const id of ['chart', 'zone', 'street', 'purse', ...(s.state === 'vehicle' ? ['cluster'] : [])]) assert.ok(l.hud.includes(id), `${what}: ${id} is on the display: ${l.hud}`);
+      if (s.state === 'foot') assert.ok(!l.hud.includes('cluster'), `${what}: no cluster on foot`);
+    }
     return s;
   }
 
@@ -309,14 +293,14 @@ async function opening(p) {
   assert.equal(s.prompt?.action, 'enterExit');
   const took = await p.getIn();
   assert.ok(took < 2.5, took + ' s');
-  assert.equal(await game.eval(() => window.__eyes.crimes.length), 0, 'the waiting car is his');
+  assert.deepEqual(await game.eval(() => [window.__eyes.crimes, window.__eyes.alerts]), [[], []], 'the waiting car is his');
   await p.beat('seat', { state: 'vehicle' });
 
   const way = await game.eval(() => window.__eyes.route({ x: 1866, z: -330 }));
   assert.ok(way > 1000);
   const d = await p.drive(50, { metres: 320, seconds: 150 });
   console.log(`${p.name}: on foot ${metres.toFixed(0)} m, in after ${took.toFixed(1)} s, drive ${JSON.stringify(d)}, hits ${JSON.stringify(await game.eval(() => window.__eyes.impacts))}`);
-  assert.ok(d.s >= 300, `${d.s} m driven`);
+  assert.ok(d.s >= 300, `${d.s} m driven`); assert.deepEqual(await game.eval(() => window.__eyes.alerts), [], 'nobody is after one who has just driven off');
   await p.beat('drive', { state: 'vehicle' });
 }
 
@@ -325,10 +309,10 @@ async function menu(p, row, pick, beat) {
   const { game } = p;
   await p.hands.press('pause', 'KeyP');
   await game.step(2);
-  await p.hands.tap('#shell .core-menu [data-id=freedrive]');
+  await p.hands.tap('#menu [data-id=freedrive]');
   if (beat) await p.beat(beat);
-  await p.hands.tap(`#shell .row[data-id=${row}] .go`);
-  await p.hands.tap(`#shell .row[data-id="${pick}"] .go`);
+  await p.hands.tap(`#menu [data-id=${row}] .go`);
+  await p.hands.tap(`#menu [data-id="${pick}"] .go`);
   await p.page.waitForFunction(() => !window.__game.ctx.time.paused);
   await game.step(30); await game.settle();
 }
@@ -336,6 +320,8 @@ async function menu(p, row, pick, beat) {
 /** Estoril: a car from the rank, the lamp, the driver out. */
 async function second(p) {
   const { game } = p;
+  // What he does here is no business of this test's police (`game.police`); those who see it still phone, and the display shows the alert.
+  await game.eval(() => { window.__game.ctx.systems.police.suspend('game.play'); });
   await menu(p, 'place', 'meet.estoril_gardens', 'roam');
   assert.equal((await p.him()).state, 'vehicle', 'the car comes along');
   // The nearest car that is parked; on the way it turns from a picture into a vehicle.
@@ -378,6 +364,7 @@ async function lampAndDriver(p) {
   await game.eval(() => window.__eyes.route({ x: 139, z: -45 }));
   let held = null; let jacked = null;
   for (let tries = 0; tries < 8 && !jacked; tries++) {
+    await game.setTime(17.5);                                                  // enough people on the road, however long it takes
     held = await p.drive(45, { seconds: 330, queue: true, until: async (o) => o.speed < 0.4 && o.ahead?.driven && Math.abs(o.ahead.speed) < 0.4 && o.ahead.gap < 5 && o.lamp?.state === 'red' && o.lamp.left > 9 });
     assert.ok(held.ahead && held.lamp?.state === 'red', `nobody at a lamp: ${JSON.stringify(held)}`);
     await p.stop();
@@ -407,6 +394,7 @@ async function lampAndDriver(p) {
   const d = await p.drive(50, { metres: 90, seconds: 100 });
   assert.ok(d.s > 60, 'away in it: ' + JSON.stringify(d));
   await p.beat('away', { state: 'vehicle' });
+  console.log(`${p.name}: alerts ${JSON.stringify(await game.eval(() => window.__eyes.alerts))}`);
   const all = await game.eval(() => { const { vehicles, player, traffic } = window.__game.ctx.systems; return { nobody: vehicles.list.filter((v) => !v.agent && !v.slot && !v.owner && !v.driver).length, loose: traffic.stats().loose, owned: vehicles.list.filter((v) => v.owner === 'player').map((v) => v === player.vehicle) }; });
   assert.deepEqual(all.owned, [true], 'one car is his');
   assert.ok(all.nobody <= all.loose, `everything that stands about is known to the traffic: ${JSON.stringify(all)}`);
@@ -418,11 +406,11 @@ async function ending(p) {
   await p.hands.press('pause', 'KeyP');
   await game.step(2);
   await p.beat('pause');
-  assert.ok(await game.eval(() => { const b = document.querySelector('#shell [data-id=resume]').getBoundingClientRect(); return b.top >= 0 && b.bottom <= window.innerHeight; }), 'Resume is in sight');
+  assert.ok(await game.eval(() => { const b = document.querySelector('#menu [data-id=resume]').getBoundingClientRect(); return b.top >= 0 && b.bottom <= window.innerHeight; }), 'Resume is in sight');
   const a = await p.him();
   await game.step(30);
   assert.equal((await p.him()).x, a.x);
-  await p.hands.tap('#shell [data-id=resume]');
+  await p.hands.tap('#menu [data-id=resume]');
   await game.step(5);
   assert.equal(await game.eval(() => window.__game.ctx.time.paused), false);
   const sum = await game.eval(() => { const { looks, hidden, inside, worst, impacts } = window.__eyes; return { looks, hidden, inside, worst: worst.slice(0, 12), impacts }; });
@@ -542,12 +530,12 @@ if (!only || only.includes('sound')) {
     await hear(0.3); t = await tally(); assert.ok(t['impact.metal'] >= 1, 'a blow');
     // The page "Sound": three volumes and the mute, by thumb.
     await p.stop(); await p.hands.press('pause'); await game.step(2);
-    await p.hands.tap('#shell .core-menu [data-id=audio]'); await p.beat('volumes');
-    assert.deepEqual(await game.eval(() => [...document.querySelectorAll('#shell .row')].map((r) => r.dataset.id)), ['on', 'master', 'effects', 'music']);
+    await p.hands.tap('#menu [data-id=settings]'); await game.step(2); await p.hands.tap('#menu [data-id=sound] .go'); await p.beat('volumes');
+    assert.deepEqual(await game.eval(() => [...document.querySelectorAll('#menu .row')].map((r) => r.dataset.id)), ['on', 'master', 'effects', 'music']);
     assert.ok((await tally())['ui.confirm'] >= 1, 'the menu clicks');
-    await p.hands.tap('#shell .row[data-id=on] button[data-value=false]'); await hear(0.8);
+    await p.hands.tap('#menu [data-id=on] button[data-value=false]'); await hear(0.8);
     await game.eval(() => { window.__game.ctx.systems.audio.play('ui.passed'); }); const mute = await hear(0.5); assert.ok(mute.peak < 0.002, `muted: ${mute.peak}`);
-    await p.hands.tap('#shell .row[data-id=on] button[data-value=true]'); await hear(0.6);
+    await p.hands.tap('#menu [data-id=on] button[data-value=true]'); await hear(0.6);
     await game.eval(() => { window.__game.ctx.systems.audio.play('ui.passed'); }); assert.ok((await hear(0.5)).peak > 0.01, 'and back');
     console.log(`sound: town ${town.rms.toFixed(3)}, at the wheel ${idle.rms.toFixed(3)}, pulling away ${pull.rms.toFixed(3)}; ${JSON.stringify(t)}`);
   });

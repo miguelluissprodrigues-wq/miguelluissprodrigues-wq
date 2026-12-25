@@ -3,7 +3,7 @@
  * Between the display and the menus. Sizes in container units (docs/PHONE.md §2); works without `ui`.
  */
 const CSS = `
-#missions{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden;color:#fff;font:400 clamp(4px,min(100cqw/128,100cqh/72),20px)/1.35 Barlow,"Arial Narrow",system-ui,sans-serif}
+#missions{position:absolute;inset:0;z-index:4;pointer-events:none;color:#fff;font:400 clamp(4px,min(100cqw/128,100cqh/72),20px)/1.35 Barlow,"Arial Narrow",system-ui,sans-serif}
 #app[data-layout=tall] #missions{font-size:clamp(4.5px,calc(100cqw/72),20px)}
 #missions .cover{position:absolute;inset:0;bottom:calc(-1*var(--deck-h,0px));background:#0B0C10;opacity:0;visibility:hidden;transition:opacity .45s,visibility 0s .45s;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 #missions .cover.on{opacity:1;visibility:visible;transition:opacity .45s;pointer-events:auto}
@@ -11,6 +11,7 @@ const CSS = `
 #missions .cover i{display:block;width:5em;height:3px;margin-top:1.6em;background:#C4683F}#missions .cover:not(.said) i{display:none}
 #missions .tap{position:absolute;inset:0;bottom:calc(-1*var(--deck-h,0px));display:none;pointer-events:auto;touch-action:none}#missions .tap.on{display:block}
 #missions .tap span{position:absolute;right:calc(2.4em + var(--safe-right,0px));bottom:calc(2.4em + var(--safe-bottom,0px) + var(--deck-h,0px));padding:.5em .9em;background:rgba(27,27,29,.72);font-size:max(1.4em,12px);border-radius:2px}
+#app[data-layout=tall] #missions .tap span{right:auto;left:50%;bottom:calc(var(--deck-h,0px)*.55);transform:translateX(-50%);padding:.8em 2em;font-size:17px}
 #missions kbd{display:inline-block;min-width:1.5em;margin-right:.5em;padding:0 .35em;background:#fff;color:#1B1B1D;border-radius:2px;font:600 1em/1.5 "Barlow Condensed","Arial Narrow",sans-serif;text-align:center}
 #missions .sheet{position:absolute;left:50%;top:50%;box-sizing:border-box;width:min(56em,calc(100% - 4.8em));max-height:calc(100% - 3em);overflow:auto;transform:translate(-50%,-50%);display:none;pointer-events:auto;background:#F3EBD2;color:#1B1B1D;box-shadow:0 .6em 2.4em rgba(0,0,0,.45);touch-action:pan-y;padding:2em}
 #missions .sheet.on{display:block}#missions .sheet h2{margin:0 0 .4em;font:700 max(2.6em,18px)/1.1 "Barlow Condensed","Arial Narrow",sans-serif;text-transform:uppercase;color:#1F4E8C}
@@ -43,7 +44,7 @@ export class Screen {
   cover(on, caption) { if (on) { this.words.textContent = caption ? this.t(caption) : ''; this.black.classList.toggle('said', Boolean(caption)); } this.black.classList.toggle('on', on); }
 
   /** Tells how to go on; `run` when he does. Null ends it. */
-  prompt(run) {
+  cue(run) {
     this.onTap = run; this.tap.classList.toggle('on', Boolean(run)); if (!run) return;
     const { input } = this.ctx; this.chip.textContent = '';
     if (input.device !== 'touch') el('kbd', '', this.chip).textContent = input.glyph('confirm');
@@ -64,7 +65,7 @@ export class Screen {
     });
   }
 
-  choose(question, options) { return this.ask((box) => { el('h2', '', box).textContent = this.t(question); }, options); }
+  choose(question, options, vars) { return this.ask((box) => { el('h2', '', box).textContent = this.t(question, vars); }, options); }
 
   /** @param {{ title: string, text: string, place: string }} words keys @param {HTMLCanvasElement} picture */
   read(words, picture) {

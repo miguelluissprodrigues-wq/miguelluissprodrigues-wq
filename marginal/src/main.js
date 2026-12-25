@@ -445,6 +445,7 @@ function runLoop(ctx, loop) {
     const raw = Math.max(0, now - last) / 1000;
     last = now;
     try {
+      game.takeTurn();
       if (game.resizeNext) {
         game.resizeNext = false;
         gfx.resize(gfx.width, gfx.height);

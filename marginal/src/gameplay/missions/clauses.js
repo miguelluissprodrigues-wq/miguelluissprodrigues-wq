@@ -30,7 +30,7 @@ export class Sway {
 export const CLAUSES = {
   /** A clock that runs down. `seconds`, or `par: { from, to: [spots], factor, plus }`: the time the streets need, times `factor`, plus so many seconds a stop. */
   timer: {
-    args: { seconds: 'number', par: 'par', fail: 'text!' },
+    args: { seconds: 'number', par: 'par', stops: 'steps', least: 'number', fail: 'text!' },
     create(o, run) {
       let left = o.seconds ?? run.stage.par(o.par);
       const all = left;
@@ -38,7 +38,11 @@ export const CLAUSES = {
         tick(h) { left -= h; if (left <= 0) run.fail(o.fail); },
         hud: () => ({ timer: Math.max(left, 0) }),
         keep: () => ({ left, all }),
-        restore(k) { left = Math.max(k.left, o.least ?? 60); },
+        /** Never less than what the rest of the way needs, or a late checkpoint could not be won: `stops` are the steps that go to the places of `par.to`. */
+        restore(k, step) {
+          const i = o.stops?.indexOf(step) ?? -1; const rest = o.par && i > 0 ? run.stage.par({ ...o.par, from: o.par.to[i - 1], to: o.par.to.slice(i) }) : 0;
+          left = Math.min(all, Math.max(k.left, rest, o.least ?? 60));
+        },
         get left() { return left; },
       };
     },
@@ -49,7 +53,7 @@ export const CLAUSES = {
     args: { vehicle: 'vehicle!', kind: 'care!', label: 'text!', fail: 'text!', hurts: 'line' },
     create(o, run) {
       const K = CARE[o.kind];
-      let left = 1; const sway = new Sway(); let quiet = 0;
+      let left = 1; const sway = new Sway(); let quiet = 0; let since = 9; let worst = 0;
       const lose = (by) => {
         left = clamp01(left - by);
         if (by > 0.03 && quiet <= 0 && o.hurts) { quiet = 9; run.say(o.hurts); }
@@ -57,7 +61,7 @@ export const CLAUSES = {
       };
       return {
         tick(h) {
-          quiet -= h;
+          quiet -= h; since += h;
           const v = run.stage.vehicle(o.vehicle);
           if (!v || run.stage.me().vehicle !== v) { sway.heading = null; sway.side = sway.along = 0; return; }
           sway.tick(h, run.stage.headingOf(v), v.state.speed);
@@ -65,7 +69,13 @@ export const CLAUSES = {
           const over = Math.max(sway.side - K.side, 0) * K.sideways + Math.max(Math.min(sway.along, 12) - K.along, 0) * K.lengthways;
           if (over > 0) lose(over * h);
         },
-        impact(vehicle, dv) { if (vehicle === run.stage.vehicle(o.vehicle) && dv > K.blow) lose(Math.min((dv - K.blow) * K.per, 0.45)); },
+        /** One crash comes as several blows in a row: only the worst of them counts. */
+        impact(vehicle, dv) {
+          if (vehicle !== run.stage.vehicle(o.vehicle)) return;
+          if (since > 0.5) worst = K.blow;
+          since = 0; if (dv <= worst) return;
+          const cost = (v) => Math.min((v - K.blow) * K.per, 0.45); const by = cost(dv) - cost(worst); worst = dv; lose(by);
+        },
         hud: () => ({ meter: { label: o.label, value: left } }),
         keep: () => ({ left }),
         restore(k) { left = Math.max(k.left, 0.35); },

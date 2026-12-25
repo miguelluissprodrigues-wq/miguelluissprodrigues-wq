@@ -70,7 +70,7 @@ export class Marks {
   }
 
   /** One of them in his arms. @returns {() => void} */
-  carried(character) { const m = new Mesh(this.crate, this.wood); m.castShadow = true; m.position.set(0, -0.32, -0.42); character.attach(m, 'chest'); return () => m.removeFromParent(); }
+  carried(character) { const m = new Mesh(this.crate, this.wood); m.castShadow = true; m.position.set(0, -0.12, -0.44); character.attach(m, 'chest'); return () => m.removeFromParent(); }
 
   /** What a guard sees, on the ground before him. */
   cone(range, angle) {

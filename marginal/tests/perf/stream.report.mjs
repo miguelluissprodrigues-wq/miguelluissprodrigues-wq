@@ -40,6 +40,22 @@ for (const file of files) {
     const worst = fr.reduce((m, x) => (x[7] > m[7] ? x : m));
     console.log(`tile jobs queued: median ${pct(fr.map((x) => x[6]), 0.5)} max ${Math.max(...fr.map((x) => x[6]))}; oldest tile job: median ${f(pct(fr.map((x) => x[7] / 1000), 0.5))} s, max ${f(worst[7] / 1000)} s (${worst[8]}); older than 2 s in ${f(100 * fr.filter((x) => x[7] > 2000).length / fr.length, 0)} % of frames; any job: max ${f(Math.max(...fr.map((x) => x[17])) / 1000)} s (${fr.reduce((m, x) => (x[17] > m[17] ? x : m))[18]})`);
 
+    if (fr[0].length > 24) {
+      for (const [i, what] of [[23, 'all'], [25, 'the rule: not passed yet, no decals']]) {
+        if (fr[0].length <= i) continue;
+        const top = fr.reduce((m, x) => (x[i] > m[i] ? x : m));
+        console.log(`K3, oldest tile job within 300 m, ${what}: p95 ${f(pct(fr.map((x) => x[i] / 1000), 0.95))} s, max ${f(top[i] / 1000)} s (${top[i + 1]}), older than 2 s in ${f(100 * fr.filter((x) => x[i] > 2000).length / fr.length, 0)} % of frames`);
+      }
+    }
+    {
+      // Second versions (`resize`) are other work, asked for once each time he comes near.
+      const runs = new Map();
+      for (const j of jobs) if (j.k && j.s >= a && j.s <= b && !/resize/.test(j.l)) { const k = `${j.l}|${j.k}|${j.q ?? ''}`; runs.set(k, (runs.get(k) || 0) + 1); }
+      const twice = [...runs].filter(([, n]) => n > 1);
+      const by = {}; for (const [k, n] of twice) { const l = k.split('|')[0]; by[l] = (by[l] || 0) + n - 1; }
+      console.log(`jobs of a tile begun again: ${twice.length} of ${runs.size}  ${Object.entries(by).map(([l, n]) => l + ' ' + n).join(', ')}; tiles in play without their data, whole run: ${(r.lost || []).length}`);
+    }
+
     // --- tiles by position
     const near = new Map();                       // tile → times
     const step = Math.max(1, Math.floor(fr.length / 3000));

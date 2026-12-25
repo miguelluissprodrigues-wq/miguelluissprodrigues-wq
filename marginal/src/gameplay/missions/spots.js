@@ -1,7 +1,7 @@
 /**
  * Places that a mission names by rule, worked out on the map: no coordinates in the content. Three-free. A place is an anchor id, or one of
  *   `{ anchor, right?, ahead?, face?, loose? }`  metres in the frame of the anchor; `face`: radians added to its heading; `loose`: the nearest clear ground from there
- *   `{ lane }`      in the nearest lane of the nearest public street to an anchor
+ *   `{ lane, toward? }`  in the nearest lane of the nearest public street to an anchor; `toward`: on that side of it from which another anchor is soonest reached
  *   `{ kerb, reach? }`  where a vehicle can stand near an anchor: beside the street on hard ground, in a bay, at the kerb
  *   `{ shore }`     the nearest dry ground to an anchor that lies on the water
  *   `{ behind }`    so many metres behind the player on the streets
@@ -48,6 +48,18 @@ const streetOf = (world, x, z, more = {}) => world.roads.nearestEdge(x, z, { con
 export function laneAt(world, edge, s, dir) {
   const { roads } = world; const de = roads.isPermitted(2 * edge + dir) ? 2 * edge + dir : 2 * edge + 1 - dir; const p = roads.lanePoint(de, roads.laneCount(de) - 1, s);
   return { x: p[0], z: p[1], y: roads.heightAlong(edge, s, roads.laneOffset(de, roads.laneCount(de) - 1)), heading: p[2] };
+}
+
+/** Of the lanes past a point the one from which the way to another is shortest. */
+function sideFor(world, a, to) {
+  const { roads } = world; const plain = resolve(world, { lane: a.id }); let best = plain; let least = Infinity; const c = world.ids.roadClass; const small = new Set([c.driveway, c.parkingAisle, c.alley, c.circuit]);
+  const mine = roads.nearestEdge(plain.x, plain.z, { connected: true }); const name = roads.edges.name?.[mine.edge]; const p = [0, 0, 0];
+  for (const e of roads.edgesNear(plain.x, plain.z, 26)) {
+    if (small.has(roads.edges.cls[e]) || !roads.isConnected(e) || (roads.edges.name && roads.edges.name[e] !== name) || roads.edges.length[e] < 12) continue;
+    let s = 0; let near = Infinity; for (let q = 5; q <= roads.edges.length[e] - 5; q += 2) { roads.pointAlong(e, q, p); const d = Math.hypot(p[0] - plain.x, p[1] - plain.z); if (d < near) { near = d; s = q; } } if (near > 26) continue;
+    for (const dir of [0, 1]) { if (!roads.isPermitted(2 * e + dir)) continue; const q = laneAt(world, e, s, dir); const way = roads.route({ x: q.x, z: q.z, heading: q.heading, y: q.y }, { x: to.x, z: to.z }); const cost = way ? way.cost + near * 0.3 : Infinity; if (cost < least) { least = cost; best = q; } }
+  }
+  return best;
 }
 
 /** Where a vehicle can stand near a point, best first. Only the map is asked; `fits()` (slow, so one after the other) tells whether the ground and what stands there allow it. @returns {{ x, y, z, heading, score, fits: () => boolean }[]} */
@@ -107,9 +119,10 @@ export function behind(world, me, metres, { seen = () => false, taken = [] } = {
 /** @param {object} world @param {string|object} def @returns {{ x: number, z: number, y?: number, heading: number }} of `kerb` the middle of the search */
 export function resolve(world, def) {
   if (typeof def === 'string') { const a = anchorOf(world, def); return { x: a.x, z: a.z, y: a.y, heading: a.heading }; }
+  if (def.toward) return sideFor(world, anchorOf(world, def.lane), anchorOf(world, def.toward));
   if (def.lane) { const a = anchorOf(world, def.lane); const e = streetOf(world, a.x, a.z, { y: a.y }) ?? streetOf(world, a.x, a.z); return e ? laneAt(world, e.edge, e.s, e.dir) : { x: a.x, z: a.z, heading: a.heading }; }
   if (def.shore) {
-    const a = anchorOf(world, def.shore); const { sea } = world.ids.surface; const wet = (x, z) => world.surfaceAt(x, z) === sea || world.surfaceAt(x, z) === world.ids.surface.water;
+    const a = anchorOf(world, def.shore); const { sea } = world.ids.surface; const wet = (x, z) => world.surfaceAt(x, z) === sea || world.surfaceAt(x, z) === world.ids.surface.water || world.heightAt(x, z) < 0.5;
     for (let d = 0; d < 80; d += 1) for (let k = 0; k < 24; k++) {
       const u = (k * TAU) / 24; const x = a.x + Math.sin(u) * d; const z = a.z - Math.cos(u) * d;
       // A little way in from the edge, looking out at what lies there.
@@ -133,7 +146,10 @@ export function par(world, { from, to, factor, plus = 0 }) {
 }
 
 /** The way to a goal as a line of points, or null when it is near enough to see: `goal.r` metres round it count. */
-export function wayTo(world, me, goal, foot) {
+export function wayTo(world, me, goal, foot) { const job = wayJob(world, me, goal, foot); let r = job.next(); while (!r.done) r = job.next(); return r.value; }
+
+/** The same as a job: it rests after each way that it has tried. `me` is read at once. */
+export function* wayJob(world, me, goal, foot) {
   if (goal.straight) return null;
   const d = Math.hypot(goal.x - me.x, goal.z - me.z);
   if (foot || !me.vehicle) {
@@ -146,8 +162,10 @@ export function wayTo(world, me, goal, foot) {
   // Either side of the street does.
   if (goal.r > 8) {
     const near = roads.edgesNear(goal.x, goal.z, goal.r).filter((e) => roads.isConnected(e)).slice(0, 5); const p = [0, 0, 0];
-    for (const e of near) { let s = 0; let least = Infinity; for (let q = 0; q <= roads.edges.length[e]; q += 3) { roads.pointAlong(e, q, p); const l = Math.hypot(p[0] - goal.x, p[1] - goal.z); if (l < least) { least = l; s = q; } } if (least < goal.r - 2) tryTo({ edge: e, s }); }
+    for (const e of near) { let s = 0; let least = Infinity; for (let q = 0; q <= roads.edges.length[e]; q += 3) { roads.pointAlong(e, q, p); const l = Math.hypot(p[0] - goal.x, p[1] - goal.z); if (l < least) { least = l; s = q; } } if (least < goal.r - 2) { yield; tryTo({ edge: e, s }); } }
   }
+  yield;
   if (!best) tryTo({ x: goal.x, z: goal.z, ...(Number.isFinite(goal.y) ? { y: goal.y } : {}) });
+  yield;
   return best && best.edges.length ? roads.routeLine(best) : null;
 }

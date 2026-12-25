@@ -5,6 +5,7 @@
  *   guard    an armed guard notices, fires, is hit, falls or gives up; the player is hurt and stays in the fight
  *   drive    from the wheel to the side; a gunman in another car answers
  *   tyre     a round in a tyre of a moving car pulls it to that side
+ *   people   an officer hit in the arm and in the leg; no wounds when the pace keeper sheds; a driver of the traffic
  *   gore     pools, a limb, prints of soles; "reduced" and "off" draw what they say
  *   phone    weapon, aim, fire, reload on an iPhone upright and on its side, by thumb
  *   cost     what combat adds: script a frame and draw calls, idle and in a fight
@@ -32,7 +33,7 @@ function tools() {
     g.cmd['heat.set'](0); g.cmd['police.clear'](); T.release?.(); T.release = S.police.suspend('test'); g.cmd['combat.clear'](); S.combat.disarm(S.player, { all: true }); for (const d of T.dummies.splice(0)) { d.handle.remove(); d.character.dispose(); }
     if (S.player.vehicle) { S.player.vehicle.setSpeed(0); S.player.leave(); g.step(90); }
     await g.teleport(o.x ?? 1660, o.z ?? -394, o.heading ?? 1.55); await g.settle(); g.cmd['traffic.force'](0); S.traffic.clearArea(1660, -394, 500); for (const v of [...S.vehicles.list]) if (!v.parked && v !== S.player.vehicle) v.despawn();
-    T.h = o.heading ?? 1.55; g.cmd['player.place'](o.x ?? 1660, o.z ?? -394, T.h); g.cmd['player.look'](T.h, -0.08); if (S.player.health <= 0) await S.player.respawn({ x: 1660, z: -394, heading: T.h }); S.player.heal(100); g.step(30); T.told.length = 0;
+    T.h = o.heading ?? 1.55; g.cmd['player.place'](o.x ?? 1660, o.z ?? -394, T.h); g.cmd['player.look'](T.h, -0.08); if (S.player.health <= 0) await S.player.respawn({ x: 1660, z: -394, heading: T.h }); S.player.heal(100); g.step(30); g.cmd['combat.seed'](o.seed ?? 1); T.told.length = 0;
   };
   /** Somebody who stands there and counts. */
   T.dummy = (d, side = 0, o = {}) => {
@@ -46,19 +47,20 @@ function tools() {
 }
 const open = async ({ page, game, touch }) => { if (touch) await touch.tap(PLAY); else await page.click(PLAY); await page.waitForSelector('#card', { state: 'hidden' }); await game.step(20); await game.settle(); await game.eval(tools); };
 const failed = []; const beat = async (name, fn) => { try { await fn(); console.log(`${name}: ok`); } catch (error) { failed.push(name); console.log(`${name}: FAILED`, String(error.stack ?? error).slice(0, 900)); } };
-const band = (share, id, d, n) => { const [lo, hi] = WEAPONS[id].hits[d]; const slack = 1.7 * Math.sqrt(0.25 / n); assert.ok(share >= lo - slack && share <= hi + slack, `${id} at ${d} m: ${share.toFixed(2)}, promised ${lo}…${hi} (± ${slack.toFixed(2)} for ${n} shots)`); };
-const DESK = ['range', 'fists', 'guard', 'drive', 'tyre', 'gore', 'cost'];
+/** The band itself, but for one round: every stage begins with the same random numbers and is driven by stepped frames, so a run gives what the last one gave. */
+const ROUNDS = 60; const band = (share, id, d, n) => { const [lo, hi] = WEAPONS[id].hits[d]; const one = 1 / n + 1e-9; assert.ok(share >= lo - one && share <= hi + one, `${id} at ${d} m: ${share.toFixed(3)} of ${n}, promised ${lo}…${hi}`); };
+const DESK = ['range', 'fists', 'guard', 'drive', 'tyre', 'people', 'gore', 'cost'];
 
 if (DESK.some(part)) await run({ task: 'combat.game', page: 'index', world: 'data', quality, manifest, viewport: { width: 960, height: 540 } }, async (session) => {
   const { page, game, shot } = session; await open(session); await game.setTime(16);
 
   if (part('range')) await beat('range', async () => {
     const rows = [];
-    for (const id of ['pistol', 'smg', 'shotgun', 'rifle']) for (const d of [5, 20, 50]) {
+    for (const id of ['pistol', 'revolver', 'smg', 'shotgun', 'rifle']) for (const d of [5, 20, 50]) {
       await game.eval(async ([w, far]) => { const T = window.__c; await T.stage(); window.t = T.dummy(far); T.arm(w); }, [id, d]);
       await page.mouse.move(480, 270); await page.mouse.down({ button: 'right' }); await game.step(24); await game.eval(() => window.__c.sight(window.t)); await page.mouse.down();
-      const r = await game.eval(() => { const T = window.__c; const n = () => T.heard('combat:shot').length; for (let i = 0; i < 400 && n() < 24; i++) { window.__game.step(5); T.sight(window.t); } return { shots: n(), met: window.t.hits }; });
-      await page.mouse.up(); await page.mouse.up({ button: 'right' }); await game.step(5); rows.push([id, d, r.shots, +(r.met / r.shots).toFixed(2)]); assert.ok(r.shots >= 20, JSON.stringify(r)); band(r.met / r.shots, id, d, r.shots);
+      const r = await game.eval((most) => { const T = window.__c; const { combat, player } = window.__game.ctx.systems; const n = () => T.heard('combat:shot').length; for (let i = 0; i < 1200 && n() < most; i++) { window.__game.step(2); T.sight(window.t); if (i % 100 === 99) combat.give(player, combat.armed(player).id, 60); } return { shots: n(), met: window.t.hits }; }, ROUNDS);
+      await page.mouse.up(); await page.mouse.up({ button: 'right' }); await game.step(5); rows.push([id, d, r.shots, +(r.met / r.shots).toFixed(3)]); if (process.env.SHOW) console.log('  ', rows.at(-1).join(' '), Math.round(performance.now() / 1000) + ' s'); assert.ok(r.shots >= ROUNDS, JSON.stringify(r)); band(r.met / r.shots, id, d, r.shots);
     }
     console.log('  by mouse', JSON.stringify(rows));
   });
@@ -99,6 +101,31 @@ if (DESK.some(part)) await run({ task: 'combat.game', page: 'index', world: 'dat
     const none = await turn(false); const one = await turn(true); assert.equal(one.what, 'tyre', JSON.stringify(one)); assert.equal(one.flats.length, 1); assert.ok(one.turn - none.turn > 2, `whole ${none.turn.toFixed(1)}°, right rear flat ${one.turn.toFixed(1)}°`); console.log('  ', none.turn.toFixed(1), one.turn.toFixed(1));
   });
 
+  if (part('people')) await beat('people', async () => {
+    // Real people of the police and the town: what a round in an arm or a leg does, and the crime that is told of it.
+    const officer = await game.eval(async () => {
+      const T = window.__c; const g = window.__game; const S = g.ctx.systems; const { Officer } = await import(new URL('src/ai/police/officer.js', document.baseURI).href); const out = {};
+      for (const [zone, bone] of [['arm', 'foreR'], ['leg', 'thighR']]) {
+        await T.stage(); T.arm('pistol'); const q = T.at(6); const o = new Officer({ ctx: g.ctx, physics: S.physics }, 'patrol', { ...q, y: S.physics.groundAt(q.x, q.z), heading: T.h + Math.PI }); S.police.officers.push(o); S.combat.give(o, 'pistol', 60); g.step(20); g.render(); T.told.length = 0;
+        const { boneAt } = await import(new URL('src/gameplay/combat/anatomy.js', document.baseURI).href); const p = boneAt(o.who, bone); S.combat.damage(o, 27, { source: S.player, kind: 'shot', zone, x: p.x, y: p.y, z: p.z }); out[zone] = { state: o.state, health: o.health, holds: S.combat.armed(o)?.id ?? null, crimes: T.heard('crime').map((c) => c.kind) }; window.o = o; g.step(40); if (zone === 'arm') { T.sight({ position: o.position, height: 1.78 }); g.step(4); }
+        if (zone === 'leg') { g.step(330); out.leg.later = o.state; } else { S.police.officers.splice(S.police.officers.indexOf(o), 1); o.leave(0); }
+      }
+      S.police.officers.splice(S.police.officers.indexOf(window.o), 1); window.o.leave(0); return out;
+    });
+    console.log('  ', JSON.stringify(officer)); assert.equal(officer.arm.holds, null); assert.equal(officer.arm.state === 'down', false); assert.equal(officer.leg.state, 'down'); assert.notEqual(officer.leg.later, 'down'); assert.ok(officer.leg.health > 0);
+    // The pace keeper has taken the dear part away: no new wound on anybody, and yet the arm hangs.
+    const shed = await game.eval(async () => { const T = window.__c; const g = window.__game; const S = g.ctx.systems; const out = []; for (const level of [0, 1]) { await T.stage(); g.ctx.gfx.knobs.shed(new Map([['combat.blood', level]])); T.arm('pistol'); const f = S.combat.enemies.spawn({ ...T.at(5), heading: T.h + Math.PI, hostile: false, weapon: 'pistol' }); g.step(20); S.combat.damage(f, 20, { source: S.player, kind: 'shot', zone: 'arm', x: f.x, y: f.y + 1.2, z: f.z }); g.step(5); out.push([S.combat.gore, f.who.injury?.wounds.length ?? 0, f.maimed]); } g.ctx.gfx.knobs.shed(new Map()); return out; });
+    assert.deepEqual(shed, [['full', 1, true], ['reduced', 0, true]]);
+    // A driver of the traffic, through the side window.
+    const drive = await game.eval(async () => {
+      const T = window.__c; const g = window.__game; const S = g.ctx.systems; await T.stage(); g.cmd['traffic.force'](14); let v = null; for (let i = 0; i < 200 && !v; i++) { g.step(20); v = S.vehicles.list.find((o) => S.traffic.agentOf(o) && o.spec.wheels === 4 && o.driver === 'dummy' && !o.police && o.spec.class !== 'bus') ?? null; } if (!v) return null;
+      const c = v.object3D.position; const f = v.forward; g.cmd['player.place'](c.x - f.z * 4, c.z + f.x * 4, 0); T.arm('pistol'); T.told.length = 0; let shots = 0;
+      for (; shots < 30 && v.driver === 'dummy'; shots++) { const s = v.seats[0]; const w = v.object3D.localToWorld(v.object3D.position.clone().set(s.x, v.spec.dims.height * 0.8, s.z)); const o = S.player.position; S.combat.fire(S.player, { x: w.x - o.x, y: w.y - o.y - 1.42, z: w.z - o.z }, { spread: 0 }); g.step(14); if (S.combat.armed(S.player).dry) { S.combat.reload(S.player); g.step(100); } }
+      const at0 = v.object3D.position.clone(); g.step(420); const out = { shots, driver: v.driver, agent: Boolean(S.traffic.agentOf(v)), speed: v.state.speed, rolled: at0.distanceTo(v.object3D.position), crimes: T.heard('crime').map((e) => e.kind) }; g.cmd['traffic.force'](0); return out;
+    });
+    console.log('  ', JSON.stringify(drive)); assert.ok(drive && drive.driver === null && !drive.agent, JSON.stringify(drive)); assert.ok(drive.crimes.includes('killing')); assert.ok(Math.abs(drive.speed) < 1.5, 'it has rolled to a stop: ' + drive.speed);
+  });
+
   if (part('gore')) await beat('gore', async () => {
     const kill = async (level, weapon, zone) => game.eval(async ([l, w, z]) => {
       const T = window.__c; const g = window.__game; const S = g.ctx.systems; await T.stage(); S.combat.setGore(l); T.arm(w); const q = T.at(3.2); const f = S.combat.enemies.spawn({ ...q, heading: T.h + Math.PI, hostile: false, weapon: 'pistol', health: 40 }); g.step(20); window.f = f; g.render(); const { boneAt } = await import(new URL('src/gameplay/combat/anatomy.js', document.baseURI).href); const p = boneAt(f.who, z); const o = S.player.position;
@@ -132,8 +159,11 @@ if (part('phone')) for (const [name, phone] of [['tall', PHONES.pro.tall], ['wid
   // A flick to the left takes the other one.
   await thumb.by(-60, 0, 2); await game.step(80); n = await game.eval(() => [window.near.hits, window.far.hits]); assert.ok(n[1] >= 1, 'the other after a flick: ' + JSON.stringify(n)); await thumb.up(); await game.step(70);
   assert.ok((await shown()).some((b) => b.id === 'reload')); await touch.tap('[data-arm=reload]'); await game.step(110); s = await game.cmd('combat.state'); assert.equal(s.arm.clip, WEAPONS.pistol.clip);
+  // A short tap from a lowered gun, twice each: something leaves the barrel every time.
+  const taps = {}; await game.eval(async () => { const T = window.__c; await T.stage(); window.t = T.dummy(12, 2); }); for (const id of ['pistol', 'smg', 'rifle']) { await game.eval((w) => window.__c.arm(w), id); taps[id] = []; for (let i = 0; i < 2; i++) { await game.step(90); await game.eval(() => { window.__c.told.length = 0; }); assert.equal(await game.eval(() => window.__game.ctx.systems.player.aiming), false); const f = await touch.down('[data-touch=attack]'); await game.step(7); await f.up(); await game.step(70); taps[id].push(await game.eval(() => window.__c.heard('combat:shot').length)); } }
+  console.log('   taps', name, JSON.stringify(taps)); for (const [id, n] of Object.entries(taps)) assert.ok(n.every((k) => k >= 1 && k <= 3), `${id}: ${n}`);
   // The bands by thumb.
-  const rows = []; for (const d of [5, 20, 50]) { await game.eval(async (far) => { const T = window.__c; await T.stage(); window.t = T.dummy(far, 0); T.arm('pistol'); }, d); const f = await touch.down('[data-touch=attack]'); const r = await game.eval(() => { const T = window.__c; for (let i = 0; i < 160 && T.heard('combat:shot').length < 24; i++) window.__game.step(8); return [T.heard('combat:shot').length, window.t.hits]; }); await f.up(); await game.step(60); rows.push([d, r[0], +(r[1] / r[0]).toFixed(2)]); assert.ok(r[0] >= 20, JSON.stringify(r)); band(r[1] / r[0], 'pistol', d, r[0]); }
+  const rows = []; for (const d of [5, 20, 50]) { await game.eval(async (far) => { const T = window.__c; await T.stage(); window.t = T.dummy(far, 0); T.arm('pistol'); }, d); const f = await touch.down('[data-touch=attack]'); const r = await game.eval((most) => { const T = window.__c; for (let i = 0; i < 1200 && T.heard('combat:shot').length < most; i++) window.__game.step(4); return [T.heard('combat:shot').length, window.t.hits]; }, ROUNDS); await f.up(); await game.step(60); rows.push([d, r[0], +(r[1] / r[0]).toFixed(3)]); assert.ok(r[0] >= ROUNDS, JSON.stringify(r)); band(r[1] / r[0], 'pistol', d, r[0]); }
   console.log('   pistol by thumb', name, JSON.stringify(rows));
   // At the wheel.
   await game.eval(async () => { const T = window.__c; const S = window.__game.ctx.systems; await T.stage(); S.combat.give(S.player, 'smg', 200); S.freedrive.drive('hatch_a', { ...T.at(0), heading: T.h }); window.__game.step(20); window.t = T.dummy(4, -8); }); await game.step(20);

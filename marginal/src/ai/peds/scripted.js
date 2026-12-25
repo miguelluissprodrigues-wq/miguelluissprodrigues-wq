@@ -17,8 +17,16 @@ export class Actor {
   /** The vehicle this person sits in, or null. */
   get vehicle() { return this.ped.vehicle; }
 
-  begin() { this.loop = null; this.finish(false); this.turnNo++; return new Promise((resolve) => { this.done = resolve; }); }
+  begin() { const p = this.ped; if (!p.busyBody()) { p.fear = null; p.show = null; } this.loop = null; this.finish(false); this.turnNo++; return new Promise((resolve) => { this.done = resolve; }); }
   finish(ok) { const f = this.done; this.done = null; f?.(ok); }
+  /** Something came over him: a fall, a gun in his face, no way through. What he was doing ends with false; `guard` and `follow` go on when it is over. */
+  interrupt() {
+    const p = this.ped; const l = this.loop; this.turnNo++;
+    if (l && (l.kind === 'guard' || l.kind === 'follow') && p.alive && !p.stays) { l.on = false; l.t = Math.max(l.t, 0.8); } else { this.loop = null; this.finish(false); }
+    this.unplan();
+  }
+  /** Forget the way. */
+  unplan() { const p = this.ped; p.target = null; p.after = null; p.fail = null; p.onArrive = null; p.fixedEnd = Infinity; p.group?.leave(p); p.group = null; p.onto = false; p.permit = -1; }
 
   /** Goal → { x, z, heading? }: a point, an anchor id, or anything with a `position`. */
   spotOf(goal) {
@@ -40,13 +48,14 @@ export class Actor {
     p.pace = speed; p.stuck = 0; p.turnedBack = 0; const straight = () => p.go(q.x, q.z, () => { p.aim = p.h; p.until = Infinity; end(true); }, { speed, near, fail: () => { p.until = Infinity; end(false); } });
     const l = Math.hypot(q.x - p.x, q.z - p.z); this.freeHands();
     p.standUp(() => {
+      if (n !== this.turnNo) { p.rest(); return; }
       p.freeSpot(); p.deckY = sim.deckAt(p.x, p.y, p.z);
       const paths = sim.world.paths; const route = l > DIRECT || !sim.walls.free(p.x, p.z, q.x, q.z, false) ? paths?.route({ x: p.x, z: p.z }, { x: q.x, z: q.z }) : null;
       if (!route || !route.edges.length) { straight(); return; }
       p.group?.leave(p); const g = new Party(sim, Array.from(route.edges), { fixed: true }); g.speed = speed; g.join(p); p.i = 0; p.sum = 0; p.permit = -1; p.lane = 0.15;
       const d0 = g.plan[0]; const d1 = g.plan[g.plan.length - 1]; const L0 = sim.net.length(d0); const L1 = sim.net.length(d1);
-      p.d = d0 & 1 ? L0 - route.s0 : route.s0; p.fixedEnd = d1 & 1 ? L1 - route.s1 : route.s1; p.onto = sim.net.isCrossing(d0);
-      p.onArrive = () => { p.fixedEnd = undefined; p.group?.leave(p); p.group = null; straight(); };
+      p.d = d0 & 1 ? L0 - route.s0 : route.s0; p.fixedEnd = d1 & 1 ? L1 - route.s1 : route.s1; p.onto = sim.net.inRoad(d0);
+      p.onArrive = () => { p.fixedEnd = Infinity; p.group?.leave(p); p.group = null; straight(); };
       const s = sim.net.point(d0, p.d, 0, [0, 0, 0]);
       if (Math.hypot(s[0] - p.x, s[1] - p.z) > 0.8) p.go(s[0], s[1], () => p.resumeWalk(), { speed, near: 0.5 }); else p.resumeWalk();
     });
@@ -57,7 +66,7 @@ export class Actor {
   follow(target, { distance = 1.8, run = 3.8 } = {}) {
     const promise = this.begin(); this.loop = { kind: 'follow', target, distance, run, t: 0 }; this.stand(); return promise;
   }
-  stand() { const p = this.ped; if (p.busyBody()) return; p.state = p.state === 'settle' ? 'settle' : 'stay'; p.until = Infinity; p.aim = p.h; p.target = null; p.after = null; p.onArrive = null; p.fixedEnd = undefined; }
+  stand() { const p = this.ped; if (p.busyBody()) return; if (p.state !== 'settle') p.state = 'stay'; p.until = Infinity; p.aim = p.h; p.show = null; this.unplan(); }
 
   /** Turn to a heading (rad) or towards a point. */
   face(to) { const p = this.ped; const q = typeof to === 'number' ? null : this.spotOf(to); const promise = this.begin(); this.loop = { kind: 'face', h: q ? headingTo(q.x - p.x, q.z - p.z) : to }; this.stand(); p.aim = this.loop.h; return promise; }
@@ -93,16 +102,19 @@ export class Actor {
   async enterVehicle(vehicle, seat = 0) {
     const { sim, ped: p } = this; const s = vehicle.seats[seat]; if (!s) throw new RangeError('no seat ' + seat);
     const side = s.door === 'R' ? 0.8 : -0.8; const place = () => sim.local(vehicle, s.x + side, s.z);
-    const promise0 = this.begin(); let n = this.turnNo; const leg = (q, near) => new Promise((done) => { this.move(q, 1.6, near, done); });
-    for (const q of this.around(vehicle, s.x + side)) if (!await leg(q, 0.35)) { this.finish(false); return promise0; }
-    let q = place(); let ok0 = await leg(q, 0.15); q = place(); if (ok0 && Math.hypot(q.x - p.x, q.z - p.z) > 1.2) ok0 = await leg(q, 0.15);
-    if (!ok0) { this.finish(false); return promise0; }
-    if (!vehicle.alive || n !== this.turnNo) return false;
-    const face = this.face(q.h); n = this.turnNo; if (!await face || !vehicle.alive) return false;
+    const order = this.begin(); let n = this.turnNo; const broken = order.then(() => false);
+    // A leg ends by itself, or with the order: when another comes, he falls, or he is sent away.
+    const leg = (q, near) => Promise.race([broken, new Promise((done) => { this.move(q, 1.6, near, done); })]);
+    const fail = () => { if (n === this.turnNo) { this.finish(false); this.stand(); } return false; };
+    for (const q of this.around(vehicle, s.x + side)) if (!await leg(q, 0.35) || !vehicle.alive) return fail();
+    let q = place(); let ok0 = await leg(q, 0.15); if (!ok0 || !vehicle.alive) return fail();
+    q = place(); if (Math.hypot(q.x - p.x, q.z - p.z) > 1.2) { ok0 = await leg(q, 0.15); if (!ok0 || !vehicle.alive) return fail(); }
+    if (n !== this.turnNo) return false;
+    const face = this.face(q.h); n = this.turnNo; if (!await face || n !== this.turnNo) return false; if (!vehicle.alive) return fail();
     const promise = this.begin(); n = this.turnNo; q = place(); p.x = p.px = q.x; p.z = p.pz = q.z; p.h = p.ph = q.h; p.state = 'busy'; p.speed = 0; p.dropBody();
     const groundInVehicle = p.y - vehicle.object3D.position.y;
     const ok = await p.character.play('enterCar', { side: s.door === 'R' ? 'R' : 'L', seat: { x: -side, y: s.y - groundInVehicle, z: 0 } });
-    if (n !== this.turnNo) return promise; if (ok && vehicle.alive) sim.seat(p, vehicle, seat); else p.state = 'stay';
+    if (n !== this.turnNo) return promise; if (ok && vehicle.alive) sim.seat(p, vehicle, seat); else this.stand();
     this.finish(!!ok && vehicle.alive); return promise;
   }
   /** Corners to pass on the way to a place `x` metres right of the vehicle's middle, when the vehicle is in between. */
@@ -123,18 +135,24 @@ export class Actor {
   }
 
   /** Let them go: they mingle with the others, and leave when out of sight. */
-  release() { this.loop = null; this.finish(false); const p = this.ped; if (p.vehicle) return; p.scripted = false; p.actor = null; p.standUp(() => p.resume()); p.fixedEnd = undefined; p.onArrive = null; }
+  release() {
+    const p = this.ped; this.loop = null; this.turnNo++; this.finish(false); if (p.vehicle || !p.alive || p.actor !== this) return;
+    this.unplan(); p.scripted = false; p.actor = null; this.sim.released(this); const { scare } = p; p.scare = null;
+    if (p.busyBody() || p.frozen) return;                            // he lies, gets up or holds up his hands: that takes its course
+    if (scare && p.age - p.scareAt < 2) { p.startFlee(scare); if (p.fear) return; }
+    if (p.state === 'busy') p.character.stop?.({ fade: 0.2 }); p.standUp(() => p.resume());
+  }
   dispose() { this.loop = null; this.finish(false); if (this.ped.alive) this.sim.drop(this.ped); }
 
   tick(h) {
-    const l = this.loop; const p = this.ped; if (!l || p.busyBody()) return;
+    const l = this.loop; const p = this.ped; if (!l || p.busyBody() || p.frozen) return;
     if (l.kind === 'face') { if (Math.abs(wrap(l.h - p.h)) < 0.03) { this.loop = null; this.finish(true); } return; }
     l.t -= h; if (l.t > 0) return;
     if (l.kind === 'follow') {
       l.t = 0.3; const q = this.spotOf(l.target); const d = Math.hypot(q.x - p.x, q.z - p.z);
       if (d < l.distance + 0.4) { if (p.state === 'goto' || p.state === 'walk') this.stand(); return; }
       const speed = d > 7 ? l.run : Math.min(l.run, 0.9 + (d - l.distance) * 0.5);
-      if (d > DIRECT) { l.t = 1.2; this.move({ x: q.x, z: q.z }, speed, 0.5, () => {}); } else { p.group?.leave(p); p.group = null; p.onArrive = null; p.fixedEnd = undefined; p.go(q.x - (q.x - p.x) / d * l.distance, q.z - (q.z - p.z) / d * l.distance, () => {}, { speed, near: 0.3 }); }
+      if (d > DIRECT) { l.t = 1.2; this.move({ x: q.x, z: q.z }, speed, 0.5, () => {}); } else { this.unplan(); p.go(q.x - (q.x - p.x) / d * l.distance, q.z - (q.z - p.z) / d * l.distance, () => {}, { speed, near: 0.3 }); }
     } else if (l.kind === 'guard') {
       if (l.on) return; l.on = true; const q = l.route[l.k];
       this.move(q, l.speed, 0.3, () => { l.k = (l.k + 1) % l.route.length; l.on = false; l.t = l.pause; if (q.heading !== undefined) p.aim = q.heading; });

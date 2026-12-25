@@ -144,9 +144,11 @@ export function walkSpeed(preset, context, u, rain = 0) {
 
 /**
  * How many people to have: the expected numbers of walkers and of taken places, reduced to `cap` together.
- * Places take at most `spotShare` of the people.
+ * Places take at most `spotShare` of the people. `fair`: the numbers of the same hour in fair weather; rain takes its share of the people
+ * one would see then, not of a crowd that is far beyond the cap.
  */
-export function targets(walk, spot, cap, scale = 1, spotShare = 0.7) {
+export function targets(walk, spot, cap, scale = 1, spotShare = 0.7, fair = null) {
+  const most0 = fair ? (fair.walk + fair.spot) * scale : 0; if (most0 > cap) cap *= Math.min(1, (walk + spot) * scale / most0);
   let w = walk * scale; let s = spot * scale;
   if (w + s > cap) {
     const k = cap / (w + s); w *= k; s *= k;

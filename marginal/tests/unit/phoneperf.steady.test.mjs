@@ -4,11 +4,11 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GOALS, Pace, Pacer, TIER_PIXELS, buildOf, heldRung } from '../../src/core/gfx/pace.js';
+import { CRAWL, Crawl, GOALS, Pace, Pacer, TIER_PIXELS, buildOf, heldRung } from '../../src/core/gfx/pace.js';
 import { stepRows } from '../../src/core/gfx/report.js';
 import { Knobs } from '../../src/core/gfx/knobs.js';
 import { wireKnobs } from '../../src/core/gfx/wiring.js';
-import { Config, TIERS } from '../../src/core/config.js';
+import { BUILDERS, Config, TIERS } from '../../src/core/config.js';
 import { EventBus } from '../../src/core/events.js';
 import { Game } from '../../src/core/game.js';
 
@@ -90,14 +90,15 @@ test('rare hitches that eat the goal shed nothing, but nothing is given back or 
 test('a phone that needs more than a quarter of a second for every frame is helped, too', () => {
   for (const ms of [249, 251, 260, 300, 400, 700]) {
     const p = pattern({ ms: () => ms, seconds: 60 });
-    assert.deepEqual(p.tiers, ['medium', 'low'], `${ms} ms`);
+    assert.deepEqual([p.tiers, p.pacer.wish], [['medium'], 'low'], `${ms} ms`);
+    assert.ok(p.pacer.taken.length > 12 && p.pacer.scale === 0.65, `${ms} ms: all of Medium that can go`);
     assert.ok(p.at[0] < 7.5, `${ms} ms: ${p.at[0].toFixed(1)} s to the first step`);
     const own = pattern({ ms: () => ms, seconds: 60, auto: false });
     assert.deepEqual(own.tiers, [], 'the player’s tier stays');
     assert.ok(Math.abs(own.pacer.scale - 0.65) < 1e-9 && own.pacer.taken.length > 20, `${ms} ms: everything else goes`);
   }
   const mixed = pattern({ ms: (i) => (i % 3 ? 1000 / 60 : 300), seconds: 60 });
-  assert.equal(mixed.tier, 'low', 'every third frame 300 ms');
+  assert.deepEqual([mixed.tier, mixed.pacer.wish], ['medium', 'low'], 'every third frame 300 ms');
   // Loading: three long frames in a row now and then.
   const loading = pattern({ ms: (i) => (i > 300 && i % 600 < 3 ? 400 : 1000 / 60), seconds: 120 });
   assert.deepEqual([loading.tiers.filter((t) => t !== 'ultra'), loading.pacer.taken], [[], []]);
@@ -161,23 +162,28 @@ test('our own script in the way: known behind a display of 60 Hz, sheds what cos
 });
 
 /** The game around `Pace`. */
-function game({ storage, build = 'a', data = 'd1' }) {
-  const events = new EventBus(() => {});
+function game({ storage, build = 'a', data = 'd1', phone = true }) {
+  const events = new EventBus((error) => { throw error; });
   const config = new Config({ storage, events });
   const ctx = { build, world: { manifest: { build: data } }, events, config, storage, systems: {}, time: { paused: false }, debug: { cmd: {}, error: (id, error) => { throw error; } }, gfx: {} };
-  config.phone = true;
+  config.phone = phone;
   config.autoTier = true;
   ctx.game = new Game(ctx, null);
   ctx.game.phase = 'play';
+  ctx.game._booted = true;
+  const out = { builds: 0, told: [] };
+  ctx.game.reinit = async (change) => { out.builds++; change(); config.rebuilt(); };
+  events.forOwner('terrain').on('quality:change', ({ quality }) => out.told.push('terrain ' + quality));
+  events.forOwner('peds').on('quality:change', ({ quality }) => out.told.push('peds ' + quality));
   const pace = new Pace(ctx, new Knobs(ctx));
   config.applyQuality('high');
   events.emit('core:play', {});
-  return { ctx, config, pace, async play(seconds, ms = 1000 / 60) {
+  return Object.assign(out, { ctx, config, pace, async play(seconds, ms = 1000 / 60) {
     for (let t = 0; t < seconds; t += ms / 1000) {
       pace.frame(ms / 1000, false);
-      if (ctx.game._changing) await ctx.game._changing;
+      if (ctx.game._changing) { await ctx.game._changing; await null; await null; await null; }
     }
-  } };
+  } });
 }
 const DAY = 24 * 3600 * 1000;
 
@@ -218,16 +224,173 @@ test('the second loss of a tier counts from its own day, and holds across sessio
   assert.ok(['medium', 'low'].includes(b.config.quality), 'twice is enough: ' + b.config.quality);
 });
 
-test('two tiers lost: the lower one comes back, the upper one is still known as lost', async () => {
+test('two tiers lost: the lower one comes back, the upper one is still known as lost; every session keeps its side of Low', async () => {
   const storage = store();
-  const g = game({ storage });
-  await g.play(30, 45);
-  assert.equal(g.config.quality, 'low');
-  for (let i = 0; i < 60 && g.config.quality === 'low'; i++) await g.play(10);
+  const next = () => { storage.remove('marginal.tierguard'); return game({ storage }); };
+  const a = next();
+  a.told.length = 0;
+  await a.play(30, 45);
+  assert.deepEqual([a.config.quality, a.config.built, a.builds, a.ctx.game.offer, heldRung(storage, 'a').tier], ['medium', 'high', 0, 'low', 'low']);
+  assert.deepEqual(a.told, ['peds medium'], 'a light change: the world is not told');
+  const b = next();
+  assert.deepEqual([b.config.quality, b.config.built, b.config.reason, b.ctx.game.offer], ['low', 'low', 'held', null]);
+  for (let i = 0; i < 60 && !b.ctx.game.offer; i++) await b.play(10);
+  assert.deepEqual([b.config.quality, b.ctx.game.offer, b.builds], ['low', 'medium', 0]);
+  const g = next();
   assert.equal(g.config.quality, 'medium');
   await g.play(20);
   const { lost, losses } = heldRung(storage, 'a');
   assert.deepEqual([lost, losses.tier, losses.n], ['high', 'high', 1]);
+});
+
+test('a game that crawls is brought to Low at once; nothing less is', async () => {
+  const c = new Crawl();
+  const run = (ms, seconds) => { for (let t = 0; t < seconds; t += ms / 1000) if (c.frame(ms / 1000)) return t; return -1; };
+  assert.equal(run(80, 300), -1, 'twelve and a half a second');
+  const at = run(90, 60);
+  assert.ok(at >= CRAWL.seconds - 1 && at < CRAWL.seconds + 2, String(at));
+  c.reset();
+  for (let k = 0; k < 40; k++) { assert.equal(run(120, 7), -1); assert.equal(run(16, 2), -1); }
+  c.reset();
+  assert.equal(c.frame(30), false, 'one freeze is one second');
+  assert.equal(run(16, 5), -1);
+  c.reset(5);
+  assert.equal(run(120, 14), -1, 'a wait is not counted');
+  assert.ok(run(120, 3) >= 0);
+  for (const phone of [true, false]) {
+    const g = game({ storage: store(), phone });
+    // On a phone the keeper has made the light change and shed everything long before; a computer has only this.
+    await g.play(CRAWL.start + CRAWL.seconds + (phone ? -1 : 2), 100);
+    assert.deepEqual([g.builds, g.config.quality, g.config.built], [0, 'medium', 'high'], 'the light change is tried first');
+    await g.play(3 * (CRAWL.settle + CRAWL.seconds), 100);
+    assert.deepEqual([g.builds, g.config.quality, g.config.built], [1, 'low', 'low'], phone ? 'phone' : 'computer');
+    if (phone) assert.deepEqual(g.pace.pacer.steps('medium', true).length, new Set(g.pace.pacer.log.filter((e) => !e.tier || e.tier === 'medium').flatMap((e) => e.down)).size, 'no step was left');
+  }
+});
+
+test('no loading pause for a slow start, after a teleport, or for a High that crawls while Medium runs', async () => {
+  for (const phone of [true, false]) {
+    const start = game({ storage: store(), phone });
+    await start.play(14, 100);                     // uploads, shaders, the first tiles
+    await start.play(120, 40);
+    assert.equal(start.builds, 0);
+    start.ctx.events.emit('game:teleport', {});
+    start.ctx.events.emit('game:resume', {});
+    await start.play(14, 120);
+    await start.play(60, 40);
+    assert.equal(start.builds, 0, 'the same after a teleport');
+
+    const g = game({ storage: store(), phone });
+    for (let t = 0; t < 180; t += 0.5) await g.play(0.5, g.config.quality === 'high' ? 100 : 50);
+    assert.deepEqual([g.builds, g.config.quality, g.config.built], [0, 'medium', 'high'], phone ? 'phone' : 'computer');
+  }
+});
+
+test('one heavy place does not cost the next session its tier: a Medium that runs again, with whatever steps, is what is stored', async () => {
+  const storage = store();
+  for (let session = 0; session < 3; session++) {
+    storage.remove('marginal.tierguard');
+    const g = game({ storage });
+    if (session) assert.equal(g.config.quality, 'medium');
+    // Whole Medium takes a little too long for 60 Hz: it holds with a step or two of its scale.
+    const ms = (heavy) => (g.config.quality === 'high' ? 45 : heavy ? 60 : g.pace.pacer.scale > 0.91 ? 20 : 1000 / 60);
+    const play = async (seconds, heavy = false) => { for (let t = 0; t < seconds; t += 0.25) await g.play(0.25, ms(heavy)); };
+    await play(90);
+    await play(30, true);
+    assert.deepEqual([g.ctx.game.offer, heldRung(storage, 'a').tier], ['low', 'low'], 'while it is that slow Low is what would run');
+    await play(60);
+    const held = heldRung(storage, 'a');
+    assert.deepEqual([g.ctx.game.offer, held.tier, held.lost, g.builds], [null, 'medium', 'high', 0]);
+    assert.ok(g.pace.pacer.taken.length > 0, 'with something shed');
+  }
+});
+
+test('the offer: taken it changes the tier now and goes on choosing by itself; on a computer it waits for the next start, too', async () => {
+  const g = game({ storage: store() });
+  await g.play(30, 45);
+  assert.equal(g.ctx.game.offer, 'low');
+  await g.ctx.game.takeOffer();
+  assert.deepEqual([g.builds, g.config.quality, g.ctx.game.offer, g.config.autoTier, g.pace.pacer.wish], [1, 'low', null, true, null]);
+
+  const storage = store();
+  const desk = game({ storage, phone: false });
+  await desk.ctx.game.setQuality('low', { auto: true });         // the rule of main.js
+  assert.deepEqual([desk.builds, desk.config.quality, desk.ctx.game.offer, heldRung(storage, 'a').tier], [0, 'high', 'low', 'low']);
+  storage.remove('marginal.tierguard');
+  assert.equal(game({ storage, phone: false }).config.quality, 'low');
+  // The player’s own word is always carried out whole.
+  const own = game({ storage: store() });
+  await own.play(8, 45);
+  assert.deepEqual([own.config.quality, own.config.built], ['medium', 'high']);
+  own.told.length = 0;
+  await own.ctx.game.setQuality('medium');
+  assert.deepEqual([own.config.built, own.told], ['medium', ['terrain medium', 'peds medium']]);
+});
+
+test('a light change takes one frame for every system, and a rebuild or the next change waits for nobody', async () => {
+  const g = game({ storage: store() });
+  const { ctx, told } = g;
+  ctx.stream = { manual: false };                  // frames by the clock
+  const passes = [];
+  ctx.gfx.knobs = g.pace.knobs;
+  g.pace.knobs.register({ id: 'post.ao', system: 'post', label: 'x', levels: ['a', 'b'], start: { medium: 0, high: 0 }, saves: [null, { share: 0.1 }], apply: (l) => passes.push(l) });
+  ctx.events.forOwner('audio').on('quality:change', ({ quality, prev }) => told.push(`audio ${prev} ${quality}`));
+  told.length = passes.length = 0;
+  let done = false;
+  const change = ctx.game.setQuality('medium', { auto: true }).then(() => { done = true; });
+  await null; await null; await null;
+  assert.deepEqual([g.config.quality, g.config.built, told], ['medium', 'high', []], 'before the first frame');
+  const frames = [];
+  for (let i = 0; i < 20 && !done; i++) {
+    const n = told.length;
+    ctx.game.takeTurn();
+    frames.push(told.length - n);
+    for (let k = 0; k < 6; k++) await null;
+  }
+  await change;
+  assert.deepEqual(told, ['peds medium', 'audio high medium']);
+  assert.ok(Math.max(...frames) === 1, String(frames));
+  assert.deepEqual(passes.slice(-2), [1, 0], 'passes with new programs rest until all have been told');
+  const back = ctx.game.setQuality('high', { auto: true });
+  await null; await null; await null;
+  ctx.game._endTurns();                            // what `reinit` does
+  await back;
+  assert.equal(ctx.game.takeTurn(), undefined);
+});
+
+test('every system that builds the world is left alone by a light change', async () => {
+  const { readFile, readdir } = await import('node:fs/promises');
+  const src = new URL('../../src/', import.meta.url);
+  const found = [];
+  for (const dir of ['world/', 'dev/']) {
+    for (const file of await readdir(new URL(dir, src), { recursive: true })) {
+      if (!file.endsWith('.js')) continue;
+      const text = await readFile(new URL(dir + file, src), 'utf8');
+      if (!/\.on\('quality:change'/.test(text)) continue;
+      const id = /^ {2,4}id: '(\w+)'/m.exec(text)?.[1];
+      assert.ok(id, `${dir + file} listens to quality:change and is no system: its owner cannot be told apart`);
+      found.push(id);
+      assert.ok(BUILDERS.has(id), `${id} would build anew in the middle of play: add it to BUILDERS in src/core/config.js`);
+    }
+  }
+  assert.ok(found.length >= 6, String(found));
+});
+
+test('a light change keeps what programs and buffers were made for', () => {
+  const config = new Config({ storage: store(), events: new EventBus(() => {}) });
+  config.phone = true;
+  config.applyQuality('high');
+  const high = config.knobs;
+  config.applyQuality('medium', { light: true });
+  const k = config.knobs;
+  assert.equal(k, config.knobs, 'the same object every frame');
+  assert.deepEqual([k.maxPixels, k.lod0Radius, k.shadowDistance], [1.5e6, 300, 160]);
+  assert.deepEqual([k.spotLights, k.pointLights, k.terrainStepFar, k.keep0, k.keep1], [high.spotLights, high.pointLights, high.terrainStepFar, high.lod0Radius, high.lod1Radius]);
+  config.applyQuality('high', { light: true });
+  assert.equal(config.knobs, high);
+  config.applyQuality('medium');
+  config.applyQuality('high', { light: true });
+  assert.deepEqual([config.knobs.lod0Radius, config.knobs.maxPixels, config.knobs.pointLights], [300, 2.3e6, 2], 'a world of Medium has no room for the rings of High');
 });
 
 test('a new build, of the code or of the map, is measured afresh', async () => {

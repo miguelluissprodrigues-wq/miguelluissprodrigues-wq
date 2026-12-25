@@ -355,3 +355,58 @@ test('the rings are drawn in ahead of a fast driver and when work waits, and til
   for (const l of log) { if (l[0] === '+') { assert.ok(!seen.has(l), 'built twice: ' + l); seen.add(l); } }
   assert.ok(stream.reach.far < 701 && stream.active.size < 34, `${stream.active.size} tiles`);
 });
+
+test('a tile that has been fetched is held until it is in play, however full the cache is', async () => {
+  const held = [];
+  const world = bigWorld(async (ix, iz) => { held.push(world.retained.has(ix + '_' + iz)); return emptyTile(ix, iz, world); });
+  const { stream } = rig(world);
+  stream.setFrozen(false);
+  stream.setFocus(0, 0);
+  await stream.settle();
+  assert.ok(held.length > 8 && held.every(Boolean), 'the cache throws a tile away that nobody holds, and its ground has no classes then');
+  // The real loader with a cache that is always full.
+  const small = await loadFromDisk(undefined, { tileCacheSize: 1 });
+  const real = rig(small, { knobs: () => ({ lod0Radius: 300, lod1Radius: 900 }) });
+  real.stream.setFrozen(false);
+  await real.stream.settle();
+  for (const t of real.stream.active.values()) assert.equal(small.getTile(t.ix, t.iz), t.data, t.key);
+  // Given up on the way: let go of.
+  const slow = bigWorld(() => new Promise(() => {}));
+  const s = rig(slow).stream;
+  s.setFrozen(false);
+  s.setFocus(0, 0);
+  s.update();
+  assert.ok(slow.retained.size > 0);
+  s.reset();
+  assert.equal(slow.retained.size, 0);
+});
+
+test('nothing is built twice when the rings shrink and grow: what was begun is finished, what lies ahead waits', async () => {
+  const world = bigWorld();
+  let ms = 1;
+  const { stream, camera, scheduler, events } = rig(world, { manual: false, nextFrame: async () => {}, clock: () => ms, knobs: () => ({ lod0Radius: 350, lod1Radius: 1100 }) });
+  scheduler.manual = false;
+  const ran = new Map();
+  const burn = (key) => function* () { ran.set(key, (ran.get(key) || 0) + 1); for (let i = 0; i < 30; i++) { ms += 2; yield; } };
+  events.on('tile:enter', ({ tile }) => { for (const l of 'ab') scheduler.add(burn(l + tile.key), { priority: 1, tile, label: 'x.tile' }); });
+  events.on('quad:lod', ({ tile, q, lod }) => { if (!lod) for (const l of 'abc') scheduler.add(burn(l + tile.key + q), { priority: 1, tile, q, label: 'x.quad' }); });
+  const now = performance.now;
+  performance.now = () => ms;
+  try {
+    stream.setFrozen(false);
+    camera.x = -5000; camera.z = -2000;
+    let late = 0;
+    for (let i = 0; i < 5000; i++) {
+      ms += 25;
+      camera.x += (i % 1500 < 700 ? 120 : 30) / 3.6 / 25;                 // in fits and starts
+      if (i % 900 === 0) stream.trim.near = stream.trim.near === 1 ? 0.5 : 1;      // the pace keeper takes and gives
+      stream.update();
+      scheduler.run(8);
+      late = Math.max(late, stream.reach.late);
+      await null; await null;
+    }
+    assert.ok(late > 0.4, 'it was under pressure');
+  } finally { performance.now = now; }
+  assert.ok(ran.size > 200, String(ran.size));
+  assert.deepEqual([...ran].filter(([, n]) => n > 1), []);
+});

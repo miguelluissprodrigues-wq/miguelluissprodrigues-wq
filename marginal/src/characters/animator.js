@@ -4,7 +4,8 @@
  * calls the second one as often as the distance deserves.
  */
 import { CLIPS, CLIP_NAMES, ENTER, GAITS, PACE, SEAT } from './clips.js';
-import { LIMBS, collapse } from './injury.js';
+import { Hold } from './hold.js';
+import { LIMBS, collapse, handGone } from './injury.js';
 import { Rest } from './rest.js';
 import { bake, mirror } from './rig.js';
 import { ANKLE, B, BALL, BONE_COUNT, HEEL, forward, identityPose, mul, mulInv, nlerp, rotate, setAxis, setEuler, twoBone } from './skeleton.js';
@@ -137,6 +138,8 @@ export class Animator {
     this.slack = [0, 0]; this.wantSlack = [0, 0]; this.lame = [0, 0]; this.wantLame = [0, 0]; this.cuts = null;
     /** Height of the ground under each foot over that under the origin, wanted and now; the system measures it for those near the camera. */
     this.floors = [0, 0]; this.floorNow = [0, 0];
+    /** Crouching: how far, 0…1, wanted and now. What he holds: see `hold.js`; null until he has held anything. */
+    this.wantCrouch = 0; this.crouch = 0; this.hold = null;
     this.blink = 1.2 + 2 * person.manner.phase; this.blinks = person.seed % 97;
     this.held = person.outfit.items.find((i) => i.kind === 'trolley' || i.kind === 'stick')?.kind || null;
     this.holding = 1; this.phoneOut = 0;
@@ -225,7 +228,7 @@ export class Animator {
   /** Does the right hand keep the trolley or the stick? Not in clips that need the hands (`carry` in `clips.js`). */
   _holds() {
     const c = this.clip; const u = this.upper;
-    if (!this.held || (c && !c.spec.carry) || this.speed >= 2.6) return false;
+    if (!this.held || (c && !c.spec.carry) || this.speed >= 2.6 || handGone(this.cuts, 1)) return false;
     return !(u && !u.leaving && !u.spec.carry && this.speed < 0.3);   // on the way nobody lets go of it
   }
 
@@ -251,12 +254,14 @@ export class Animator {
     this.turn = approach(this.turn, this.wantTurn, 7, dt);
     const m = this.person.manner;
     gaitWeights(this.speed, this.weights);
-    this.phase = (this.phase + dt * gaitRate(this.speed, this.skel.legScale)) % 1;
+    this.crouch = approach(this.crouch, this.wantCrouch, 11, dt); if (Math.abs(this.crouch - this.wantCrouch) < 0.004) this.crouch = this.wantCrouch;
+    let steps = gaitRate(this.speed, this.skel.legScale); if (this.crouch > 0) steps += (this.speed / (GAITS.sneak.stride * this.skel.legScale) - steps) * this.crouch;
+    this.phase = (this.phase + dt * steps) % 1;
     this.idleTime += dt * m.tempo * (1 - 0.15 * m.drift);
     const still = 1 - smooth(0.1, 0.7, this.speed);
     this.turnWeight = approach(this.turnWeight, still * smooth(0.25, 1.1, Math.abs(this.turn)), 10, dt);
     this.turnPhase = (this.turnPhase + dt * clamp(Math.abs(this.turn) * 0.6, 0.7, 1.9) / CLIPS.turn.duration) % 1;
-    this._run('clip', dt); this._run('upper', dt);
+    this._run('clip', dt); this._run('upper', dt); this.hold?.advance(dt);
     if (this.fade) { this.fade.t += dt; if (this.fade.t >= this.fade.d) this.fade = null; }
     const k = this.look; const rate = 1 - Math.exp(-6.5 * dt);
     if (!k.on) k.wyaw = this.clip ? 0 : clamp(-this.turn * 0.22, -0.45, 0.45);   // eyes and head go into the turn first
@@ -292,6 +297,9 @@ export class Animator {
   /** Turn of head and eyes, + to the left and up, without a point to look at. */
   glance(yaw, pitch) { const k = this.look; k.on = true; k.wyaw = clamp(yaw, -1.3, 1.3); k.wpitch = clamp(pitch, -0.7, 0.75); }
 
+  /** What he holds in his hands, as `Hold.what`, or null. */
+  setHold(what) { if (!what && !this.hold) return; (this.hold ||= new Hold(this)).what = what; if (!what) this.hold.loaded = -1; this.dirty = true; }
+
   /** Point to look at in the character's own frame, or null. */
   aimHead(x, y, z) {
     const k = this.look;
@@ -310,7 +318,7 @@ export class Animator {
     if (c) {
       sample(c.tr, c.t, q, hips);
     } else {
-      const { i, k } = pace(this.speed, mix); parts[0] = 1 - k; parts[1] = k;
+      const low = smooth(0, 1, this.crouch); const { i, k } = pace(this.speed, mix); parts[0] = (1 - k) * (1 - low); parts[1] = k * (1 - low);
       let first = true;
       for (let n = 0; n < 2; n++) {
         const g = i + n; let w = parts[n];
@@ -319,6 +327,11 @@ export class Animator {
         sample(tr, g === 0 ? this.idleTime % tr.duration : this.phase * tr.duration, over, overHips);
         if (g === 0 && this.turnWeight > 0.01) { addPose(over, overHips, w * (1 - this.turnWeight), first); first = false; const tt = track('turn', this.turn > 0 ? 'R' : 'L'); sample(tt, this.turnPhase * tt.duration, over, overHips); w *= this.turnWeight; }
         addPose(over, overHips, w, first); first = false;
+      }
+      if (low > 0.001) {                                       // bent low: still, or stealing along
+        const go = smooth(0.05, 0.7, this.speed);
+        if (go < 0.999) { const tr = track('crouch'); sample(tr, this.idleTime % tr.duration, over, overHips); addPose(over, overHips, low * (1 - go), first); first = false; }
+        if (go > 0.001) { const tr = track('sneak'); sample(tr, this.phase * tr.duration, over, overHips); addPose(over, overHips, low * go, first); }
       }
       for (let o = 0; o < N4; o += 4) { const n = 1 / Math.hypot(acc[o], acc[o + 1], acc[o + 2], acc[o + 3]); q[o] = acc[o] * n; q[o + 1] = acc[o + 1] * n; q[o + 2] = acc[o + 2] * n; q[o + 3] = acc[o + 3] * n; }
       for (let i = N4; i < N4 + 12; i++) q[i] = acc[i];
@@ -334,6 +347,7 @@ export class Animator {
     // From here on: layers that every pose gets anew. They stay out of the pose a fade starts from.
     if (this.held && this.holding > 0.01) for (let j = 0; j < 4; j++) { const b = HOLDING[j] * 4; nlerp(q, b, HOLD[this.held], j * 4, 0.94 * this.holding, q, b); }
     this._look();
+    const holds = this.hold?.on; if (holds) this.hold.brace(q);
     this._turnRoot(c);
     forward(skel, q, hips[0], hips[1], hips[2], this.P, this.Q);
     const left = this.fade ? 1 - smooth(0, this.fade.d, this.fade.t) : 0;
@@ -342,6 +356,7 @@ export class Animator {
       this.rest.solve(this.P, this.Q, c.tilt, c.spec.rises ? 1 - smooth(0.6, 0.95, s) : c.loop ? 1 : smooth(0, 0.3, s), left, !c.spec.space);
     } else if (left > 0) this.rest.fade(this.P, this.Q, left); else this.rest.clear();
     if (c) this._limbs(c); else this._ground();
+    if (holds) this.hold.solve();
     if (!(c && (c.spec.lies || c.spec.rises))) for (let i = 0; i < 2; i++) if (this.slack[i] > 0.01) this._hang(i);
     if (this.blink < 0) q[B.lids * 4] = Math.max(q[B.lids * 4], 1 - Math.abs(this.blink + 0.085) / 0.085);
     this._prop();
@@ -525,23 +540,23 @@ export class Animator {
     nlerp(Q, h * 4, t0, 8, w, Q, h * 4); this._place(g, h); setAxis(t0, 4, 2, -s * 0.35); mul(t0, 8, t0, 4, t0, 4); nlerp(Q, g * 4, t0, 4, w, Q, g * 4);
   }
 
-  /** The thing on the ground (trolley, stick) or the phone in the hand; scale 0 hides it. */
+  /** The thing on the ground (trolley, stick) or the phone in the hand; scale 0 hides it. Without the hand the trolley stands by itself and nothing else is shown. */
   _prop() {
-    const { P, Q } = this; const p = B.prop; const h = B.handR;
+    const { P, Q } = this; const p = B.prop; const h = B.handR; const lost = handGone(this.cuts, 1);
     this.propScale = 0;
     if (this.held && this.origin === 'ground') {
       rotate(Q, h * 4, 0, -0.085, 0, v3);
       const x = P[h * 3] + v3[0]; const y = P[h * 3 + 1] + v3[1]; const z = P[h * 3 + 2] + v3[2];
       if (this.held === 'trolley') {
-        const k = this.holding; const back = Math.sqrt(Math.max(0, 0.9 - y * y)); const l = Math.hypot(y, back) || 1;
+        const k = lost ? 0 : this.holding; const back = Math.sqrt(Math.max(0, 0.9 - y * y)); const l = Math.hypot(y, back) || 1;
         P[p * 3] = x * k + 0.45 * (1 - k); P[p * 3 + 1] = 0; P[p * 3 + 2] = (z + back) * k + 0.12 * (1 - k);
         setAxis(Q, p * 4, 0, -Math.asin(clamp(back / l, -1, 1)) * k);
         this.propScale = 1;
       } else {
         const fwd = 0.07; P[p * 3] = x + 0.02; P[p * 3 + 1] = 0; P[p * 3 + 2] = z - fwd;
-        setAxis(Q, p * 4, 0, Math.atan2(fwd, y)); this.propScale = this.holding > 0.5 ? Math.max(0.2, Math.hypot(y, fwd)) : 0;
+        setAxis(Q, p * 4, 0, Math.atan2(fwd, y)); this.propScale = this.holding > 0.5 && !lost ? Math.max(0.2, Math.hypot(y, fwd)) : 0;
       }
-    } else if (!this.held && this.phoneOut) {
+    } else if (!this.held && this.phoneOut && !lost) {
       rotate(Q, h * 4, -0.03, -0.08 - 0.1, -0.005, v3);
       for (let j = 0; j < 3; j++) P[p * 3 + j] = P[h * 3 + j] + v3[j];
       for (let j = 0; j < 4; j++) Q[p * 4 + j] = Q[h * 4 + j];

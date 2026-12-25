@@ -1,8 +1,8 @@
 /**
  * The real stream, scheduler and budget on the real map and routes, with a virtual clock: jobs do nothing but take the time measured for
- * them at 4x throttling. No browser, no noise: the same numbers every time. For comparing versions of the order, the rings and the budget.
- *   node tests/perf/stream.virtual.mjs [--tiers high] [--cost 1] [--frame 1] [--resize]     PERF_ROOT=<dir>: another copy of the project
- * `--cost`: factor on the time of every job; `--frame`: factor on the frame without its jobs; `--resize`: ground maps are painted again near by.
+ * them at 4x throttling, tile files arrive after `LOAD` ms of that clock. No browser, no noise: the same numbers every time. For comparing versions of the order, the rings and the budget.
+ *   node tests/perf/stream.virtual.mjs [--tiers high] [--cost 1] [--frame 1] [--trim 0.72,0.55] [--resize]     PERF_ROOT=<dir>: another copy of the project
+ * `--cost`: factor on the time of every job; `--frame`: factor on the frame without its jobs; `--trim`: shares of the two rings, as the pace keeper's knobs `world.*` set them; `--resize`: ground maps are painted again near by.
  */
 const arg = (name, fallback) => { const i = process.argv.indexOf('--' + name); return i < 0 ? fallback : process.argv[i + 1]; };
 const root = 'file://' + (process.env.PERF_ROOT || new URL('../../', import.meta.url).pathname).replace(/\/?$/, '/');
@@ -13,7 +13,7 @@ const { TIER_KNOBS, jobBudget } = await load('src/core/config.js');
 const { TileStream, rectDistance, quadRect } = await load('src/world/stream.js');
 const { JobScheduler } = await load('src/core/scheduler.js');
 const { EventBus } = await load('src/core/events.js');
-const COST = Number(arg('cost', 1)); const FRAME = Number(arg('frame', 1)); const RESIZE = process.argv.includes('--resize');
+const COST = Number(arg('cost', 1)); const FRAME = Number(arg('frame', 1)); const TRIM = arg('trim', '1,1').split(',').map(Number); const RESIZE = process.argv.includes('--resize');
 
 /** ms a job at 4x, averages of `stream.drive.mjs` (24 December 2026), and the frame without jobs; `bg`: ms of the far field and sounds. */
 const COSTS = {
@@ -26,7 +26,16 @@ const ROUTES = { town: { from: [-13, 188], to: [1866, -330], kmh: 50, near: 150 
 const world = await loadFromDisk(new URL('data/', root).pathname);
 let clock = 1;
 performance.now = () => clock;
-const wait = () => new Promise((r) => { setImmediate(r); });
+/** ms of the virtual clock from asking for a tile file until it is there; on the disk it takes a time of its own, which must not count. */
+const LOAD = 150;
+const files = [];
+const loadTile = world.loadTile;
+world.loadTile = (ix, iz) => new Promise((resolve, reject) => { files.push({ due: clock + LOAD, open: () => loadTile.call(world, ix, iz).then(resolve, reject) }); });
+/** The end of a frame: files whose time has come are read, one after the other, however long that takes. */
+const wait = async () => {
+  while (files.length && files[0].due <= clock) await files.shift().open();
+  await new Promise((r) => { setImmediate(r); });
+};
 
 async function drive(tier, name) {
   const { from, to, kmh, near } = ROUTES[name];
@@ -59,6 +68,7 @@ async function drive(tier, name) {
       if (RESIZE) add(c.late[1], { priority: 1, tile, q, label: 'resize' });
     });
   });
+  if (stream.trim) Object.assign(stream.trim, { near: TRIM[0], far: TRIM[1] });
   stream.setFrozen(false);
   stream.setFocus(...from);
   const bg = Array.from({ length: 60 }, (_, i) => add(COSTS[tier].bg / 60, { priority: 3, label: (i % 2 ? 'audio' : 'far') + '.x' }));
@@ -79,7 +89,13 @@ async function drive(tier, name) {
   loading = false; stream.setFocus(null);
   const way = laneRoute(world, { x: from[0], z: from[1] }, { x: to[0], z: to[1] });
   let j = 1; [camera.x, camera.z] = way[0];
-  const start = clock; const late = new Map(); let gap = 0; let time = 0; let oldest = 0; let jobMs = 0; const waits = [];
+  const ran = new Map(); let twice = 0;
+  const slice = scheduler._slice; scheduler._slice = function counted(job) { if (!job.gen && job.tile && !job.old) { const k = `${job.label}|${job.tile.key}|${job.q}`; ran.set(k, (ran.get(k) || 0) + 1); if (ran.get(k) > 1) twice++; } slice.call(this, job); };
+  // The rule of the scheduler (`RANK.passed`), written down again so that older versions are measured the same way.
+  const behind = ({ tile, q, distance }) => { const { vx, vz } = stream.reach; const r = q === null || q === undefined ? tile : quadRect(tile, q); return distance > 120 && ((r.x0 + r.x1) / 2 - camera.x) * vx + ((r.z0 + r.z1) / 2 - camera.z) * vz < 0; };
+  const lost = new Set();                          // tiles in play whose data the cache has thrown away: their ground has no classes
+  const wantedQ = new Set(); let again = 0; events.on('quad:lod', ({ tile, q, lod }) => { if (lod === 0 && !tile.data.empty) { const k = tile.key + '.' + q; if (wantedQ.has(k)) again++; wantedQ.add(k); } });
+  const start = clock; const late = new Map(); let gap = 0; let time = 0; let oldest = 0; let oldestAhead = 0; let overAhead = 0; let jobMs = 0; const waits = [];
   entered.clear();
   while (j < way.length && clock - start < 120000) {
     const t = clock;
@@ -99,8 +115,9 @@ async function drive(tier, name) {
       for (let q = 0; q < 4; q++) { const r = quadRect(box, q); if (rectDistance(camera.x, camera.z, r.x0, r.z0, r.x1, r.z1) <= 120 && !(tiles.has(key) && quads.has(key + '.' + q))) hole = true; }
     }
     if (hole) gap += last;
-    let old = 0; for (const job of scheduler._queue) { job._at ??= clock; if (job.tile) old = Math.max(old, clock - job._at); }
-    oldest = Math.max(oldest, old); waits.push([old, last]);
+    for (const t of stream.active.values()) if (!t.data.empty && world.getTile(t.ix, t.iz) !== t.data) lost.add(t.key);
+    let ahead = 0; let old = 0; for (const job of scheduler._queue) { job._at ??= clock; if (job.tile && job.distance <= 300) { old = Math.max(old, clock - job._at); if (!behind(job) && !((job.q ?? null) !== null && job.priority > 1)) ahead = Math.max(ahead, clock - job._at); } }
+    oldest = Math.max(oldest, old); oldestAhead = Math.max(oldestAhead, ahead); if (ahead > 2000) overAhead += last; waits.push([old, last]);
   }
   const stop = clock;
   while (!(stream._wanted === 0 && scheduler.tileJobs() === 0) && clock - stop < 60000) { const t = clock; await frame(last); last = clock - t; }
@@ -108,7 +125,7 @@ async function drive(tier, name) {
   while (!bgDone && clock - stop < 300000) { const t = clock; await frame(last); last = clock - t; }
   const n = [...late.values()].filter(Boolean).length;
   const over = waits.reduce((s, [o, d]) => s + (o > 2000 ? d : 0), 0);
-  console.log(`${tier.padEnd(7)}${name.padEnd(5)} tiles late ${String(n).padStart(2)} of ${String(late.size).padEnd(3)} hole within 120 m ${((100 * gap) / time).toFixed(0).padStart(3)} %   oldest tile job ${(oldest / 1000).toFixed(1).padStart(5)} s, over 2 s ${((100 * over) / time).toFixed(0).padStart(3)} %   jobs ${((1000 * jobMs) / time).toFixed(0).padStart(3)} ms/s   drained after ${drain >= 60 ? '> 60' : drain.toFixed(1)} s   background done after ${bgDone ? ((bgDone - t0bg) / 1000).toFixed(0) : 'never'} s`);
+  console.log(`jobs twice ${twice}, quadrants wanted again ${again} of ${wantedQ.size}, tiles without data ${lost.size} | ${tier.padEnd(7)}${name.padEnd(5)} tiles late ${String(n).padStart(2)} of ${String(late.size).padEnd(3)} hole within 120 m ${((100 * gap) / time).toFixed(0).padStart(3)} %   oldest within 300 m ${(oldest / 1000).toFixed(1).padStart(5)} s, over 2 s ${((100 * over) / time).toFixed(0).padStart(3)} %, of that ahead and no decals ${(oldestAhead / 1000).toFixed(1).padStart(5)} s, ${((100 * overAhead) / time).toFixed(0).padStart(3)} %   jobs ${((1000 * jobMs) / time).toFixed(0).padStart(3)} ms/s   drained after ${drain >= 60 ? '> 60' : drain.toFixed(1)} s   background done after ${bgDone ? ((bgDone - t0bg) / 1000).toFixed(0) : 'never'} s`);
   stream.reset();
 }
 console.log(`${root} cost ${COST} frame ${FRAME}${RESIZE ? ' with repaints' : ''}`);

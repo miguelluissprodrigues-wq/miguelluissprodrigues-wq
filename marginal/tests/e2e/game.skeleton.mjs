@@ -21,8 +21,8 @@ const read = (game) => game.eval(() => {
   const s = cmd['freedrive.state']() ?? cmd['player.state']();
   return {
     ...s, ground: ctx.systems.physics.groundAt(s.x, s.z, s.y + 1), paused: ctx.time.paused, context: ctx.input.context,
-    linesShown: document.querySelector('#shell .lines').offsetParent !== null,
-    lines: [...document.querySelectorAll('#shell [data-line^=player]')].map((e) => e.textContent),
+    shown: document.querySelector('[data-hud=chart]').checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    dial: ['.speed', '.gear'].map((q) => document.querySelector('[data-hud=cluster] ' + q).textContent), zone: document.querySelector('[data-hud=zone]').textContent,
     camera: Math.hypot(ctx.camera.position.x - s.x, ctx.camera.position.y - s.y, ctx.camera.position.z - s.z),
   };
 });
@@ -79,7 +79,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     const parked = await read(game);
     await game.step(5);
     assert.deepEqual([(await read(game)).x, (await read(game)).paused], [parked.x, true], 'nothing moves behind the title');
-    assert.equal(parked.linesShown, false, 'no readout over the title');
+    assert.equal(parked.shown, false, 'no display over the title');
 
     await page.click('#card-menu li:first-child button');
     await page.waitForSelector('#card', { state: 'hidden' });
@@ -105,10 +105,10 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     assert.ok(ahead(start, driven) > 10, `moved ${ahead(start, driven)} m ahead`);
     assert.ok(Math.abs(turn(start, driven)) < 0.1, 'straight on');
     assert.ok(driven.camera > 5 && driven.camera < 10, `camera at ${driven.camera} m`);
-    assert.equal(driven.linesShown, true);
-    assert.match(driven.lines[0], /^\d+ km\/h · [1-9]$/);
-    assert.ok(Math.abs(parseInt(driven.lines[0], 10) - driven.speed * 3.6) <= 1);
-    if (fixture) assert.match(driven.lines[1], /Alto/);
+    assert.equal(driven.shown, true);
+    assert.match(driven.dial[1], /^[1-9]$/);
+    assert.ok(Math.abs(parseInt(driven.dial[0], 10) - driven.speed * 3.6) <= 1);
+    if (fixture) assert.match(driven.zone, /Alto/i);
     await look(session, '2-drive');
 
     // Steer right, then left.
@@ -133,14 +133,14 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     const paused = await read(game);
     await game.step(30);
     const still = await read(game);
-    assert.deepEqual([still.paused, still.context, still.x, still.z, still.linesShown], [true, 'menu', paused.x, paused.z, false]);
-    await page.click('#shell [data-id=language]');
-    await game.step(1);
-    assert.equal(await page.textContent('#shell [data-id=resume]'), 'Retomar');
-    assert.match(await page.textContent('#shell .core-menu [data-id=freedrive]'), /Passeio livre/);
+    assert.deepEqual([still.paused, still.context, still.x, still.z, still.shown], [true, 'menu', paused.x, paused.z, false]);
+    const language = async (lang) => { await page.click('#menu [data-id=settings]'); await page.click(`#menu [data-id=language] button[data-value=${lang}]`); await page.click('#menu .bar'); await game.step(1); };
+    await language('pt');
+    assert.equal(await page.textContent('#menu [data-id=resume]'), 'Retomar');
+    assert.match(await page.textContent('#menu [data-id=freedrive]'), /Passeio livre/);
     await look(session, '4-pause-pt');
-    await page.click('#shell [data-id=language]');
-    await page.click('#shell [data-id=resume]');
+    await language('en');
+    await page.click('#menu [data-id=resume]');
     await game.step(10);
     const resumed = await read(game);
     assert.deepEqual([resumed.paused, resumed.context], [false, 'vehicle']);
@@ -265,7 +265,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
     await page.tap('[data-touch=pause]');
     await game.step(2);
     assert.equal((await read(game)).paused, true);
-    await page.tap('#shell [data-id=resume]');
+    await page.tap('#menu [data-id=resume]');
     await game.step(1);
     assert.equal((await read(game)).paused, false);
   });
@@ -336,7 +336,7 @@ for (const world of hasData ? ['fixture', 'data'] : ['fixture']) {
         const after = await read(game);
         assert.ok(Math.hypot(after.x - before.x, after.z - before.z) < 0.5 && Math.abs(turn(before, after)) < 0.05, 'the car keeps its place');
         onGround(after);
-        assert.equal(after.lines.length, 3);
+        assert.equal(after.shown, true);
         const { vehicles, parked } = await game.eval(() => {
           const { vehicles: v, traffic } = window.__game.ctx.systems;
           return { vehicles: v.list.length, parked: traffic.stats().parkedBodies };

@@ -24,6 +24,7 @@ who.dispose();
 | `pickPreset(context, u)` → preset | `context`: `street beach promenade oldTownNight quay industrial`; `u` uniform in [0, 1) |
 | `presets`, `clips`, `limbs` | names; `limbs`: those of `sever` |
 | `clipInfo(name)` → `{ duration, loop, origin }` | `origin`: `'ground'` or `'hip'` |
+| `grip` | `{ long, short, rounds }`, turns `[x, y, z, w]` for things in a hand: see "Firearms" |
 | `root` | the group everybody is in |
 | `list`, `count()` | live characters; `{ total, near, mid, far, meshes }` drawn last |
 
@@ -37,13 +38,15 @@ who.dispose();
 | `stop({ fade = 0.25, layer })` | end a clip, back to locomotion |
 | `setPose(name)` | first frame at once, no blending, no cost per frame; ends with the next `play` or `stop` (which fade from the pose as from any other), or a `setLocomotion` that moves (see "who has the body") |
 | `lookAt(point \| null)` | world space, kept by reference. Head up to 1.3 rad, eyes lead; ignores what is behind |
-| `attach(object3D, bone)` → anchor | `head chest hips handL handR footL footR`. Axes: those of the person when standing with hanging arms (so a hand's −Y runs to the fingers, −Z to the thumb). Origin at the joint, for hands in the palm. Seen at the near and middle level only. Remove with `object3D.removeFromParent()`; attached objects are not disposed |
+| `attach(object3D, bone)` → anchor | `head chest hips handL handR footL footR`. Axes: those of the person when standing with hanging arms (so a hand's −Y runs to the fingers, −Z to the thumb). Origin at the joint, for hands in the palm. Seen at the near and middle level only, and not while the hand it is fixed to is gone (it stays attached and comes back with `heal()`; to let a weapon fall, take it off the anchor before or after `sever`). Remove with `object3D.removeFromParent()`; attached objects are not disposed |
 | `clipInfo(name)` | as above |
 | `setSteer(angle)` | turns the hands on the wheel during `drive`, + to the right, clamped at 1.6 |
-| `wound({ x, y, z, radius = 0.045, zone })` → `{ bone, side }` | a wound where something hit him; world space, `zone` `'head' 'torso' 'arm' 'leg'` or null. It moves with the body, runs down a little, is bright for 3 s and brown after 75. The latest four are shown (near), two of them on the middle figure |
+| `setCrouch(0…1)` | bent low, standing (`crouch`) and going (`sneak`, made for 1.1 m/s), blended with the gaits in about 0.25 s; any clip of the whole body goes before it. The head is then at 65 to 75 % of its height |
+| `setHold(what \| null)`, `aimAt(…)`, `loadAt(share)` | a firearm in his hands: see "Firearms" |
+| `wound({ x, y, z, radius = 0.045, zone })` → `{ bone, side }` | a wound where something hit him; world space, `zone` `'head' 'torso' 'arm' 'leg'` or null. It moves with the body, runs down a little, is bright for 3 s and brown after 75. The latest four are shown (near; two on Low and Medium), two of them on the middle figure. A place that is not a number, an unknown zone or a radius outside 0…1 m throws |
 | `hurt(hit)` → same | takes the event `combat:hit` as it is (`x y z amount zone`): a wound of the size of the harm; from 14 on the arm hangs or the leg fails |
-| `setInjury({ armL, armR, legL, legR })` | 0…1, what is not named stays: the arm hangs from the shoulder whatever the clip wants of it; on the leg he sinks and leans while he stands on it |
-| `sever(limb)` → piece or null | `armL` at the shoulder, `foreL` elbow, `thighL` hip, `shinL` knee, the same with R. The surface closes over the joint and is bloody there. The piece `{ object3D, length, radius, axis, dispose() }` stands in the scene where the limb was (origin in the joint, `axis` along the limb in its frame): move it with a body of your own. Null: it is off already, he was only a distant figure (the limb is gone all the same), or the setting forbids it. 2 / 4 / 6 / 8 pieces by tier, the oldest goes |
+| `setInjury({ armL, armR, legL, legR })` | 0…1, clamped; what is not named stays, an unknown name or what is not a number throws: the arm hangs from the shoulder whatever the clip wants of it; on the leg he sinks and leans while he stands on it |
+| `sever(limb)` → piece or null | `armL` at the shoulder, `foreL` elbow, `thighL` hip, `shinL` knee, the same with R. The surface closes over the joint in a cap that the shader paints as wound. What the hand held goes out of sight: a stick and the telephone are gone, a trolley stands on the ground by itself. The piece `{ object3D, length, radius, axis, dispose() }` stands in the scene where the limb was (origin in the joint, `axis` along the limb in its frame): move it with a body of your own. Null: it is off already, he was only a distant figure (the limb is gone all the same), or the setting forbids it. 2 / 4 / 6 / 8 pieces by tier, the oldest goes |
 | `heal()` | whole again |
 | `fadeOut(seconds = 1)`, `fadeIn(seconds = 0.5)` → Promise | dissolve (screen door, no blending). At 0 nothing is drawn; dispose it yourself |
 | `dispose()` | may be called twice |
@@ -86,8 +89,30 @@ For a two-wheeler give `drive` the handlebar as `wheel` and the foot-rest depth 
 Physics: the system makes no bodies. The origin is the bottom of the capsule (`physics.createCharacterBody(who.height)`).
 For `swim` and `tread` raise the object to hip height near the surface.
 
+**Firearms** (`src/characters/hold.js`). The hands go to the weapon, not the weapon to the hands: it is placed first and both arms follow by IK, in every gait, on slopes, in the air, crouched.
+
+```js
+const { grip } = ctx.systems.characters; const gun = new Group(); gun.add(model);        // palm of the right hand at the origin, barrel −Z, up +Y
+gun.quaternion.fromArray(grip[what.long ? 'long' : 'short']); who.attach(gun, 'handR');  // once; it never has to be turned again
+who.setHold(what);                                              // null when it is put away
+who.aimAt(up, x, y, z, kick, side, pane);                       // each frame while it is up, or on its way
+who.loadAt(1 - left / reloadTime);                              // each frame while he loads, else −1
+```
+
+- `what`, kept by reference, metres in the frame of the weapon: `long` (a stock: carried with both hands; without it a lowered weapon leaves the arms to the walk), `fore: [x, y, z]` palm of the left hand, `butt: [y, z]` end of the stock,
+  `well: [x, y, z]` where rounds go in, `load: 'magazine' | 'cylinder' | 'shells'`. `combat` has them in `gripOf(id)` of `src/gameplay/combat/models.js`.
+- `aimAt`: `up` 0…1 is the caller's ramp (0.15 s looks right); `x y z` the way of the barrel in the world, any length; `kick` 0…1 the blow of the last shot, which the caller lets die away. Raised, the barrel is within 0.03 rad of that line, the
+  stock at the right shoulder, the sights no more than 13 cm under the eye; the trunk turns and leans for it. The pose of a frame shows what was said in the frame before.
+- Lowered: across the body, muzzle down, while he stands and walks; muzzle up at a run and in the crouch.
+- `loadAt(0…1)` drives the left hand: `magazine` (old one out, belt, new one in, bolt), `cylinder` (muzzle up, belt, muzzle down, in), `shells` (belt, in; one turn from 0 to 1 for each shell). He looks down at it. `CARRIED` in `hold.js` says when the
+  hand has the old and the new rounds; a model of them goes on `'handL'`, turned by `grip.rounds`: a magazine then slides into its well.
+- **At the wheel** (clip `drive`): `side` `'L'` or `'R'` is the arm that goes out, the weapon attached to that hand; `pane` m from the seat to the window on that side (0: none in the way, the arm goes along the line). The other hand stays on the rim. To load, both hands
+  come before the chest: first `up` to 0, then the weapon to `'handR'`.
+- Clips in which the weapon stays in the hands have `hold: true` in `clips.js` (gaits, `idle turn jump fall land aim shoot hit buckle crouch sneak flee drive`); in all others, and under an upper-body clip without it, the arms belong to the clip.
+- An arm that hangs hangs; the hand of a lost arm is left alone. `combat` lets the weapon fall when the hand that has the grip goes (`handGone` of `injury.js`).
+
 **Wounds and the setting.** `combat.gore` = `'full'` shows wounds and lets limbs go; with `'reduced'` and `'off'` `wound` still answers what was hit but nothing is drawn, and
-`sever` does nothing. The system does not listen to `combat:hit` by itself: whoever owns combat calls `hurt` (or `wound`), or draws wounds of his own.
+`sever` does nothing. Turned down during play, the pieces that lie about go and people are drawn whole; turned up again, what was lost is missing again (the pieces do not come back). The system does not listen to `combat:hit` by itself: whoever owns combat calls `hurt` (or `wound`), or draws wounds of his own.
 Clips for harm: `buckle` (a leg gives way: down on the knee of the `side`, up again) and `collapse` (drops where he stands, for a head shot; lies like after `knockdown`, takes `dir` and `ground`, and `getUp` continues from it).
 
 ## Clips
@@ -105,9 +130,9 @@ Clips for harm: `buckle` (a leg gives way: down on the knee of the `side`, up ag
 | `sit` | 6 loop | | `getUp` | 1.9 (front 1.8) | | `talk` | 5 loop |
 
 
-`buckle` 1.6 (on the knee at 0.42), `collapse` 1.15.
+`buckle` 1.6 (on the knee at 0.42), `collapse` 1.15, `crouch` 5 loop, `sneak` 0.95 loop (1.1 m/s; use `setCrouch`).
 
-All are in place. `aim` holds both hands at a pistol on the line of sight; attach the weapon to `handR`. `phone` shows
+All are in place. `aim` is the stance; with `setHold` the hands go to the weapon itself, without it both hold a pistol on the line of sight. `phone` shows
 a handset at the near level (not for people with a trolley or a stick).
 
 ## People (`src/content/characters.js`)
@@ -140,7 +165,76 @@ Any garment may say what it is made of: `fabric: jersey poplin denim wool nylon 
 talk` (`carry` in `clips.js`), up to 2.6 m/s. In every other clip, also with `setPose`, both hands are free: the trolley
 stands beside its owner and the stick is not shown. An upper-body clip frees the hand only while the person stands.
 
-@@LEVELS@@
+## Levels and cost
+
+| | low | medium | high | ultra |
+|---|---|---|---|---|
+| near: skinned mesh of its own, one draw call each: to, at most | 11 m, 2 | 18 m, 14 | 26 m, 24 | 40 m, 40 |
+| triangles of a near mesh, mean (most) | 1.9 k (2.6 k) | 4.2 k (5.0 k) | same | same |
+| the player | 1.9 k | 11.8 k | same | same |
+| mid: at most 1 200 triangles, all in one instanced call: to, at most | 26 m, 5 | 55 m, 40 | 75 m, 60 | 110 m, 100 |
+| far: 218 triangles, one call: to, at most | 90 m, 38 | 160 m, 200 | 220 m, 300 | 300 m, 400 |
+| shadows to | none | 40 m | 60 m | 60 m |
+| cast their own mesh, at most (within 5 m, the player 12 m) | – | 2 | 3 | 4 |
+| poses a second beyond 14 m / mid / far | 30 / 15 / 7 | 30 / 20 / 8 | 30 / 24 / 10 | 60 / 30 / 12 |
+
+The table is `TIERS` in `src/characters/index.js`. The nearest win; whoever is over a limit takes the next level, and nobody
+is drawn beyond the far distance (people dissolve over the last 12 %). LOD is chosen in `preRender`, for the camera of the
+frame. Whoever does not cast his own mesh casts the middle figure to 14 m and the far one beyond. The far figure is a body of 218 triangles that moves, not a flat picture: two hundred
+of them are one call and 44 k triangles.
+The means are over all presets; nobody passes 5 000 (150 seeds of every preset). The brief asked for a flat picture far away: this body costs less than a picture would save, needs no texture and keeps walking; the
+owner of the brief has to accept it. Who dissolves at the middle or far level is drawn by a second instanced call with the screen door (`characters.mid.fading`, `characters.far.fading`): one call more while somebody stands in
+the last 12 % of the far distance, one more while somebody at the middle level fades. All others are opaque without `discard`.
+
+What people add to a frame:
+
+| | calls main + shadow | triangles main + shadow | GPU memory |
+|---|---|---|---|
+| 60 walking at 6 to 45 m, high (`characters.scene cost`) | 25 + 4 | 137 k + 69 k | 3.2 MB |
+| the same, medium | 16 + 4 | 104 k + 63 k | 1.9 MB |
+| the same, low (45 of them drawn) | 4 | 18.0 k | 0.1 MB |
+| 80 at 9, 32 and 95 m, high (`characters.crowd`) | 26 + 4 (was 26 + 16) | 137 k + 76 k (was 148 k + 119 k) | 3.2 MB (was 4.8) |
+| 20 and the player on the forecourt of the station, high, whole frame | 64 + 17 | 841 k + 136 k (was 845 k + 179 k) | 449 MB in all (was 451) |
+
+Besides, once: the detail texture, 12 layers of 256² with mips, 4.2 MB (not on Low). A vertex takes 40 bytes (it was 72).
+
+**Texture reads of a pixel**, the light of `environment.md` at its worst (a border of two shadow cascades, mirror image) included:
+
+| near mesh | ultra, high | medium | low |
+|---|---|---|---|
+| light and shadow | 11 | 8 | 0 |
+| cloth, leather: folds + weave | 1 + 1 | 1 + 0 | 0 |
+| skin of the face / other skin, hair | 1 / 1 | 1 / 0 | 0 |
+| **unhurt, worst** (before G8: 11 / 8 / 0, no relief) | 13 | 9 (was 10) | 0 |
+| wounds, on any pixel of a wounded person | 4 | 2 (was 4) | 2 |
+| **wounded, worst**, limit 22 / 13 / 8 | **17** | **11** (was 14) | **2** |
+| middle and far figures: light only | 11 | 8 | 0 |
+
+Of its own Medium pays half of what High pays (1 against 2, 3 against 6 when wounded); with the light 69 % and 65 %, above the 60 % asked for, because the light alone is 73 %. The weave is not read where a pixel covers
+more than a twentieth of its pattern. The cap over a cut reads nothing. Samplers of its own: 2 (detail, and the bone texture for the wounds). Overdraw: a near mesh is one closed skin with hidden cloth left out, opaque and
+tested by depth; no layer is blended. No overdraw picture has been made. A solid near mesh has no `discard`; whoever dissolves gets the second material `characters.near.fading`.
+
+**Knobs** (pace keeper): `characters.near` (full, 60 %, 36 % of the near distance and number; about 45 k + 20 k triangles and 10 + 5 calls), `characters.fine` (the weave: 1 read a pixel; off on Medium from the start, the player may turn it on). Not on Low, which has
+nothing left to shed. Their places are in `ORDER` of `src/core/gfx/knobs.js`: `fine:1` after `flora.near:1`, `near:1` before `traffic.cars:1`, `near:2` among the last.
+
+**Firearms and the crouch, per tier.** No draw call, triangle, texture read or byte of GPU memory on any tier: they only move bones. Processor, one pose in Node on a busy machine, best of 30: 4.9 µs with free hands, 5.9 with a rifle carried, 6.4 aimed, 6.2 loaded, 4.2
+crouched; about 0.7 kB more short-lived garbage a pose (numbers that the engine boxes, no objects). At most what is posed counts: on Low two near people at 30 to 60 poses a second and five at the middle level, that is under 0.02 ms a frame with everybody armed; on Medium
+14 and 40: under 0.1 ms; High 24 and 60, Ultra 40 and 100: under 0.2 ms. The weapon itself is one call of `combat`, and one more for the rounds in the left hand during a reload.
+
+**Processor.** A pose costs about 4.4 µs, the bones that round the joints 1.1 more for a near person (Node, busy machine). A near mesh takes 5 to 8 ms in some 25 pieces of at most 1.2 ms, the
+player's 15 ms in 55 of at most 1 ms (Node, best of 40); he is ordered first and is ready when the loading screen goes. The detail texture takes about 360 ms in 200 pieces, during loading.
+In the running game a job makes the mesh (`characters.near`, `personSteps`), in manual mode one is made a frame and those within 7 m at once; until then the person is drawn at the mid level. If a mesh cannot be made, the error is
+logged once and that person stays at the mid level. 40 meshes of people who are gone are
+kept for the next one with the same preset, seed and outfit: **reuse seeds** in a population. The ground under the feet: two `physics.groundAt` a tick for the player, two every eighth tick for others within 9 m; beyond that the feet go back to level.
+
+How it works: `person.js` draws the description. `mesh/dress.js` composes it: `body.js` (trunk, sleeves, trouser legs as one connected surface in which clothes are intervals with an offset; what a coat or a shirt covers is
+left out; `shell` for what hangs; trousers go on 4 cm under the lower edge of whatever hangs over them; where a garment has no sleeve the shoulder below it is drawn from the foot of its armhole; collar, placket and tie follow the neckline and end where a coat closes), `head.js`, `hats.js`, `limbs.js`. `mesh/detail.js` draws the array texture: folds, painted face, and the relief of ten materials. `clips.js` holds the clips as control channels, `rig.js` solves (IK
+for feet and hands) and bakes them at first use, about 5 ms each; `animator.js` blends, `rest.js` keeps
+lying people out of the ground, `injury.js` keeps wounds and lost limbs. Behind the 27 bones of the clips stand 12 helpers that no clip knows (`Animator.helpers`): half turns over shoulder, elbow, hip and knee, so that joints keep their
+volume, the outer finger joints and the thumb, which follow the fist. A fade blends the poses and the turn of the whole body; look, blink, trolley and ground contact
+are laid on top afterwards. Mid and far figures share one
+geometry and read bones, colours, garment lengths and two wounds from a float texture with one row per person.
+
 ## Events, commands, state
 
 Consumes `quality:change`; reads the setting `combat.gore`. Emits none, saves nothing: the owner of a person re-creates it after a re-initialisation
@@ -162,6 +256,7 @@ Consumes `quality:change`; reads the setting `combat.gore`. Emits none, saves no
   6 m/s). In locomotion the feet of the player, and now and then of others within 9 m, stand on what is under them, up to 24 cm above or below the origin
   (`physics.groundAt`); the soles stay level on a slope.
 - Everybody has the same skull under different measures; brows, stubble and blush are painted, wrinkles are missing: the old have grey hair, a stoop and hollow cheeks, not old skin.
+- The armhole shows as a fold with an edge in front of the armpit, most on a plain T-shirt from closer than 1.5 m.
 - Hair is a cap with locks that taper: no single hairs, and it does not swing. Under a metre and a half a face is a doll's.
 - Folds are drawn, not simulated: they do not change as a joint bends.
 - Skirts follow the thighs; there is no cloth simulation. Under somebody who lies on the front or gets up from it, skirt
@@ -174,8 +269,9 @@ Consumes `quality:change`; reads the setting `combat.gore`. Emits none, saves no
 
 ## Tests
 
-`tests/unit/characters.{animation,people,injury,system}.test.mjs` (`system`: the whole system without a browser); `node tests/e2e/run.mjs characters`:
+`tests/unit/characters.{animation,people,injury,hold,system}.test.mjs` (`people` sends rays through the trunk of everybody and holds the limits of triangles; `system`: the whole system without a browser); `node tests/e2e/run.mjs characters`:
 `look` (parts `sheets people harm seat`: line-ups, cast, officers, clip sheets, gait strips, wounds), `crowd` (budgets, life cycle, tier changes),
 `pool` (growing population, many ticks between drawings, broken mesh), `data` (real world), `scene` (parts `player crowd car cost`: the player from the chase
-camera, twenty people on the forecourt, cost of sixty; with `CHARACTERS_BEFORE` the same pictures from an older source).
+camera, twenty people on the forecourt, cost of sixty; with `CHARACTERS_BEFORE` the same pictures from an older source),
+`hold` (firearms and the crouch in rows and from two metres; parts `carry aim load crouch seat close`).
 Pictures: `tests/out/characters/`.

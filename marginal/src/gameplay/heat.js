@@ -271,6 +271,7 @@ export default function create(ctx) {
         if (started && isPolice(vehicle) && ctx.time.now - (vehicle.lastHitByPlayer ?? -99) < 12) { vehicle.body.translation(at); attack('policeWrecked', { x: at.x, z: at.z }); }
       });
       events.on('player:down', onDown);
+      events.on('player:enterVehicle', () => watch.begin());
       events.on('game:teleport', () => { watch.reset(); past.clear(); duty = null; });
       const { debug } = ctx;
       debug.register('heat.state', () => ({ level: machine.level, state: machine.state, bar: machine.bar, zone: machine.zone && { ...machine.zone }, mayhem: machine.mayhem, calls: reports.list.map((r) => ({ ...r })), owed: heat.owed }));

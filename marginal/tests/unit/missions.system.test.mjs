@@ -1,0 +1,64 @@
+/** The system on real physics, vehicles and player, on a plain: begin, fail, retry, pass, pay, save and go on. A document of a few lines stands in for the browser. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Group, MeshBasicMaterial } from 'three';
+import createEconomy from '../../src/gameplay/economy/index.js';
+import createMissions from '../../src/gameplay/missions/index.js';
+import { playerRig, provingGround } from '../lib/player-rig.mjs';
+
+const element = () => ({ style: {}, classList: { toggle() {}, add() {}, remove() {} }, append() {}, after() {}, remove() {}, setAttribute() {}, addEventListener() {}, querySelector: () => null, textContent: '' });
+globalThis.document ??= { createElement: element, head: element(), addEventListener() {}, removeEventListener() {} };
+
+const PLACES = { 'spawn.default': { x: 0, z: 0 }, far: { x: 0, z: -24 }, car: { x: 6, z: 0 }, 'venue.mare_store': { x: 40, z: 40 } };
+const DEMO = [{
+  id: 'regresso', number: 1, chapter: 1, after: [], pay: 100, picture: 'graca', police: false, start: { at: 'spawn.default', auto: true }, unlocks: ['safehouse'], vehicles: { van: { type: 'van_a', name: 'missions.car.van' } },
+  steps: [
+    { id: 'walk', do: 'go', to: 'far', by: 'foot', r: 4, checkpoint: { at: 'spawn.default' } },
+    { id: 'van', do: 'enter', vehicle: 'van', world: { heat: 2, traffic: 0.5 }, vehicles: { van: 'car' }, checkpoint: { at: 'spawn.default', vehicles: { van: 'car' } } },
+    { id: 'home', do: 'halt', vehicle: 'van', seconds: 1, checkpoint: { in: 'van', vehicles: { van: 'car' } }, begin: { crates: { do: 'care', vehicle: 'van', kind: 'cargo', label: 'missions.meter.cargo', fail: 'missions.fail.cargo' } } },
+  ],
+  bonus: [{ clause: 'crates', least: 0.9, money: 25, text: 'missions.bonus.whole' }],
+}, { id: 'carga', number: 2, chapter: 1, after: ['regresso'], pay: 10, start: { at: 'far' }, vehicles: {}, steps: [{ id: 'morning', do: 'wait', seconds: 0.5, checkpoint: { at: 'far' } }] }];
+
+async function rig(save) {
+  const ground = Object.create(await provingGround()); ground.anchor = (id) => (PLACES[id] ? { id, y: 0, heading: 0, ...PLACES[id] } : null);
+  const cards = []; const heat = { level: 0, floor: 0, clear() { this.level = 0; }, setFloor(n) { this.floor = n; } }; const police = { held: 0, suspend() { this.held++; return () => { this.held--; }; } }; let density = 1;
+  const ui = { notify() {}, setObjective(o) { this.card = o; }, setMarker(id, m) { (this.markers ??= new Map()).set(id, m); }, setRoute() {}, subtitle() {}, postcard: (o) => new Promise((ok) => { cards.push({ o, ok }); }), addPage: (id, p) => { ui.page = p; return { refresh() {}, remove() {} }; } };
+  const traffic = { density(k) { if (k !== undefined) density = k; return density; }, clearArea() {}, release() {} };
+  const r = await playerRig({ given: ground, systems: { ui, heat, police, traffic } }); const { ctx } = r; ctx.time.clock = 12; ctx.game.phase = 'title'; const saves = []; ctx.game.autosave = () => { saves.push(JSON.parse(JSON.stringify({ m: missions.serialize(), e: economy.serialize() }))); return true; };
+  // The vehicles were made without a scene and must not see this one.
+  const view = Object.create(ctx); Object.assign(view, { scene: new Group(), gfx: { litMaterial: () => new MeshBasicMaterial(), registerMaterial: (m) => m, fovFor: (a) => a }, uiRoot: element(), flags: { dev: false } }); ctx.input.push = () => () => {}; ctx.input.releaseLock = () => {}; view.i18n = { register() {} };
+  const economy = createEconomy(view); economy.init(); ctx.systems.economy = economy; const missions = createMissions(view, { missions: DEMO }); await missions.init(); ctx.systems.missions = missions; if (save) { economy.deserialize(save.e); missions.deserialize(save.m); }
+  const told = []; for (const t of ['start', 'step', 'checkpoint', 'fail', 'pass', 'leave']) ctx.events.on('mission:' + t, (e) => told.push([t, e]));
+  ctx.events.emit('game:ready', {}); const go = async (seconds, until = () => false) => { for (let t = 0; t < seconds; t += 0.1) { r.go(0.1, () => { missions.update(1 / 60); }); await null; await null; if (until()) return true; } return false; };
+  const play = async () => { ctx.game.phase = 'play'; ctx.events.emit('core:play', {}); return go(6, () => missions.current?.state === 'play'); };
+  return { ...r, missions, economy, ui, heat, police, cards, saves, told, go, play, density: () => density, async drive() { ctx.systems.player.enter(r.system.list.find((v) => v.missionKey === 'van'), { now: true }); await go(0.3); }, end() { missions.dispose(); r.end(); } };
+}
+
+test('a new game begins the story when it is played; every part of the way, the pay, and what is open then', async () => {
+  const r = await rig(); await r.go(1); assert.equal(r.missions.current, null, 'not behind the title'); assert.ok(await r.play()); assert.equal(r.missions.current.step, 'walk'); assert.equal(r.police.held, 1);
+  r.walk(0, -1); assert.ok(await r.go(12, () => r.missions.current?.step === 'van')); r.walk(0, 0, 0); assert.equal(r.heat.floor, 2); assert.equal(r.density(), 0.5); assert.equal(r.ui.card.title, 'missions.regresso.title');
+  await r.drive(); assert.equal(r.missions.current.step, 'home'); assert.ok(await r.go(3, () => !r.missions.current)); assert.deepEqual(r.missions.done, ['regresso']); assert.equal(r.economy.money, 125); assert.deepEqual(r.missions.unlocked, ['safehouse']);
+  assert.equal(r.police.held, 0); assert.equal(r.heat.floor, 0); assert.equal(r.density(), 1); assert.deepEqual(r.told.at(-1)[1], { id: 'regresso', seconds: r.told.at(-1)[1].seconds, money: 125, bonus: ['missions.bonus.whole'], unlocks: ['safehouse'] }); assert.equal(r.cards.at(-1).o.money, 125);
+  await r.go(0.5); assert.deepEqual(r.missions.waiting, ['carga']); assert.ok(r.ui.markers.get('mission.carga')); assert.ok(r.ui.markers.get('home')); assert.deepEqual(r.missions.log().map((l) => l.state), ['done', 'open']); assert.ok(r.saves.length >= 4);
+  // Once more: half the money, and it is not open twice.
+  void r.missions.start('carga'); assert.ok(await r.go(8, () => r.missions.done.length === 2)); assert.equal(r.economy.money, 135); assert.equal(r.ui.page.rows().some((q) => q.id === 'carga-again'), true); void r.missions.start('carga'); await r.go(8, () => r.economy.money > 135); assert.equal(r.economy.money, 140); r.end();
+});
+
+test('fails: the card, then again from the checkpoint; or leave, and it waits as before', async () => {
+  const r = await rig(); await r.play(); void r.missions.start('regresso', { step: 'home' }); assert.ok(await r.go(8, () => r.missions.current?.state === 'play')); assert.ok(r.player.vehicle);
+  r.ctx.events.emit('vehicle:impact', { vehicle: r.player.vehicle, impulse: r.player.vehicle.mass * 40, other: { kind: 'static' } }); r.missions.update(1 / 60); assert.equal(r.missions.current.state, 'play', 'one crash, however hard, is not the end'); r.cmd['missions.fail']('missions.fail.cargo'); assert.equal(r.missions.current.state, 'failed'); assert.equal(r.cards.at(-1).o.reason, 'missions.fail.cargo');
+  r.cards.at(-1).ok('retry'); assert.ok(await r.go(8, () => r.missions.current?.state === 'play')); assert.equal(r.missions.current.step, 'home'); r.cmd['missions.fail'](); r.cards.at(-1).ok('leave'); await r.go(0.5); assert.equal(r.missions.current, null); assert.equal(r.police.held, 0); assert.deepEqual(r.missions.waiting, ['regresso']); assert.equal(r.economy.money, 0); assert.ok(r.ui.markers.get('mission.regresso')); r.end();
+});
+
+test('in hospital the card waits until he is out of it', async () => { const r = await rig(); await r.play(); r.ctx.events.emit('player:down', {}); await r.go(0.3); assert.equal(r.missions.current.state, 'failed'); assert.equal(r.cards.length, 0); r.ctx.events.emit('player:respawn', {}); await r.go(0.2); assert.equal(r.cards.length, 1); r.end(); });
+
+test('a save under way goes on at the last checkpoint, in the vehicle; unknown versions are refused', async () => {
+  const a = await rig(); a.economy.add(7, 'test'); await a.play(); void a.missions.start('regresso', { step: 'home' }); await a.go(8, () => a.missions.current?.state === 'play'); const kept = a.saves.at(-1); a.end(); assert.equal(kept.m.now.step, 'home'); assert.ok(JSON.stringify(kept).length < 1200);
+  const b = await rig(kept); assert.equal(b.economy.money, 7); assert.ok(await b.play()); assert.equal(b.missions.current.step, 'home'); assert.equal(b.player.vehicle.missionKey, 'van'); assert.deepEqual(b.missions.serialize().now, kept.m.now); assert.throws(() => b.missions.deserialize({ v: 9 })); b.missions.deserialize({ v: 1, done: { nothing: {} }, now: { id: 'gone', step: 'x' } }); assert.deepEqual(b.missions.done, []); b.end();
+});
+
+test('wallet: adds, spends only what is there unless forced, tells everybody, is saved', () => {
+  const told = []; const ctx = { events: { emit: (t, e) => told.push([t, e]) } }; const w = createEconomy(ctx); assert.equal(w.add(120, 'mission'), 120); assert.equal(w.can(121), false); assert.equal(w.spend(200, 'car'), false); assert.equal(w.money, 120); assert.equal(w.spend(20, 'paint'), true); assert.equal(w.spend(500, { reason: 'fine', force: true }), false); assert.equal(w.money, 0);
+  assert.deepEqual(told.map(([, e]) => [e.money, e.delta, e.reason]), [[120, 120, 'mission'], [100, -20, 'paint'], [0, -100, 'fine']]); assert.throws(() => w.add(NaN), RangeError); assert.throws(() => w.spend(-1), RangeError); w.add(33); const v = createEconomy(ctx); v.deserialize(w.serialize()); assert.equal(v.money, 33); assert.throws(() => v.deserialize({ v: 2 }));
+});

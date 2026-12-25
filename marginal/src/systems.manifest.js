@@ -4,5 +4,6 @@
  * houses, sea and trees, and writes the same channels of the tile mask.
  */
 export const MANIFEST = [
-  'physics', 'freedrive', 'environment', 'post', 'terrain', 'ocean', 'buildings', 'flora', 'vehicles', 'characters', 'streets', 'player', 'traffic', 'audio', 'radio',
+  'physics', 'freedrive', 'environment', 'post', 'terrain', 'ocean', 'buildings', 'flora', 'vehicles', 'characters', 'streets', 'player', 'traffic', 'peds', 'audio',
+  'ui', 'heat', 'police', 'combat', 'radio',
 ];

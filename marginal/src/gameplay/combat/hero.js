@@ -7,12 +7,16 @@ import { BIT } from './hud.js';
 import { RAD, bearing, chooseTarget, clamp, inArc, nextTarget, spreadOf, wrap } from './rules.js';
 
 const share = (rate, dt) => 1 - Math.exp(-rate * dt);
+const LOOK = {}; const EYE = { x: 0, z: 0, yaw: 0 }; const WAY = { x: 0, y: 0, z: 0 }; const FROM = { x: 0, y: 0, z: 0 }; const CONE = { bloom: 0, speed: 0, settled: 1 }; const SIGHT = { x: 0, y: 0, gap: 0, threat: false, held: false };      // made once: he aims every frame
 
 export class Hero {
   /** @param {object} sys what `index.js` shares: `ctx combat player() marks() clear(from, mark) loose(actor, arm, direction, spread) aimPoint() blow(def, n, shove) tell() hud` */
   constructor(sys) {
     this.sys = sys; this.raise = 0; this.keep = 0; this.lock = null; this.free = false; this.aimOn = false; this.trigger = 0; this.heldFor = 0; this.next = 0; this.waited = 0;
     this.kickX = this.kickY = 0; this.t = 0; this.swing = null; this.string = 0; this.sinceBlow = 9; this.gesture = { dx: 0, dy: 0, t: 0, since: 0 }; this.driving = false; this.wheelFire = false; this.dry = 0; this.held = false; this.point = null;
+    this.steady = false; this.late = 0; this.tapped = false; this.glance = 0; this.blind = false; this.unseen = 0; this.lost = false; this.watched = null;
+    /** The way he fires from the wheel, while `keep` lasts. */
+    this.way = WAY;
   }
 
   get assisted() { const { ctx } = this.sys; return ctx.input.device !== 'kbm' && ctx.config.get('combat.assist', true) !== false; }
@@ -35,8 +39,11 @@ export class Hero {
 
   /** The hands are empty again, or somebody else has the controls. */
   rest() {
-    const { input } = this.sys.ctx; input.release?.('Touch:aim'); this.virtual = false; this.raise = 0; this.keep = 0; this.lock = null; this.trigger = 0; this.kickX = this.kickY = 0; this.wheelFire = false;
+    const { input } = this.sys.ctx; input.release?.('Touch:aim'); this.virtual = false; this.raise = 0; this.keep = 0; this.lock = null; this.trigger = 0; this.kickX = this.kickY = 0; this.wheelFire = this.tapped = this.steady = this.blind = this.lost = false; this.watched = null;
   }
+
+  /** The button for fire at the wheel; a tap between two frames counts, too. */
+  press(on) { this.wheelFire = on; if (on) this.tapped = true; }
 
   /** The thumb on the fire button has moved. */
   drag(dx, dy, now) {
@@ -50,7 +57,7 @@ export class Hero {
 
   lift() { this.free = false; this.gesture.t = -9; }
 
-  flick(dir) { const { x, z } = this.sys.player().position; const a = this.sys.player().aim(); this.lock = nextTarget(this.sys.threats(), this.lock, { x, z, yaw: a.yaw }, dir, this.sys.clear); }
+  flick(dir) { const { x, z } = this.sys.player().position; const a = this.sys.player().aim(LOOK); this.lock = nextTarget(this.sys.threats(), this.lock, { x, z, yaw: a.yaw }, dir, this.sys.clear); }
 
   update(dt) {
     const { ctx, combat, hud } = this.sys; const { input } = ctx; const p = this.sys.player();
@@ -72,7 +79,8 @@ export class Hero {
   hold(dt, p, arm) {
     const { ctx, hud } = this.sys; const { input } = ctx; const { def } = arm;
     const fire = input.down('attack'); const press = input.pressed('attack'); const could = p.phase === 'ground';
-    if (press) { this.trigger = 0.5; this.keep = AIM.linger; } else this.trigger = Math.max(0, this.trigger - dt);
+    // A tap waits until the weapon is up and lies on its target, then half a second more for the hammer.
+    if (press) { this.trigger = 0.5; this.late = 0; this.keep = AIM.linger; } else if (this.trigger > 0 && (this.steady || !could || (this.late += dt) > AIM.late)) this.trigger = Math.max(0, this.trigger - dt);
     this.heldFor = fire ? this.heldFor + dt : 0; if (fire) this.keep = AIM.linger; else if (this.trigger <= 0) this.keep = Math.max(0, this.keep - dt);
     const wish = could && (this.keep > 0 || this.aimOn); if (wish) input.press?.('Touch:aim'); else if (this.virtual) input.release?.('Touch:aim');
     this.virtual = wish;
@@ -80,14 +88,15 @@ export class Hero {
     // ---- whom he holds
     if (this.assisted) {
       const begins = (p.aiming && was === 0) || (press && !this.lock);
-      if (begins && !this.free) { const { x, z } = p.position; this.lock = chooseTarget(this.sys.threats(), { x, z, yaw: p.aim().yaw }, this.sys.clear); this.waited = 0; }
+      if (begins && !this.free) { this.lock = this.choose(p); this.waited = 0; }
     } else this.lock = null;
     if (!p.aiming && this.raise === 0 && was > 0) this.lock = null;
-    if (this.lock) { const m = this.sys.fresh(this.lock); if (!m || Math.hypot(m.x - p.position.x, m.z - p.position.z) > AIM.range * 1.15) this.lock = p.aiming ? chooseTarget(this.sys.threats(), { ...at(p), yaw: p.aim().yaw }, this.sys.clear) : null; else this.lock = m; }
+    if (this.lock) { const m = this.sys.fresh(this.lock); if (!m || Math.hypot(m.x - p.position.x, m.z - p.position.z) > AIM.range * 1.15) this.lock = p.aiming ? this.choose(p) : null; else this.lock = m; }
+    this.watch(dt, p, fire, press);
     // ---- the view
     let lx = this.lookX ?? 0; let ly = this.lookY ?? 0; this.lookX = this.lookY = 0; let off = 0;
     if (this.lock && p.aiming) {
-      const a = p.aim(); const m = this.lock; const dx = m.x - a.origin.x; const dz = m.z - a.origin.z; const y = m.y + m.height * (m.heavy ? 0.55 : 0.68); const ex = wrap(bearing(dx, dz) - a.yaw); const ey = Math.atan2(y - a.origin.y, Math.hypot(dx, dz)) - a.pitch;
+      const a = p.aim(LOOK); const m = this.lock; const dx = m.x - a.origin.x; const dz = m.z - a.origin.z; const y = m.y + m.height * (m.heavy ? 0.55 : 0.68); const ex = wrap(bearing(dx, dz) - a.yaw); const ey = Math.atan2(y - a.origin.y, Math.hypot(dx, dz)) - a.pitch;
       const k = share(AIM.turn, dt); lx += ex * k; ly += ey * k; off = Math.hypot(ex, ey); this.waited += dt;
       this.kickX = this.kickY = 0;
     } else if (p.aiming) {
@@ -96,15 +105,35 @@ export class Hero {
     }
     if (lx || ly) input.addLook?.(lx, ly);
     // ---- the trigger
-    const wants = def.auto ? fire : this.trigger > 0 || (fire && this.heldFor > (def.held ?? def.every));
-    const settled = this.raise >= AIM.raise && (!this.lock || off < 0.045 || this.waited > 0.6);
-    const spread = spreadOf(def, { bloom: arm.bloom, speed: p.speed, settled: this.raise / 0.45 }) * (p.crouching ? 0.75 : 1);
+    const wants = this.lost || (this.blind && this.lock) ? false : def.auto ? fire || this.trigger > 0 : this.trigger > 0 || (fire && this.heldFor > (def.held ?? def.every));
+    const settled = this.raise >= AIM.raise && (!this.lock || off < 0.045 || this.waited > 0.6); this.steady = p.aiming && settled && !this.blind;
+    CONE.bloom = arm.bloom; CONE.speed = p.speed; CONE.settled = this.raise / 0.45; const spread = spreadOf(def, CONE) * (p.crouching ? 0.75 : 1);
     this.point = p.aiming ? this.sys.aimPoint() : null;
     this.next = Math.max(0, this.next - dt);
     if (wants && p.aiming && settled) this.pull(p, arm, spread);
     else if (wants && arm.dry && could) this.click(p, arm);
-    if (this.point && hud) { const { gfx } = ctx; const h = gfx?.height ?? 720; hud.aimAt({ x: (gfx?.width ?? 1280) / 2, y: h / 2, gap: clamp((Math.tan(spread * RAD) / Math.tan((ctx.camera.fov * RAD) / 2)) * (h / 2), 4, 90), threat: Boolean(this.lock || this.point.mark?.threat), held: Boolean(this.lock) }); } else hud?.aimAt(null);
+    if (this.point && hud) { const { gfx } = ctx; const h = gfx?.height ?? 720; SIGHT.x = (gfx?.width ?? 1280) / 2; SIGHT.y = h / 2; SIGHT.gap = clamp((Math.tan(spread * RAD) / Math.tan((ctx.camera.fov * RAD) / 2)) * (h / 2), 4, 90); SIGHT.threat = Boolean(this.lock || this.point.mark?.threat); SIGHT.held = Boolean(this.lock); hud.aimAt(SIGHT); } else hud?.aimAt(null);
     this.sys.threaten(dt, p, this.point?.mark);
+  }
+
+  /** The nearest threat before him to whom the line is free. */
+  choose(p) { EYE.x = p.position.x; EYE.z = p.position.z; EYE.yaw = p.aim(LOOK).yaw; return chooseTarget(this.sys.threats(), EYE, this.sys.clear); }
+
+  /**
+   * Who goes behind a wall is let go of: a few looks a second; for as long as he is hidden no round is wasted on the wall. Then the next one in the open; with nobody there
+   * the weapon waits (`lost`) until somebody shows himself, or the button is pressed anew, which fires where he looks.
+   */
+  watch(dt, p, fire, press) {
+    if (!this.assisted || press || !fire || this.free) this.lost = false;
+    const who = this.lock?.entity ?? null;
+    if (who !== this.watched) { this.watched = who; this.blind = false; this.unseen = 0; this.glance = AIM.look; if (this.lock) this.lost = false; }
+    if (!p.aiming || !(this.lock || this.lost)) return;
+    this.glance -= dt; if (this.blind) this.unseen += dt;
+    if (this.glance <= 0) {
+      this.glance = AIM.look;
+      if (this.lost) { this.lock = this.choose(p); this.waited = 0; } else { this.blind = !this.sys.clear(this.lock); if (!this.blind) this.unseen = 0; }
+    }
+    if (this.blind && this.unseen >= AIM.blind) { this.lock = this.choose(p); this.waited = 0; this.lost = !this.lock && fire; this.blind = false; this.unseen = 0; }
   }
 
   pull(p, arm, spread) {
@@ -159,18 +188,18 @@ export class Hero {
   wheel(dt, p) {
     const { ctx, hud } = this.sys; const arm = this.driveArm(); const v = p.vehicle;
     if (!arm || !v) { hud?.aimAt(null); return; }
-    const { def } = arm; const fire = this.wheelFire || ctx.input.down('attack'); const press = fire && !this.held; this.held = fire;
+    const { def } = arm; const fire = this.wheelFire || ctx.input.down('attack'); const press = (fire && !this.held) || this.tapped; this.held = fire; this.tapped = false;
     if (press) this.trigger = 0.4; else this.trigger = Math.max(0, this.trigger - dt);
     this.heldFor = fire ? this.heldFor + dt : 0; this.next = Math.max(0, this.next - dt);
     this.keep = fire ? 1.2 : Math.max(0, this.keep - dt);
     if (this.keep <= 0) { hud?.aimAt(null); this.lock = null; return; }
-    const { x, z } = p.position; const yaw = p.aim().yaw; const { heading } = p; const ok = (m) => inArc(heading, bearing(m.x - x, m.z - z)) && this.sys.clear(m);
+    const { x, z } = p.position; const { yaw } = p.aim(LOOK); const { heading } = p; const ok = (m) => inArc(heading, bearing(m.x - x, m.z - z)) && this.sys.clear(m);
     this.lock = this.lock && this.sys.fresh(this.lock); if (this.lock && !ok(this.lock)) this.lock = null;
     if (!this.lock) this.lock = this.assisted ? chooseTarget(this.sys.threats(), { x, z, yaw: heading, cone: AIM.driveArc, range: AIM.driveRange }, ok) : chooseTarget(this.sys.threats(), { x, z, yaw, cone: AIM.driveCone, range: AIM.driveRange }, ok);
-    const o = this.sys.eyes(p, this.lock ? bearing(this.lock.x - x, this.lock.z - z) : yaw); let d;
-    if (this.lock) { const m = this.lock; const dx = m.x - o.x; const dy = m.y + m.height * (m.heavy ? 0.6 : 0.66) - o.y; const dz = m.z - o.z; const l = Math.hypot(dx, dy, dz) || 1; d = { x: dx / l, y: dy / l, z: dz / l }; } else { const a = heading + clamp(wrap(yaw - heading), -AIM.driveArc, AIM.driveArc); d = { x: Math.sin(a), y: 0.004, z: -Math.cos(a) }; }
+    const o = this.sys.eyes(p, this.lock ? bearing(this.lock.x - x, this.lock.z - z) : yaw, FROM); const d = WAY;
+    if (this.lock) { const m = this.lock; const dx = m.x - o.x; const dy = m.y + m.height * (m.heavy ? 0.6 : 0.66) - o.y; const dz = m.z - o.z; const l = Math.hypot(dx, dy, dz) || 1; d.x = dx / l; d.y = dy / l; d.z = dz / l; } else { const a = heading + clamp(wrap(yaw - heading), -AIM.driveArc, AIM.driveArc); d.x = Math.sin(a); d.y = 0.004; d.z = -Math.cos(a); }
     const spread = spreadOf(def, { bloom: arm.bloom, speed: Math.min(3, Math.abs(p.speed) * 0.15) });
-    if ((def.auto ? fire : this.trigger > 0 || (fire && this.next <= 0)) && (arm.dry || arm.ready)) { if (arm.dry) this.click(p, arm); else { this.trigger = 0; this.next = def.held ?? def.every; this.sys.loose(p, arm, d, spread); } }
+    if ((this.trigger > 0 || (fire && (def.auto || this.next <= 0))) && (arm.dry || arm.ready)) { if (arm.dry) this.click(p, arm); else { this.trigger = 0; this.next = def.held ?? def.every; this.sys.loose(p, arm, d, spread); } }
     if (hud) hud.aimAt(this.sys.onScreen(o.x + d.x * 22, o.y + d.y * 22, o.z + d.z * 22, this.lock, spread));
   }
 
@@ -189,4 +218,3 @@ export class Hero {
     hud.arrange(context, show, set);
   }
 }
-const at = (p) => ({ x: p.position.x, z: p.position.z });

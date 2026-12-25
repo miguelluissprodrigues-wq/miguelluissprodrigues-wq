@@ -13,6 +13,8 @@ const STEP = [16, 28];                              // metres between two cross-
 const MOVE = 25;                                    // metres of the camera, or frames, before the choice is made again
 const FRAMES = 30;
 const NONE = 30000;
+const ROUND = 6;                                    // a thousand small pieces that never change: no room between them
+const ALONG = 320;                                  // metres, in hundredths of a 16-bit number
 
 /** Metres along an edge at which it gets a cross-section: every corner of its line, and more on long straights. */
 function sections(e, edge, step) {
@@ -72,16 +74,22 @@ export function* roadPieces(world, worst = RANK) {
       row[k].rx = -(b.cz - a.cz) / l;
       row[k].rz = (b.cx - a.cx) / l;
     }
+    // Neighbouring stretches share their cross-section, as long as they lie in one quadrant and the metres along fit their number.
+    let last = null;
+    let from = 0;
     for (let k = 0; k + 1 < row.length; k++) {
       const [a, b] = [row[k], row[k + 1]];
       const w = writerAt((a.cx + b.cx) / 2, (a.cz + b.cz) / 2);
-      const n = w.n;
-      for (const c of [a, b]) {
+      const goesOn = w === last && b.s - from < ALONG;
+      const n = goesOn ? w.n - 2 : w.n;
+      if (!goesOn) from = a.s - (a.s % 24);
+      last = w;
+      for (const c of goesOn ? [b] : [a, b]) {
         const y = [-wide, wide].map((o) => roads.heightAlong(edge, c.s, o));
         const clear = Math.min(200, start + c.s, stop + length - c.s);
         [-wide, wide].forEach((o, side) => {
           w.raw(c.cx + c.rx * o, y[side] + 0.02, c.cz + c.rz * o, [0, 127, 0, 0],
-            [Math.round(o * 1000), Math.round(wide * 1000), Math.round(middle * 1000), Math.round(((c.s - a.s + (a.s % 24)) * 100))],
+            [Math.round(o * 1000), Math.round(wide * 1000), Math.round(middle * 1000), Math.round((c.s - from) * 100)],
             [Math.round(clear), lined ? lanes : 0, Math.min(255, Math.round(lane * 25)), cls.rank]);
         });
       }
@@ -121,7 +129,7 @@ export class FarRoads {
   }
 
   _batch(name, pieces, vertices, indices) {
-    const batch = new Batch(name, this.material, { pieces, vertices, indices });
+    const batch = new Batch(name, this.material, { pieces, vertices, indices, round: ROUND });
     batch.mesh.renderOrder = this.ctx.gfx.layers.TERRAIN - 1;
     return batch;
   }
@@ -136,7 +144,7 @@ export class FarRoads {
     const writers = yield* roadPieces(this.ctx.world, this.ctx.config?.quality === 'low' ? LINED : RANK);
     if (this.gone || !writers.size) return;
     const sum = (f) => { let n = 0; for (const w of writers.values()) n += f(w); return n; };
-    const batch = this._batch('streets.roads', writers.size, sum((w) => Math.ceil(w.n / 256) * 256), sum((w) => Math.ceil(w.indices.length / 512) * 512));
+    const batch = this._batch('streets.roads', writers.size, sum((w) => Math.ceil(w.n / ROUND) * ROUND), sum((w) => Math.ceil(w.indices.length / (2 * ROUND)) * 2 * ROUND));
     batch.mesh.visible = false;
     const half = this.ctx.world.tileSize / 2;
     const pieces = [];

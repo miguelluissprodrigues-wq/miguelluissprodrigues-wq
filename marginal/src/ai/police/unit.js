@@ -256,7 +256,15 @@ export class Unit {
     this.read();
     const r = 9 + Math.max(0, this.v) * 0.6;
     this.firm = !this.vehicle.frozen && this.sys.solidAt(this.x + Math.sin(this.heading) * r, this.z - Math.cos(this.heading) * r);
+    // Come to a stand on rails (sent ahead over ground that was not solid yet) and now it is: a real vehicle again. Rails push, nothing pushes them: whoever ran into one was flung away.
+    if (this.vehicle.mode === 'rails' && this.driver?.order === 'idle' && this.solid()) this.vehicle.setRails(false);
     this.still = Math.abs(this.v) < 1 ? this.still + h : 0;
+  }
+
+  /** Solid ground under all of it? */
+  solid() {
+    const { sys } = this; const s = Math.sin(this.heading) * 4; const c = Math.cos(this.heading) * 4;
+    return sys.solidAt(this.x, this.z) && sys.solidAt(this.x + s, this.z - c) && sys.solidAt(this.x - s, this.z + c);
   }
 
   /** Where somebody stands who gets out at a seat. */

@@ -10,7 +10,7 @@
 /** Cloth patterns, drawn by the fragment shader from `uv` in metres. */
 export const PATTERNS = { plain: 0, stripe: 1, pinstripe: 2, check: 3, dots: 4, floral: 5, reflect: 6 };
 /** Layers of the detail texture (`mesh/detail.js`); 0 is the relief of the folds and means "no layer" on a vertex. */
-export const LAYERS = { none: 0, face: 1, jersey: 2, poplin: 3, denim: 4, wool: 5, nylon: 6, leather: 7, knit: 8, skin: 9, hair: 10, webbing: 11 };
+export const LAYERS = { none: 0, face: 1, jersey: 2, poplin: 3, denim: 4, wool: 5, nylon: 6, leather: 7, knit: 8, skin: 9, hair: 10, webbing: 11, relief: 12, eye: 13 };
 /** `uv` is stored in steps of 1 / UV_STEP metres. */
 export const UV_STEP = 4000;
 

@@ -47,15 +47,27 @@ export class EventBus {
   emit(type, payload) {
     const list = this._handlers.get(type);
     if (!list) return;
-    for (let i = 0; i < list.length; i++) {
-      const entry = list[i];
-      if (entry.removed) continue;
-      try {
-        entry.fn(payload);
-      } catch (error) {
-        if (!this.onError) throw error;
-        this.onError(error, type, entry.owner);
-      }
+    for (let i = 0; i < list.length; i++) this._call(list[i], type, payload);
+  }
+
+  /**
+   * The same event in pieces, for work that would be too long in one frame: a function for every handler there is now, in their order, to be
+   * called one after the other. A handler that is gone by then is not called.
+   * @param {string} type @param {any} payload
+   * @param {(owner: string|null) => boolean} [accept] whose handlers are among them; default all
+   * @returns {(() => void)[]}
+   */
+  turns(type, payload, accept = () => true) {
+    return (this._handlers.get(type) || []).filter((entry) => accept(entry.owner)).map((entry) => () => this._call(entry, type, payload));
+  }
+
+  _call(entry, type, payload) {
+    if (entry.removed) return;
+    try {
+      entry.fn(payload);
+    } catch (error) {
+      if (!this.onError) throw error;
+      this.onError(error, type, entry.owner);
     }
   }
 

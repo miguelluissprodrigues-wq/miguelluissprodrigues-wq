@@ -8,7 +8,7 @@ import { VERBS } from './verbs.js';
 
 const COMMON = ['id', 'do', 'text', 'say', 'vehicles', 'drivers', 'actors', 'gone', 'begin', 'end', 'checkpoint', 'world', 'hints', 'next', 'quiet', 'caption', 'keep'];
 const WEATHER = ['clear', 'cloudy', 'overcast', 'fog', 'rain'];
-const SPOT = { anchor: 'anchor', kerb: 'anchor', lane: 'anchor', shore: 'anchor', behind: 'number', right: 'number', ahead: 'number', face: 'number', reach: 'number', r: 'number', loose: 'boolean' };
+const SPOT = { anchor: 'anchor', kerb: 'anchor', lane: 'anchor', toward: 'anchor', shore: 'anchor', behind: 'number', right: 'number', ahead: 'number', face: 'number', reach: 'number', r: 'number', loose: 'boolean' };
 const own = (o, k) => Boolean(o) && Object.hasOwn(o, k);
 
 /** Flat keys of nested strings. */
@@ -40,10 +40,10 @@ export function validate(missions, env) {
     const vehicle = (k) => { if (!own(m.vehicles, k)) bad(`no such vehicle: ${k}`); };
     const actor = (a) => { if (!own(env.cast, a)) bad(`nobody of the cast: ${a}`); };
     const put = (p) => { if (!p || typeof p !== 'object') { bad('no place to begin again'); return; } if (p.at) spot(p.at); else if (!p.in) bad('begins again nowhere'); for (const [k, s] of Object.entries(p.vehicles ?? {})) { vehicle(k); spot(s); } if (p.in && !own(p.vehicles, p.in)) bad(`begins again in ${p.in}, which is not put there`); world(p); };
-    const world = (w) => { if (w.time !== undefined && !(w.time >= 0 && w.time < 24)) bad(`time ${w.time}`); if (w.weather !== undefined && !WEATHER.includes(w.weather)) bad(`weather ${w.weather}`); };
+    const world = (w) => { if (w.time !== undefined && !(w.time >= 0 && w.time < 24)) bad(`time ${w.time}`); if (w.weather !== undefined && !WEATHER.includes(w.weather)) bad(`weather ${w.weather}`); if (w.heat !== undefined && !(w.heat >= 0 && w.heat <= 5)) bad(`heat ${w.heat}`); if (w.traffic !== undefined && !(w.traffic >= 0 && w.traffic <= 4)) bad(`traffic ${w.traffic}`); };
     const kinds = {
       spot, vehicle, driver: vehicle, actor, text, line: lines, lines, put,
-      spots: (l) => l.forEach(spot), drivers: (l) => l.forEach(vehicle),
+      steps: (l) => { for (const id of l) if (!m.steps.some((q) => q.id === id)) bad(`leads to no step: ${id}`); }, spots: (l) => l.forEach(spot), drivers: (l) => l.forEach(vehicle),
       number: (v) => { if (!Number.isFinite(v)) bad(`no number: ${v}`); }, boolean: (v) => { if (typeof v !== 'boolean') bad(`neither true nor false: ${v}`); },
       by: (v) => { if (!['foot', 'any'].includes(v)) bad(`by ${v}`); }, care: (v) => { if (!own(CARE, v)) bad(`no such care: ${v}`); }, item: (v) => { if (!['crate', 'folder'].includes(v)) bad(`no such thing: ${v}`); }, flag: (v) => { if (!/^[a-z][\w-]*$/i.test(v)) bad(`not a flag: ${v}`); },
       guards: (l) => l.forEach((g) => { (g.route ?? []).forEach(spot); if (!(g.route?.length > 0) || !(g.range > 0) || !(g.angle > 0)) bad('a guard needs route, range and angle'); }),
@@ -82,7 +82,7 @@ export function validate(missions, env) {
       for (const [k, d] of Object.entries(s.drivers ?? {})) { vehicle(k); spot(d.at); }
       for (const [k, a] of Object.entries(s.actors ?? {})) { actor(k); if (a.in) vehicle(a.in); else spot(a.at); }
       for (const k of s.gone ?? []) actor(k);
-      for (const c of Object.values(s.begin ?? {})) { if (!own(CLAUSES, c.do)) bad(`no such clause: ${c.do}`); else args(c, CLAUSES[c.do].args, ['least']); }
+      for (const c of Object.values(s.begin ?? {})) { if (!own(CLAUSES, c.do)) bad(`no such clause: ${c.do}`); else args(c, CLAUSES[c.do].args); }
       if (s.next && s.next !== 'end' && !m.steps.some((q) => q.id === s.next)) bad(`leads to no step: ${s.next}`);
     }
     if (m.steps.some((s) => !own(VERBS, s.do))) continue;

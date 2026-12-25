@@ -5,6 +5,7 @@ import { PRESETS } from '../../src/content/characters.js';
 import {
   HOURS, SPOTS, SPOT_KINDS, WALKERS, WEATHER, curve, draw, groupSize, occupancy, presetWeights, spotPresets, targets, walkSpeed, walkers, weatherFactor,
 } from '../../src/ai/peds/population.js';
+import { TIERS, tierOf } from '../../src/ai/peds/tiers.js';
 
 const CLEAR = { kind: 'clear', rain: 0 }; const RAIN = { kind: 'rain', rain: 0.8 };
 
@@ -54,4 +55,14 @@ test('targets stay under the cap', () => {
   for (const [a, b] of [[500, 20], [20, 500], [300, 300], [0, 900], [900, 0]]) { const t = targets(a, b, 80); assert.ok(t.walk + t.spot <= 81, JSON.stringify(t)); assert.ok(t.walk <= a && t.spot <= b); }
   assert.ok(targets(300, 900, 80).spot <= 57); assert.ok(targets(5, 900, 80).spot >= 70, 'a beach with few walkers is full of towels');
   assert.equal(SPOTS.towel.hours, 'beach');
+  // Rain takes its share of the people one would see, not of the crowd the table asks for.
+  const sum = (t) => t.walk + t.spot; const fair = { walk: 300, spot: 100 }; assert.equal(sum(targets(300, 100, 80, 1, 0.7, fair)), 80); assert.ok(sum(targets(30, 0, 80, 1, 0.7, fair)) <= 8); assert.equal(sum(targets(3, 0, 80, 1, 0.7, { walk: 30, spot: 0 })), 3, 'under the cap the table holds');
+});
+
+test('tiers: a phone has fewer, and the knob of the pace keeper sheds people', () => {
+  for (const q of Object.keys(TIERS)) {
+    const a = tierOf({ quality: q }); const b = tierOf({ quality: q, phone: true }); assert.ok(b.cap < a.cap && b.steered <= 1 && b.radius <= a.radius, q); assert.ok(a.hidden < a.radius && b.hidden < b.radius);
+    assert.ok(tierOf({ quality: q }, 1).cap < a.cap && tierOf({ quality: q }, 2).cap < tierOf({ quality: q }, 1).cap && tierOf({ quality: q }, 1).steered === 0);
+  }
+  assert.equal(TIERS.high.cap, 80, 'DESIGN A.8'); assert.ok(TIERS.ultra.steered <= 8);
 });

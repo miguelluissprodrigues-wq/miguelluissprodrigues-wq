@@ -109,6 +109,7 @@ export default function create(ctx) {
   /** `normal` of the event points out of the vehicle it is about. */
   function report(vehicle, other, impulse, point, normal, sign) {
     if (!(vehicle instanceof Vehicle) || !vehicle.alive || impulse < 2 * vehicle.mass * G * H) return;
+    if (other.entity instanceof Vehicle && !other.entity.alive) return;             // taken away in this very tick: it has no body any more
     const n = normal && { x: normal.x * sign, y: normal.y * sign, z: normal.z * sign };
     vehicle.hit(impulse, point, n);
     ctx.events.emit('vehicle:impact', { vehicle, other, impulse, point, normal: n });

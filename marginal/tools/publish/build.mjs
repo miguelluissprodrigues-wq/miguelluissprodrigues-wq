@@ -2,7 +2,7 @@
  * Builds the package of the published page: `npm run dist`, or
  *   node tools/publish/build.mjs [--out <directory>]        default: dist/
  *
- * `index.html`, the two boot scripts, the code as `src/app.js`, a copy of `data/`, and
+ * `index.html` with the hash of the code on its root element, the two boot scripts, the code as `src/app.js`, a copy of `data/`, and
  * `publish.json`, the list of all of them. Fails, and leaves no package, when the audit
  * (audit.mjs) finds a problem. See docs/systems/publish.md.
  */
@@ -21,6 +21,17 @@ const ENTRY = "'src/main.js'";
 function bootScript(text) {
   if (text.split(ENTRY).length !== 2) throw new Error(`src/boot/start.js must contain ${ENTRY} exactly once`);
   return text.replace(ENTRY, "'src/app.js'");
+}
+
+/**
+ * The page says which build it is: `data-build` on its root element, a hash of the bundle. In a sandboxed frame the game cannot tell
+ * by itself that its code has changed; `buildOf` in src/core/gfx/pace.js reads this.
+ */
+function stamped(html, hash) {
+  const root = /<html\b([^>]*)>/;
+  const found = html.match(root);
+  if (!found || /\bdata-build\b/.test(found[1])) throw new Error('index.html must have a root element without data-build');
+  return html.replace(root, `<html$1 data-build="${hash}">`);
 }
 
 /** Empty the way for the package, but never a directory that is not one. */
@@ -45,11 +56,13 @@ export async function build({ root = REPO, out = join(root, 'dist') } = {}) {
   const tmp = `${out}.tmp-${process.pid}`;
   try {
     await mkdir(join(tmp, 'src/boot'), { recursive: true });
-    await cp(join(root, 'index.html'), join(tmp, 'index.html'));
     await cp(join(root, 'src/boot/importmap.js'), join(tmp, 'src/boot/importmap.js'));
     await writeFile(join(tmp, 'src/boot/start.js'), bootScript(await readFile(join(root, 'src/boot/start.js'), 'utf8')));
     const code = await bundle({ root });
     for (const { as, bytes } of code.files) await writeFile(join(tmp, as), bytes);
+    const hash = createHash('sha256');
+    for (const { bytes } of code.files) hash.update(bytes);
+    await writeFile(join(tmp, 'index.html'), stamped(await readFile(join(root, 'index.html'), 'utf8'), hash.digest('hex').slice(0, 16)));
     // Links stay links, so that the audit sees them.
     await cp(join(root, 'data'), join(tmp, 'data'), { recursive: true, verbatimSymlinks: true });
 

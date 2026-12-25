@@ -1,8 +1,10 @@
 /** The system without a browser: people, levels, harm, pieces, knobs, and that everything is given back. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PerspectiveCamera, Scene, Vector3 } from 'three';
+import { Object3D, PerspectiveCamera, Scene, ShaderLib, Vector3 } from 'three';
 import create from '../../src/characters/index.js';
+import { LIMBS } from '../../src/characters/injury.js';
+import { B, BONE_COUNT } from '../../src/characters/skeleton.js';
 import { extendMaterial, litMaterial } from '../../src/core/gfx/materials.js';
 import { JobScheduler } from '../../src/core/scheduler.js';
 
@@ -41,6 +43,55 @@ test('a hit: a wound in the bone texture, dry later; an arm that hangs; a limb t
   assert.ok(w.system.root.children.filter((o) => o.name === 'characters.piece').length <= 4, 'old pieces go');
   c.heal(); frame(w); assert.equal(c.bones[7], 0); assert.equal(c.anim.cuts, null);
   assert.deepEqual(w.errors, []); w.system.dispose();
+});
+
+test('a cut has a direction and is told to the shader, on the body and on the piece; everybody else has none', async () => {
+  const w = await start('high'); const c = w.system.create({ seed: 1, preset: 'guard' }); const other = w.system.create({ seed: 2 }); other.object3D.position.x = 1; frame(w, 4);
+  const cut = (d) => { const list = []; for (let b = 0; b < BONE_COUNT; b++) { const o = b * 16; const m = [0, 1, 2, 4, 5, 6, 8, 9, 10].reduce((s, i) => s + d[o + i] ** 2, 0); if (d[o + 15] === 0) { assert.equal(m, 0); list.push([b, Math.hypot(d[o + 3], d[o + 7], d[o + 11])]); } else assert.equal(d[o + 15], 1); } return list; };
+  const piece = c.sever('thighL'); frame(w); const on = cut(c.bones);
+  assert.deepEqual(on.map((x) => x[0]).sort((a, b) => a - b), [...LIMBS.thighL.index].sort((a, b) => a - b)); for (const [, l] of on) assert.ok(Math.abs(l - 1) < 1e-5);
+  const p = cut(piece.object3D.children[0].skeleton.boneTexture.image.data); assert.equal(p.length, BONE_COUNT - LIMBS.thighL.index.length); for (const [b, l] of p) if (b) assert.ok(Math.abs(l - 1) < 1e-5);
+  assert.equal(cut(other.bones).length, 0); c.heal(); frame(w); assert.equal(cut(c.bones).length, 0); w.system.dispose();
+});
+
+test('what a lost hand held is out of sight, the trolley stands, the stick is gone; healed, all is back', async () => {
+  const w = await start('high'); const { system } = w; const lady = system.create({ preset: 'donaAmelia' }); const man = system.create({ preset: 'casual', outfit: { items: ['stick'] } }); man.object3D.position.x = 1;
+  const gun = new Object3D(); const anchor = man.attach(gun, 'handR'); const left = man.attach(new Object3D(), 'handL'); frame(w, 40); assert.ok(anchor.visible); assert.ok(man.anim.propScale > 0.2);
+  man.sever('foreR'); lady.sever('armR'); assert.equal(anchor.visible, false); frame(w, 40);
+  assert.equal(anchor.visible, false); assert.equal(left.visible, true); assert.equal(man.anim.propScale, 0); assert.equal(lady.anim.propScale, 1);
+  const p = B.prop * 3; assert.ok(Math.abs(lady.anim.P[p + 1]) < 1e-6 && lady.anim.Q[B.prop * 4] === 0, 'upright on the ground'); man.play('phone', { fade: 0 }); frame(w, 4); assert.equal(man.anim.propScale, 0);
+  man.stop({ fade: 0 }); man.heal(); frame(w, 60); assert.ok(anchor.visible && man.anim.propScale > 0.2); w.system.dispose();
+});
+
+test('the foot that stood on a kerb is level again as soon as nobody measures it', async () => {
+  const w = await start('high'); w.ctx.systems.physics = { groundAt: (x) => (x < 0 ? 0.12 : 0) }; const c = w.system.create({ seed: 4 }); frame(w, 30); assert.ok(Math.max(...c.anim.floors) > 0.1, c.anim.floors.join());
+  w.ctx.camera.position.z = 17; frame(w, 3); assert.equal(c.lod, 1); assert.deepEqual([...c.anim.floors], [0, 0]); frame(w, 60); assert.deepEqual([...c.anim.floorNow], [0, 0]); w.system.dispose();
+});
+
+test('wrong words and numbers for harm throw, too much is clamped', async () => {
+  const w = await start('high'); const c = w.system.create({ seed: 1 }); frame(w, 2);
+  c.setInjury({ armL: 5, legL: -9 }); assert.equal(c.anim.wantSlack[0], 1); assert.equal(c.anim.wantLame[0], 0);
+  assert.throws(() => c.setInjury({ armX: 1 }), /unknown limb: armX/); assert.throws(() => c.setInjury({ armL: NaN }), /armL is NaN/); assert.throws(() => c.setInjury({ legR: '1' }), /legR/);
+  assert.throws(() => c.wound({ x: NaN, y: 1, z: 0 }), /place/); assert.throws(() => c.wound({ x: 0, y: 1, z: 0, zone: 'tail' }), /unknown zone: tail/); assert.throws(() => c.wound({ x: 0, y: 1, z: 0, radius: 0 }), /radius/);
+  assert.ok(c.wound({ x: 0, y: 1, z: 0, zone: null })); w.system.dispose();
+});
+
+test('the setting turned down while limbs lie about: people are whole and the pieces gone; turned up, what was lost is lost', async () => {
+  const w = await start('high'); const c = w.system.create({ seed: 1 }); frame(w, 2); c.sever('shinL'); frame(w); const pieces = () => w.system.root.children.filter((o) => o.name === 'characters.piece').length; assert.equal(pieces(), 1);
+  w.ctx.gore = 'off'; frame(w); assert.equal(pieces(), 0); assert.equal(c.anim.cuts, null); assert.equal(c.bones[7], 0); w.ctx.gore = 'full'; frame(w); assert.deepEqual(c.anim.cuts, ['shinL']); w.system.dispose();
+});
+
+test('a pixel of a wounded person reads two wounds on Medium, four on High; the weave is off on Medium until somebody asks for it', async () => {
+  for (const [q, n, level] of [['medium', 2, 1], ['high', 4, 0]]) { const w = await start(q); const c = w.system.create({ seed: 1 }); frame(w, 2); for (let i = 0; i < 4; i++) c.wound({ x: 0, y: 1 + i / 10, z: -0.1 }); frame(w); assert.equal(c.bones[7], n); assert.equal(w.knobs.find((k) => k.id === 'characters.fine').start[q], level); w.system.dispose(); }
+});
+
+test('solid middle and far figures have no discard; who dissolves is drawn by a call of his own', async () => {
+  const w = await start('high'); const { system } = w; const mesh = (name) => system.root.children.find((o) => o.name === name); const people = [];
+  for (let i = 0; i < 6; i++) { const c = system.create({ seed: i }); c.object3D.position.set(i - 3, 0, i < 3 ? -40 : -120); people.push(c); } frame(w);
+  assert.deepEqual([mesh('characters.mid').count, mesh('characters.far').count, mesh('characters.mid.fading').visible, mesh('characters.far.fading').visible], [3, 3, false, false]);
+  people[0].fadeOut(1); people[4].fadeOut(1); frame(w, 20); assert.deepEqual(['mid', 'far', 'mid.fading', 'far.fading'].map((n) => mesh('characters.' + n).count), [2, 2, 1, 1]);
+  const text = (m) => { const s = { uniforms: {}, vertexShader: ShaderLib.standard.vertexShader, fragmentShader: ShaderLib.standard.fragmentShader }; m.onBeforeCompile(s); return s.fragmentShader; };
+  assert.ok(!text(mesh('characters.mid').material).includes('discard')); assert.ok(text(mesh('characters.mid.fading').material).includes('discard')); w.system.dispose();
 });
 
 test('with less gore nobody shows a wound or loses a limb', async () => {

@@ -70,3 +70,28 @@ test('real map: where a bridge forks, the parapet of one arm does not stand in t
   }
   r.done();
 });
+
+test('real map: every mast stands beside its rails at their height, and none on a carriageway', { skip }, async () => {
+  const { loadFromDisk } = await import('../lib/node-world.mjs');
+  const world = await loadFromDisk(root);
+  const { roads } = world;
+  const masts = mastsOf(world);
+  assert.ok(masts.length > 270, `${masts.length} masts`);
+  let widest = 0;
+  for (const [i, m] of masts.entries()) {
+    const at = `mast at ${m.x.toFixed(1)}, ${m.z.toFixed(1)}`;
+    const p = roads.railAlong(m.track, m.s, [0, 0, 0, 0]);
+    assert.ok(m.y <= p[1] + 1e-6 && p[1] - m.y <= 1, `${at}: foot ${(p[1] - m.y).toFixed(1)} m below the rails`);
+    assert.ok(Math.abs(Math.hypot(m.x - p[0], m.z - p[2]) - 2.75) < 0.01, at);
+    if (masts[i + 1]?.track === m.track) widest = Math.max(widest, masts[i + 1].s - m.s);
+    for (const e of roads.edgesNear(m.x, m.z, 12)) {
+      for (let s = 0; s <= roads.edges.length[e]; s += 0.5) {
+        const [x, z] = roads.pointAlong(e, s);
+        const y = roads.heightAlong(e, s);
+        if (y < m.y - 2.5 || y > m.y + 8.5) continue;      // the street under the bridge that carries the track, or a bridge high above
+        assert.ok(Math.hypot(x - m.x, z - m.z) > roads.edges.width[e] / 2 + 0.3, `${at} stands in ${roads.names[roads.edges.name[e]]}`);
+      }
+    }
+  }
+  assert.ok(widest < 105, `${widest} m without a mast`);
+});

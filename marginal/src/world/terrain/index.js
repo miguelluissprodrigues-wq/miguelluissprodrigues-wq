@@ -18,7 +18,7 @@ import { acquireMatlib } from '../../gfx/matlib/index.js';
 import { cullPieces, stay } from '../buildings/culling.js';
 import { Decals } from './decals.js';
 import { Facts, patternPlaces } from './facts.js';
-import { backdropRings, farChunk, highest, patchIndex, patchSize, patchVertices } from './grid.js';
+import { backdropRings, farChunk, highest, patchIndex, patchSize, patchVertices, roadNodes } from './grid.js';
 import { LOOKS, classUniforms, detailMeans, flatColours, hasLook, meanColour } from './looks.js';
 import { ID_SIZE, MARGIN0, MARGIN1, Pool, familyTable, fillIds, mapSize, ringCapacity } from './maps.js';
 import { landOverview } from './overview.js';
@@ -35,7 +35,7 @@ import { backdropShader, farShader, lookShader, nearFragment, nearVertex } from 
  */
 const KNOBS = {
   low: { near1024: 100, normals: false, rich: false, stones: false, rings: false, decals: 'few', wear: true, fade: [0.4, 0.95], relief: 1, overview: 0.5, coarse: 250, first: 250, grow: 1.22 },
-  medium: { near1024: 100, normals: true, rich: false, stones: true, rings: false, decals: 'half', wear: true, fade: [0.35, 0.95], relief: 160, overview: 0.8, coarse: 250, first: 150, grow: 1.09 },
+  medium: { near1024: 100, normals: true, rich: false, stones: true, rings: false, decals: 'half', wear: true, fade: [0.35, 0.95], relief: 160, overview: 0.6, coarse: 250, first: 150, grow: 1.09 },
   high: { near1024: 150, normals: true, rich: true, stones: true, rings: true, decals: 'full', wear: true, fade: [0.35, 0.95], relief: 220, overview: 0.8, coarse: 125, first: 100, grow: 1.06 },
   ultra: { near1024: 150, normals: true, rich: true, stones: true, rings: true, decals: 'most', wear: true, fade: [0.35, 0.95], relief: 280, overview: 1, coarse: 125, first: 100, grow: 1.05 },
 };
@@ -68,6 +68,7 @@ export default function create(ctx) {
   let places = null;                                // where pavements have patterns
   let decals = null;
   let overview = null;
+  let under = null;                                 // nodes of the height grid under roads
   let backdropData = null;
   let backdropMesh = null;
   let farMaterial = null;                           // kept over a change of tier: their programs are the same on all but Low
@@ -293,7 +294,7 @@ export default function create(ctx) {
         taken.slot = n.slots1.take();
         for (let q = 0; q < 4; q++) {
           const r = ctx.stream.quadRect(tile, q);
-          writeSlot(n.mesh1, 4 * taken.slot + q, patchVertices(world, r.x0, r.z0, half, step, SKIRT.lod1));
+          writeSlot(n.mesh1, 4 * taken.slot + q, patchVertices(world, r.x0, r.z0, half, step, SKIRT.lod1, undefined, 0, under));
           yield;
           if (stale()) return;
         }
@@ -575,11 +576,12 @@ export default function create(ctx) {
 
   function* buildFar() {
     const { world, config } = ctx;
+    under ??= yield* roadNodes(world);
     const { chunksX, chunksZ } = world.manifest;
     const chunks = [];
     for (let cz = 0; cz < chunksZ; cz++) {
       for (let cx = 0; cx < chunksX; cx++) {
-        const c = farChunk(world, cx, cz, config.knobs.terrainStepFar, SKIRT.far);
+        const c = farChunk(world, cx, cz, config.knobs.terrainStepFar, SKIRT.far, under);
         if (c) chunks.push(c);
         yield;
       }

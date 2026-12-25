@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boxesOverlap } from '../../src/ai/traffic/track.js';
-import { latAt, profile, slopeAt } from '../../src/ai/traffic/passing.js';
-import { H, simRig, trafficRig } from '../lib/traffic-rig.mjs';
+import { backUp, latAt, profile, slopeAt } from '../../src/ai/traffic/passing.js';
+import { H, simRig, specOf, trafficRig } from '../lib/traffic-rig.mjs';
 
 /** A van that stands on lane k of `de`, `s` metres along it and `lat` beside its middle: an entry of `sim.obstacles`. */
 function stand(r, de, k, s, lat = 0) {
@@ -125,11 +125,36 @@ test('with real vehicles: past a van that the player left in the street', async 
     traffic.density(0); traffic.clearArea(0, 0, 3000);
     const lane = net.lane(de, k); const p = [0, 0, 0, 0]; lane.track.at(lane.len * 0.5, p);
     const van = vehicles.spawn('van_a', { x: p[0], z: p[1], heading: Math.atan2(p[2], -p[3]), parked: true }); r.run(1);
-    const { specOf } = await import('../lib/traffic-rig.mjs');
     const a = sim.add(specOf('hatch_a'), lane, lane.len * 0.5 - 45, 8); assert.ok(a); a.look = { seed: 1, color: '#ffffff', plate: 'CS·0001' };
     let t = Infinity; let real = false; r.heard.length = 0;
     r.run(45, (i) => { real ||= Boolean(a.phys); if (a.gone) return false; const b = sim._box(a, {}); if ((b.x - p[0]) * p[2] + (b.z - p[1]) * p[3] > 6) { t = i * H; return false; } return true; });
     assert.ok(real, 'was a real vehicle'); assert.ok(t < 30, `${t} s on ${de}`); assert.equal(van.state.health, 1);
     assert.equal(r.heard.filter(([e]) => e === 'vehicle:impact').length, 0); r.end();
   }
+});
+
+test('he does not back up into the way of somebody who is still coming', async () => {
+  for (const [away, v, may] of [[7, 5, false], [9, 6, false], [30, 3, true]]) {
+    const r = await simRig(); stand(r, 22, 0, 90); const a = behind(r, 'sedan_a', 22, 0, 90, 1.2);
+    const b = r.put('hatch_a', 22, 0, a.X - a.L - away, 0); assert.ok(b); b.v = v;
+    a.ahead = null;
+    assert.equal(backUp(r.sim, a, 4), may, `somebody ${away} m behind him at ${v} m/s`);
+  }
+});
+
+test('somebody whose vehicle stands beside its line, in the way of those who come: they see it where it is', async () => {
+  const r = await trafficRig({ at: [167, -250] }); const { sim, traffic } = r;
+  traffic.density(0); traffic.clearArea(0, 0, 3000);
+  const net = traffic._net; const p = [0, 0, 0, 0];
+  const put = (type, de, s, v) => { const lane = net.lane(de, 0); const a = sim.add(specOf(type), lane, s, v); assert.ok(a, `room on ${de}`); a.look = { color: 0xffffff, plate: 'CS·0000', seed: 1 }; return a; };
+  const lane = net.lane(22, 0); const a = put('suv_a', 22, lane.len * 0.5, 0); a.halt = 1e3;
+  r.run(1); assert.ok(a.phys, 'has a body');
+  lane.track.at(lane.len * 0.5 - a.L / 2, p); const { vehicle } = a.phys; const at = vehicle.body.translation();
+  vehicle.setPose(at.x + p[3] * 1.7, undefined, at.z - p[2] * 1.7, a.body.heading);            // to the left, over the middle of the street
+  const b = put('hatch_a', 23, 12, 7); let touched = 0; let closest = Infinity;
+  r.run(25, () => { if (a.gone || b.gone) return false; closest = Math.min(closest, Math.hypot(sim._box(a).x - sim._box(b).x, sim._box(a).z - sim._box(b).z)); touched += sim.collisions(0).length; return true; });
+  assert.ok(Math.abs(a.gone ? 9 : a.off) > 1, `stands ${a.off} m beside his line`);
+  assert.ok(closest < 12, `came within ${closest} m`); assert.equal(touched, 0);
+  assert.equal(r.heard.filter(([t, e]) => t === 'vehicle:impact' && e.other.kind === 'vehicle').length, 0);
+  r.end();
 });

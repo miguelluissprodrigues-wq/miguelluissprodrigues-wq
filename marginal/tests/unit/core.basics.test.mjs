@@ -23,6 +23,22 @@ test('events: order, off, once, changes while emitting', () => {
   bus.emit('nobody', 0);
 });
 
+test('events: turns are the handlers of an event, one by one, for those who are asked for', () => {
+  const errors = [];
+  const bus = new EventBus((e, type, owner) => errors.push([e.message, type, owner]));
+  const seen = [];
+  bus.on('x', (v) => seen.push('core' + v));
+  bus.forOwner('a').on('x', () => { throw new Error('no'); });
+  bus.forOwner('b').on('x', (v) => seen.push('b' + v));
+  bus.forOwner('c').on('x', (v) => seen.push('c' + v));
+  const turns = bus.turns('x', 1, (owner) => owner !== 'b');
+  assert.deepEqual([turns.length, seen], [3, []]);
+  bus.removeOwner('c');
+  for (const turn of turns) turn();
+  assert.deepEqual([seen, errors], [['core1'], [['no', 'x', 'a']]]);
+  assert.deepEqual(bus.turns('nobody', 0), []);
+});
+
 test('events: a throwing handler is reported with its owner and does not stop the rest', () => {
   const errors = [];
   const bus = new EventBus((e, type, owner) => errors.push([e.message, type, owner]));
@@ -92,6 +108,35 @@ test('scheduler: with a focus, tile jobs go by distance, ahead before behind, a 
   assert.ok(s.waiting(800) >= 0 && s.nearest > 350);
   s.focus(1000, 250);
   assert.ok(s.nearest <= 0);
+});
+
+test('scheduler: what he has passed comes after all that lies ahead, and neither it nor decals count as late', (t) => {
+  let ms = 0;
+  t.mock.method(performance, 'now', () => ms);
+  const s = new JobScheduler();
+  const log = [];
+  const tile = (ix, iz) => ({ alive: true, x0: ix * 500, z0: iz * 500, x1: ix * 500 + 500, z1: iz * 500 + 500 });
+  const add = (name, t0, q, priority) => s.add(function* () { log.push(name); yield; log.push(name); }, { tile: t0, q, priority });
+  const here = tile(0, 0); const ahead = tile(1, 0); const behind = tile(-1, 0);
+  add('passed', behind, 1, 1);
+  s.focus(20, 125, 0, 0);
+  s.run(0);
+  assert.deepEqual(log, ['passed'], 'half done');
+  ms = 5000;
+  add('ahead', ahead, 1, 1);
+  add('decal', here, 0, 2);
+  s.focus(200, 125, 20, 0);
+  assert.equal(s.waiting(300), 0, 'the passed one has waited for five seconds, 200 m behind him');
+  s.flush();
+  assert.deepEqual(log, ['passed', 'decal', 'decal', 'ahead', 'ahead', 'passed']);
+  add('decal', here, 0, 2);
+  s.focus(200, 125);
+  ms = 9000;
+  assert.equal(s.waiting(300), 0, 'decals wait for all others by design');
+  add('wall', behind, 1, 1);
+  ms = 12000;
+  s.focus(200, 125);
+  assert.equal(s.waiting(300), 3, 'standing still nothing is passed');
 });
 
 test('scheduler: the background gets its share while the world never stops, one system no more than another', (t) => {

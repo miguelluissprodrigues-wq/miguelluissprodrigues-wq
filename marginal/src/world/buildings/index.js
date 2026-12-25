@@ -42,7 +42,7 @@ const KNOBS = {
   medium: {
     near: { overhang: true, trim: true, steps: 2, balconies: false, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },
     mid: { overhang: true, trim: false, balconies: false, chimneys: 1, clutter: false, posts: false, sheds: 1, apron: 0, things: false },
-    shader: 2, kit: [0, 0], signs: 1024, pictures: 256, farArea: 80, farBoxes: false, farRange: Infinity, room: { nearWall: 44, nearSolid: 235, nearShadow: 97, nearBars: 7, midWall: 54, midSolid: 45 },
+    shader: 2, kit: [0, 0], signs: 1024, pictures: 256, farArea: 80, farBoxes: true, farRange: Infinity, room: { nearWall: 44, nearSolid: 235, nearShadow: 97, nearBars: 7, midWall: 54, midSolid: 45 },
   },
   high: {
     near: { overhang: true, trim: true, steps: 2, balconies: true, chimneys: 2, clutter: true, posts: true, sheds: 2, apron: 2, things: true },

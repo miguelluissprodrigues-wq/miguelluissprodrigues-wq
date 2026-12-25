@@ -96,7 +96,7 @@ gear. Do that only where `vehicles.solidAt` is true at the vehicle and both its 
 ## Events
 
 - `vehicle:spawn { vehicle }`, `vehicle:despawn { vehicle }` (body still valid in the handler), `vehicle:wrecked { vehicle }`.
-- `vehicle:impact { vehicle, other, impulse, point, normal }` — once for each vehicle involved; `other` is the tag
+- `vehicle:impact { vehicle, other, impulse, point, normal }` — once for each vehicle involved, not for a blow with a vehicle that was despawned in the same tick; `other` is the tag
   of the other side; `normal` points **out of `vehicle`**; point and normal may be null. Above
   `2·mass·9.81/60` only, at most once per pair per 0.25 s. Landing hard on the ground counts.
 - Characters give no impulse, so no `vehicle:impact`: use `contact:start` of the physics bus (R8).

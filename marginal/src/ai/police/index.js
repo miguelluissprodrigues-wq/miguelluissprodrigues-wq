@@ -568,7 +568,8 @@ export default function create(ctx) {
         const surrender = hands > 0 && !him.vehicle;
         if (r.arms && !calm && o.shot <= 0 && systems.combat?.fire && o.clear && o.d > POLICE.fire.from && o.d < POLICE.fire.to) shoot(o);
         if (o.aim > 0) continue;                                                  // between two shots he comes nearer
-        if (close < (him.vehicle ? 0.8 : 1.15)) o.stand(Math.atan2(him.x - o.x, o.z - him.z));
+        const off = r.arms && !him.vehicle && player.armed?.clip !== undefined && o.clear && o.d < POLICE.fire.apart;      // he has a gun in his hand: nobody walks into it
+        if (off || close < (him.vehicle ? 0.8 : 1.15)) o.stand(Math.atan2(him.x - o.x, o.z - him.z));
         else if (o.clear || him.vehicle) o.go(p.x, p.z, surrender && o.d < 9 ? 3 : him.vehicle ? 4.6 : O.run, him.vehicle ? 0.6 : 0.9);
         else follow(o);
         o.watch(o.d < 20 ? him : null);
@@ -927,6 +928,19 @@ export default function create(ctx) {
       if (heli.active) marks.push({ x: heli.x, z: heli.z, heading: heli.heading, sees: heli.sees, kind: 'helicopter' });
     }
     for (const s of [systems.ui, systems.map]) s?.setPolice?.(marks);
+    dip();
+  }
+
+  /** By night the head lamps of a pack close to him add up and burn the road out to white: of those with a siren only the nearest keeps his on. */
+  function dip() {
+    const dark = (ctx.env?.night ?? 0) > 0.3; let first = null;
+    if (dark) for (const u of units) if (u.siren && u.vehicle.alive && u.d < (first?.d ?? POLICE.lamps)) first = u;
+    for (const u of units) {
+      const { lights } = u.vehicle.input;
+      if (!lights || typeof lights !== 'object') continue;
+      const off = dark && u.siren && u !== first && u.d < POLICE.lamps;
+      if (off) { lights.head = false; u.dipped = true; } else if (u.dipped) { u.dipped = false; delete lights.head; }
+    }
   }
   let fed = 0; const marks = [];
 

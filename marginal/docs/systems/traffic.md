@@ -90,9 +90,12 @@ Consumed: `game:ready`, `game:teleport`, `tile:enter`, `tile:exit`, `quality:cha
   Order: signal; free over yield-to-the-right over give way and roundabout over stop; equal: the right, then who goes straight on; all-way signs: first to arrive.
   Who has waited long is let in. Stretches with parked cars and streets marked `narrow` are gates for one direction at a time; lanes under 2.9 m for one long vehicle.
 - **Rails and bodies.** Outside `real` metres of the player, or without colliders, a vehicle runs on its line and is drawn by the vehicle batch;
-  inside it is a `Vehicle` driven through `setInput`. At most `dynamic` at once, two changes a frame. When all are taken and one comes close to the player, the farthest gives its body up.
-- **Coming and going.** New vehicles start where the camera cannot see: beyond `appear`, outside the view cone or behind buildings; they go beyond 1.25 × `radius`. At junctions
+  inside it is a `Vehicle` driven through `setInput`. At most `dynamic` at once, two get one in a frame, the nearest first: when all are taken, the farthest gives its body up to whoever is at least 4 m nearer.
+  Whoever is within 15 m of the player, or will be within 8 m of him in the next 1.2 s if both go on as they do, always has a body and waits for no turn, also beyond `dynamic` (up to 5 more in the longest queues of Estoril).
+- **Coming and going.** New vehicles start where the camera cannot see: beyond `appear`, outside the view cone or behind buildings; they go beyond 1.25 × `radius`. On roads faster than 50 km/h more of them start (by the square of the limit, five times at most), because who drives fast is soon gone: twice as many are on the A5 as before. At junctions
   drivers prefer ways towards the player (× 1.8), so his surroundings stay busy. Nobody plans a way that comes back to the lane he is in: his own followers stand there.
+- **Beside his line.** A real vehicle that is more than 0.7 m off its line, drives round something or backs up is an obstacle to all others where it really is, not where its lane says.
+  Nobody backs up into the way of somebody who will be there within 3 s, and he stops when one comes up.
 - **Round an obstacle** (`passing.js`). How far beside his line a driver is depends on where he is, not on time: a profile over metres of way. Before he starts, the whole body is driven
   along that profile in the mind, past every standing thing, with the wheel angle he has; what was tested is what he drives and what he looks out along. He starts when the vehicle in
   front has stood for 4 s (10 s where it may be waiting for its turn at a junction, 6 s for a person), never while it waits at a red lamp or a closed crossing; when it has stood for long he does not
@@ -108,7 +111,7 @@ Consumed: `game:ready`, `game:teleport`, `tile:enter`, `tile:exit`, `quality:cha
   sleeping body; about to be hit, or with somebody on foot beside it, one becomes a vehicle of the same type, colour, plate and seed.
   A slot in which another vehicle stands stays empty.
   Inside 0.8 × `reach` one comes or goes only where nobody looks: when more slots are taken than the tier draws, up to 10 more stay until then.
-- **Shadows.** Vehicles cast up to 60 m from the camera; a cascade of the sun's shadow that begins there gets none of them.
+- **Shadows.** Vehicles cast up to 50 m from the camera (medium 60); a cascade of the sun's shadow that begins there gets none of them, the first only those that can throw one into it.
 - **Train.** Four carriages, cream over cobalt; one every 5 minutes of play each way from 05:24 to 00:54 (game time), 22 s at stations. A pure function of the clock; kinematic bodies within 160 m; windows lit at night.
 
 Nothing is saved: the town fills up again.
@@ -134,7 +137,7 @@ On a phone (`config.phone`, `PHONE_KNOBS`; `tableOf(config)` is the table in for
 | `radius` / `appear` (m) | 210 / 150 | 270 / 220 | 300 / 230 | 340 / 260 |
 | `parked` / `bodies` / `reach` (m) | 30 / 18 / 90 | 70 / 34 / 130 | 110 / 44 / 160 | 150 / 60 / 190 |
 
-Given up there: a third of the cars, and that a car beyond 55 m can be pushed. The pace keeper sheds more (`traffic.bodies`, `traffic.parked`, `traffic.cars`; `core.md`).
+`dynamic` does not count those the player may touch ("Rails and bodies"). Given up there: a third of the cars, and that somebody else than the player can push a car beyond 55 m. The pace keeper sheds more (`traffic.bodies`, `traffic.parked`, `traffic.cars`; `core.md`).
 Everywhere: a real vehicle more than 28 m from the player looks at the ground under its wheels every other tick only (`vehicle.distant`).
 
 **What is kept.** The ways across a junction, with their tables, are let go beyond 2 × `radius` + 400 m from the player (`net.forget`, when he has moved 40 m) unless somebody uses them; lanes stay. The way of a
@@ -207,5 +210,5 @@ No contact between two of ours and none with the van in these 14 runs. The stree
 
 ## Tests
 
-`tests/unit/traffic.{network,rules,signals,system,passing,upkeep,walled}.test.mjs`; the rig is `tests/lib/traffic-rig.mjs` (`simRig`, `trafficRig`), which belongs to this system. `tests/e2e/traffic.soak.mjs` (long runs),
-`traffic.look.mjs` (pictures and vehicles in view), `traffic.phone.mjs` (cost on phones), `traffic.game.mjs` (the game itself: two laps in the traffic, the player's car in their way, pictures), `tests/unit/traffic.walled.test.mjs`. Pictures: `tests/out/traffic/`.
+`tests/unit/traffic.{network,rules,signals,system,passing,upkeep,walled,bodies}.test.mjs`; the rig is `tests/lib/traffic-rig.mjs` (`simRig`, `trafficRig`), which belongs to this system. `tests/e2e/traffic.soak.mjs` (long runs),
+`traffic.look.mjs` (pictures and vehicles in view), `traffic.phone.mjs` (cost on phones), `traffic.game.mjs` (the game itself, on Low and High with the table of a phone and on High of a desktop: two laps in the traffic, the player's car in their way, pictures), `tests/unit/traffic.walled.test.mjs`. Pictures: `tests/out/traffic/`.

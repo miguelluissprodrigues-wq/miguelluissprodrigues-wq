@@ -13,17 +13,19 @@ export const TIERS = { low: { bits: 110, drops: 7, casings: 8, marks: 14, light:
 const SOFT = 0; const STAR = 1; const PUFF = 2; const CHIP = 3;
 const m4 = new Matrix4(); const q = new Quaternion(); const v = new Vector3(); const s = new Vector3(); const Z = new Vector3(0, 0, 1);
 const GONE = new Matrix4().makeScale(0, 0, 0);
+/** A particle at rest: every field that one can have. */
+export const BIT = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0, grow: 0, life: 0, r: 0, g: 0, b: 0, a: 0, kind: SOFT, stretch: 0, drag: 0, fall: 0, turn: 0, t: 0, shown: false };
 
 export class Effects {
   constructor(ctx, root) {
-    this.ctx = ctx; this.root = root; this.bits = []; this.free = []; this.shells = []; this.cracks = []; this.shell = 0; this.mark = 0; this.seed = 1; this.light = null; this.lit = 0; this.falling = false;
+    this.ctx = ctx; this.root = root; this.bits = []; this.count = 0; this.next = 0; this.shells = []; this.cracks = []; this.shell = 0; this.mark = 0; this.seed = 1; this.light = null; this.lit = 0; this.falling = false;
     this._build(TIERS[ctx.config.quality] ?? TIERS.medium);
   }
 
   _random() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
 
   _build(tier) {
-    const { gfx } = this.ctx; const n = tier.bits; this.tier = tier;
+    const { gfx } = this.ctx; const n = tier.bits; this.tier = tier; this.bits = Array.from({ length: n }, () => ({ ...BIT }));         // made once: `count` of them are in the air, the first ones
     const g = new InstancedBufferGeometry();
     g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
     const attr = (name, size) => { const a = new InstancedBufferAttribute(new Float32Array(n * size), size); a.setUsage(DynamicDrawUsage); g.setAttribute(name, a); return a.array; };
@@ -84,10 +86,8 @@ void main() {
 
   /** One bit. `o`: x y z, vx vy vz, size, grow, life, r g b, a (0: light, else it covers), kind, stretch (s of its way that it is long), drag, fall */
   bit(o) {
-    if (this.bits.length >= this.tier.bits) this.bits.shift();
-    const b = { vx: 0, vy: 0, vz: 0, grow: 0, drag: 0, fall: 0, stretch: 0, kind: SOFT, a: 0, turn: this._random(), ...o, t: 0 };
-    this.bits.push(b);
-    return b;
+    const { bits } = this; let b; if (this.count < bits.length) b = bits[this.count++]; else { b = bits[this.next]; this.next = (this.next + 1) % bits.length; }
+    Object.assign(b, BIT); b.turn = this._random(); return Object.assign(b, o);
   }
 
   flash(p, d, big = 1) {
@@ -157,13 +157,11 @@ void main() {
   update(dt) {
     if (this.light && (this.lit -= dt) <= 0) { this.light.release(); this.light = null; }
     if (this.falling) this._fall(dt);
-    if (!this.bits.length) { this.cloud.visible = false; return; }
-    const { at, look, way } = this; let n = 0;
-    for (let i = this.bits.length - 1; i >= 0; i--) {
-      const b = this.bits[i]; b.t += dt;
-      if (b.t > b.life && b.shown) this.bits.splice(i, 1);                       // everything is drawn once, however short
-    }
-    for (const b of this.bits) {
+    if (!this.count) { this.cloud.visible = false; return; }
+    const { at, look, way, bits } = this; let n = 0; let kept = 0;
+    for (let i = 0; i < this.count; i++) {
+      const b = bits[i]; b.t += dt; if (b.t > b.life && b.shown) continue;        // everything is drawn once, however short
+      bits[i] = bits[kept]; bits[kept++] = b;                                     // the order stays, those that are over go to the end
       const k = Math.min(1, b.t / b.life);
       if (b.shown) { const d = Math.exp(-b.drag * dt); b.vx *= d; b.vz *= d; b.vy = b.vy * d - b.fall * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; }
       b.shown = true;
@@ -172,7 +170,7 @@ void main() {
       const l = b.a > 0 ? 1 : fade; look[j] = b.r * l; look[j + 1] = b.g * l; look[j + 2] = b.b * l; look[j + 3] = b.a > 0 ? b.a * fade : 0;
       way[j] = b.vx * b.stretch; way[j + 1] = b.vy * b.stretch; way[j + 2] = b.vz * b.stretch; way[j + 3] = b.kind + Math.min(b.turn, 0.999);
     }
-    const g = this.cloud.geometry; g.instanceCount = n; this.cloud.visible = n > 0;
+    this.count = kept; const g = this.cloud.geometry; g.instanceCount = n; this.cloud.visible = n > 0;
     if (n) for (const name of SENT) { const a = g.attributes[name]; a.clearUpdateRanges(); a.addUpdateRange(0, 4 * n); a.needsUpdate = true; }
   }
 
@@ -190,7 +188,7 @@ void main() {
   }
 
   /** Nothing in the air any more: after a teleport. */
-  clear() { this.bits.length = 0; for (const c of this.shells) c.t = Math.min(c.t, 0.001); for (const c of this.cracks.splice(0)) c.mesh.removeFromParent(); }
+  clear() { this.count = 0; for (const c of this.shells) c.t = Math.min(c.t, 0.001); for (const c of this.cracks.splice(0)) c.mesh.removeFromParent(); }
 
   dispose() {
     this.clear(); this.light?.release();

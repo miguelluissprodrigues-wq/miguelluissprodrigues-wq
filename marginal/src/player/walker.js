@@ -328,8 +328,10 @@ export class Walker {
       return;
     }
     out.grounded = true;
-    this.body.translation(A);                                                   // the lift itself is not wanted, the next tick finds the ground
-    out.y = Math.min(out.y, 0.002);
+    this.body.translation(A);
+    // The lift itself is not wanted, but the rise of the ground is: on a steep street he would sink a little with every such move until nothing held him.
+    const floor = physics.groundAt(A.x + out.x, A.z + out.z, A.y + SEAM + 0.3) + OFFSET - A.y;
+    out.y = clamp(floor, 0.002, Math.max(SEAM, out.y));
     A.x += out.x; A.y += out.y; A.z += out.z;
     this.body.setNextKinematicTranslation(A);
   }

@@ -584,3 +584,19 @@ test('health comes back slowly, to 50 and no further, once nothing has hurt him 
   assert.equal(s.player.health, 70);
   s.end();
 });
+
+test('the setting `drive.assist`: on by itself; off, a key held into a slide reaches the wheel as it is', async () => {
+  const s = await playerRig({ given: await flat() }); const settings = {}; const { get } = s.ctx.config;
+  s.ctx.config.get = (k, d) => (k in settings ? settings[k] : get.call(s.ctx.config, k, d));
+  const v = put(s, 'sedan_a', 0, 0, 0); s.player.enter(v, { now: true }); s.go(0.3);
+  /** Sideways at 15 m/s, the wheel held to the right: what reaches the car. */
+  const slide = () => { v.setPose(0, 5.02, 0, 0); s.go(0.1); s.input.axes.steer = 1; let least = 1; s.go(0.3, () => { v.body.setLinvel({ x: -8, y: 0, z: -13 }, true); least = Math.min(least, v.input.steer); }); s.input.axes.steer = 0; s.go(0.8); return least; };
+  assert.ok(slide() < 0.95, 'helped'); settings['drive.assist'] = false; assert.equal(slide(), 1, 'left alone'); settings['drive.assist'] = true; assert.ok(slide() < 0.95);
+  s.end();
+});
+
+test('aim() writes into what it is given, and into a new object without', async () => {
+  const s = await playerRig({ given: await flat() }); s.go(0.2); const out = {}; const a = s.player.aim(out); const { origin, dir } = a;
+  assert.equal(a, out); s.cmd['player.look'](1.2, 0.3); const b = s.player.aim(out); assert.ok(b === out && b.origin === origin && b.dir === dir); assert.ok(Math.abs(dir.y - Math.sin(0.3)) < 1e-9);
+  const c = s.player.aim(); assert.notEqual(c, out); assert.deepEqual(c, out); s.end();
+});

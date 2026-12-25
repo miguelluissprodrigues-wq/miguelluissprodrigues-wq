@@ -151,6 +151,8 @@ export const CSS = `
 .subtitle .two{display:block;max-height:2.56em;overflow:hidden}
 .subtitle.gauge{position:absolute;left:0;bottom:0;width:100%;pointer-events:none;transition:none}.gauge .two{max-height:none}
 .subtitle.on{opacity:1;visibility:visible}
+/* Upright the slip lies where the words stand. */
+#hud[data-mode=tall].signing .subtitle{opacity:0;visibility:hidden}
 .subtitle b{font:600 .72em/1 var(--sign);font-size:max(.72em,11px);letter-spacing:.06em;text-transform:uppercase;color:#F39A72;margin-right:.7em}
 .prompt{display:flex;gap:1.6em;opacity:0;visibility:hidden;transition:opacity .15s,visibility .15s}
 .prompt.on{opacity:1;visibility:visible}
@@ -214,15 +216,19 @@ kbd{box-sizing:border-box;display:inline-flex;align-items:center;justify-content
 #app[data-touch] .radio-key.on{display:flex}
 #app[data-layout=wide] #touch.idle~#hud .radio-key{opacity:.55}
 [data-mode=wide] .radio-key{top:calc(76px + var(--safe-top,0px));right:calc(var(--touch-map-right,24px) + 128px + var(--safe-right,0px))}
-[data-mode=tall] .radio-key{width:48px;height:48px;left:var(--l);bottom:var(--b)}
+[data-mode=tall] .radio-key{font-size:1em;width:48px;height:48px;left:var(--l);bottom:var(--b)}
 
 /* Touch controls over a wide view: health goes up under the objective, the cluster above the pedals, the small buttons into two rows */
 [data-mode=wide] .station{left:var(--radio-left);top:var(--radio-top);right:auto;bottom:auto;max-width:var(--radio-w)}
+/* The two buttons of combat stand between the horn and the station: it moves on by their width, and is that much shorter. */
+#app.armed-ride [data-mode=wide] .station{max-width:calc(var(--radio-w) - var(--arms-w,0px))}
 [data-mode=tall] .station{left:var(--l);right:auto;bottom:var(--b);max-width:calc(100% - 22em)}
 [data-mode=tall] .station .plate{min-width:0;flex:0 1 auto}
 [data-mode=wide] .chart{font-size:calc(1em*var(--chart-k,1));margin-left:auto}
 [data-mode=wide] .notes{position:absolute;left:var(--notes-left);top:var(--notes-top);width:var(--notes-w);transition:opacity .3s}
 #hud.dim>.notes{opacity:.5}
+/* The sight of combat goes with the display. */
+#hud.off~#combat .sight{opacity:0}
 [data-mode=wide] .cluster{right:var(--cluster-right);bottom:var(--cluster-bottom);transform:scale(var(--cluster-k,1))}
 #hud[data-mode=wide] .south{left:var(--south-x,50%);bottom:var(--south-b);max-width:none}
 [data-mode=wide] .postal{--pw:min(56em,var(--south-w) + 16px);left:var(--south-x,50%);width:var(--pw);margin-left:calc(var(--pw)/-2)}
@@ -237,7 +243,7 @@ kbd{box-sizing:border-box;display:inline-flex;align-items:center;justify-content
 [data-mode=tall] .heat{margin:0}
 #hud[data-mode=tall] .south{bottom:var(--b);width:calc(100% - 4.8em)}
 [data-mode=tall] .slot{min-height:0}
-#hud[data-mode=tall] .south.riding{bottom:calc(13.6em + var(--safe-bottom,0px))}
+#hud[data-mode=tall] .south.riding{bottom:var(--south-b,calc(13.6em + var(--safe-bottom,0px)))}
 [data-mode=tall] .notes{width:26em}
 [data-mode=tall] .postal{width:64em;margin-left:-32em;min-height:22em}
 [data-mode=tall] .slip{width:44em;margin-left:-22em}

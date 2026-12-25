@@ -1,4 +1,5 @@
 /** Cheap local steering: a grid of people, and the choice of a heading that hits nothing. Three-free, no allocation. */
+import { hyp } from './pause.js';
 import { REACH } from './walls.js';
 
 const CELL = 4; const SIZE = 1024;
@@ -28,7 +29,7 @@ export class Near {
 /** Distance from (x, z) to the outline of a vehicle record, negative inside. */
 export function vehicleGap(v, x, z) {
   const rx = x - v.x; const rz = z - v.z; const f = Math.abs(rx * v.fx + rz * v.fz) - v.half; const s = Math.abs(rz * v.fx - rx * v.fz) - v.wide;
-  return f > 0 && s > 0 ? Math.hypot(f, s) : Math.max(f, s);
+  return f > 0 && s > 0 ? hyp(f, s) : Math.max(f, s);
 }
 
 const TRY = [0, 0.22, -0.22, 0.45, -0.45, 0.8, -0.8, 1.25, -1.25, 1.75, -1.75];

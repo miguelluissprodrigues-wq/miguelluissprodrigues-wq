@@ -6,6 +6,7 @@
  *   release  when `setLocomotion` may take the body back: 'end' after the clip has ended, 'move' as
  *            soon as a speed is asked for, 'never' only another `play`, `setPose` or `stop`.
  *   carry    true: a trolley or a stick stays in the right hand; in all other clips the hands are free.
+ *   hold     true: a weapon stays in the hands of who has one (`hold.js`); in all other clips the arms belong to the clip.
  *   lies, rises  the body rests on the ground, or gets up from it: `rest.js` keeps it out of the ground.
  */
 import { controls, keyed } from './rig.js';
@@ -43,6 +44,7 @@ export const GAITS = {
 Object.assign(GAITS, {
   stroll: { ...GAITS.walk, speed: 0.7, stride: 0.95, stance: 0.66, front: 0.22, drop: 0.018, bob: 0.01, sway: 0.03, lift: 0.03, strike: 0.2, push: 0.7, pelvis: 0.06, twist: 0.1, armSwing: 0.2, elbowSwing: 0.1 },
   brisk: { ...GAITS.walk, speed: 2, stride: 1.66, stance: 0.58, front: 0.33, drop: 0.045, bob: 0.022, lift: 0.055, push: 1.05, lean: 0.06, pelvis: 0.14, twist: 0.26, armSwing: 0.55, elbow: 0.55, elbowSwing: 0.35 },
+  sneak: { ...GAITS.walk, speed: 1.1, stride: 1.04, stance: 0.64, front: 0.3, drop: 0.31, bob: 0.012, sway: 0.03, lift: 0.07, strike: 0.12, push: 0.75, lean: 0.62, pelvis: 0.09, twist: 0.12, armSwing: 0.16, armBias: 0.3, elbow: 0.95, elbowSwing: 0.12, armOut: 0.16, narrow: 0.02 },
   jog: { ...GAITS.run, speed: 2.4, stride: 1.8, stance: 0.4, front: 0.24, bob: 0.03, lift: 0.13, push: 0.85, tuck: 0.8, lean: 0.09, twist: 0.26, armSwing: 0.45, elbow: 1.45 },
 });
 /** Blend anchors in the order of their speeds: `[clip, speed, public gait it counts for]`. */
@@ -192,6 +194,13 @@ export const CLIPS = {
       },
     }),
   },
+
+  crouch: alive({                                           // low on both legs, the right heel up, the hands before him
+    duration: 5, loop: true, release: 'move',
+    base: { hipY: -0.42, hipZ: 0.07, hipPitch: 0.42, bend: 0.3, nod: -0.42, footZL: -0.2, footZR: 0.2, footPitchR: -0.7, footXL: 0.03, footXR: 0.02, footYawR: 0.3, kneeL: 0.12, kneeR: 0.25, swing: 0.62, out: 0.16, roll: 0.35, elbow: 1.05, pron: 0.6, grip: 0.45 },
+    keys: [[0, { hipX: 0.01, look: 0.06 }], [1.8, { hipX: -0.012, look: -0.12, hipY: -0.425 }], [3.4, { hipX: 0.006, look: 0.14, hipY: -0.418 }]],
+  }),
+  sneak: gait(GAITS.sneak),
 
   turn: {                                                   // small steps on the spot
     duration: 0.96, loop: true, release: 'move', carry: true,
@@ -464,8 +473,9 @@ export const ENTER = { seat: { x: 0.8, y: 0.53, z: 0 } };
 }
 CLIPS.shoot.base = CLIPS.aim.base;
 CLIPS.shoot.space = CLIPS.aim.space;
+for (const name of ['idle', 'walk', 'run', 'sprint', 'stroll', 'brisk', 'jog', 'crouch', 'sneak', 'turn', 'flee', 'jump', 'fall', 'land', 'aim', 'shoot', 'hit', 'buckle', 'drive']) CLIPS[name].hold = true;
 for (const [name, c] of Object.entries(CLIPS)) { c.name = name; c.origin ??= 'ground'; }
 
 /** The public clip names, in the order of DESIGN 6.1. */
 export const CLIP_NAMES = ['idle', 'walk', 'run', 'sprint', 'jump', 'fall', 'land', 'turn', 'sit', 'drive', 'enterCar', 'exitCar', 'punch',
-  'aim', 'shoot', 'hit', 'knockdown', 'getUp', 'handsUp', 'cower', 'flee', 'phone', 'lieTowel', 'swim', 'tread', 'wave', 'talk', 'buckle', 'collapse'];
+  'aim', 'shoot', 'hit', 'knockdown', 'getUp', 'handsUp', 'cower', 'flee', 'phone', 'lieTowel', 'swim', 'tread', 'wave', 'talk', 'buckle', 'collapse', 'crouch', 'sneak'];

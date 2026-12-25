@@ -153,13 +153,13 @@ second made-up street under the lacquer (a blurred sky instead, `vehHaze`), and 
 The light on the road reads nothing. No read depends on another one inside a loop. Samplers: 6 (lettering, sky, cube, shadow and two of core's); limit 8.
 **Agreed exception, for core:** medium's share of high (83 % on metallic paint, all of it on solid paint) falls only when core's filter takes fewer than four taps in the first cascade there.
 
-**Overdraw** (`overdraw.png`, three near cars with every lamp lit and every wheel at speed): what is blended covers a pixel 1.26 times on average where it
+**Overdraw** (`overdraw.png`, three near cars with every lamp lit and every wheel at speed): what is blended covers a pixel 1.5 times on average where it
 covers any, 5 at most. Near models are solid without `discard`; `mid` and coarser ones are one blended call with `discard`, on a small part of the picture
 (a car at 27 m is 60 pixels high on the phone).
 
 **Calls.** Two for a vehicle at `near` (solid; blended), one at the other levels (two for the convertible at `mid` and the
 three-wheeler at `mid` and `far`), one more for the light of all lamps together, plus one per shadow cascade at `near` and `mid`
-within 60 m, plus one for a bumper that has fallen off.
+within 50 m (medium 60), and in the first cascade of the sun only those within 20 m of its end (`mesh.userData.close` of a batch, used by `traffic`), plus one for a bumper that has fallen off.
 
 | level | triangles, cars and vans | minibus, bus | three-wheeler | two-wheelers | service variants |
 |---|---|---|---|---|---|

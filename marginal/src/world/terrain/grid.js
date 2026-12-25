@@ -55,6 +55,91 @@ export function rim(n, s, k) {
   return (n - k) * row;
 }
 
+/** Metres beside a road that count as under it, and between two looks along it. */
+const BESIDE = 3.6;
+const ALONG = 4;
+/** Coarse ground is lowered so far below a road, and never by more than that, metres: on the 125 m grid of Low it would become a pit. */
+const CLEAR = 0.1;
+const DEEPEST = 8;
+
+/**
+ * Generator → the nodes of the height grid that lie under a road or right beside it, a bit each: node k is `bits[k >> 3] >> (k & 7) & 1`.
+ * For `patchVertices`. Roads in tunnels do not count.
+ */
+export function* roadNodes(world) {
+  const { gridW, gridH, gridStep, bounds: { xMin, zMin }, roads, ids } = world;
+  const bits = new Uint8Array((gridW * gridH + 7) >> 3);
+  if (!roads) return bits;
+  const { edges } = roads;
+  const below = (1 << ids.edgeFlag.tunnel) | (1 << ids.edgeFlag.garage);
+  const p = [0, 0, 0];
+  let work = 0;
+  for (let e = 0; e < edges.count; e++) {
+    if (edges.flags[e] & below) continue;
+    const r = edges.width[e] / 2 + BESIDE;
+    const length = edges.length[e];
+    const n = Math.max(1, Math.ceil(length / ALONG));
+    for (let k = 0; k <= n; k++) {
+      roads.pointAlong(e, (length * k) / n, p, 0);
+      const i0 = Math.max(0, Math.ceil((p[0] - r - xMin) / gridStep));
+      const i1 = Math.min(gridW - 1, Math.floor((p[0] + r - xMin) / gridStep));
+      const j0 = Math.max(0, Math.ceil((p[1] - r - zMin) / gridStep));
+      const j1 = Math.min(gridH - 1, Math.floor((p[1] + r - zMin) / gridStep));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) bits[(i + j * gridW) >> 3] |= 1 << ((i + j * gridW) & 7);
+    }
+    work += n;
+    if (work > 1500) {
+      work = 0;
+      yield;
+    }
+  }
+  return bits;
+}
+
+/**
+ * Lower the vertices of a coarse patch until its triangles lie below the real ground wherever a road runs: the plain ribbon of a road that is not
+ * built yet lies on the real one, and grass must not come through it. The rim of the world stays: the backdrop meets it there.
+ */
+function sink(world, under, { i0, j0, m, n }, position, first) {
+  const { heightGrid, gridW, gridH } = world;
+  const { scale, offset } = world.manifest.grid;
+  const down = new Float32Array((n + 1) * (n + 1));
+  const y = (v) => position[3 * (first + v) + 1];
+  let any = false;
+  for (let J = 0; J < n; J++) {
+    for (let I = 0; I < n; I++) {
+      const a = I + J * (n + 1);
+      const [b, c, d] = [a + 1, a + n + 1, a + n + 2];
+      let [upper, lower] = [0, 0];
+      for (let j = 0; j <= m; j++) {
+        for (let i = 0, k = i0 + I * m + (j0 + J * m + j) * gridW; i <= m; i++, k++) {
+          if (!(under[k >> 3] >> (k & 7) & 1)) continue;
+          const u = i / m;
+          const v = j / m;
+          const real = heightGrid[k] * scale + offset - CLEAR;
+          if (u + v <= 1) upper = Math.max(upper, y(a) + (y(b) - y(a)) * u + (y(c) - y(a)) * v - real);
+          if (u + v >= 1) lower = Math.max(lower, y(d) + (y(c) - y(d)) * (1 - u) + (y(b) - y(d)) * (1 - v) - real);
+        }
+      }
+      const most = Math.max(upper, lower);
+      if (!(most > 0)) continue;
+      any = true;
+      down[a] = Math.max(down[a], upper);
+      down[b] = Math.max(down[b], most);
+      down[c] = Math.max(down[c], most);
+      down[d] = Math.max(down[d], lower);
+    }
+  }
+  if (!any) return;
+  for (let j = 0, v = 0; j <= n; j++) {
+    const gj = j0 + j * m;
+    for (let i = 0; i <= n; i++, v++) {
+      const gi = i0 + i * m;
+      if (gi > 0 && gj > 0 && gi < gridW - 1 && gj < gridH - 1) position[3 * (first + v) + 1] -= Math.min(down[v], DEEPEST);
+    }
+  }
+}
+
 /**
  * Vertices of a patch: positions exactly on nodes of the height grid, smooth normals.
  * @param {object} world
@@ -64,8 +149,9 @@ export function rim(n, s, k) {
  * @param {number} skirt depth in metres
  * @param {{ position: Float32Array, normal: Float32Array }} [out]
  * @param {number} [first] vertex number to start at in `out`
+ * @param {Uint8Array|null} [under] of `roadNodes`: coarse ground is kept below the roads
  */
-export function patchVertices(world, x0, z0, size, step, skirt, out, first = 0) {
+export function patchVertices(world, x0, z0, size, step, skirt, out, first = 0, under = null) {
   const { heightGrid, gridW, gridH, gridStep, bounds } = world;
   const { scale, offset } = world.manifest.grid;
   const n = Math.round(size / step);
@@ -97,6 +183,7 @@ export function patchVertices(world, x0, z0, size, step, skirt, out, first = 0) 
       normal[p + 2] = nz * l;
     }
   }
+  if (under && m > 1) sink(world, under, { i0, j0, m, n }, position, first);
   for (let s = 0; s < 4; s++) {
     for (let k = 0; k <= n; k++, p += 3) {
       const a = 3 * (first + rim(n, s, k));
@@ -128,7 +215,7 @@ export function highest(world, x0, z0, size) {
  * One far chunk: a patch with skirts per 500 m tile that is not all sea, and the tile of every
  * vertex. @returns {{ position, normal, tile: Uint8Array, index: Uint32Array } | null} null when all sea
  */
-export function farChunk(world, cx, cz, step, skirt) {
+export function farChunk(world, cx, cz, step, skirt, under = null) {
   const { chunkTiles } = world.manifest;
   const { tileSize, tilesX, tilesZ, bounds } = world;
   const tiles = [];
@@ -146,7 +233,7 @@ export function farChunk(world, cx, cz, step, skirt) {
   };
   tiles.forEach(([ix, iz], t) => {
     const first = t * one.vertices;
-    patchVertices(world, bounds.xMin + ix * tileSize, bounds.zMin + iz * tileSize, tileSize, step, skirt, out, first);
+    patchVertices(world, bounds.xMin + ix * tileSize, bounds.zMin + iz * tileSize, tileSize, step, skirt, out, first, under);
     patchIndex(n, out.index, t * one.indices, first);
     for (let v = first; v < first + one.vertices; v++) {
       out.tile[2 * v] = ix;

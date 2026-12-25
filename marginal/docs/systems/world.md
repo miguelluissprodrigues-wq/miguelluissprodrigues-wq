@@ -220,7 +220,7 @@ index ranges. Buffers may be empty: test `indices.length` before creating a coll
   the ground for the foot of a post or sign on a raised surface: deep enough at a crossing not to hang over the slope. The true height of the
   pavement at a point is `physics.groundAt`.
 - Not in the index, shared by `streets` and `physics`: `platforms.js` (`buildIsland`, `isPlatform`, `pavingUnder`, `railDistance`),
-  `deckcolumns.js` (`columnsOf(world, decks, i)` → `{ x, z, foot, top, r }`), `masts.js` (`mastsOf(world)`, once per world).
+  `deckcolumns.js` (`columnsOf(world, decks, i)` → `{ x, z, foot, top, r }`), `masts.js` (`mastsOf(world)`, once per world; foot at most 1 m below the rails, never on a carriageway).
 - `buildDeckMesh(tileData, i, world)` — deck record i. Groups `top`, `slab` (sides,
   underside), `ends`, `parapet` (0.2 m thick, inside the width; left out where it would stand in the carriageway of a street at the same height, as where a
   bridge forks: at 47 of the 130 road decks). Ends: `cut` nothing;

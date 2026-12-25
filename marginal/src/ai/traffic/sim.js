@@ -16,7 +16,7 @@
  */
 import { hash32 } from '../../core/hash.js';
 import { boxesOverlap, hyp } from './track.js';
-import { around, backUp, block, blockAhead, cleared, laneFree, latAt, lineInto, profile, slideSpeed, slopeAt, unblock } from './passing.js';
+import { around, backUp, behindHim, block, blockAhead, cleared, laneFree, latAt, lineInto, profile, slideSpeed, slopeAt, unblock } from './passing.js';
 
 export const THINK = 3;                // ticks between two decisions of a driver
 const HEADWAY = 1.15;                  // s
@@ -137,7 +137,7 @@ export class Sim {
       // what stands in his way
       block: null, blockX: O, blockFor: O, tryAt: O, bypass: null, plan: profile(), clear: [], blocks: [], backs: 0, reverse: -Infinity, reverseEnd: O, push: O, keep: O, wedges: 0, onRails: O,
       // his body, kept by the owner
-      phys: null, body: null, box: { x: O, y: O, z: O, s: O, c: O, hl: O, hw: O }, off: O, yaw: O, away: O, back: false,
+      phys: null, body: null, box: { x: O, y: O, z: O, s: O, c: O, hl: O, hw: O }, off: O, yaw: O, away: O, back: false, near: O,
     };
     this._push(agent, lane, 0);
     lane.occ.push({ agent, x0: 0 });
@@ -154,6 +154,7 @@ export class Sim {
     agent.gone = true;
     unblock(agent);
     for (const p of agent.segs) this._leave(p.seg, agent);
+    if (agent.ghost) { this._leave(agent.ghost.seg, agent, agent.ghost.x0); agent.ghost = null; }      // the lane he was leaving: nobody waits behind him there for ever
     for (const p of agent.segs) this._used(p.seg, -1);
     for (const h of agent.holds) drop(h.gate.kind === 'move' ? h.gate.seg.cluster.holders : h.gate.zone.holders, h);
     for (const g of agent.gates) this._unqueue(g);
@@ -337,7 +338,7 @@ export class Sim {
     if (agent.holds.length) this._giveBack(agent, 0);
     this._cut(agent, agent.front);
     for (const p of agent.segs) { this._leave(p.seg, agent); this._used(p.seg, -1); }
-    if (agent.ghost) this._leave(agent.ghost.seg, agent);
+    if (agent.ghost) this._leave(agent.ghost.seg, agent, agent.ghost.x0);
     agent.segs.length = 0;
     agent.gates = []; agent.stops = [];
     const start = agent.X - s;
@@ -346,7 +347,7 @@ export class Sim {
     next.occ.push({ agent, x0: start });
     // stay in the way of those behind in the old lane until he is across
     seg.occ.push({ agent, x0 });
-    agent.ghost = { seg, until: prof.x1 + agent.L * 0.6 };
+    agent.ghost = { seg, x0, until: prof.x1 + agent.L * 0.6 };
     agent.front = 0;
     agent.prof = prof;
     agent.slides = true;
@@ -462,7 +463,7 @@ export class Sim {
     if (a.ghost && a.X > a.ghost.until) {
       const g = a.ghost;
       a.ghost = null;
-      if (!segs.some((p) => p.seg === g.seg)) this._leave(g.seg, a);
+      this._leave(g.seg, a, g.x0);
     }
     for (let i = a.holds.length - 1; i >= 0; i--) {
       const { gate } = a.holds[i];
@@ -503,7 +504,7 @@ export class Sim {
   _think(a, dt) {
     const v0 = this._speed(a);
     this._extend(a, a.X + LOOK + (a.v * a.v) / 3);
-    if (a.reverse > -Infinity) for (const o of this.agents) if (o.ahead?.agent === a && o.ahead.gap < 1.3 + o.v) a.reverse = -Infinity;      // somebody has come up
+    if (a.reverse > -Infinity && (behindHim(this, a) || this.agents.some((o) => o.ahead?.agent === a && o.ahead.gap < 1.3 + o.v))) a.reverse = -Infinity;      // somebody has come up
     ACC = a.v > v0 + 0.05 ? Math.max((v0 - a.v) / 0.7, -4) : a.accel * (1 - (a.v / Math.max(v0, 0.5)) ** 4);
     WHY = '';
 

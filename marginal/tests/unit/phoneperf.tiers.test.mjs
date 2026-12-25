@@ -249,7 +249,10 @@ test('a tier that the crash guard or the device refuses is never built for', asy
 
   const able = playing({});
   await able.play(120);
-  assert.deepEqual([able.builds, able.config.quality], [1, 'ultra'], 'others climb, with one crossing of the Low boundary');
+  assert.deepEqual([able.builds, able.config.quality, able.ctx.game.offer], [0, 'low', 'medium'], 'others may climb, but not across the Low boundary in play');
+  const next = playing({ start: 'medium' });
+  await next.play(120);
+  assert.deepEqual([next.builds, next.config.quality, next.config.built], [0, 'ultra', 'medium']);
   await guarded.ctx.game.setQuality('high');       // the player's word lifts the guard
   assert.deepEqual([guarded.builds, guarded.config.quality], [1, 'high']);
 });

@@ -72,10 +72,12 @@ function phone({ load, tier = 'high', goal = 'smooth', auto = true, rate = 60, t
 test('the steps of a tier: scale to 0.9, the knobs in their order, scale to the floor; Sharp keeps the scale to the last', () => {
   const { knobs } = allKnobs();
   const steps = knobs.steps('high');
-  assert.deepEqual(steps.map((s) => s.id), ORDER, 'High has every step, in the fixed order');
+  const order = ORDER.filter((id) => knobs.get(id.split(':')[0]));   // without those that systems register themselves: `core.ladder.test.mjs`
+  assert.ok(order.length >= 27);
+  assert.deepEqual(steps.map((s) => s.id), order, 'High has every step, in the fixed order');
   const ids = (o) => ladder({ tier: 'high', goal: 'smooth', auto: true, knobs: steps, ...o }).map((s) => s.id);
-  assert.deepEqual(ids({}), ['scale:0.95', 'scale:0.90', ...ORDER, 'scale:0.85', 'scale:0.80']);
-  assert.deepEqual(ids({ goal: 'sharp' }), [...ORDER, 'scale:0.95', 'scale:0.90', 'scale:0.85', 'scale:0.80']);
+  assert.deepEqual(ids({}), ['scale:0.95', 'scale:0.90', ...order, 'scale:0.85', 'scale:0.80']);
+  assert.deepEqual(ids({ goal: 'sharp' }), [...order, 'scale:0.95', 'scale:0.90', 'scale:0.85', 'scale:0.80']);
   assert.equal(ids({ auto: false }).at(-1), 'scale:0.65', 'a tier the player chose has more room');
   assert.deepEqual(ladder({ tier: 'ultra', goal: 'smooth', auto: true, knobs: steps }).map((s) => s.id), ['scale:0.95', 'scale:0.90', 'scale:0.85'], 'ultra is left before anything is shed for it');
   assert.ok(knobs.steps('medium').length >= 12 && knobs.steps('medium').every(({ id }) => ORDER.includes(id)));

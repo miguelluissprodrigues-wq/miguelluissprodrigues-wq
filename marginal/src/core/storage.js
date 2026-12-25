@@ -6,7 +6,8 @@ const PREFIX = 'marginal.';
 
 /**
  * @param {() => Storage} [open] returns the backing store; may throw
- * @returns {{ available: boolean, get(key: string): any, set(key: string, value: any): boolean, remove(key: string): void }}
+ * @returns {{ available: boolean, get(key: string): any, set(key: string, value: any): boolean, remove(key: string): void,
+ *   watch(fn: (key: string, value: any, kept: boolean) => void): () => void }}
  */
 export function createStorage(open = () => window.localStorage) {
   let store = null;
@@ -19,6 +20,14 @@ export function createStorage(open = () => window.localStorage) {
   } catch {
     store = null;
   }
+  const watchers = new Set();
+  /** @param {boolean} kept what `set` returns @returns {boolean} the same */
+  const told = (key, value, kept) => {
+    for (const fn of watchers) {
+      try { fn(key, value, kept); } catch (error) { console.warn('storage watcher:', error); }
+    }
+    return kept;
+  };
   const full = (key) => {
     const k = String(key);
     return k.startsWith(PREFIX) ? k : PREFIX + k;
@@ -62,11 +71,20 @@ export function createStorage(open = () => window.localStorage) {
         if (store) {
           store.setItem(k, text);
           memory.delete(k);
-          return true;
+          return told(k, value, true);
         }
       } catch { /* quota or access: keep it for this session */ }
       memory.set(k, text);
-      return false;
+      return told(k, value, false);
+    },
+    /**
+     * Be told of every `set` that kept a value, here or for this session only, whoever called it: `fn(full key, value, survives a reload)`.
+     * The value is the caller's object: do not change it. `gameplay/save.js` copies saves to the player's own store of the host this way.
+     * @returns {() => void} stop
+     */
+    watch(fn) {
+      watchers.add(fn);
+      return () => { watchers.delete(fn); };
     },
     remove(key) {
       const k = full(key);

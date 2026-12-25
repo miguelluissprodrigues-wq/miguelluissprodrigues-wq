@@ -120,9 +120,9 @@ try {
   console.log(result.error);
 }
 const data = await game.eval(() => {
-  const { jobs, frames, tiles, quads, long, marks, got, park = [] } = window.__sp;
+  const { jobs, frames, tiles, quads, long, marks, got, park = [], lost = {} } = window.__sp;
   const { bounds, tileSize, tilesX, tilesZ, manifest } = window.__game.ctx.world;
-  return JSON.stringify({ jobs, frames, tiles, quads, long, marks, got, park, world: { bounds, tileSize, tilesX, tilesZ, files: [...manifest.tiles] }, knobs: window.__game.ctx.config.knobs, errors: window.__game.errors.map((e) => e.id + ' ' + e.where + ' ' + e.message) });
+  return JSON.stringify({ jobs, frames, tiles, quads, long, marks, got, park, lost: Object.keys(lost), world: { bounds, tileSize, tilesX, tilesZ, files: [...manifest.tiles] }, knobs: window.__game.ctx.config.knobs, errors: window.__game.errors.map((e) => e.id + ' ' + e.where + ' ' + e.message) });
 });
 await writeFile(out, JSON.stringify({ ...result, load, problems: session.problems, ...JSON.parse(data) }));
 say(JSON.stringify(result.results), 'errors', JSON.parse(data).errors.slice(0, 5));

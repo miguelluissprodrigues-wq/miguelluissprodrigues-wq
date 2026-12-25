@@ -41,15 +41,16 @@ export class PlaceField {
     return (i < 0 ? 0 : i >= this.nx ? this.nx - 1 : i) + (j < 0 ? 0 : j >= this.nz ? this.nz - 1 : j) * this.nx;
   }
 
-  /** Count the buildings of a loaded tile, once. */
+  /** Count the buildings of a loaded tile, once. @returns whether it was new */
   learn(tile) {
-    if (this.seen.has(tile.key)) return; this.seen.add(tile.key);
+    if (this.seen.has(tile.key)) return false; this.seen.add(tile.key);
     const { bld } = tile.data; const K = this.world.classes.buildingKind; const shop = 1 << this.world.ids.bldFlag.shop;
     for (let i = 0; i < bld.count; i++) {
       const v = bld.vertStart[bld.ringStart[i]]; const c = this.cell(bld.xz[2 * v], bld.xz[2 * v + 1]); const k = K[bld.kind[i]].name;
       if (bld.flags[i] & shop || k === 'commercial') this.shops[c]++;
       if (k === 'industrial') this.works[c]++; else if (k !== 'annex' && k !== 'canopy') this.homes[c]++;
     }
+    return true;
   }
 
   around(list, c) {

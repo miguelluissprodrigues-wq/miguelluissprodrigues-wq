@@ -4,14 +4,14 @@
  */
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { PerspectiveCamera } from 'three';
+import { Group, PerspectiveCamera } from 'three';
 import createPlayer from '../../src/player/index.js';
 import createHeat from '../../src/gameplay/heat.js';
 import createPolice from '../../src/ai/police/index.js';
 import createCombat from '../../src/gameplay/combat/index.js';
 import { puncture } from '../../src/ai/police/block.js';
 import { HEAT } from '../../src/content/police.js';
-import { WEAPONS } from '../../src/content/weapons.js';
+import { PICKUP, WEAPONS } from '../../src/content/weapons.js';
 import { FakeInput } from '../lib/player-rig.mjs';
 import { H, trafficRig } from '../lib/traffic-rig.mjs';
 
@@ -176,4 +176,78 @@ test('where he is hit: a leg gives way and he limps, an arm spoils his aim, the 
 
 test('the setting: three levels, stored, nothing else is taken', () => {
   combat.setGore('reduced'); assert.equal(ctx.config.get('combat.gore'), 'reduced'); assert.equal(combat.gore, 'reduced'); assert.throws(() => combat.setGore('more'), RangeError); combat.setGore('full');
+});
+
+// ---- added after the review of 24 December ------------------------------------------------------------------------------------
+
+test('one tap from lowered fires every gun at least once, by keys and by thumb', async () => {
+  for (const device of ['kbm', 'touch']) for (const id of ['pistol', 'revolver', 'smg', 'shotgun', 'rifle']) for (const long of [0, 0.1]) {
+    const { p, release } = await scene(); input.device = device; dummy(p, 14, 2); combat.give(player, id, 30); combat.select(player, id); step(1.5); told.length = 0; assert.equal(player.aiming, false);
+    if (long) { hold('attack'); step(long); hold('attack', false); } else tap('attack');
+    step(1.4); const n = heard('combat:shot').length; assert.ok(n >= 1 && n <= 2, `${device} ${id}, held ${long} s: ${n} shots`); step(1.2); assert.equal(player.aiming, false, 'lowered again'); assert.equal(heard('combat:shot').length, n, 'and no more'); release();
+  }
+});
+
+test('a tap on the button at the wheel counts, too', async () => {
+  const { p, release } = await scene(); const car = r.vehicles.spawn('sedan_a', p); player.enter(car, { now: true }); step(0.3); input.device = 'touch'; for (const id of ['smg', 'pistol']) { combat.disarm(player, { all: true }); combat.give(player, id, 60); combat.select(player, id); step(0.05); told.length = 0; tap('attack'); hold('attack'); step(H); hold('attack', false); step(1); assert.ok(heard('combat:shot').length >= 1, id); } release();
+});
+
+/** A stand-in for somebody of `peds`, with the part of `knock` that counts here. */
+const walkerBy = (q) => { const o = { alive: true, state: 'walk', x: q.x, y: r.physics.groundAt(q.x, q.z), z: q.z, height: 1.7, stays: false, falls: 0, character: { play() {} }, knock({ stay }) { this.falls++; this.state = 'down'; this.stays ||= stay; return true; }, startFlee() {} }; o.position = o; return o; };
+const crimes = () => heard('crime').map((c) => c.kind);
+
+test('the crime is that of the deed: who gets up again was assaulted, who stays down was killed, whatever with', async () => {
+  const { p, release } = await scene(); let man; const fresh = (d = 6) => { man = walkerBy(ahead(p, d)); ctx.systems.peds = { list: [man], threaten() {} }; told.length = 0; step(H); };
+  fresh(); assert.equal(combat.damage(man, 27, { source: player, kind: 'shot', zone: 'leg' }), true); assert.equal(heard('combat:down')[0].stay, false); assert.deepEqual(crimes(), ['assault'], 'a round in the leg');
+  fresh(); assert.equal(combat.damage(man, 27, { source: player, kind: 'shot', zone: 'head' }), true); assert.deepEqual(crimes(), ['killing']);
+  for (const kind of ['explosion', 'fire']) { fresh(); assert.equal(combat.damage(man, 100, { source: player, kind }), true); assert.equal(heard('combat:down')[0].stay, true); assert.deepEqual(crimes(), ['killing'], kind); fresh(); combat.damage(man, 10, { source: player, kind }); assert.deepEqual(crimes(), ['assault'], kind); }
+  fresh(1.2); combat.give(player, 'baton'); combat.select(player, 'baton'); step(0.5); for (let i = 0; i < 3; i++) { tap('attack'); step(0.6); } assert.equal(heard('combat:down')[0]?.stay, true); assert.deepEqual(crimes(), ['assault', 'assault', 'killing'], 'three with the baton');
+  delete ctx.systems.peds; release();
+});
+
+test('the dead do not die twice; who lies there can still die, once; fire is told of now and then, not at every tick', async () => {
+  const { p, release } = await scene(); const man = walkerBy(ahead(p, 6)); ctx.systems.peds = { list: [man], threaten() {} }; const blast = (o, n = 100) => combat.damage(o, n, { source: player, kind: 'explosion' }); told.length = 0;
+  assert.equal(blast(man), true); for (let i = 0; i < 3; i++) assert.equal(blast(man), false); assert.equal(heard('combat:down').length, 1); assert.equal(heard('combat:hit').length, 1); assert.deepEqual(crimes(), ['killing']); assert.equal(man.falls, 1);
+  const two = walkerBy(ahead(p, 7)); ctx.systems.peds.list = [two]; told.length = 0; combat.damage(two, 27, { source: player, kind: 'shot', zone: 'leg' }); assert.equal(blast(two, 5), false); assert.deepEqual(crimes(), ['assault']); assert.equal(blast(two), true); assert.deepEqual(crimes(), ['assault', 'killing']); assert.deepEqual(heard('combat:down').map((e) => e.stay), [false, true]); assert.equal(blast(two), false);
+  const three = walkerBy(ahead(p, 8)); ctx.systems.peds.list = [three]; told.length = 0; for (let i = 0; i < 60; i++) { combat.damage(three, 0.5, { source: player, kind: 'fire' }); step(H); } assert.deepEqual(crimes(), ['assault']);
+  const g = combat.enemies.spawn({ ...ahead(p, 9), heading: p.heading, hostile: false }); told.length = 0; assert.equal(blast(g), true); assert.equal(combat.damage(g, 20, { source: player, kind: 'blow' }), false); assert.equal(heard('combat:hit').length, 1); assert.deepEqual(crimes(), ['killing']);
+  // One whom nobody looks after, of `characters`.
+  const loose = { anim: {}, alive: true, height: 1.7, object3D: new Group(), play() {}, stop() {}, setLocomotion() {}, dispose() { this.alive = false; }, fadeOut: async () => {} }; const q = ahead(p, 6); loose.object3D.position.set(q.x, r.physics.groundAt(q.x, q.z), q.z); told.length = 0;
+  assert.equal(blast(loose), true); assert.equal(blast(loose), false); assert.equal(heard('combat:down').length, 1); assert.deepEqual(crimes(), ['killing']); step(1); loose.alive = false; step(H); delete ctx.systems.peds; release();
+});
+
+test('an officer hit in the leg goes down and gets up again; hit in the right arm he lets his pistol fall and holds none; in the left he aims worse', async () => {
+  const { p, release } = await scene(); const { Officer } = await import('../../src/ai/police/officer.js'); const post = (d, side = 0) => { const q = ahead(p, d, side); const o = new Officer({ ctx, physics: r.physics }, 'patrol', { ...q, y: r.physics.groundAt(q.x, q.z), heading: p.heading + Math.PI }); police.officers.push(o); return o; };
+  const [leg, right, left] = [post(14, -3), post(14), post(14, 3)]; step(0.1); for (const o of [leg, right, left]) combat.give(o, 'pistol', 60); told.length = 0; const lie = () => combat.stats().pickups.filter((x) => x.item === 'pistol' && Math.hypot(x.x - right.x, x.z - right.z) < 1).length; assert.equal(lie(), 0); const hit = (o, zone, x = 0) => combat.damage(o, 27, { source: player, kind: 'shot', zone, x: o.x + Math.cos(o.heading) * x, y: o.y + 1.2, z: o.z + Math.sin(o.heading) * x });
+  // From the same place, whole and with an arm that hangs.
+  const share = (o) => { let n = 0; for (let i = 0; i < 200; i++) { player.heal(100); const arm = combat.armed(o); arm.cool = arm.bloom = 0; arm.clip = 12; if (combat.fire(o, player, { skill: 0.7 })?.target === player) n++; } return n / 200; };
+  assert.equal(hit(leg, 'leg'), true); assert.equal(leg.state, 'down'); assert.ok(leg.health > 0 && leg.lies < 9); assert.equal(heard('combat:down').at(-1).stay, false); assert.deepEqual(crimes(), ['officerDown']);
+  assert.equal(hit(right, 'arm', 0.2), false); assert.equal(combat.armed(right), null); assert.equal(combat.give(right, 'pistol', 60), false, 'not into a hand that hangs'); assert.equal(lie(), 1);
+  const whole = share(left); assert.equal(hit(left, 'arm', -0.2), false); assert.equal(combat.armed(left)?.id, 'pistol'); const lame = share(left); assert.ok(lame > 0 && lame < whole * 0.8, `${lame} against ${whole}`); step(5.4); assert.notEqual(leg.state, 'down', 'up again');
+  for (const o of [leg, right, left]) { police.officers.splice(police.officers.indexOf(o), 1); o.leave(0); } release();
+});
+
+test('assisted aim lets go of who has gone behind a wall: no round into it, the next one in the open is taken, and he again when he comes back', async () => {
+  const { p, release } = await scene(); input.device = 'touch'; const a = dummy(p, 14); combat.give(player, 'pistol', 120); combat.select(player, 'pistol'); step(0.5); const hidden = new Set(); const { raycast } = r.physics; const lock = () => ctx.debug.cmd['combat.state']().lock;
+  // A wall that only stands before those in `hidden`: whatever looks at them meets it.
+  r.physics.raycast = (o, d, ...rest) => { for (const t of hidden) { const l = Math.hypot(d.x, d.z); const x = t.position.x - o.x; const z = t.position.z - o.z; if (l > 0.1 && x * d.x + z * d.z > 0 && Math.abs(x * d.z - z * d.x) / l < 0.5) return { distance: 1, point: { ...o }, normal: { x: 0, y: 0, z: 1 }, tag: { kind: 'static', source: 'buildings' } }; } return raycast.call(r.physics, o, d, ...rest); };
+  try {
+    hold('attack'); step(1.5); assert.ok(a.hits >= 2); assert.ok(lock()); hidden.add(a); step(0.9); assert.equal(lock(), null, 'let go'); told.length = 0; step(2); assert.equal(heard('combat:shot').length, 0, 'nothing into the wall');
+    const b = dummy(p, 20, 2); step(1.5); assert.ok(b.hits >= 1, 'the one in the open'); b.enabled = false; step(0.4); hold('attack', false); step(1.5); hidden.clear(); a.hits = 0; hold('attack'); step(1); hidden.add(a); step(1); hidden.clear(); const n = a.hits; step(1.2); assert.ok(a.hits > n, 'he again'); hold('attack', false); step(1.5);
+    hidden.add(a); told.length = 0; tap('attack'); step(1.5); assert.ok(heard('combat:shot').length >= 1, 'pressed anew it fires where he looks');
+  } finally { r.physics.raycast = raycast; } release();
+});
+
+test('whoever sits in a car of the traffic can be hit through the glass: the driver slumps, the car rolls out; a gunman falls silent', async () => {
+  const { p, release } = await scene(); const q = ahead(p, 8); const car = r.vehicles.spawn('sedan_a', { ...q, heading: p.heading + Math.PI / 2 }); car.setOccupant(0, 'dummy'); car.setOccupant(1, 'dummy'); r.physics.sync(); const { traffic } = ctx.systems; const { agentOf, release: give } = traffic; let ours = true; traffic.agentOf = (v) => (v === car && ours ? {} : null); traffic.release = () => { ours = false; car.setOccupant(0, null); };
+  combat.give(player, 'pistol', 120); combat.select(player, 'pistol'); step(0.5); told.length = 0; const o = player.position; const seat = (v) => { const s = v.seats[0]; const c = v.body.translation(); const h = p.heading + Math.PI / 2; return { x: c.x + Math.cos(h) * s.x - Math.sin(h) * s.z - o.x, y: c.y + v.spec.dims.height * 0.8 - o.y - 1.42, z: c.z + Math.sin(h) * s.x + Math.cos(h) * s.z - o.z }; };
+  for (let i = 0; i < 24 && ours; i++) { combat.fire(player, seat(car), { spread: 0 }); step(0.3); if (combat.armed(player).dry) { combat.reload(player); step(1.7); } } traffic.agentOf = agentOf; traffic.release = give;
+  assert.ok(!ours, 'the driver is dead'); assert.equal(car.seats[0].occupant, null); assert.equal(car.seats[1].occupant, 'dummy', 'the one beside him is not'); const killed = heard('crime').filter((c) => c.kind === 'killing'); assert.equal(killed.length, 1); assert.equal(killed[0].victim.vehicle, car); assert.ok(crimes().includes('assault')); assert.equal(heard('combat:down').length, 1); car.despawn(); step(0.1);
+  const other = r.vehicles.spawn('sedan_a', { ...q, heading: p.heading + Math.PI / 2 }); r.physics.sync(); combat.gunner(other, { weapon: 'smg', seconds: 60, ammo: 240 }); told.length = 0; for (let i = 0; i < 30 && combat.stats().gunners; i++) { player.heal(100); combat.fire(player, seat(other), { spread: 0 }); step(0.3); if (combat.armed(player).dry) { combat.reload(player); step(1.7); } } assert.equal(combat.stats().gunners, 0); assert.ok(!crimes().includes('killing'), 'he had begun it'); release();
+});
+
+test('what the fallen let go of: only so many at once, the oldest goes; what others put down stays', async () => {
+  const { p, release } = await scene(); combat.pickups.add({ item: 'rifle', ...ahead(p, 12), seconds: 60 }); const most = PICKUP.most[ctx.config.quality]; assert.ok(most > 0);
+  for (let i = 0; i < most + 6; i++) { const g = combat.enemies.spawn({ ...ahead(p, 20 + (i % 6) * 2, 3), heading: p.heading, hostile: false }); combat.damage(g, 200, { source: player, kind: 'shot', zone: 'torso' }); step(0.1); g.leave(0); }
+  const list = combat.stats().pickups; assert.equal(list.filter((x) => x.item === 'pistol').length, most); assert.equal(list.filter((x) => x.item === 'rifle').length, 1); for (const x of [...combat.pickups.list]) x.remove(); release();
 });

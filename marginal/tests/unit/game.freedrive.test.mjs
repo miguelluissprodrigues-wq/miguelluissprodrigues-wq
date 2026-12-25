@@ -242,6 +242,7 @@ test('every place of the page on the real map: a car waits, a motorcycle can be 
     }
     console.log(`${id}: ${metres.toFixed(0)} m on foot, at most ${worst.toFixed(2)} m under the ground, ${JSON.stringify(cmd['freedrive.scene']())}`);
     assert.ok(worst < 0.12, `${id}: ${worst.toFixed(2)} m under the ground at ${where}`);
+    assert.equal(cmd['freedrive.scene']().lifts, 0, id + ': the walker keeps himself on the ground, the net of free roam had nothing to do');
     r.quit();
   }
 });

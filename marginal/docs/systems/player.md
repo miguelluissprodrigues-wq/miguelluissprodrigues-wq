@@ -39,7 +39,9 @@ Alone: `tests/harness/index.html?sys=physics,debugworld,vehicles,characters,play
 | `interactables.add(o)` → `{ remove() }` | below |
 | `prompt` | `{ action: 'interact' \| 'enterExit', key, vars, also } \| null` for the HUD: text `t(key, vars)`, button `ctx.input.glyph(action)`; `also`: a second one. Changes: `player:prompt` |
 | `setArmed(weapon \| null)`, `armed`, `aiming` | see "For combat" |
-| `aim()` → `{ origin, dir, yaw, pitch }` | from the camera, for shots |
+| `aim(out?)` → `{ origin, dir, yaw, pitch }` | from the camera, for shots; written into `out` when it is given: whoever asks every frame passes the same object |
+| `leanOut(on)` | `combat`: he holds a weapon out of the window; on Low he is drawn while it is so |
+| `crouching` | he goes bent low (`crouch` held on foot) |
 | `view({ foot?, vehicle? })` → `{ foot, vehicle }` | `'near' 'wide' 'first'`; `'chase' 'close' 'bonnet' 'cinema'` |
 | `shake(0…1)` | a blow to the camera |
 
@@ -60,7 +62,7 @@ of `priority` beats any distance. `facing: true`: only while he looks at it. `ve
 
 ### For combat
 
-`setArmed(anything)` means: while he aims (`aim` held) he holds both hands at a pistol (`aim` clip, upper body) and faces where the camera looks, and `attack` does nothing here but
+`setArmed(anything)` means: while he aims (`aim` held) he takes the stance (`aim` clip, upper body; the hands follow the weapon that `combat` gave to `character.setHold`) and faces where the camera looks, and `attack` does nothing here but
 `player:attack`. The object is not looked at; attach its model to `character` yourself. Unarmed, `attack` plays the punch and emits the same event; whom it hits is up to combat.
 Aiming works unarmed too: camera over the shoulder.
 
@@ -98,7 +100,8 @@ Consumed: `game:ready`, `game:teleport`, `vehicle:impact`, `vehicle:despawn` (hi
 Steps are taken out of the picture and fade in (`Walker.lift`, m to add to the height of the body; `liftBefore`: of the tick before). Whoever draws him takes `liftBefore + (lift − liftBefore) · ctx.time.alpha`, as
 the body itself is interpolated. A step is what a move goes up or down beside the slope of the ground under him.
 
-Gravity on foot is 14 m/s²: with 9.81 a jump of this height hangs in the air. `Walker._move` repeats a move 5 cm higher when the controller stops dead on a seam between ground triangles.
+Gravity on foot is 14 m/s²: with 9.81 a jump of this height hangs in the air. `Walker._move` repeats a move 5 cm higher when the controller stops dead on a seam between ground triangles, and keeps
+of that lift what the ground there really rises: walked in twelve directions from the fifteen places of free roam, and up, down and across 21° to 40°, he is never more than 2 cm (made ground: 9 cm) under it, and the safety net of `freedrive` has nothing to do.
 
 ## Vehicles
 
@@ -117,7 +120,7 @@ Gravity on foot is 14 m/s²: with 9.81 a jump of this height hangs in the air. `
 - **On two wheels** he leans 0.4 rad forward about the hip and sits 6 cm further back than the seat point (`RIDE` in `cabin.js`), so that his fists reach the grips; the `drive` clip alone leans back as in a car.
 - **Thrown off** two wheels when they fall or lose more than 5 m/s in a tick. **Sinking**: he comes up after 1.1 s. **On its roof or side**: he can get out, and `interact` puts it back on the road.
 - **Run over**: 1.55 · (closing speed − 2)^1.5 health: 30 km/h 25, 50 km/h 64, 70 km/h all. Below 2 m/s it pushes him aside.
-- `driveInput` is the one mapping of the pedals. `SteerAssist`, keyboard and three wheels or more only: beyond a slide of 0.1 rad it gives way to the slide by up to 0.4 of the wheel, never with the handbrake.
+- `driveInput` is the one mapping of the pedals. `SteerAssist`, keyboard and three wheels or more only: beyond a slide of 0.1 rad it gives way to the slide by up to 0.4 of the wheel, never with the handbrake. The setting `drive.assist` (default true, "Controls" of the pause menu) turns it off.
 - At the world border the vehicle goes back to the nearest road.
 
 ## Cameras
@@ -146,7 +149,8 @@ core's part.
 
 ## Tiers and cost
 
-No knobs. On Low the driver of a closed car is not drawn (opaque windows). Measured on the reference phone at the station with traffic, with and without `player`: low +1 call, +2.8 k triangles (43 calls, 109 k, 124 MB in all);
+On Low the driver of a closed car is not drawn (opaque windows), but while he fires out of its window. One knob, `vehicles.light` (`lamps.js`): the light of head lamps on the road ends at 55 % of the distance of the tier (`beam` of `VEHICLE_KNOBS`:
+39, 50, 66, 83 m). It is registered here until core wires it. Measured on the reference phone at the station with traffic, with and without `player`: low +1 call, +2.8 k triangles (43 calls, 109 k, 124 MB in all);
 high +2 main calls and 0.5 MB (167 calls, 1.04 M + 237 k, 416 MB in all; the traffic differs between the two runs). `player` 0.2 to 0.3 ms a frame in software-rendering Chromium; the walker about 80 µs a tick, up to four shape casts a frame for the camera.
 
 ## Debug commands
@@ -161,7 +165,7 @@ high +2 main calls and 0.5 MB (167 calls, 1.04 M + 237 k, 416 MB in all; the tra
 
 ## Known limits
 
-- **Crouching is slow walking with a lower camera**: `characters` has no crouched pose, so the figure stays upright and the capsule keeps its height.
+- Crouched he is drawn low and rounds pass over him, but the capsule keeps its height: he does not fit under anything.
 - Doors do not open in the picture: the models have none.
 - He walks through pedestrians (the controller does not see characters); they step aside.
 - Posts and trunks are avoided on foot and below 7 m/s, never faded: neither `streets` nor `flora` can fade one. From a fast vehicle they flick past.

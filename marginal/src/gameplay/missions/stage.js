@@ -7,15 +7,15 @@ import { headingOfQuat } from '../../player/util.js';
 import { Actor } from './actors.js';
 import { Guide } from './guide.js';
 import { Hints } from './hints.js';
-import { behind, par, resolve, room, standings } from './spots.js';
+import { behind, clearNear, par, resolve, room, standings } from './spots.js';
 import { Shot } from './shot.js';
 
 const q = { x: 0, y: 0, z: 0, w: 1 };
 const BLACK = 0.5;                       // s until the picture is covered
 
 export class Stage {
-  constructor(ctx, { marks, screen }) {
-    this.ctx = ctx; this.marks = marks; this.screen = screen; this.guide = new Guide(ctx, marks); this.teach = new Hints(ctx.input, (text, vars) => ctx.systems.ui?.notify({ text, vars, kind: 'info', seconds: 6 }));
+  constructor(ctx, { marks, screen, town = () => {} }) {
+    this.ctx = ctx; this.marks = marks; this.screen = screen; this.town = town; this.mission = null; this.guide = new Guide(ctx, marks); this.teach = new Hints(ctx.input, (text, vars) => ctx.systems.ui?.notify({ text, vars, kind: 'info', seconds: 6 }));
     this.cars = new Map();               // key → { vehicle, wish, driver }
     this.people = new Map(); this.leaving = []; this.uses = new Set(); this.piles = new Set(); this.guards = new Set();
     this.shot = new Shot(ctx); this.timers = []; this._me = { x: 0, y: 0, z: 0, heading: 0, speed: 0, vehicle: null, busy: false, crouching: false }; this.drop = null; this.held = null; this.fled = []; this.lines = null;
@@ -37,7 +37,8 @@ export class Stage {
 
   spot(def) { return resolve(this.ctx.world, def); }
   par(o) { return par(this.ctx.world, o); }
-  clear(a, b) { const { physics } = this.s; const d = { x: b.x - a.x, y: (b.y ?? 0) - (a.y ?? 0) - 0.2, z: b.z - a.z }; const l = Math.hypot(d.x, d.y, d.z); return l < 0.5 || !physics.raycast({ x: a.x, y: (a.y ?? 0) + 1.6, z: a.z }, d, l - 0.3, physics.GROUPS.STATIC | physics.GROUPS.TERRAIN | physics.GROUPS.VEHICLE); }
+  /** Is nothing solid between two people? */
+  sight(a, b) { const { physics } = this.s; const d = { x: b.x - a.x, y: (b.y ?? 0) - (a.y ?? 0) - 0.2, z: b.z - a.z }; const l = Math.hypot(d.x, d.y, d.z); return l < 0.5 || !physics.raycast({ x: a.x, y: (a.y ?? 0) + 1.6, z: a.z }, d, l - 0.3, physics.GROUPS.STATIC | physics.GROUPS.TERRAIN | physics.GROUPS.VEHICLE); }
   solid(p) { return this.s.vehicles.solidAt(p.x, p.z); }
   /** Does the camera look that way? */
   seen(p, far = 260) { const { camera } = this.ctx; if (!camera) return false; const dx = p.x - camera.position.x; const dz = p.z - camera.position.z; const d = Math.hypot(dx, dz); if (d > far) return false; if (d < 8) return true; const e = camera.matrixWorld?.elements; if (!e) return true; const l = Math.hypot(e[8], e[10]) || 1; return (-e[8] * dx - e[10] * dz) / (d * l) > 0.45; }
@@ -68,6 +69,8 @@ export class Stage {
       for (const p of list) if (Math.hypot(p.x - me.x, p.z - me.z) > 3.5 && this.free(p, dims) && p.fits()) { pose = p; break; }
       pose ??= list[0];
     }
+    // Nobody's vehicle keeps the place: two in one would throw each other about.
+    for (const v of [...vehicles.list]) if (v !== this.s.player.vehicle && v.owner !== 'missions' && v.owner !== 'traffic' && !v.police && v.body) { const p = v.body.translation(); const w = pose ?? c.middle; if (Math.hypot(p.x - w.x, p.z - w.z) < 4) v.despawn(); }
     pose ??= { ...c.middle };
     const y = physics.groundAt(pose.x, pose.z, (pose.y ?? this.ctx.world.heightAt(pose.x, pose.z)) + 1.5);
     traffic?.clearArea(pose.x, pose.z, 5);
@@ -80,7 +83,7 @@ export class Stage {
   free(p, dims) {
     const { physics } = this.s; if (!this.solid(p)) return false; const { GROUPS, RAPIER } = physics;
     const floor = physics.groundAt(p.x, p.z, (p.y ?? 0) + 1.5); if (Math.abs(floor - p.y) > 0.6) return false;
-    return !physics.shapeCast(new RAPIER.Cuboid(dims.width / 2 + 0.15, Math.max(dims.height / 2 - 0.25, 0.3), dims.length / 2 + 0.3), { x: p.x, y: floor + dims.height / 2 + 0.3, z: p.z }, physics.headingQuat(p.heading), { x: 0, y: 1, z: 0 }, 0.02, GROUPS.STATIC | GROUPS.PROP | GROUPS.CHARACTER);
+    return !physics.shapeCast(new RAPIER.Cuboid(dims.width / 2 + 0.15, Math.max(dims.height / 2 - 0.25, 0.3), dims.length / 2 + 0.3), { x: p.x, y: floor + dims.height / 2 + 0.3, z: p.z }, physics.headingQuat(p.heading), { x: 0, y: 1, z: 0 }, 0.02, GROUPS.STATIC | GROUPS.PROP | GROUPS.CHARACTER | GROUPS.VEHICLE);
   }
 
   /** Somebody at a wheel under orders. */
@@ -168,8 +171,8 @@ export class Stage {
   /** The controls away while they speak. `talk.next` goes on. @returns {() => void} */
   scene(withWhom, talk) {
     const release = this.s.player.lock('missions.scene'); const pop = this.screen?.hold(); const him = this.people.get(withWhom);
-    this.screen?.prompt(() => { this.sound('ui.move'); talk.next(); }); if (him) this.shot.open(this.s.player, him, withWhom);
-    return () => { this.screen?.prompt(null); pop?.(); release(); this.shot.close(); };
+    this.screen?.cue(() => { this.sound('ui.move'); talk.next(); }); if (him) this.shot.open(this.s.player, him, withWhom);
+    return () => { this.screen?.cue(null); pop?.(); release(); this.shot.close(); };
   }
   choose(question, options) { const release = this.s.player.lock('missions.choice'); return this.screen.choose(question, options).then((id) => { release(); return id; }); }
 
@@ -187,7 +190,7 @@ export class Stage {
   }
 
   clock() { return this.ctx.time.clock; }
-  world({ time, weather }) { const { environment } = this.s; if (!environment) return; if (time !== undefined) { const now = this.ctx.time.clock; environment.setTime(time < now - 0.05 ? time + 24 : time); } if (weather) environment.setWeather(weather, { instant: true, hold: 5 }); }
+  world({ time, weather, ...rest }) { this.town(rest); const { environment } = this.s; if (!environment) return; if (time !== undefined) { const now = this.ctx.time.clock; environment.setTime(time < now - 0.05 ? time + 24 : time); } if (weather) environment.setWeather(weather, { instant: true, hold: 5 }); }
 
   /** Everything where a checkpoint or a cut says: hour, weather, vehicles, the player. Behind the black. */
   async arrange(p) {
@@ -196,7 +199,7 @@ export class Stage {
     const where = p.at ? this.spot(p.at) : this.spot(p.vehicles[p.in]);
     if (player.vehicle) player.leave();
     const t = world.tileAt(where.x, where.z); await world.loadTile(t.ix, t.iz);
-    let at = where; if (p.at && p.at !== 'spawn.default' && !p.in && room(world, at.x, at.z, 0.6) < 0.4) { const { clearNear } = await import('./spots.js'); at = { ...at, ...clearNear(world, at.x, at.z, { r: 0.6 }) }; }
+    let at = where; if (p.at && p.at !== 'spawn.default' && !p.in && room(world, at.x, at.z, 0.6) < 0.4) at = { ...at, ...clearNear(world, at.x, at.z, { r: 0.6 }) };
     const ready = p.at === 'spawn.default' && Math.hypot(player.position.x - at.x, player.position.z - at.z) < 2 && player.health > 0;
     if (!ready) await player.respawn(at, { keepHealth: true });
     traffic?.clearArea(at.x, at.z, 14); peds?.clearArea?.(at.x, at.z, 8);
@@ -209,9 +212,9 @@ export class Stage {
   after(seconds, run) { this.timers.push({ left: seconds, run }); }
 
   tick(h) {
-    for (const t of [...this.timers]) if ((t.left -= h) <= 0) { this.timers.splice(this.timers.indexOf(t), 1); t.run(); }
+    if (this.timers.length) for (const t of [...this.timers]) if ((t.left -= h) <= 0) { this.timers.splice(this.timers.indexOf(t), 1); t.run(); }
     const me = this.me();
-    for (const [key, c] of this.cars) { if (!c.vehicle && !c.driver && c.def && (c.since += h) > 0.5) { c.since = 0; this.trying(key); } else if (c.vehicle?.alive && c.vehicle.body) { const p = c.vehicle.body.translation(); c.last = { x: p.x, y: p.y, z: p.z, top: c.vehicle.spec.dims.height }; } }
+    for (const [key, c] of this.cars) { if (!c.vehicle && !c.driver && c.def && (c.since += h) > 0.5) { c.since = 0; this.trying(key); } else if (c.vehicle?.alive && c.vehicle.body) { const l = c.last; c.vehicle.body.translation(l); l.top = c.vehicle.spec.dims.height; if (!c.driver && !c.vehicle.owner) c.vehicle.owner = 'missions'; } }
     for (const a of this.people.values()) a.tick(h, me);
     for (const w of this.guards) { w.a.tick(h, me); w.cone?.set(w.a.x, w.a.y, w.a.z, w.a.heading); }
     for (const l of [...this.leaving]) { l.a.tick(h, me); l.t += h; const d = Math.hypot(l.a.x - me.x, l.a.z - me.z); if (!l.a.alive || d > 90 || (l.t > 6 && d > 12 && !this.seen(l.a))) { l.a.dispose(); this.leaving.splice(this.leaving.indexOf(l), 1); } }

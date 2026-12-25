@@ -375,8 +375,7 @@ export class Touch {
 
   _label() {
     for (const b of this._buttons) {
-      b.el.setAttribute('aria-label', this.t('core.touch.' + b.def.id));
-      b.icon = '';
+      b.icon = b.label = '';
       this._dress(b);
     }
     this._hintBox.textContent = this.t('core.hint.landscape');
@@ -385,11 +384,16 @@ export class Touch {
   /** Icon and name; a prompt may bring its own. */
   _dress(b) {
     const look = this.input.promptLook(b.def.id);
+    // The name may change while the picture stays: the same car to get into and to take from its driver.
+    const label = (look && look.label) || 'core.touch.' + b.def.id;
+    if (b.label !== label) {
+      b.label = label;
+      b.el.setAttribute('aria-label', this.t(label));
+    }
     const icon = (look && ICONS[look.icon] && look.icon) || b.def.id;
     if (b.icon === icon) return;
     b.icon = icon;
     b.el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>`;
-    b.el.setAttribute('aria-label', this.t((look && look.label) || 'core.touch.' + b.def.id));
   }
 
   /** Once, the first time the controls lie in the deck: from the start, or because the phone was turned. */

@@ -1,5 +1,5 @@
 /** Marker and way to the present goal, on the map, the tape and the ground. `nav.guide` does the way as soon as a system `nav` has it; until then it is worked out here. */
-import { wayTo } from './spots.js';
+import { wayJob } from './spots.js';
 
 const OFF = 28;                          // m beside the line: another way
 const AGAIN = 2.5;                       // s between two plans at least
@@ -22,8 +22,12 @@ export class Guide {
     if (this.line) this.along(me);
     if (this.wait <= 0 && (!this.planned || (this.line && this.off > OFF))) {
       this.wait = AGAIN; this.planned = true;
-      try { this.line = wayTo(this.ctx.world, me, goal, foot); } catch (error) { this.ctx.debug.error('missions', error, 'way'); this.line = null; }
-      this.i = 0; this.off = 0; this.drawn = -1; if (this.line) this.along(me); else ui?.setRoute(null);
+      // Worked out beside the game; the old line stays until the new one is there. Whoever asks later wins.
+      const turn = this.turn = (this.turn ?? 0) + 1; const from = { x: me.x, y: me.y, z: me.z, heading: me.heading, vehicle: me.vehicle }; const to = { ...goal }; const { world, scheduler } = this.ctx;
+      scheduler.add(() => wayJob(world, from, to, foot), { priority: 1, label: 'missions.way' }).then((line) => {
+        if (turn !== this.turn || !this.goal || line === undefined) return;
+        this.line = line; this.i = 0; this.off = 0; this.drawn = -1; if (!line) { this.distance = null; ui?.setRoute(null); }
+      }).catch(() => {});
     }
     if (!this.line) { this.distance = null; return; }
     if (this.drawn !== this.i) { this.drawn = this.i; ui?.setRoute(this.line.slice(2 * this.i)); }
@@ -41,5 +45,5 @@ export class Guide {
     this.distance = left;
   }
 
-  clear() { const { ui, nav } = this.ctx.systems; this.goal = null; this.line = null; this.key = ''; this.distance = null; this.marks?.show(null); ui?.setMarker('mission', null); if (nav?.guide) nav.guide('mission', null); else ui?.setRoute(null); }
+  clear() { this.turn = (this.turn ?? 0) + 1; const { ui, nav } = this.ctx.systems; this.goal = null; this.line = null; this.key = ''; this.distance = null; this.marks?.show(null); ui?.setMarker('mission', null); if (nav?.guide) nav.guide('mission', null); else ui?.setRoute(null); }
 }

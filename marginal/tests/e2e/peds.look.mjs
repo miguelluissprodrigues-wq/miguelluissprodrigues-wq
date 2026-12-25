@@ -7,7 +7,7 @@ import { access } from 'node:fs/promises';
 import { run } from './lib/browser.mjs';
 
 try { await access(new URL('../../data/manifest.json', import.meta.url)); } catch { console.log('SKIPPED: no data/manifest.json'); process.exit(0); }
-const SYS = 'physics,freedrive,environment,post,terrain,ocean,buildings,flora,vehicles,characters,peds';
+const SYS = 'physics,environment,post,terrain,ocean,buildings,flora,vehicles,characters,streets,player,traffic,peds';
 /** Name, place, hour, and what to look at: a kind of spot or a state; `back`, `up`: camera distance and height. */
 const VIEWS = [
   ['oldtown-21', -49, 215, 21, { spot: 'chat', back: 9, up: 1.9 }], ['terrace-20', -36, 330, 20, { spot: 'table', back: 6, up: 1.9 }],
@@ -16,10 +16,16 @@ const VIEWS = [
   ['conceicao-14', 306, -18, 14, { spot: 'towel', back: 24, up: 7 }], ['suburb-18', -2700, -900, 18, { back: 12, up: 2.4 }],
 ];
 const only = process.env.PEDS_VIEW?.split(',');
+/**
+ * A teleport that ends. In a test no frames run meanwhile, and `physics.ensureAround` waits for a frame to look at quadrants that are at LOD0 already and come into the reach
+ * of colliders only with the jump (reported to physics): so give it its frames.
+ */
+const jump = (game, x, z) => game.eval(async ({ x, z }) => { const { ctx, teleport } = window.__game; let done = false; const p = teleport(x, z, 0).finally(() => { done = true; }); while (!done) { ctx.systems.physics.frame(0); await new Promise((r) => { setTimeout(r, 4); }); } await p; }, { x, z });
+
 await run({ task: 'peds.look', sys: SYS, world: 'data', at: '-49,215', time: 21, quality: process.env.PEDS_TIER || 'high', viewport: { width: 1280, height: 720 } }, async ({ game, shot }) => {
   for (const [name, x, z, hour, o] of VIEWS) {
     if (only && !only.includes(name)) continue;
-    await game.setTime(hour); await game.teleport(x, z, 0); await game.settle();
+    await game.setTime(hour); await jump(game, x, z); await game.settle();
     // People come with the places to stay, which are found after the first look around.
     await game.eval(() => window.__game.cmd['peds.fill']()); await game.step(240);
     const s = await game.cmd('peds.stats');

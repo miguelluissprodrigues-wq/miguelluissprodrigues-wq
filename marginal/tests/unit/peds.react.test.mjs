@@ -39,6 +39,21 @@ test('a shot: people run away or cower, somebody phones, one report', async () =
   r.run(40); const reports = types(r, 'crime').filter((c) => c.witnessed); assert.equal(reports.length, 1, 'one call'); assert.equal(reports[0].kind, 'gunfire'); assert.ok(reports[0].by.alive); r.run(30); assert.ok(!r.peds.list.some((p) => p.fear), 'calm again'); r.end();
 });
 
+test('a magazine emptied is one incident; shots of others frighten and are not reported', async () => {
+  const r = await pedsRig({ at: [-95, 200], hour: 18 }); r.run(2); const at = { x: -95, z: 215 };
+  for (let i = 0; i < 24; i++) { r.ctx.events.emit('crime', { kind: 'gunfire', x: at.x + i * 0.2, z: at.z, severity: 3, witnessed: false }); r.run(0.25); }
+  r.run(45); assert.equal(types(r, 'crime').filter((c) => c.witnessed).length, 1); assert.ok(types(r, 'ped:flee').length <= 2 * r.peds.stats().spawned, 'one flight each, more or less');
+  r.heard.length = 0; r.run(20); r.ctx.events.emit('crime', { kind: 'gunfire', ...at, severity: 3, witnessed: false, npc: true }); r.run(45);
+  assert.ok(types(r, 'ped:flee').length > 0); assert.equal(types(r, 'crime').filter((c) => c.witnessed).length, 0); r.end();
+});
+
+test('the dead lie until nobody looks or their time is up; only so many', async () => {
+  const r = await pedsRig({ at: [-95, 200], fill: false, quality: 'low' }); r.camera.position.set(PLAZA.x, r.world.heightAt(PLAZA.x, PLAZA.z) + 9, PLAZA.z + 14); r.camera.lookAt(PLAZA.x, r.world.heightAt(PLAZA.x, PLAZA.z), PLAZA.z); r.camera.updateMatrixWorld();
+  const all = []; for (let i = 0; i < 6; i++) { const a = r.peds.spawnScripted('casual', { x: PLAZA.x + i - 3, z: PLAZA.z }); a.release(); all.push(a.ped); r.run(0.2); r.peds.knockDown(a.ped, { dx: 1, dz: 0, speed: 4, stay: true }); }
+  r.run(20); assert.equal(all.filter((p) => p.alive).length, 4, 'as many as the tier keeps'); const last = all.at(-1); assert.ok(last.alive && last.state === 'down');
+  r.camera.position.z += 400; r.run(3); assert.equal(all.filter((p) => p.alive).length, 0, 'gone when nobody looks'); r.end();
+});
+
 test('hands up while aimed at, then away', async () => {
   const r = await pedsRig({ at: [-95, 200], fill: false }); const a = r.peds.spawnScripted('casual', PLAZA); a.release(); const p = a.ped; p.state = 'stay'; p.until = 1e9; const from = { x: PLAZA.x + 5, z: PLAZA.z };
   for (let i = 0; i < 30; i++) { r.peds.threaten(p, from); r.run(0.1); } assert.equal(p.state, 'hands'); assert.ok(p.character.log.includes('handsUp')); assert.ok(Math.abs(p.h - Math.PI / 2) < 0.1, 'faces the danger'); r.run(8); assert.notEqual(p.state, 'hands'); assert.ok(Math.hypot(p.x - from.x, p.z - from.z) > 6); r.end();

@@ -10,7 +10,7 @@ import { Animator } from '../../src/characters/animator.js';
 import { makePerson } from '../../src/characters/person.js';
 import { buildSkeleton } from '../../src/characters/skeleton.js';
 import { WEAPONS, WOUND, ZONES } from '../../src/content/weapons.js';
-import { bodyOf, boneAt, isLeg, isRight, limbOf } from '../../src/gameplay/combat/anatomy.js';
+import { bodyOf, boneAt, isLeg, isRight, limbAt, limbOf } from '../../src/gameplay/combat/anatomy.js';
 import { damageAt, energyOf, goreLevel, reactionTo, severs } from '../../src/gameplay/combat/rules.js';
 
 /** Somebody of `characters`, as far as it can be had without a picture: real bones, and a note of what is asked of the rest. */
@@ -80,4 +80,16 @@ test('a limb flies, falls, comes to rest on its side, and goes with him', async 
 test('a car that runs somebody down carries the mark until it is repaired', async () => {
   const s = await stage(); const car = { spec: { wheels: 4, dims: { width: 1.8, height: 1.45, length: 4, wheelbase: 2.5, overhangF: 0.8 } }, forward: { x: 0, y: 0, z: -1 }, object3D: new Group(), body: { translation: () => ({ x: 0, y: 0, z: 0 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) } };
   s.events.emit('ped:knockdown', { ped: { x: 0.3, y: 0, z: -2.2, health: 0 }, by: car, speed: 13 }); assert.equal(s.blood.stains.length, 1); const { position } = s.blood.stains[0].mesh; assert.ok(position.z < -2 && Math.abs(position.x) < 0.7 && position.y > 0.3 && position.y < 0.8, JSON.stringify(position)); s.events.emit('ped:knockdown', { ped: { x: 0, y: 0, z: 0 }, by: car, speed: 2 }); assert.equal(s.blood.stains.length, 1, 'not at a crawl'); s.blood.clean(car); assert.equal(car.object3D.children.length, 0); s.blood.dispose();
+});
+
+test('the limb that was met can be had without a wound on the body', () => {
+  const who = body(12, 5, 0.7); for (const [bone, zone, limb] of [['handR', 'arm', 'foreR'], ['armL', 'arm', 'armL'], ['footL', 'leg', 'shinL'], ['thighR', 'leg', 'thighR']]) assert.equal(limbAt(who, boneAt(who, bone, {}), zone), limb, bone);
+  assert.equal(limbAt(who, boneAt(who, 'chest', {}), 'torso'), null); assert.equal(limbAt(who, boneAt(who, 'chest', {}), null), null); assert.equal(who.wounds.length, 0);
+});
+
+test('particles: as many as the tier bears, made once, the short ones go first', async () => {
+  const { Effects } = await import('../../src/gameplay/combat/fx.js'); const fx = Object.create(Effects.prototype); const { BufferGeometry, InstancedBufferAttribute } = await import('three'); const g = new BufferGeometry(); const n = 6;
+  Object.assign(fx, { bits: [], count: 0, next: 0, seed: 3, cloud: { visible: false, geometry: g } }); const { BIT } = await import('../../src/gameplay/combat/fx.js'); fx.bits = Array.from({ length: n }, () => ({ ...BIT })); for (const [k, name] of [['at', 'aAt'], ['look', 'aLook'], ['way', 'aWay']]) { const a = new InstancedBufferAttribute(new Float32Array(4 * n), 4); g.setAttribute(name, a); fx[k] = a.array; }
+  const same = new Set(fx.bits); for (let i = 0; i < 4; i++) fx.bit({ x: i, y: 0, z: 0, life: i % 2 ? 0.05 : 0.5, size: 1, r: 1, g: 1, b: 1 }); fx.update(0.016); assert.equal(fx.count, 4); fx.update(0.06); assert.equal(fx.count, 2); assert.deepEqual([fx.at[0], fx.at[4]], [0, 2], 'in their order');
+  for (let i = 0; i < 20; i++) fx.bit({ x: 9, y: 0, z: 0, life: 1, size: 1, r: 1, g: 1, b: 1 }); assert.equal(fx.count, n); assert.ok(fx.bits.every((b) => same.has(b) && b.x === 9 && b.vx === 0), 'no new ones'); fx.update(2); fx.update(2); assert.equal(fx.count, 0); assert.equal(fx.cloud.visible === true && g.instanceCount > 0, false);
 });

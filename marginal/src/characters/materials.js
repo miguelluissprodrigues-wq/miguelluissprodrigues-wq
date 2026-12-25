@@ -4,10 +4,10 @@
  * Events: none. Knobs: `uChFine` 0: no relief of cloth and skin (`ctx.gfx.litMaterial` gives Lambert on Low, which never has it).
  */
 import { BIT, CROWD_BONES, CROWD_WOUNDS, LOOK, PARAM, POSE_WIDTH } from './mesh/crowd.js';
-import { UV_STEP } from './mesh/builder.js';
+import { LAYERS, UV_STEP } from './mesh/builder.js';
 import { DETAIL_LAYERS, FACE, PERIOD } from './mesh/detail.js';
 import { WOUNDS } from './injury.js';
-import { BONE_COUNT } from './skeleton.js';
+import { B, BONE_COUNT } from './skeleton.js';
 
 /** Behind the bones in the bone texture of a person: one texel for each wound, its place in the bind pose; radius in mm + how dry it is, 0…0.99. */
 export const BONE_TEXELS = BONE_COUNT * 4 + WOUNDS;
@@ -43,15 +43,30 @@ varying vec4 vChTint;
 varying vec4 vChMat;
 varying vec4 vChRest;
 varying vec3 vChDown;
+varying float vChCut;
 ${fading ? 'varying float vChFade;' : ''}`,
     vertexTransform: `
   vChUv = aUv / ${f(UV_STEP)}; vChColor = aColor; vChTint = aTint; vChMat = vec4(aMat.xy * 255.0, aMat.zw);
-  vChRest = vec4(position, 0.0); vChDown = vec3(0.0);
+  vChRest = vec4(position, 0.0); vChDown = vec3(0.0); vChCut = 0.0;
   #ifdef USE_SKINNING
     vChRest.w = texelFetch(boneTexture, ivec2(1, 0), 0).w;
     ${fading ? 'vChFade = texelFetch(boneTexture, ivec2(0, 0), 0).w;' : ''}
+    #if defined(LAMBERT) || defined(STANDARD)
+      // Beyond a cut the matrices are zeros and leave no normal: the unused row holds how much of the vertex is there still, and the way the cut faces (markCut in index.js).
+      vChCut = 1.0 - skinMatrix[3][3];
+      if (vChCut > 0.85) {
+        transformedNormal = normalize(normalMatrix * vec3(skinMatrix[0][3], skinMatrix[1][3], skinMatrix[2][3]) + vec3(0.0, 1e-4, 0.0));
+        #ifndef FLAT_SHADED
+          vNormal = transformedNormal;
+        #endif
+      }
+    #endif
+    if (abs(mod(vChMat.x, 16.0) - ${f(LAYERS.eye)}) < 0.5) {      // where he looks: how far the bone of the eyes has shifted in the head
+      mat4 chE = getBoneMatrix(${f(B.eyes)}); mat4 chH = getBoneMatrix(${f(B.head)}); vec3 chD = (chE * vec4(position, 1.0) - chH * vec4(position, 1.0)).xyz;
+      vChDown = vec3(dot(chD, chH[0].xyz), dot(chD, chH[1].xyz), 0.0);
+    }
     #ifdef STANDARD
-      vChDown = normalMatrix * (skinMatrix * vec4(vec3(0.0, -1.0, 0.0) + normal * normal.y, 0.0)).xyz;
+      else vChDown = normalMatrix * (skinMatrix * vec4(vec3(0.0, -1.0, 0.0) + normal * normal.y, 0.0)).xyz;
     #endif
   #endif`,
     fragmentHead: `
@@ -65,6 +80,7 @@ varying vec4 vChTint;
 varying vec4 vChMat;
 varying vec4 vChRest;
 varying vec3 vChDown;
+varying float vChCut;
 ${fading ? 'varying float vChFade;' : ''}
 float chLayer; float chSkin; float chHair; vec2 chSlope;
 ${BLOOD}
@@ -90,16 +106,26 @@ float chPattern(float id, vec2 uv) {
   }
   return mix(k, mean, smoothstep(0.35, 0.9, max(w.x, w.y)));
 }
+// The eye at p metres from the middle of the ball, which looks to g: white, iris with its fibres and dark rim, pupil, the shade of the upper lid and the light it catches.
+vec3 chEye(vec3 white, vec3 iris, vec2 p, vec2 g) {
+  vec2 q = p - g; float r = length(q); float px = max(1e-4, length(fwidth(p)) * 0.7); float a = atan(q.y, q.x);
+  float fibre = 0.5 + 0.5 * sin(a * 23.0 + 3.0 * sin(a * 7.0)) * sin(a * 41.0); float wide = mix(0.0021, 0.003, uChNight);
+  vec3 c = mix(white, vec3(0.42, 0.17, 0.13), smoothstep(0.006, 0.0135, abs(p.x)) * 0.5);
+  vec3 i = (iris * (0.7 + 0.9 * fibre) + 0.008) * (1.0 + 0.9 * smoothstep(0.0015, -0.005, q.y)) * mix(0.25, 1.0, smoothstep(0.0059, 0.0045, r));
+  c = mix(c, mix(vec3(0.003), i, smoothstep(wide - px, wide + px, r)), 1.0 - smoothstep(0.0059 - px, 0.0059 + px, r));
+  c *= mix(0.34, 1.0, smoothstep(0.007, 0.0008, p.y));
+  return mix(c, vec3(1.0), 0.6 * (1.0 - smoothstep(0.0003, 0.0007 + px, length(q + vec2(0.0014, -0.0018)))));
+}
 #ifdef STANDARD
 uniform mediump sampler2DArray uChDetail;
 const float chPeriod[${DETAIL_LAYERS}] = float[${DETAIL_LAYERS}](${PERIOD.map(f).join(', ')});
-// Light that has gone through the skin: past the edge of the shadow, red first. Hair: two bands of shine across the strands. Cloth: a little light on the nap.
+// Light that has gone through the skin: near the edge of the shadow, red first. Hair: two bands of shine across the strands. Cloth: a little light on the nap.
 void RE_Direct_Ch(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
   RE_Direct_Physical(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
   float nl = dot(geometryNormal, directLight.direction);
   if (chSkin > 0.5) {
-    vec3 wrap = max(vec3(0.0), (nl + vec3(0.36, 0.14, 0.1)) / vec3(1.36, 1.14, 1.1)) - max(0.0, nl);
-    reflectedLight.directDiffuse += max(wrap, vec3(0.0)) * directLight.color * BRDF_Lambert(material.diffuseColor);
+    vec3 wrap = max(vec3(0.0), (nl + vec3(0.34, 0.16, 0.12)) / vec3(1.34, 1.16, 1.12) - nl) * smoothstep(0.0, 0.34, nl);     // to nothing where the light ends: behind that line core does not ask (lightchunks.js)
+    reflectedLight.directDiffuse += wrap * directLight.color * BRDF_Lambert(material.diffuseColor);
   } else if (chHair > 0.5) {
     vec3 t = normalize(vChDown + geometryNormal * chSlope.x * 0.35 + 1e-4); vec3 h = normalize(directLight.direction + geometryViewDir);
     float a = dot(t, h) - 0.06; float b = dot(t, h) + 0.12;
@@ -118,19 +144,29 @@ ${fading ? DITHER : ''}
   float chId = floor(vChMat.x / 16.0 + 0.01); chLayer = floor(vChMat.x - chId * 16.0 + 0.5); chSkin = 0.0; chHair = 0.0; chSlope = vec2(0.0);
   diffuseColor.rgb *= vChColor.rgb * vChColor.rgb; vec3 chTint2 = vChTint.rgb * vChTint.rgb;
   if (chId > 0.5 && chId < 5.5) diffuseColor.rgb = mix(diffuseColor.rgb, chTint2, chPattern(chId, vChUv * 1000.0 / max(1.0, vChMat.y)));
+  if (chLayer == ${f(LAYERS.eye)}) diffuseColor.rgb = chEye(diffuseColor.rgb, chTint2, vChUv, vChDown.xy);
+  if (chLayer == ${f(LAYERS.hair)}) {
+    chHair = 1.0;
+    if (vChMat.z > 0.01) {                                     // it thins out to the skin, strand by strand
+      float w = clamp(fwidth(vChUv.x) * 2600.0 - 0.6, 0.0, 1.0); float strand = 0.5 + 0.5 * sin(vChUv.x * 5200.0 + 2.0 * sin(vChUv.x * 1900.0)) * sin(vChUv.x * 2300.0 + vChUv.y * 60.0);
+      float k = smoothstep(-0.16 - w * 0.4, 0.16 + w * 0.4, mix(strand * 0.8 + 0.1, 0.5, w) - vChMat.z); diffuseColor.rgb = mix(chTint2, diffuseColor.rgb, k); if (k < 0.5) { chHair = 0.0; chSkin = 1.0; }
+    }
+  }
   #ifdef STANDARD
     float chRough = vChTint.a; vec2 chDx = dFdx(vChUv); vec2 chDy = dFdy(vChUv);
     if (chLayer == 1.0 || chLayer == 9.0) chSkin = 1.0;
-    if (chLayer == 10.0) chHair = 1.0;
     if (chLayer == 1.0) {
-      vec2 k = vec2(${f(1 / (2 * FACE.u))}, ${f(1 / (FACE.high - FACE.low))}); vec2 at = vec2(vChUv.x * k.x + 0.5, (vChUv.y - ${f(FACE.low)}) * k.y);
-      if (abs(at.x - 0.5) < 0.5 && abs(at.y - 0.5) < 0.5) {
+      vec2 k = vec2(${f(1 / FACE.u)}, ${f(1 / (FACE.high - FACE.low))}); vec2 at = vec2(vChUv.x * k.x, (vChUv.y - ${f(FACE.low)}) * k.y);
+      if (at.x < ${f(1 - FACE.again)} && abs(at.y - 0.5) < 0.495) {
         vec4 d = textureGrad(uChDetail, vec3(at, 1.0), chDx * k, chDy * k);
         diffuseColor.rgb *= (1.0 + (d.b * 2.0 - 1.0) * 0.8) * (vec3(1.0) + vec3(0.05, -0.2, -0.17) * d.g);
         diffuseColor.rgb = mix(diffuseColor.rgb, chTint2, max(d.r * vChMat.w * 0.95, d.a * vChMat.z * 0.8));
         chRough = mix(chRough, 0.85, d.a * vChMat.z);
+        if (uChFine > 0.5) {                                     // pores, the hairs of the brow, lines of the lips and of age (mat.y)
+          vec4 e = textureGrad(uChDetail, vec3(at, ${f(LAYERS.relief)}), chDx * k, chDy * k); chSlope = e.rg * 2.0 - 1.0; chRough += (e.b - 0.5) * 0.5; diffuseColor.rgb *= 1.0 + (e.a * 2.0 - 1.0) * 0.6 * vChMat.y / 255.0;
+        }
       }
-    } else if (chLayer > 1.5 && uChFine > 0.5) {
+    } else if (chLayer > 1.5 && chLayer < 11.5 && uChFine > 0.5) {
       int i = int(chLayer); float k = 1.0 / chPeriod[i]; float px = max(dot(chDx, chDx), dot(chDy, chDy)) * k * k;
       if (px < 0.0025) {                                       // coarser than a twentieth of the picture: nothing left to see
         vec4 d = textureGrad(uChDetail, vec3(vChUv * k, chLayer), chDx * k, chDy * k); float on = 1.0 - smoothstep(0.0006, 0.0025, px);
@@ -150,12 +186,18 @@ ${fading ? DITHER : ''}
       if (float(i) > vChRest.w - 0.5) break;
       vec4 w = texelFetch(boneTexture, ivec2(${BONE_COUNT * 4} + i, 0), 0); vec3 d = vChRest.xyz - w.xyz; float r = floor(w.w) * 0.001;
       if (d.y < 0.0) d.y *= 0.55;                              // it runs down
-      float l = length(d) / r + 0.32 * sin(d.x * 190.0 + d.z * 230.0) * sin(d.y * 130.0 + float(i) * 2.0); float c = 1.0 - smoothstep(0.62, 1.0, l);
+      vec3 q = d / r; float l = length(q) + 0.2 * sin(q.x * 5.0 + q.z * 6.0) * sin(q.y * 4.0 + float(i) * 2.0) + 0.1 * sin(q.x * 13.0 - q.y * 9.0 + q.z * 11.0); float c = 1.0 - smoothstep(0.62, 1.0, l);
       if (c > cover) { cover = c; dry = fract(w.w); } hole = max(hole, 1.0 - smoothstep(0.16, 0.26, length(vChRest.xyz - w.xyz) / r));
     }
     diffuseColor.rgb = chBlood(diffuseColor.rgb, cover * 0.94, max(dry, hole * 0.8));
     #ifdef STANDARD
       roughnessFactor = mix(roughnessFactor, mix(0.18, 0.7, dry), cover);
+    #endif
+  }
+  if (vChCut > 0.2) {                                          // the closed end of a limb that is off
+    float raw = smoothstep(0.24, 0.42, vChCut); diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.07, 0.007, 0.008), vec3(0.2, 0.016, 0.014), smoothstep(0.5, 0.95, vChCut)), raw); chSlope *= 1.0 - raw;
+    #ifdef STANDARD
+      roughnessFactor = mix(roughnessFactor, 0.4, raw); chSkin *= 1.0 - raw; chHair *= 1.0 - raw;
     #endif
   }
   diffuseColor.rgb = mix(diffuseColor.rgb, uChTint, dot(uChTint, vec3(0.3333)) > 0.0 ? 0.6 : 0.0);`,
@@ -173,12 +215,12 @@ ${fading ? DITHER : ''}
   return ctx.gfx.registerMaterial(m);
 }
 
-/** @param {{ value: import('three').Texture }} uPose @returns {import('three').Material} for an InstancedMesh with `aSlot` */
-export function crowdMaterial(ctx, uPose, uTint) {
+/** @param {{ value: import('three').Texture }} uPose @param {boolean} [fading] with the screen door, for people who dissolve @returns {import('three').Material} for an InstancedMesh with `aSlot` */
+export function crowdMaterial(ctx, uPose, uTint, fading = false) {
   const m = ctx.gfx.litMaterial({ color: 0xFFFFFF, roughness: 0.85, metalness: 0 });
   const look = (n) => `chT(${CROWD_BONES * 3 + n})`;
   ctx.gfx.extendMaterial(m, {
-    key: 'characters.crowd',
+    key: fading ? 'characters.crowd.fading' : 'characters.crowd',
     uniforms: { uPose, uChTint: uTint },
     vertexHead: `
 uniform highp sampler2D uPose;
@@ -190,7 +232,7 @@ attribute float aSlot;
 varying vec3 vChA;
 varying vec3 vChB;
 varying vec2 vChV;
-varying float vChFade;
+${fading ? 'varying float vChFade;' : ''}
 varying float vChBlood;
 vec4 chT(int x) { return texelFetch(uPose, ivec2(x, int(aSlot + 0.5)), 0); }
 vec3 chColor(float i) { return texelFetch(uPose, ivec2(${CROWD_BONES * 3} + int(i + 0.5), int(aSlot + 0.5)), 0).rgb; }`,
@@ -212,24 +254,25 @@ vec3 chColor(float i) { return texelFetch(uPose, ivec2(${CROWD_BONES * 3} + int(
     #ifdef USE_INSTANCING
       chN = mat3(instanceMatrix) * chN;
     #endif
-    transformedNormal = normalMatrix * normalize(chN);
+    float chLong = length(chN);                                // a limb that is off: zeros, drawn in the joint
+    transformedNormal = normalMatrix * (chLong > 0.05 ? chN / chLong : vec3(0.0, 1.0, 0.0));
     #ifndef FLAT_SHADED
       vNormal = normalize(transformedNormal);
     #endif
   #endif
   vChA = chColor(aSel.x) * aBit.z; vChB = chColor(aSel.y) * aBit.z;
   vChV = vec2(aSel.w, aSel.z > 6.5 ? 1000.0 : chT(${CROWD_BONES * 3} + int(aSel.z + 0.5)).w);
-  vChFade = ${look(PARAM.fade)}.w; vChBlood = 0.0;
+  ${fading ? `vChFade = ${look(PARAM.fade)}.w;` : ''} vChBlood = 1.0 - smoothstep(0.1, 0.5, dot(chR0.xyz, chR0.xyz) + dot(chR1.xyz, chR1.xyz));
   for (int i = 0; i < ${CROWD_WOUNDS}; i++) { vec4 w = chT(${CROWD_BONES * 3 + 8} + i); if (w.w > 0.0) vChBlood = max(vChBlood, 1.0 - smoothstep(w.w, w.w * 2.2, distance(position, w.xyz))); }`,
     fragmentHead: `
 uniform vec3 uChTint;
 varying vec3 vChA;
 varying vec3 vChB;
 varying vec2 vChV;
-varying float vChFade;
+${fading ? 'varying float vChFade;' : ''}
 varying float vChBlood;`,
     fragmentColor: `
-${DITHER}
+${fading ? DITHER : ''}
   diffuseColor.rgb = vChV.x < vChV.y ? vChA : vChB;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.007, 0.008), vChBlood * 0.9);
   diffuseColor.rgb = mix(diffuseColor.rgb, uChTint, dot(uChTint, vec3(0.3333)) > 0.0 ? 0.6 : 0.0);`,

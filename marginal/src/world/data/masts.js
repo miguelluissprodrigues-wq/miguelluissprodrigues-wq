@@ -7,6 +7,10 @@ const MAST_OFFSET = 2.75;                           // from the centre of the tr
 /** The steel post, as a cylinder. */
 export const MAST_HEIGHT = 7.2;
 export const MAST_RADIUS = 0.11;
+const FOOT = 1;                                     // metres its foot may be below the track: where the ground is lower, the track is on a bridge
+const VERGE = 0.6;                                  // metres between a mast and a carriageway
+const OVER = 1.5;                                   // slab and air between the top of a mast and a road above it
+const SHIFT = 22;                                   // metres a mast is moved along the track, at most
 const known = new WeakMap();
 
 /** Which side of track t is free of other tracks at arc length s: +1 right, −1 left. */
@@ -28,9 +32,39 @@ function freeSide(world, t, s, p) {
   return count[1] > count[0] ? -1 : 1;
 }
 
+/** Does a road at the height of the mast, or low above it, take up this point? What passes well below or above does not count. */
+function onRoad(world, x, z, foot) {
+  const { roads } = world;
+  const { xz, vertStart, cum, width } = roads.edges;
+  for (const e of roads.edgesNear(x, z, 16)) {
+    const reach = width[e] / 2 + VERGE;
+    for (let v = vertStart[e]; v < vertStart[e + 1] - 1; v++) {
+      const [x0, z0] = [xz[2 * v], xz[2 * v + 1]];
+      const [dx, dz] = [xz[2 * v + 2] - x0, xz[2 * v + 3] - z0];
+      const f = Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(x0 + dx * f - x, z0 + dz * f - z) > reach) continue;
+      const y = roads.heightAlong(e, cum[v] + (cum[v + 1] - cum[v]) * f);
+      if (y > foot - 2.5 && y < foot + MAST_HEIGHT + OVER) return true;
+    }
+  }
+  return false;
+}
+
+/** The mast of track t at arc length s, or null where none can stand: over a bridge's void or on a road. */
+function mastAt(world, t, s) {
+  const p = world.roads.railAlong(t, s, [0, 0, 0, 0]);
+  const side = freeSide(world, t, s, p);
+  const x = p[0] + Math.cos(p[3]) * side * MAST_OFFSET;
+  const z = p[2] + Math.sin(p[3]) * side * MAST_OFFSET;
+  const y = Math.min(p[1], world.heightAt(x, z) + 0.6);
+  if (p[1] - y > FOOT || onRoad(world, x, z, y)) return null;
+  return { x, y, z, base: p[1], heading: p[3] - (side * Math.PI) / 2, track: t, s, side };
+}
+
 /**
- * All masts of the railway: `{ x, y, z, heading, track, s, side, arm }`; the arm reaches along the heading over the
- * track. Computed once for a world; the same list every time.
+ * All masts of the railway: `{ x, y, z, base, heading, track, s, side }`; the arm reaches along the heading over the
+ * track. Where a bridge or a road is in the way the mast stands before or behind it, or is left out. Computed once for a
+ * world; the same list every time.
  */
 export function mastsOf(world) {
   if (known.has(world)) return known.get(world);
@@ -42,12 +76,12 @@ export function mastsOf(world) {
     const n = Math.round(length / MAST_GAP);
     for (let k = 0; k <= n; k++) {
       const s = Math.min(length - 0.5, Math.max(0.5, (length * k) / n));
-      const p = world.roads.railAlong(t, s, [0, 0, 0, 0]).slice();
-      const side = freeSide(world, t, s, p);
-      const [rx, rz] = [Math.cos(p[3]), Math.sin(p[3])];
-      const x = p[0] + rx * side * MAST_OFFSET;
-      const z = p[2] + rz * side * MAST_OFFSET;
-      out.push({ x, y: Math.min(p[1], world.heightAt(x, z) + 0.6), z, base: p[1], heading: p[3] - (side * Math.PI) / 2, track: t, s, side });
+      let mast = mastAt(world, t, s);
+      for (let d = 1; d <= SHIFT && !mast; d++) {
+        if (s - d > 0.5) mast = mastAt(world, t, s - d);
+        if (!mast && s + d < length - 0.5) mast = mastAt(world, t, s + d);
+      }
+      if (mast) out.push(mast);
     }
   }
   known.set(world, out);

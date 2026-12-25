@@ -4,7 +4,7 @@
  *
  * Two queues in one list. The **world**: tile jobs and jobs of priority 0 and 1. They go by rank, that is by the distance of their
  * tile or quadrant from the player, less what lies ahead of him (`focus`), so that work queued long ago far away does not keep
- * what he is driving into waiting. A tile's LOD1 comes just before its first quadrant, which is not shown without it (S5). Without
+ * what he is driving into waiting. What he has driven past comes after everything that lies ahead. A tile's LOD1 comes just before its first quadrant, which is not shown without it (S5). Without
  * a focus the priority decides, then who came first. The **background**: everything else (sounds, radio, far field, models), by priority,
  * a level better for every `AGE` seconds of waiting, and among equals the system that has had the least time. It gets a fixed share
  * of the time while the world waits, or on a slow phone it would never run at all.
@@ -13,8 +13,11 @@
 const now = () => performance.now();
 const MAX_FLUSH_STEPS = 5e7;
 const isDead = (job) => !!job.tile && job.tile.alive === false;
-/** Metres. `base` by priority: whole tiles (half their distance counts) and those that belong to no tile; `begun`: bonus of a job half done. */
-const RANK = { grid: -60, tile: -10, late: 150, begun: 40, world: [-1000, 60] };
+/** What a quadrant can do without for a while, such as its decals: it waits behind the work for all others by design. */
+const decoration = (job) => job.q !== null && job.q !== undefined && job.priority > 1;
+/** Metres. `base` by priority: whole tiles (half their distance counts) and those that belong to no tile; `begun`: bonus of a job half done;
+ * `passed`: what lies behind him while he moves and is farther than `beside`. */
+const RANK = { grid: -60, tile: -10, late: 150, begun: 40, passed: 300, beside: 120, world: [-1000, 60] };
 const AHEAD = 0.35;                    // so much nearer counts what lies straight ahead at speed, farther what lies behind
 const FAST = 20;                       // m/s: "at speed"
 const NEAR = 350;                      // rank up to which the world waits urgently
@@ -22,8 +25,8 @@ const SHARE = { near: 0.2, far: 0.5 }; // of the time, for the background, while
 const DEBT = 12;                       // ms that one long slice of the background may cost it later, at most
 const AGE = 20;                        // s
 
-/** Distance from a point to the rectangle of a tile, or of one of its quadrants. The direction to it is left in `TO`. */
-const TO = { x: 0, z: 0 };
+/** Distance from a point to the rectangle of a tile, or of one of its quadrants. The way to it is left in `TO`, and that to its middle. */
+const TO = { x: 0, z: 0, midX: 0, midZ: 0 };
 function reach(x, z, tile, q) {
   let { x0, z0, x1, z1 } = tile;
   if (q !== null && q !== undefined) {
@@ -33,6 +36,8 @@ function reach(x, z, tile, q) {
   }
   TO.x = x < x0 ? x0 - x : x > x1 ? x1 - x : 0;
   TO.z = z < z0 ? z0 - z : z > z1 ? z1 - z : 0;
+  TO.midX = (x0 + x1) / 2 - x;
+  TO.midZ = (z0 + z1) / 2 - z;
   return Math.sqrt(TO.x * TO.x + TO.z * TO.z);
 }
 
@@ -50,6 +55,7 @@ export class JobScheduler {
     this._next = null;               // the job that goes on, while nothing has changed
     this._credit = 0;                // ms the background may run although the world waits
     this._used = new Map();          // system → ms its background jobs have had
+    this._begun = new WeakMap();     // tile → a bit for each quadrant and one for the whole tile: a job of it has run
     this._at = null;                 // { x, z, vx, vz }: see `focus`
   }
 
@@ -70,9 +76,11 @@ export class JobScheduler {
     const { x, z, vx, vz } = this._at;
     let d = job.distance = reach(x, z, tile, q);
     const v = Math.sqrt(vx * vx + vz * vz);
+    const passed = job.passed = v > 1 && d > RANK.beside && TO.midX * vx + TO.midZ * vz < 0;
+    const after = job.after + (passed ? RANK.passed : 0);
     if (d > 1 && v > 1) d *= 1 - (AHEAD * Math.min(1, v / FAST) * (TO.x * vx + TO.z * vz)) / (d * v);
-    if (q !== null && q !== undefined) return d + (priority > 1 ? RANK.late : priority < 1 ? RANK.grid : 0) + job.after;
-    return d / 2 + (priority < 1 ? RANK.grid : RANK.tile) + job.after;
+    if (q !== null && q !== undefined) return d + (priority > 1 ? RANK.late : priority < 1 ? RANK.grid : 0) + after;
+    return d / 2 + (priority < 1 ? RANK.grid : RANK.tile) + after;
   }
 
   /**
@@ -91,7 +99,7 @@ export class JobScheduler {
    */
   add(fn, { priority = 3, label = 'job', tile = null, q = null, after = 0 } = {}) {
     if (typeof fn !== 'function') throw new TypeError('scheduler.add needs a generator function');
-    const job = { fn, gen: null, priority, label, tile, q, after, rank: 0, distance: Infinity, at: now(), world: !!tile || priority < 2 };
+    const job = { fn, gen: null, priority, label, tile, q, after, rank: 0, distance: Infinity, passed: false, at: now(), world: !!tile || priority < 2 };
     job.rank = this._rank(job);
     this._next = null;
     const promise = new Promise((resolve, reject) => {
@@ -120,12 +128,19 @@ export class JobScheduler {
   }
 
   /**
-   * Seconds that the oldest job for something within `radius` metres of the focus has waited; 0 when there is none.
+   * Seconds that the oldest job for something within `radius` metres of the focus, has waited; 0 when there is none. Not counted: what he has passed,
+   * and the jobs of a quadrant with priority 2, which wait for all others by design.
    */
   waiting(radius) {
     let first = Infinity;
-    for (const job of this._queue) if (job.tile && job.distance <= radius && job.at < first) first = job.at;
+    for (const job of this._queue) if (job.tile && !job.passed && !decoration(job) && job.distance <= radius && job.at < first) first = job.at;
     return first === Infinity ? 0 : (now() - first) / 1000;
+  }
+
+  /** Has any job of a quadrant run, or without `q` any job of the tile or of a quadrant of it? */
+  begun(tile, q = null) {
+    const bits = this._begun.get(tile) || 0;
+    return q === null || q === undefined ? bits !== 0 : (bits & (1 << q)) !== 0;
   }
 
   /** The tile jobs queued or half done, as `{ tile, q, distance }` (m, as of the last `focus`). Read only. */
@@ -249,6 +264,7 @@ export class JobScheduler {
     this._current = job;
     try {
       if (!job.gen) {
+        if (job.tile) this._begun.set(job.tile, (this._begun.get(job.tile) || 0) | (1 << (job.q ?? 4)));
         const r = job.fn();
         if (!r || typeof r.next !== 'function') {          // a plain function: already done
           this._finish(job);

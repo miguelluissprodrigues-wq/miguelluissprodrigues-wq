@@ -26,8 +26,8 @@ import { StreetCube } from './street.js';
 export const VEHICLE_KNOBS = {
   low: { hero: 0, near: 0, mid: 15, far: 70, box: 320, spot: 0, beam: 70, blob: 0.75, shadow: 0, cube: 0, rich: 0 },
   medium: { hero: 0, near: 14, mid: 50, far: 220, box: 550, spot: 35, beam: 90, blob: 0.45, shadow: 60, cube: 0, rich: 0 },
-  high: { hero: 2.2, near: 27, mid: 75, far: 320, box: 800, spot: 45, beam: 120, blob: 0.45, shadow: 60, cube: 320, rich: 1 },
-  ultra: { hero: 2.6, near: 35, mid: 110, far: 450, box: 1100, spot: 45, beam: 150, blob: 0.45, shadow: 60, cube: 320, rich: 1 },
+  high: { hero: 2.2, near: 27, mid: 75, far: 320, box: 800, spot: 45, beam: 120, blob: 0.45, shadow: 50, cube: 320, rich: 1 },
+  ultra: { hero: 2.6, near: 35, mid: 110, far: 450, box: 1100, spot: 45, beam: 150, blob: 0.45, shadow: 50, cube: 320, rich: 1 },
 };
 
 /** Index of the finer `near` in `LEVELS`. */

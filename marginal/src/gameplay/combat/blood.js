@@ -85,7 +85,7 @@ export class Blood {
 
   /** `combat:down`: under who stays down a pool, a small one under who only lies there. */
   down({ target, kind, stay }) {
-    if (this.level !== 'full' || target?.spec || kind === 'fall' || kind === 'water') return;
+    if (this.level !== 'full' || target?.spec || target?.seated || kind === 'fall' || kind === 'water') return;
     if (stay) this.bleed(target, BLOOD.pool[0]); else if (kind === 'shot') this.bleed(target, BLOOD.pool[1]);
   }
 

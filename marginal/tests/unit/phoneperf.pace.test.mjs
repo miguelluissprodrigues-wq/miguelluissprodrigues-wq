@@ -130,9 +130,12 @@ test('a GPU that needs 33 ms is not taken for a cap', () => {
   assert.equal(p.log.find((e) => e.tier).tier, 'medium');
 });
 
-test('too slow at the lowest scale: medium at 24 ms stays, at 40 ms it goes to low; the player’s tier always stays', () => {
+test('too slow at the lowest scale: medium at 24 ms stays, at 40 ms it wishes for low; the player’s tier always stays', () => {
   assert.equal(phone({ cost: () => 24, tier: 'medium' }).play(120).tier, 'medium');
-  assert.equal(phone({ cost: () => 40, tier: 'medium' }).play(120).tier, 'low');
+  const slow = phone({ cost: () => 40, tier: 'medium' }).play(120);
+  assert.deepEqual([slow.tier, slow.pacer.wish], ['medium', 'low'], 'never in play: that would be a loading pause');
+  assert.equal(slow.pacer.scale, 0.65, 'and goes on with what its own tier can shed');
+  assert.equal(slow.pacer.log.filter((e) => e.later).length, 1, 'said once');
   const own = phone({ cost: () => 40, tier: 'high', auto: false }).play(120);
   assert.equal(own.tier, 'high');
   assert.ok(Math.abs(own.pacer.scale - 0.65) < 1e-9);

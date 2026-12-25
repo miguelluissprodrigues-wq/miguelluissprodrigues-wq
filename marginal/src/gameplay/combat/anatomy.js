@@ -16,6 +16,17 @@ export function boneAt(who, name, out = {}) {
   return out;
 }
 
+const LINES = { arm: [['arm', 'fore'], ['fore', 'hand']], leg: [['thigh', 'shin'], ['shin', 'foot']] }; const a = { x: 0, y: 0, z: 0 }; const b = { x: 0, y: 0, z: 0 };
+/** The limb nearest to a point of the world, for a hit that leaves no wound to be seen. @param {string|null} zone only 'arm' and 'leg' have any @returns {string|null} */
+export function limbAt(who, p, zone) {
+  let best = null; let least = Infinity;
+  for (const [from, to] of LINES[zone] ?? []) for (const s of ['L', 'R']) {
+    boneAt(who, from + s, a); boneAt(who, to + s, b); const x = b.x - a.x; const y = b.y - a.y; const z = b.z - a.z; const t = Math.min(1, Math.max(0, ((p.x - a.x) * x + (p.y - a.y) * y + (p.z - a.z) * z) / (x * x + y * y + z * z || 1)));
+    const d = Math.hypot(p.x - a.x - x * t, p.y - a.y - y * t, p.z - a.z - z * t); if (d < least) { least = d; best = from + s; }
+  }
+  return best;
+}
+
 /** The limb a bone belongs to, by the names of `character.sever`: at the joint nearest to the body that was hit. */
 export function limbOf(at) {
   if (!at?.side) return null;

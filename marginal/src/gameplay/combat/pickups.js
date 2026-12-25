@@ -1,5 +1,5 @@
 /** Weapons, rounds and vests that lie about: those of the list at public places, and what people let fall. */
-import { Group, Mesh } from 'three';
+import { Group, Mesh, Quaternion } from 'three';
 import { PICKUP, PICKUPS, WEAPONS } from '../../content/weapons.js';
 import { caseGeometry } from './models.js';
 
@@ -10,27 +10,44 @@ export class Pickups {
   constructor(sys) { this.sys = sys; this.list = []; this.taken = {}; this.wait = 0; this.cases = new Map(); }
 
   /**
-   * @param {{ item: string, rounds?: number, x: number, y?: number, z: number, heading?: number, id?: string|null, seconds?: number }} o `item`: a weapon, or 'armour'; `seconds`: how long it lies
+   * @param {{ item: string, rounds?: number, x: number, y?: number, z: number, heading?: number, id?: string|null, seconds?: number, dropped?: boolean, from?: object }} o `item`: a weapon, or 'armour'; `seconds`: how long it lies; `dropped`: by the fallen, only so many at once; `from`: out of a hand, `{ x, y, z, q }`, from which it falls
    * @returns {{ item: string, x: number, y: number, z: number, remove(): void }}
    */
-  add({ item, rounds, x, y, z, heading = 0, id = null, seconds = Infinity }) {
+  add({ item, rounds, x, y, z, heading = 0, id = null, seconds = Infinity, dropped = false, from = null }) {
     if (item !== 'armour' && !WEAPONS[item]) throw new RangeError('no such thing to pick up: ' + item);
     if (!Number.isFinite(x + z)) throw new TypeError('pickups.add: a place');
     const { ctx, physics } = this.sys; const { t } = ctx; const floor = Number.isFinite(y) ? y : physics.groundAt(x, z);
-    const p = { item, rounds, id, x, y: floor, z, left: seconds, t: 0, object: null, use: null };
+    if (dropped) this._room(); const p = { item, rounds, id, dropped, x, y: floor, z, left: seconds, t: 0, object: null, use: null };
     if (this.sys.root) {
       p.object = new Group(); p.object.position.set(x, floor, z); p.object.rotation.y = -heading;
       if (seconds === Infinity || item === 'armour') {
         const kind = item === 'armour' ? 'armour' : 'case'; if (!this.cases.has(kind)) this.cases.set(kind, caseGeometry(kind));
         p.object.add(new Mesh(this.cases.get(kind), this.sys.material));
       }
-      if (item !== 'armour') { const g = new Mesh(this.sys.geometry(item), this.sys.material); g.rotation.set(0, 0.5 * Math.PI, Math.PI / 2, 'YXZ'); g.position.y = seconds === Infinity ? 0.135 : 0.03; p.object.add(g); }
+      if (item !== 'armour') { const g = new Mesh(this.sys.geometry(item), this.sys.material); g.rotation.set(0, 0.5 * Math.PI, Math.PI / 2, 'YXZ'); g.position.y = seconds === Infinity ? 0.135 : 0.03; p.object.add(g); if (from && from.y > floor) this._let(p, g, from); }
       this.sys.root.add(p.object);
     }
     const vars = { get name() { return t('combat.name.' + item); } };
     p.use = ctx.systems.player?.interactables?.add({ position: { x, y: floor, z }, radius: PICKUP.radius, prompt: { key: 'combat.take', vars }, onUse: () => this._take(p) });
     p.remove = () => this._remove(p); this.list.push(p);
     return p;
+  }
+
+  /** It falls from where the hand let go of it, and turns onto its side. */
+  _let(p, g, from) {
+    p.fall = { g, t: 0, h: from.y - p.y - g.position.y, y: g.position.y, to: g.quaternion.clone(), q: p.object.quaternion.clone().invert().multiply(new Quaternion().fromArray(from.q)) };
+    this._sink(p, 0);
+  }
+
+  _sink(p, dt) {
+    const f = p.fall; f.t += dt; const down = Math.min(1, (4.9 * f.t * f.t) / Math.max(f.h, 0.01)); f.g.position.y = f.y + f.h * (1 - down); f.g.quaternion.slerpQuaternions(f.q, f.to, down);
+    if (down === 1) { p.fall = null; this.sys.landed?.(p); }
+  }
+
+  /** Room for one more dropped one: the list is in the order in which they came. */
+  _room() {
+    const most = PICKUP.most[this.sys.ctx.config.quality] ?? PICKUP.most.medium; let n = 0; for (const p of this.list) if (p.dropped) n++;
+    for (let i = 0; i < this.list.length && n >= most;) if (this.list[i].dropped) { this._remove(this.list[i]); n--; } else i++;
   }
 
   _take(p) { if (!this.list.includes(p) || !this.sys.take(p.item, p.rounds)) return false; if (p.id) this.taken[p.id] = this.sys.ctx.time.day ?? 0; this._remove(p); return true; }
@@ -40,7 +57,7 @@ export class Pickups {
   update(dt, him) {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const p = this.list[i]; if (!p) continue;
-      p.left -= dt; p.t += dt; if (p.left <= 0) { this._remove(p); continue; }
+      if (p.fall) this._sink(p, dt); p.left -= dt; p.t += dt; if (p.left <= 0) { this._remove(p); continue; }
       if (p.t > 0.6 && Math.hypot(p.x - him.x, p.z - him.z) < PICKUP.auto && Math.abs(p.y - him.y) < 1.4 && this.sys.owns(p.item)) this._take(p);
     }
     if ((this.wait -= dt) > 0) return;

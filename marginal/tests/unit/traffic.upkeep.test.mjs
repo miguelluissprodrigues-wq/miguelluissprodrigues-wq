@@ -1,7 +1,7 @@
 /** What traffic gives away comes back to nobody and goes in the end; sirens; what the public calls refuse. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { trafficRig } from '../lib/traffic-rig.mjs';
+import { simRig, trafficRig } from '../lib/traffic-rig.mjs';
 
 const AT = [40, -250];
 /** Player and camera to another place, without the tiles behind them going. */
@@ -83,4 +83,16 @@ test('a scripted driver who keeps to the law goes round what stands in his lane,
   const parked = traffic._parking.order.find((o) => o.full && o.item);
   if (parked) { const out = []; traffic._parking.boxes(parked.slot.x, parked.slot.z, 5, out); assert.ok(out.some((b) => b.x === parked.slot.x && b.hw > 0.3)); }
   r.end();
+});
+
+test('who is taken away while he changes lanes leaves no place behind in either', async () => {
+  const r = await simRig(); const { sim, net } = r;
+  const a = r.put('hatch_a', 18, 1, 60, 8); assert.ok(a);
+  assert.ok(sim.change(a, 0), 'changes lanes'); assert.ok(a.ghost);
+  const old = net.lane(18, 1); const now = net.lane(18, 0);
+  assert.ok(old.occ.length && now.occ.length);
+  const b = r.put('hatch_a', 18, 1, 30, 8); assert.ok(b);
+  sim.remove(a);
+  assert.deepEqual([...old.occ, ...now.occ].map((o) => o.agent), [b], 'only the other one is there');
+  r.run(4); assert.ok(b.gone || b.v > 4, `drives on at ${b.v} m/s`);
 });

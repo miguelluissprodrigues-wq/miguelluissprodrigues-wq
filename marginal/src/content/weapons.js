@@ -53,11 +53,13 @@ export const AIM = {
   cone: 0.6, range: 70,                              // rad and m in which assisted aim takes hold of a threat
   driveArc: 2.1, driveRange: 55, driveCone: 0.3,     // from a vehicle: rad to either side of the nose, m, rad beside the middle of the picture by mouse
   turn: 13, flick: 34, flickIn: 0.2,                 // 1/s at which the view goes to the target; px and s that make a flick
+  look: 0.25, blind: 0.5,                            // s between two looks whether the line to him is free; s without one until assisted aim lets go of him
+  late: 1.2,                                         // s that a tap waits for the weapon to come up
   drag: 0.0045,                                      // rad per px of the thumb on the fire button
 };
 
 /** Against the player. */
-export const HARM = { npc: 0.36, cabin: 0.3, throughGlass: 0.55, fists: 0.55 };
+export const HARM = { npc: 0.36, cabin: 0.3, throughGlass: 0.55, gunman: 0.5, fists: 0.55 };          // `cabin`, `throughGlass`: chance that a round there meets whoever sits inside, him or others; `gunman`: he ducks, that share of it
 
 /** People who are hurt: health of who has none of his own, s that they lie; the dead lie for `gone` s, or until he is `far` m away. */
 export const PEOPLE = { health: 70, lie: 7, gone: 75, far: 90, shoveSpeed: 3.4 };
@@ -109,4 +111,5 @@ export const PICKUPS = [
   { id: 'boca.rifle', item: 'rifle', anchor: 'meet.boca', side: 4, ahead: -3, days: 3 },
   { id: 'beach.armour', item: 'armour', anchor: 'meet.beach_tamariz', side: 3, ahead: 3, days: 1 },
 ];
-export const PICKUP = { radius: 1.7, auto: 1.1, dropped: 90, ammo: 0.5 };        // m; m; s that a dropped one lies; share of `give` in one that was dropped
+/** m; m; s that a dropped one lies; share of `give` in one that was dropped; how many dropped ones lie at once, by tier: the oldest goes. */
+export const PICKUP = { radius: 1.7, auto: 1.1, dropped: 90, ammo: 0.5, most: { low: 5, medium: 9, high: 14, ultra: 18 } };

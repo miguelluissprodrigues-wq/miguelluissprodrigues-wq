@@ -89,12 +89,15 @@ export class FarBuildings {
     let step;
     do step = job.next(); while (!step.done);
     this.now.batch.show(step.value, true);
+    this.now.batch.mesh.visible = true;
     this.now.batch.mesh.name = 'buildings.far.first';
   }
 
   _set(pieces, vertices, indices, range) {
     const batch = new Batch('buildings.far', this.material, { pieces, vertices, indices });
     batch.mesh.receiveShadow = false;
+    // An empty batch has no colours yet: drawn, three would make it a program without them, which does not compile. The first piece shows it.
+    batch.mesh.visible = false;
     this.group.add(batch.mesh);
     return { batch, pieces: [], range };
   }
@@ -224,6 +227,7 @@ export class FarBuildings {
       const [[ix, iz]] = part;
       set.pieces.push({ id, chunk: name, ix, iz, records });
       set.batch.show(id, true);
+      set.batch.mesh.visible = true;
       yield;
     }
     // From here on nothing yields: the old houses go as the new ones come.

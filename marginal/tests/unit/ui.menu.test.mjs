@@ -68,6 +68,7 @@ test('every page can be built, on every device, and its rows are of known kinds 
     // The settings that core's own pages had are all here.
     const all = [...pages.settings().rows(), ...pages.picture().rows(), ...pages.handling().rows()].map((r) => r.id);
     for (const id of ['language', 'quality', 'saver', 'look', 'invert', 'traffic', ...(device === 'touch' ? ['scheme', 'steer', 'size', 'left'] : []), ...(title ? [] : ['report'])]) assert.ok(all.includes(id), id);
+    assert.equal(all.includes('assist'), device !== 'touch', 'steering help where there are keys');
     delete globalThis.document;
   }
 });

@@ -62,6 +62,10 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
   of equal patches, reserved for the largest ring; a patch finds its map through its instance number (`uTerPatch`).
 - LOD0 is on the 5 m nodes with the R4 diagonal on **every** tier. An LOD1 tile is four parts, hidden one by one.
 - Far terrain: one geometry per 2.5 km chunk of patches with skirts per tile; masked tiles collapse in the vertex shader.
+- Coarse ground (LOD1 and far) lies below every road: `roadNodes` marks the nodes of the 5 m grid under roads and 3.6 m beside them (one job, 0.6 MB), and `patchVertices` lowers the vertices of a coarse cell by what its triangles
+  stand above the real ground there, 10 cm more, 8 m at most (less than the skirts are deep). Until a quadrant is built `streets` lays a plain ribbon at the real height of the road, and no grass comes through it. The rim of the world keeps its height for the backdrop.
+  What is left, of 257,658 points on all roads of the real map (share more than 5 cm above the road): 0.00 % on the 10 m grid, 0.05 % at 25 m, 0.13 % at 50 m (far ground of Medium) and 0.63 % at 125 m (far ground of Low). The worst lie in the cells along the
+  northern rim (4.0 m at (-873, -6981) on 50 m) and on the hill road at (-1445, -6757) (9.7 m on 125 m). They show only where a tile's own LOD1 is missing, too.
 - Backdrop: rings around the world, spacing growing outwards. The innermost ring shares every far-grid node of the border.
 - Ground that lies wholly deeper than 9 m under the sea is not drawn near the camera; all-sea tiles never in the far field; all-sea quads
   of the backdrop neither. The `ocean` surface has to be opaque there.
@@ -132,7 +136,7 @@ Holds `stream.hold('terrain.far')` until the overview picture and the backdrop a
 | rings of drops | no | no | yes | yes |
 | decals | covers, gullies, 60 % of trenches; to 60 m | all kinds, 55 % | all | all |
 | anisotropy of maps and layers | 4, 2 | 4 | 4 | 8 |
-| overview picture, scale | 0.5 | 0.8 | 0.8 | 1 |
+| overview picture, scale (chosen at `init`: it stays over a change between medium and ultra) | 0.5 | 0.6 | 0.8 | 1 |
 | backdrop spacing | 250 m | 250 m | 125 m | 125 m |
 | map, id and facts memory reserved | 44 MB | 57 MB | 82 MB | about 111 MB |
 
@@ -222,7 +226,7 @@ programs over every change but one across Low; high and ultra share the near one
 - The maps and the overview are render targets: after a lost WebGL context they are empty until they are rebuilt.
 - No frame rate and no canvas time were measured on a real GPU: the cost is counted, not timed.
 - Between two natural classes the border follows the 1 m cells, moved by noise; a strip one cell wide has its soft edge on one side only.
-- Peaks of up to a few metres show at LOD1 and far where the coarser grid cuts banks and breakwaters.
+- Peaks of up to a few metres show at LOD1 and far where the coarser grid cuts banks and breakwaters; beside roads on slopes the coarse ground can lie some metres low (8 at most).
 
 ## Tests
 

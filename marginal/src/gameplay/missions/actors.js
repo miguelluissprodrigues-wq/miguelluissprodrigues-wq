@@ -13,7 +13,7 @@ export class Actor {
   constructor(ctx, key, at) {
     this.ctx = ctx; this.key = key; this.cast = CAST[key]; this.x = at.x; this.z = at.z; this.heading = at.heading; this.home = { ...at };
     this.y = ctx.world.heightAt(at.x, at.z); this.solid = false;
-    this.goal = null; this.speed = 0; this.vehicle = null; this.talking = 0; this.alive = true;
+    this.goal = null; this.speed = 0; this.vehicle = null; this.talking = 0; this.alive = true; this.look = 0;
     const { preset, seed = 1, outfit } = this.cast;
     this.person = ctx.systems.characters?.create({ preset, seed, ...(outfit ? { outfit } : {}) }) ?? null;
     this.pose();
@@ -65,7 +65,8 @@ export class Actor {
       }
     } else { this.speed = 0; if (near < 6 && !this.guard) want = headingOf(player.x - this.x, player.z - this.z); }
     const off = wrap(want - this.heading); this.heading += Math.min(Math.max(off, -3 * h), 3 * h); turn = (this.heading - before) / h;
-    if (near < 160 || !this.solid) {
+    if (near < 160 && (this.speed > 0.05 || !this.solid || (this.look -= h) <= 0)) {
+      this.look = 0.5;                   // who stands is looked at twice a second only
       if (vehicles?.solidAt(this.x, this.z)) { const y = physics.groundAt(this.x, this.z, this.y + 1.6); if (Number.isFinite(y)) this.y = this.solid ? this.y + Math.min(Math.max(y - this.y, -4 * h), 4 * h) : y; this.solid = true; } else this.solid = false;
     }
     if (this.person) {

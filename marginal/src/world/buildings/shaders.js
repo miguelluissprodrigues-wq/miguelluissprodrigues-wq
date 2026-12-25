@@ -422,7 +422,12 @@ export function farMaterial(ctx) {
     uniforms: { uTileMask: gfx.uniforms.uTileMask, uNight: gfx.uniforms.uNight },
     vertexHead: 'uniform sampler2D uTileMask; attribute vec2 aTile; varying vec3 vFarN; varying float vRise;',
     vertexTransform: `
-  vFarN = normal; vRise = color.a * 63.75;
+  vFarN = normal;
+  #ifdef USE_COLOR_ALPHA
+    vRise = color.a * 63.75;
+  #else                                                // a batch that has no colours yet
+    vRise = 0.0;
+  #endif
   if (texelFetch(uTileMask, ivec2(aTile + 0.5), 0).g > 0.5) transformed = vec3(0.0);`,
     fragmentHead: `varying vec3 vFarN; varying float vRise; uniform float uNight;\n${HASH}`,
     fragmentColor: `

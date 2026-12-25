@@ -21,7 +21,7 @@ export class Fighter {
     /** 'guard' 'notice' 'fight' 'cover' 'seek' 'yield' 'leave' 'down' 'gone' */
     this.state = 'guard'; this.t = 0; this.alive = true; this.provoked = false;
     this.speed = 0; this.vx = 0; this.vz = 0; this.fall = 0; this.out = { x: 0, y: 0, z: 0, grounded: true };
-    this.side = seed % 2 ? 1 : -1; this.turnAt = 1; this.sees = false; this.unseen = 0; this.last = { x, z }; this.leg = 0; this.spot = null; this.burst = 0; this.rest = 0.5; this.beat = serial % 6; this.bias = 0; this.lies = 0; this.coverIn = 0; this.lame = false; this.knee = 0; this.maimed = false;
+    this.side = seed % 2 ? 1 : -1; this.turnAt = 1; this.sees = false; this.unseen = 0; this.last = { x, z }; this.leg = 0; this.spot = null; this.burst = 0; this.rest = 0.5; this.beat = serial % 6; this.bias = 0; this.lies = 0; this.coverIn = 0; this.lame = false; this.knee = 0; this.maimed = false; this.low = this.hid = false;
     this.who = ctx.systems.characters?.create({ preset, seed, ...(outfit ? { outfit } : {}) }) ?? null;
     this.height = this.who?.height ?? 1.78;
     this.body = physics.createCharacterBody(this.height, { x, y: this.y + 0.03, z, heading, entity: this });
@@ -51,7 +51,11 @@ export class Fighter {
 
   /** @returns {boolean} whether he fell */
   hurt(amount, dir = null, speed = 2.5, by = null, drops = false) {
-    if (!this.alive || this.down) return false;
+    if (!this.alive || this.dead) return false;
+    if (this.down) {                                                              // he lies there already: only the end of him is news
+      this.health -= amount; if (this.health > 0) return false;
+      this.lies = Infinity; this.t = 0; if (this.rising > 0) { this.rising = 0; this._drop(false); } return true;
+    }
     this.health -= amount; this.provoke(by?.position ?? null);
     if (this.health > 0 && speed < 3.6) {
       this.who?.play('hit', { fade: 0.06, layer: this.speed > 1 || this.state !== 'guard' ? 'upper' : 'full' }); this.rest = Math.max(this.rest, 0.45); this.burst = 0;
@@ -60,10 +64,15 @@ export class Fighter {
     }
     this._to('down'); this.lies = this.health <= 0 ? Infinity : ENEMY.lie; this.rising = 0;
     this.vx = (dir?.x ?? 0) * speed; this.vz = (dir?.z ?? 0) * speed;
+    this._drop(drops);
+    return true;
+  }
+
+  /** The picture of the fall. */
+  _drop(drops) {
     const n = this.sys.ctx.world.normalAt(this.x, this.z);
     this.who?.stop({ layer: 'upper', fade: 0.1 }); this.who?.lookAt(null);
     this.who?.play(drops && this.sys.ctx.systems.characters?.clips?.includes('collapse') ? 'collapse' : 'knockdown', { dir: { x: this.vx || Math.sin(this.heading), z: this.vz || -Math.cos(this.heading) }, ground: { x: n[0], y: n[1], z: n[2] }, fade: 0.08 });
-    return true;
   }
 
   /** Free line from his eyes to a point? */
@@ -122,6 +131,7 @@ export class Fighter {
       this.unseen = this.sees ? 0 : this.unseen + h; this.coverIn -= h;
       face = this._mind(h, him);
     }
+    const low = this.state === 'cover' && this.hid; if (low !== this.low) { this.low = low; this.who?.setCrouch?.(low ? 1 : 0); }     // behind what hides him he bends down
     this._move(h, face);
   }
 
@@ -159,7 +169,7 @@ export class Fighter {
       }
       case 'cover': {
         const there = this._go(this.spot.x, this.spot.z, ENEMY.run, 0.5);
-        if (there || this.t > 3.5) { combat.reload(this); this.hideFor -= h; if (this.hideFor <= 0 && !(arm?.loading > 0)) { this._to('fight'); this.coverIn = 4 + this.sys.random() * 3; } return to; }
+        this.hid = Boolean(there); if (there || this.t > 3.5) { combat.reload(this); this.hideFor -= h; if (this.hideFor <= 0 && !(arm?.loading > 0)) { this._to('fight'); this.coverIn = 4 + this.sys.random() * 3; } return to; }
         return null;
       }
       case 'seek': {

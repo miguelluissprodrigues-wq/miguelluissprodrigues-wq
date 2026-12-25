@@ -1,6 +1,6 @@
 /** 3. O Inglês. A car that is not Nigel's, a gentleman who is not to be stared at, and two cars that are not friendly. */
-const BOAT = { shore: 'venue.nigel_boat' };
-const HERE = { shore: 'venue.nigel_boat', ahead: -4.5 };
+const BOAT = { shore: 'venue.nigel_boat', ahead: -5 };
+const HERE = { shore: 'venue.nigel_boat', ahead: -8 };
 const CAR = { kerb: 'venue.nigel_boat', reach: 70 };
 const VIEW = { lane: 'meet.monte_view' };
 
@@ -9,17 +9,17 @@ export default {
   start: { at: BOAT, who: 'nigel' }, police: false, unlocks: ['nigel'],
   vehicles: {
     classic: { type: 'classic_a', color: 0x5D8F8A, plate: 'BS·1925', name: 'missions.car.classic' },
-    grey: { type: 'sedan_a', color: 0x3B3F42, plate: 'VQ·0011', name: 'missions.car.grey', speed: 72 },
-    black: { type: 'suv_a', color: 0x17191C, plate: 'VQ·0012', name: 'missions.car.black', speed: 66 },
+    grey: { type: 'sedan_a', color: 0x3B3F42, plate: 'VQ·0011', name: 'missions.car.grey', speed: 86 },
+    black: { type: 'suv_a', color: 0x17191C, plate: 'VQ·0012', name: 'missions.car.black', speed: 80 },
   },
   steps: [
-    { id: 'pontoon', do: 'talk', with: 'nigel', caption: 'missions.ingles.when', checkpoint: { at: HERE, time: 17.5, weather: 'clear', vehicles: { classic: CAR } }, actors: { nigel: { at: BOAT } },
+    { id: 'pontoon', do: 'talk', with: 'nigel', caption: 'missions.ingles.when', checkpoint: { at: HERE, time: 16, weather: 'clear', vehicles: { classic: CAR } }, actors: { nigel: { at: BOAT } },
       lines: ['nigel.mare', 'tico.aunt', 'nigel.trade', 'tico.whose', 'nigel.friend', 'nigel.scratch'] },
     { id: 'car', do: 'enter', vehicle: 'classic', say: ['nigel.left'] },
     { id: 'drive', do: 'go', vehicle: 'classic', to: VIEW, r: 26, checkpoint: { in: 'classic', vehicles: { classic: CAR } }, actors: { nigel: { in: 'classic', seat: 1 } },
       begin: { paint: { do: 'care', vehicle: 'classic', kind: 'paint', label: 'missions.meter.paint', fail: 'missions.fail.paint', hurts: 'nigel.wince' } },
       say: ['nigel.breeze', 'tico.gears', 'nigel.grandfather', 'tico.spies', 'nigel.ledger', 'tico.gold', 'nigel.gold', 'nigel.father', 'tico.father', 'nigel.turn'] },
-    { id: 'look', do: 'halt', vehicle: 'classic', seconds: 17, end: ['paint'], actors: { salvaterra: { at: { anchor: 'meet.monte_view', loose: true } } }, say: ['nigel.stare', 'tico.who', 'nigel.banker', 'nigel.his', 'tico.his', 'nigel.drive'] },
+    { id: 'look', do: 'halt', vehicle: 'classic', seconds: 17, show: 'salvaterra', end: ['paint'], actors: { salvaterra: { at: { anchor: 'meet.monte_view', loose: true } } }, say: ['nigel.stare', 'tico.who', 'nigel.banker', 'nigel.his', 'tico.his', 'nigel.drive'] },
     { id: 'lose', do: 'escape', vehicle: 'classic', from: ['grey', 'black'], far: 150, seconds: 6, easier: 60, checkpoint: { in: 'classic', vehicles: { classic: VIEW } }, gone: ['salvaterra'],
       drivers: { grey: { at: { behind: 95 } }, black: { at: { behind: 125 } } }, say: ['nigel.two', 'tico.belt', 'nigel.quintela', 'nigel.corner'] },
     { id: 'out', do: 'halt', vehicle: 'classic', seconds: 1.2, say: ['nigel.alive', 'tico.back', 'nigel.keep', 'nigel.call'] },

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { stage } from '../../tools/publish/stage.mjs';
 import { MAX_FILES } from '../../tools/publish/audit.mjs';
 import { MANIFEST } from '../../src/systems.manifest.js';
+import { survey } from './game.tools.mjs';
 
 const hasData = await access(new URL('../../data/manifest.json', import.meta.url)).then(() => true, () => false);
 if (!hasData) {
@@ -107,6 +108,13 @@ async function board(game, hands) {
   while ((await game.cmd('player.state')).state !== 'vehicle') { assert.ok((ticks += 4) < 260, 'he does not get in'); await game.step(4); }
 }
 
+/** The display of `ui`: what a player reads is there, and nothing lies on it. @param {string[]} ids of `data-hud` */
+async function display(game, ids) {
+  const s = await survey(game);
+  assert.deepEqual(s.bad, []);
+  for (const id of ids) assert.ok(s.hud.includes(id), `${id} is not on the display: ${s.hud}`);
+}
+
 /** Centre of an element, in the coordinates of the page: the game's frame fills it. */
 const centre = (frame, selector) => frame.evaluate((q) => {
   const b = document.querySelector(q).getBoundingClientRect();
@@ -179,6 +187,7 @@ async function session(launcher, form, profile, after = async () => {}) {
     const picture = await page.screenshot();
     await keep(`${profile}-${form}`, picture);
     const { calls, triangles } = await game.stats();
+    await display(game, ['chart', 'zone', 'street', 'purse']);
     out = { scripts, picture, calls, triangles };
     await after(s);
     const others = s.problems.filter((p) => !REFUSALS.some((r) => p.includes(r)));
@@ -269,6 +278,8 @@ try {
       await complete(s.game);
       console.log(`${profile}: drove ${JSON.stringify(await drives[profile](s))}`);
       await complete(s.game);
+      await s.game.step(2);
+      await display(s.game, ['chart', 'purse', 'cluster']);
     });
     console.log(`${profile}: ${JSON.stringify({ calls: b.calls, triangles: b.triangles })}, ${a ? a.scripts.length : 'not counted:'} own scripts as modules, ${b.scripts.length} in the package`);
     assert.deepEqual(b.scripts.sort(), ['/src/app.js', '/src/boot/importmap.js', '/src/boot/start.js']);

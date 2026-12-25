@@ -69,10 +69,14 @@ test('the package: contents, the one changed name, a true list, the same bytes t
   const { files } = await build({ root, out });
   assert.deepEqual(files.map((f) => f.as), ['data/manifest.json', 'index.html', 'src/app.js', 'src/boot/importmap.js', 'src/boot/start.js']);
   const both = (as) => Promise.all([root, out].map((d) => readFile(join(d, as), 'utf8')));
-  for (const as of ['index.html', 'src/boot/importmap.js', 'data/manifest.json']) {
+  for (const as of ['src/boot/importmap.js', 'data/manifest.json']) {
     const [a, b] = await both(as);
     assert.equal(a, b, as);
   }
+  const code = files.find((f) => f.as === 'src/app.js').sha256.slice(0, 16);
+  const [page, stamped] = await both('index.html');
+  assert.equal(stamped, page.replace('<html lang="en">', `<html lang="en" data-build="${code}">`), 'the page names its build and is otherwise the same');
+  assert.notEqual(stamped, page);
   const [start, packed] = await both('src/boot/start.js');
   assert.equal(packed, start.replace("'src/main.js'", "'src/app.js'"));
   assert.notEqual(packed, start);

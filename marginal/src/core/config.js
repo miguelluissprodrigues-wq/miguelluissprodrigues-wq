@@ -67,6 +67,20 @@ export function phoneScaleFloor(tier) {
   return Math.max(0.65, Math.ceil(Math.sqrt(PHONE_MIN_PIXELS[tier] / PHONE_KNOBS[tier].maxPixels) * 20 - 1e-9) / 20);
 }
 
+/** Systems that build the world for a tier. In a light change (see `Config.applyQuality`) they keep what stands, and are not told. */
+export const BUILDERS = new Set(['terrain', 'buildings', 'streets', 'flora', 'landmarks', 'ocean', 'debugworld']);
+
+/**
+ * Numbers of tier `now` in a world that was built for `built`: what is compiled into programs or sizes buffers stays, rings reach no farther
+ * than either of the two, and tiles that are there stay as long as there is room for them (`keep0`, `keep1`).
+ */
+export function lightKnobs(now, built) {
+  const out = { ...now, keep0: built.lod0Radius, keep1: built.lod1Radius };
+  for (const key of ['spotLights', 'pointLights', 'terrainStep1', 'terrainStepFar']) out[key] = built[key];
+  for (const key of ['lod0Radius', 'lod1Radius', 'shadowDistance']) out[key] = Math.min(now[key], built[key]);
+  return out;
+}
+
 /** Hysteresis of both streaming rings, metres (A.1). */
 export const RING_HYSTERESIS = 40;
 /** Scheduler budget in ms per frame (A.8), the least of it in play: see `jobBudget`. */
@@ -106,6 +120,8 @@ export class Config {
     const saved = persist ? storage.get(SETTINGS_KEY) : null;
     this._settings = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
     this._quality = 'medium';
+    this._built = 'medium';
+    this._light = null;                            // { now, built, knobs } of a light change
     this._began = false;
     /** Why the tier is what it is, for the device report: 'fixed' | 'player' | 'start' | 'held' | 'raised' | 'lowered' | 'device' | 'crash'. */
     this.reason = 'start';
@@ -148,9 +164,19 @@ export class Config {
     return this._quality;
   }
 
-  /** Core-owned knobs of the current tier (see TIER_KNOBS). */
+  /** Tier the world was built for: another one than `quality` after a change in the middle of play. */
+  get built() {
+    return this._built;
+  }
+
+  /** Core-owned knobs of the current tier (see TIER_KNOBS), after a change in play those of `lightKnobs`. */
   get knobs() {
-    return (this.phone ? PHONE_KNOBS : TIER_KNOBS)[this._quality];
+    const table = this.phone ? PHONE_KNOBS : TIER_KNOBS;
+    const now = table[this._quality];
+    const built = table[this._built];
+    if (now === built) return now;
+    if (this._light?.now !== now || this._light.built !== built) this._light = { now, built, knobs: lightKnobs(now, built) };
+    return this._light.knobs;
   }
 
   /** @returns {any} player setting, or `fallback` */
@@ -191,11 +217,14 @@ export class Config {
    * Set the tier value and emit `quality:change`. Systems and menus use
    * `ctx.game.setQuality(tier)`, which also handles the Low boundary. The tier in effect can be lower than the one asked
    * for: see `allowed`.
+   * @param {{ light?: boolean }} [o] light: between Medium, High and Ultra in the middle of play. The world stays as it was built (`built`),
+   *   and the systems that build it are not told: pixels, passes, shadows, cars, people and sounds change at once, the rest with the next start
+   * @param {(() => void)[]} [o.turns] with `light`: a list to fill instead of telling the others now, one function for each to be called in turn
    */
-  applyQuality(tier) {
+  applyQuality(tier, { light = false, turns = null } = {}) {
     if (!TIERS.includes(tier)) throw new RangeError('unknown quality tier: ' + tier);
     const prev = this._quality;
-    const held = !this._began && this.phone && this.autoTier && this.held && this.held !== tier;
+    const held = !this._began && this.autoTier && this.held && this.held !== tier;
     if (held) tier = this.held;
     const step = TIERS.indexOf(tier) - TIERS.indexOf(prev);
     let reason = this.fixedPixelRatio ? 'fixed' : this.get('core.quality') === tier ? (this.get(FELL) ? 'crash' : 'player') : held ? 'held' : !this._began ? 'start'
@@ -204,9 +233,23 @@ export class Config {
     if (this.guard && !this.fixedPixelRatio) this.guard.arm(tier, (tier === 'low') !== (prev === 'low'));
     this._began = true;
     this.reason = reason;
-    if (prev === tier) return;
+    const same = prev === tier && (light || this._built === tier);
     this._quality = tier;
-    this._events.emit('quality:change', { quality: tier, prev });
+    if (!light) this._built = tier;
+    if (same) return;
+    const change = { quality: tier, prev };
+    if (!light) {
+      this._events.emit('quality:change', change);
+      return;
+    }
+    const all = this._events.turns('quality:change', change, (owner) => !BUILDERS.has(owner));
+    if (turns) turns.push(...all);
+    else for (const tell of all) tell();
+  }
+
+  /** Core: every system is about to be made anew, for the present tier. */
+  rebuilt() {
+    this._built = this._quality;
   }
 }
 

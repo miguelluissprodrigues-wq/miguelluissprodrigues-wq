@@ -96,9 +96,11 @@ test('parts of a car, and its tyres from the side, from behind and past them', (
 
 test('every deed has a name the alert knows', () => {
   const known = (k) => CRIMES[ALIASES[k] ?? k]; const { fists, baton } = WEAPONS;
-  assert.equal(crimeOf({ def: fists }), 'punch'); assert.equal(crimeOf({ def: baton }), 'assault'); assert.equal(crimeOf({ def: fists, down: true }), 'assault'); assert.equal(crimeOf({ gun: true }), 'assault'); assert.equal(crimeOf({ gun: true, down: true }), 'killing');
+  assert.equal(crimeOf({ def: fists }), 'punch'); assert.equal(crimeOf({ def: baton }), 'assault'); assert.equal(crimeOf({ def: fists, down: true }), 'assault'); assert.equal(crimeOf({ gun: true }), 'assault'); assert.equal(crimeOf({ gun: true, down: true }), 'assault', 'he gets up again');
+  for (const o of [{ gun: true }, { def: fists }, { def: baton }, {}]) assert.equal(crimeOf({ ...o, down: true, stay: true }), 'killing', 'whatever it was done with'); assert.equal(crimeOf({ gun: true, down: true, stay: true, foe: true }), null);
+  assert.equal(crimeOf({ officer: true, gun: true, down: true, felled: true }), 'officerDown'); assert.equal(crimeOf({ officer: true, gun: true }), null, 'the shot is told already');
   assert.equal(crimeOf({ gun: true, foe: true, down: true }), null, 'a man who fires at him'); assert.equal(crimeOf({ officer: true, def: baton }), 'punch'); assert.equal(crimeOf({ officer: true, down: true }), null, 'the police see to that');
-  for (const k of ['punch', 'assault', 'killing', 'gunfire', 'threat', 'policeHit']) assert.ok(known(k), k);
+  for (const k of ['punch', 'assault', 'killing', 'gunfire', 'threat', 'policeHit', 'officerDown']) assert.ok(known(k), k);
 });
 
 test('the content is whole: names in both languages, a model with a muzzle, sane figures', () => {

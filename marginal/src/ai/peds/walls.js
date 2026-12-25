@@ -2,6 +2,9 @@
  * What stands in the way of people: walls of buildings, barriers, posts, trunks and furniture of one tile, in a
  * grid of small cells, for cheap questions about circles and lines. Three-free; built from `TileData` in slices.
  */
+import { ALONG, OVER } from './net.js';
+import { hyp, pause } from './pause.js';
+
 const CELL = 5;
 /** Anything is entered into every cell within this distance, so one cell answers for radii up to it (m). */
 export const REACH = 0.7;
@@ -23,23 +26,22 @@ export class TileWalls {
 
   /** Generator that fills the grid from the tile's records. */
   * build(world) {
-    const t = this.tile.data; const { classes } = world; const out = this.data; const n = this.n;
-    let work = 0;
+    const t = this.tile.data; const { classes } = world; const out = this.data; const n = this.n; const p = pause();
     for (let i = 0; i < t.bld.count; i++) {
       if (!classes.buildingKind[t.bld.kind[i]].solid) continue;
       for (let r = t.bld.ringStart[i]; r < t.bld.ringStart[i + 1]; r++) {
         const a = t.bld.vertStart[r]; const b = t.bld.vertStart[r + 1];
         for (let v = a; v < b; v++) { const w = v + 1 < b ? v + 1 : a; out.push(t.bld.xz[2 * v], t.bld.xz[2 * v + 1], t.bld.xz[2 * w], t.bld.xz[2 * w + 1], 0.02); }
       }
-      if (++work % 150 === 0) yield;
+      if (p.due()) { yield; p.begin(); }
     }
     for (let i = 0; i < t.barriers.count; i++) {
       const k = classes.barrierType[t.barriers.type[i]]; if (!k.solid) continue;
       for (let v = t.barriers.vertStart[i]; v + 1 < t.barriers.vertStart[i + 1]; v++) out.push(t.barriers.xz[2 * v], t.barriers.xz[2 * v + 1], t.barriers.xz[2 * v + 2], t.barriers.xz[2 * v + 3], k.thickness / 2);
-      if (++work % 150 === 0) yield;
+      if (p.due()) { yield; p.begin(); }
     }
-    yield;
     for (let i = 0; i < t.props.count; i++) {
+      if (i % 16 === 0 && p.due()) { yield; p.begin(); }
       const k = classes.propType[t.props.type[i]]; if (!k.solid) continue;
       const x = t.props.xz[2 * i]; const z = t.props.xz[2 * i + 1];
       if (k.shape === 'box') {
@@ -49,19 +51,20 @@ export class TileWalls {
       } else out.push(x, z, x, z, k.r);
     }
     for (let i = 0; i < t.trees.count; i++) {
+      if (i % 64 === 0 && p.due()) { yield; p.begin(); }
       const k = classes.treeSpecies[t.trees.species[i]]; const x = t.trees.xz[2 * i]; const z = t.trees.xz[2 * i + 1];
       out.push(x, z, x, z, Math.max(0.05, k.trunkR * t.trees.scale[i]));
     }
-    yield;
+    yield; p.begin();
     const items = out.length / 5; const start = new Uint32Array(n * n + 1);
     for (let pass = 0, next = null; pass < 2; pass++) {
       for (let i = 0; i < items; i++) {
         this.visit(i, (c) => { if (pass) this.items[next[c]++] = i; else start[c + 1]++; });
-        if (i % 700 === 699) yield;
+        if (i % 16 === 0 && p.due()) { yield; p.begin(); }
       }
       if (!pass) { for (let c = 0; c < n * n; c++) start[c + 1] += start[c]; this.items = new Uint32Array(start[n * n]); next = start.slice(); }
     }
-    this.data = Float32Array.from(out);
+    yield; this.data = Float32Array.from(out);
     this.start = start;
   }
 
@@ -75,7 +78,7 @@ export class TileWalls {
       for (let k = i0; k <= i1; k++) {
         const px = (k + 0.5) * CELL - ax; const pz = (j + 0.5) * CELL - az;
         let t = l2 ? (px * dx + pz * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
-        if (Math.hypot(px - dx * t, pz - dz * t) <= reach) put(k + j * n);
+        if (hyp(px - dx * t, pz - dz * t) <= reach) put(k + j * n);
       }
     }
   }
@@ -132,14 +135,14 @@ export class Walls {
 
   /** Is the straight way a–b free of walls (posts are ignored when `posts` is false)? */
   free(ax, az, bx, bz, posts = false) {
-    const l = Math.hypot(bx - ax, bz - az); const n = Math.max(1, Math.ceil(l / 2));
+    const l = hyp(bx - ax, bz - az); const n = Math.max(1, Math.ceil(l / 2));
     for (let i = 0; i <= n; i++) {
       const x = ax + (bx - ax) * i / n; const z = az + (bz - az) * i / n; const w = this.at(x, z); if (!w) continue;
       const c = w.cell(x, z); if (c < 0) continue;
       const { data, start, items } = w;
       for (let k = start[c]; k < start[c + 1]; k++) {
         const o = items[k] * 5;
-        if (data[o] === data[o + 2] && data[o + 1] === data[o + 3]) { if (posts && Math.hypot(data[o] - x, data[o + 1] - z) < data[o + 4] + 0.25) return false; continue; }
+        if (data[o] === data[o + 2] && data[o + 1] === data[o + 3]) { if (posts && hyp(data[o] - x, data[o + 1] - z) < data[o + 4] + 0.25) return false; continue; }
         if (crosses(ax, az, bx, bz, data[o], data[o + 1], data[o + 2], data[o + 3])) return false;
       }
     }
@@ -149,22 +152,30 @@ export class Walls {
 
 /** Does the line dip into the sea? The shore of the height grid is a staircase of 5 m, and some paths run along it. */
 function wet(world, ax, az, bx, bz) {
-  const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
+  const n = Math.max(1, Math.ceil(hyp(bx - ax, bz - az) / 4));
   for (let i = 0; i <= n; i++) if (world.heightAt(ax + (bx - ax) * i / n, az + (bz - az) * i / n) < -0.35) return true;
   return false;
+}
+
+/** Marks a path of this tile that lies on a carriageway, in `net.street`. */
+const Q = [0, 0, 0];
+function inRoad(net, tile, e) {
+  const { paths, world } = net; const L = paths.edges.length[e]; paths.pointAlong(e, L / 2, Q); if (Q[0] < tile.x0 || Q[0] >= tile.x1 || Q[1] < tile.z0 || Q[1] >= tile.z1) return;
+  const { asphalt } = world.ids.surface; let n = 0; for (let s = 0.5; s < L; s++) { paths.pointAlong(e, s, Q); if (world.surfaceAt(Q[0], Q[1]) === asphalt) n++; }
+  net.street[e] = n > 14 && n > 0.3 * L ? ALONG : n >= 3 && L <= 30 ? OVER : 0;
 }
 
 /** Generator: marks in `net.closed` the path edges of the tile that run through a wall or the sea. */
 export function* closeEdges(net, walls, tile) {
   const { edges } = net.paths; const x = (tile.x0 + tile.x1) / 2; const z = (tile.z0 + tile.z1) / 2;
-  const list = net.paths.edgesNear(x, z, (tile.x1 - tile.x0) * 0.75, []); let work = 0;
-  yield;
+  const list = net.paths.edgesNear(x, z, (tile.x1 - tile.x0) * 0.75, []); const p = pause();
+  yield; p.begin();
   for (const e of list) {
-    if (edges.yStart[e] >= 0 || net.closed[e]) continue;
+    if (edges.yStart[e] >= 0 || net.closed[e]) continue; if (!net.isCrossing(2 * e)) inRoad(net, tile, e);
     for (let v = edges.vertStart[e]; v + 1 < edges.vertStart[e + 1]; v++) {
-      const [ax, az, bx, bz] = [edges.xz[2 * v], edges.xz[2 * v + 1], edges.xz[2 * v + 2], edges.xz[2 * v + 3]];
+      const ax = edges.xz[2 * v]; const az = edges.xz[2 * v + 1]; const bx = edges.xz[2 * v + 2]; const bz = edges.xz[2 * v + 3];
+      if (p.due()) { yield; p.begin(); }
       if (wet(net.world, ax, az, bx, bz) || !walls.free(ax, az, bx, bz)) { net.closed[e] = 1; break; }
     }
-    if (++work % 60 === 0) yield;
   }
 }

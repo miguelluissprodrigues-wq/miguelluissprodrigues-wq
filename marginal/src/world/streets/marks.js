@@ -290,9 +290,9 @@ function dashEnds(type, a, b) {
 
 /**
  * The convex world polygons (flat x, z lists) of mark i. Those of a line, a bar or a stroke have a `frame`, the box they
- * are part of (`Writer.frame`): the shader keeps it at least a pixel wide.
+ * are part of (`Writer.frame`): the shader keeps it at least a pixel wide. `coarse`: curves in fewer pieces.
  */
-export function markPolygons(world, marks, i) {
+export function markPolygons(world, marks, i, coarse = false) {
   const type = world.classes.markType[marks.type[i]];
   const edge = marks.edge[i];
   const out = [];
@@ -306,13 +306,14 @@ export function markPolygons(world, marks, i) {
     return out;
   }
   const m = { s0: marks.s0[i], s1: marks.s1[i], o0: marks.o0[i], o1: marks.o1[i], dir: marks.dir[i] };
+  if (type.shape === 'line') return linePolygons(world, type, edge, m, coarse, out);
   const length = world.roads.edges.length[edge];
   const at = [0, 0];
   const frame = type.shape === 'band' && type.name !== 'busBox' ? straightFrame(world, edge, m.s0, m.s1) : null;
   for (const shape of markShapes(type, m)) {
     const flat = shape.flat();
     const box = shape.length === 4;
-    const ends = type.shape === 'line' ? dashEnds(type, shape[0][0], shape[1][0]) : [true, true];
+    const ends = [true, true];
     if (frame) {
       const p = [];
       for (let k = 0; k < flat.length; k += 2) p.push(...frame(flat[k], flat[k + 1]));
@@ -345,6 +346,157 @@ export function markPolygons(world, marks, i) {
         p.frame = frameOf(shape, share(cuts[k - 1]), share(cuts[k]), place, ends);
       }
       out.push(p);
+    }
+  }
+  return out;
+}
+
+// ---- lines ----------------------------------------------------------------------------------
+// A road is a chain of straight stretches; paint on it runs through its corners in a curve, and the inner edge lines of two
+// carriageways that lie on each other keep side by side where they would cross.
+
+const SOFT = (3 * Math.PI) / 180;                   // rad, sharper corners are rounded
+const ASIDE = 0.35;                                 // metres a curve leaves the corner, at most
+const CURVE = 9;                                    // metres before and behind it, at most
+const APART = 0.16;                                 // metres of each inner line from the middle between two carriageways
+const LEAST = 1.2;                                  // metres an edge line keeps from the middle of its own road
+const LOOK = 6;                                     // metres between two looks at the other carriageway
+const partners = new WeakMap();                     // world → edge → edges beside it that lead the other way
+const dirA = [0, 0];
+const dirB = [0, 0];
+
+let bend = 0;                                       // rad, turn at the vertex that `curveAt` looked at last
+/** Where a curve is cut into straight pieces, as shares of its half length: by how far it turns. */
+const CUTS = [[0], [-0.6, 0.6], [-1, -0.4, 0.4, 1]];
+
+/** The curve through interior vertex v of an edge: metres on either side of it, or 0. */
+function curveAt(edges, v) {
+  const { xz, cum } = edges;
+  const [l0, l1] = [cum[v] - cum[v - 1], cum[v + 1] - cum[v]];
+  dirA[0] = (xz[2 * v] - xz[2 * v - 2]) / l0; dirA[1] = (xz[2 * v + 1] - xz[2 * v - 1]) / l0;
+  dirB[0] = (xz[2 * v + 2] - xz[2 * v]) / l1; dirB[1] = (xz[2 * v + 3] - xz[2 * v + 1]) / l1;
+  const turn = Math.abs(Math.atan2(dirA[0] * dirB[1] - dirA[1] * dirB[0], dirA[0] * dirB[0] + dirA[1] * dirB[1]));
+  bend = turn;
+  if (!(turn > SOFT)) return 0;
+  return Math.min(CURVE, l0 / 2, l1 / 2, (2 * ASIDE) / Math.sin(turn / 2));
+}
+
+/** Point and unit normal (to the right) of the rounded middle of an edge at arc length s: `out` = [x, z, nx, nz]. */
+export function linePoint(world, edge, s, out) {
+  const { edges } = world.roads;
+  const { vertStart, cum, xz } = edges;
+  const k = world.roads.segmentAt(edge, s);
+  for (let v = k; v <= k + 1; v++) {
+    if (v <= vertStart[edge] || v >= vertStart[edge + 1] - 1) continue;
+    const d = curveAt(edges, v);
+    const u = s - cum[v];
+    if (!d || Math.abs(u) >= d) continue;
+    const t = (u + d) / (2 * d);
+    out[0] = xz[2 * v] - dirA[0] * d * (1 - t) * (1 - t) + dirB[0] * d * t * t;
+    out[1] = xz[2 * v + 1] - dirA[1] * d * (1 - t) * (1 - t) + dirB[1] * d * t * t;
+    const [dx, dz] = [dirA[0] * (1 - t) + dirB[0] * t, dirA[1] * (1 - t) + dirB[1] * t];
+    const l = Math.hypot(dx, dz) || 1;
+    out[2] = -dz / l; out[3] = dx / l;
+    return out;
+  }
+  world.roads.pointAlong(edge, s, point, 0);
+  world.roads.tangentAlong(edge, s, after);
+  out[0] = point[0]; out[1] = point[1]; out[2] = -after[1]; out[3] = after[0];
+  return out;
+}
+
+/** One-way roads that run beside this one the other way, near enough for their widths to touch. */
+function besideOf(world, edge) {
+  if (!partners.has(world)) partners.set(world, new Map());
+  const known = partners.get(world);
+  if (known.has(edge)) return known.get(edge);
+  const { roads } = world;
+  const { edges } = roads;
+  const oneway = (e) => !edges.lanesF[e] !== !edges.lanesB[e];
+  const out = new Set();
+  if (oneway(edge)) {
+    for (let s = 0; s <= edges.length[edge]; s += 12) {
+      const [x, z] = roads.pointAlong(edge, s, point, 0);
+      for (const e of roads.edgesNear(x, z, 12)) if (e !== edge && oneway(e) && edges.cls[e] === edges.cls[edge]) out.add(e);
+    }
+  }
+  known.set(edge, [...out]);
+  return known.get(edge);
+}
+
+const L = [0, 0, 0, 0];
+
+/** Offset o of an edge line at s, or less where the other carriageway lies on this one: then just before the middle between the two. */
+function innerOffset(world, edge, s, o, beside) {
+  const { roads } = world;
+  const { edges } = roads;
+  const [x, z, nx, nz] = linePoint(world, edge, s, L);
+  const side = Math.sign(o);
+  let most = Math.abs(o);
+  for (const e of beside) {
+    const { xz, vertStart, cum, lanesF } = edges;
+    for (let v = vertStart[e]; v < vertStart[e + 1] - 1; v++) {
+      const x0 = xz[2 * v]; const z0 = xz[2 * v + 1];
+      const long = cum[v + 1] - cum[v] + 10;
+      if (x0 - x > long || x - x0 > long || z0 - z > long || z - z0 > long) continue;
+      const dx = xz[2 * v + 2] - x0; const dz = xz[2 * v + 3] - z0;
+      const l2 = dx * dx + dz * dz || 1;
+      const t = ((x - x0) * dx + (z - z0) * dz) / l2;
+      if (t < 0 || t > 1) continue;
+      const rx = x0 + dx * t - x; const rz = z0 + dz * t - z;
+      const d = (rx * nx + rz * nz) * side;
+      if (d < 2 * LEAST || d > 2 * (most + APART) || Math.abs(rx * nz - rz * nx) > 0.6 * d) continue;
+      const same = (lanesF[e] > 0) === (lanesF[edge] > 0) ? 1 : -1;               // do both run as they are drawn?
+      if (((nz * dx - nx * dz) / Math.sqrt(l2)) * same > -0.85) continue;          // the other way, and alongside
+      if (Math.abs(roads.heightAlong(e, cum[v] + (cum[v + 1] - cum[v]) * t) - roads.heightAlong(edge, s)) > 1) continue;
+      most = d / 2 - APART;
+    }
+  }
+  return side * Math.max(LEAST, Math.min(most, Math.abs(o)));
+}
+
+/** The polygons of a painted line, bar by bar: see `markPolygons`. */
+function linePolygons(world, type, edge, m, coarse, out) {
+  const { edges } = world.roads;
+  const { vertStart, cum, length } = edges;
+  const beside = type.name === 'edgeLine' ? besideOf(world, edge) : [];
+  const half = type.width / 2;
+  const plain = (s) => (m.s1 > m.s0 ? m.o0 + ((m.o1 - m.o0) * (s - m.s0)) / (m.s1 - m.s0) : m.o0);
+  for (const [from, to] of dashes(type, m.s0, m.s1)) {
+    const [a, b] = [Math.max(0, from), Math.min(length[edge], to)];
+    if (!(b > a)) continue;
+    const cuts = [a, b];
+    const cut = (s) => { if (s > a + 1e-3 && s < b - 1e-3) cuts.push(s); };
+    for (let v = Math.max(world.roads.segmentAt(edge, Math.max(0, a - CURVE)), vertStart[edge] + 1); v < vertStart[edge + 1] - 1 && cum[v] < b + CURVE; v++) {
+      const d = curveAt(edges, v);
+      if (!d) { cut(cum[v]); continue; }
+      const n = (bend > 0.1 ? 1 : 0) + (bend > 0.24 ? 1 : 0);
+      for (const t of CUTS[coarse ? n >> 1 : n]) cut(cum[v] + t * d);
+    }
+    if (beside.length && b - a > LOOK) for (let s = (Math.floor(a / LOOK) + 1) * LOOK; s < b; s += LOOK) cut(s);
+    cuts.sort((p, q) => p - q);
+    const row = cuts.map((s) => [s, beside.length ? innerOffset(world, edge, s, plain(s), beside) : plain(s), ...linePoint(world, edge, s, L)]);
+    // A look at the other carriageway that found nothing new is no reason for a cut.
+    for (let k = row.length - 2; k > 0 && beside.length; k--) {
+      const [p, r, q] = [row[k - 1], row[k], row[k + 1]];
+      if (r[0] % LOOK) continue;
+      const t = (r[0] - p[0]) / (q[0] - p[0]);
+      const o = p[1] + (q[1] - p[1]) * t;
+      if (Math.hypot(p[2] + (q[2] - p[2]) * t - r[2], p[3] + (q[3] - p[3]) * t - r[3]) < 0.02 && Math.abs(o - r[1]) < 0.02) row.splice(k, 1);
+    }
+    const ends = dashEnds(type, from, to);
+    for (const side of type.double ? [-type.width, type.width] : [0]) {
+      for (let k = 1; k < row.length; k++) {
+        const [p, q] = [row[k - 1], row[k]];
+        if (q[0] - p[0] < 1e-3) continue;
+        const at = (r, o) => [r[2] + r[4] * (r[1] + side + o), r[3] + r[5] * (r[1] + side + o)];
+        const poly = [...at(p, -half), ...at(q, -half), ...at(q, half), ...at(p, half)];
+        const [x, z] = at(p, 0);
+        const [x1, z1] = at(q, 0);
+        const l = Math.hypot(x1 - x, z1 - z) || 1;
+        poly.frame = { x, z, dx: (x1 - x) / l, dz: (z1 - z) / l, d0: ends[0] ? p[0] - a : OPEN, d1: ends[1] ? l + b - q[0] : Infinity, half };
+        out.push(poly);
+      }
     }
   }
   return out;
@@ -407,7 +559,7 @@ export function* markSteps(w, world, marks, i, coarse = false) {
     part.o0 = line ? own(o(a)) : marks.o0;
     part.o1 = line ? own(o(b)) : marks.o1;
     if (!deck) {
-      for (const p of markPolygons(world, part, i)) paint(w, world, p, coarse ? { lift: COARSE_LIFT, coarse } : {});
+      for (const p of markPolygons(world, part, i, coarse)) paint(w, world, p, coarse ? { lift: COARSE_LIFT, coarse } : {});
       continue;
     }
     const height = deckHeight(world, edge, Math.max(0, a - reach), Math.min(world.roads.edges.length[edge], Math.max(b + reach, a + 0.5)));

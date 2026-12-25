@@ -111,8 +111,11 @@ that the code, uploads and shaders of the first seconds have been through once; 
 - `phase` — `'loading' | 'title' | 'play' | 'failed'`. The harness has no title.
 - `progress(value 0…1, labelKey)` — loading display; `labelKey` is an i18n key.
 - `setQuality(tier) → Promise` — use this, not `ctx.config`. Remembers the choice and ends
-  auto-tiering. Crossing Low runs `reinit()`; other changes only emit `quality:change`. The tier in effect afterwards may be a lower
+  auto-tiering. Crossing Low runs `reinit()`; other changes only emit `quality:change`, on which the systems of the world build anew. Core's own
+  choice (`{ auto: true }`) never stops a running game: see "Changes of tier in play". The tier in effect afterwards may be a lower
   one (`ctx.config.allowed`); when that is the present one nothing is built again. An unknown tier rejects and changes nothing.
+- `offer` — a tier that would run better but needs a loading pause, or null; event `quality:offer { tier }`. `offerQuality(tier | null)` sets it,
+  `takeOffer() → Promise` changes to it now (the page "Lower quality now" of the pause menu). `takeTurn()`, `addTurn(fn) → boolean` (core): the frames of a light change, see there.
 - `reinit() → Promise` — dispose and create all systems, state kept through save parts.
 - `buildSave()`, `applySave(save)`, `loadSave() → save | null`, `autosave() → boolean`.
 - `play()` — leaves the title; call inside a click or key handler. `hideCard()` wipes the poster,
@@ -144,6 +147,7 @@ that the code, uploads and shaders of the first seconds have been through once; 
 
 `on(type, fn) → off`, `once(type, fn) → off`, `emit(type, payload)`. Synchronous, in
 subscription order; a handler that throws is recorded and does not stop the others.
+`turns(type, payload, accept?(owner)) → (() => void)[]` (core): the same event in pieces, one function for every handler, to be called in turn.
 
 Events emitted by core: `game:ready {}`, `game:progress { value, label }`, `game:pause { reason }`,
 `game:resume {}`, `game:teleport { x, y, z, heading }`, `quality:change { quality, prev }`,
@@ -164,7 +168,7 @@ Events emitted by core: `game:ready {}`, `game:progress { value, label }`, `game
 1 LOD0 visuals, and the LOD1 of a tile within the LOD0 radius; 2 other LOD1 visuals, and of a quadrant's work what can come late (decals); 3 background; 4 only nice to have: never while the world waits.
 **Order.** The *world* (tile jobs, and jobs of priority 0 and 1) goes by rank, in metres: the distance of the tile or quadrant from the player, up to 35 % less
 ahead and more behind at speed. Colliders count 60 m nearer. Of a whole tile half the distance counts, so it comes before its first quadrant, which is hidden
-without it (S5). Priority 2 with `q`: 150 m farther; `after`: that many metres farther (give it to second versions). Jobs of no tile: priority 0 before all, 1 at 60 m. What is begun counts
+without it (S5). While he moves, what lies behind him and is farther than 120 m counts 300 m more, so that it comes after all that lies ahead; it stays queued and is finished later. Priority 2 with `q`: 150 m farther; `after`: that many metres farther (give it to second versions). Jobs of no tile: priority 0 before all, 1 at 60 m. What is begun counts
 40 m nearer. The stream ranks anew every 10 m (`focus(x, z, vx, vz)`). The *background* (all others) goes by priority, one better for every 20 s of waiting, and among equals the
 system that has had the least time is next; it gets 20 % of the time while something within a rank of 350 m waits, 50 % while only farther work does, so that sounds and the far field
 always arrive. Without a focus (tests that set none) the priority decides, then who came first. Do not rely on the order of two jobs: await one in the other.
@@ -177,14 +181,14 @@ that quadrant changes LOD**, right after the `quad:lod` handlers have run, so a 
 quadrant's LOD0, never to a part of the tile's LOD1. Cancelling runs `gen.return()`: dispose partial
 results in `finally`. A job that has not started yet is dropped without running anything.
 Also: `quadJobs(tile, q) → jobs` and `cancel(jobs)` (how the stream does it), `pending`, `tileJobs(filter?) → count`, `flush()` (tests), `drain(promise, budgetMs?) → Promise`
-(core: awaits a promise while running jobs where no frame loop does), `waiting(radius)`: seconds the oldest tile job within so many metres has waited, `nearest`: lowest rank of
+(core: awaits a promise while running jobs where no frame loop does), `waiting(radius)`: seconds the oldest tile job within so many metres has waited, without those he has passed and those of a quadrant with priority 2 (decals), `begun(tile, q?)`: has any job of it run, `nearest`: lowest rank of
 the world's work, Infinity without any. **Budget** (`jobBudget`): a share of time and not of frames, or a slow phone never finishes the map: 25 % of the usual frame and at most 16 ms while
 something within a rank of 150 m waits, 16 % and 10 ms within 350 m, else 10 % and 8 ms; never less than 4. While `'loading'` is held 28 ms a frame, and only every tenth frame is drawn: the picture stands still.
 
 ### `ctx.config`
 
 `quality`, `knobs` (the current row of `TIER_KNOBS`), `renderScale`,
-`get(key, fallback)`, `set(key, value)` (persisted; keys `'<id>.<key>'`), `allowed(tier) → tier`: what would be in effect if this tier were
+`built` (the tier the world was built for: another one than `quality` after a change in play), `get(key, fallback)`, `set(key, value)` (persisted; keys `'<id>.<key>'`), `allowed(tier) → tier`: what would be in effect if this tier were
 asked for, after the crash guard and the test drawings.
 
 | knob | low | medium | high | ultra |
@@ -251,25 +255,37 @@ has no knobs in its ladder: it is more pixels and little else, and is left befor
 | 5 | `traffic.bodies:1` | 60 % of the cars with real physics, to 70 % of the distance; script, not drawing: its calls are that script counted in calls | L M H U | – | – | 8 | 0.5 % |
 | 6 | `traffic.parked:1` | 55 % of the parked cars, to 75 % of the distance | L M H U | – | 60 k | 12 | 2 % |
 | 7 | `shadow.far:1` | two cascades to 160 m instead of three to 260 | M H U | – | 30 k | 12 | 3 % |
-| 8 | `post.ao:1` | no shade in corners | M H U | 22 | – | 3 | 10 % |
-| 9 | `flora.near:1` | plants are meshes to 56 m (Medium 44, Low 38), then pictures | L M H U | – | 25 k | – | 2 % |
-| 10 | `vehicles.shadow:1` | cars cast to 30 m | M H U | – | 20 k | 8 | 1 % |
-| 11 | `flora.fine:1` | no relief and gloss on leaves | H U | 1 | – | – | 0.5 % |
-| 12 | `vehicles.rich:1` | no second sky under the lacquer | H U | 1 | – | – | 0.5 % |
-| 13 | `shadow.size:1` | cascades of 768² texels | M H U | – | – | – | 1 % |
-| 14 | `vehicles.cube:1` | the paint mirrors the made-up street, not the real one | H U | – | 60 k | 15 | 3 % |
-| 15 | `vehicles.hero:1` | your car is the `near` model | H U | – | 27 k | – | 1.5 % |
-| 16 | `traffic.cars:1` | 65 % of the driving cars | L M H U | – | 40 k | 8 | 1 % |
-| 17 | `world.far:1` | houses, trees and streets of the outer ring to 75 % of the distance | L M H U | – | 40 k | 6 | 1 % |
-| 18 | `world.near:1` | LOD0 to 72 % of the distance | M H U | – | 25 k | 4 | 1 % |
-| 19 | `post.bloom:1` | no glow round lights | M H U | 5 | – | 8 | 2 % |
-| 20 | `shadow.soft:2` | one comparison everywhere | M H U | 3 | – | – | 2 % |
-| 21 | `sky.detail:2` | the second one, too | M H U | 1 | – | – | 0.5 % |
-| 22 | `traffic.parked:2` | 30 %, to 60 % | L M H U | – | 30 k | 8 | 1 % |
-| 23 | `vehicles.near:2` | … to 8 m | M H U | – | 11 k | 1 | 1 % |
-| 24 | `shadow.far:2` | two to 90 m | M H U | – | 10 k | 4 | 1 % |
-| 25 | `world.near:2` | … to 50 % | M H U | – | 70 k | 4 | 2 % |
-| 26 | `post.smaa:1` | edges are not smoothed | M H U | 11 | – | 3 | 5 % |
+| 8 | `combat.blood:1` | no pools and prints under the hurt (as with the setting "reduced"); registered by `combat` | L M H U | – | 2 k | 3 | 0.5 % |
+| 9 | `post.ao:1` | no shade in corners | M H U | 22 | – | 3 | 10 % |
+| 10 | `flora.near:1` | plants are meshes to 56 m (Medium 44, Low 38), then pictures | L M H U | – | 25 k | – | 2 % |
+| 11 | `characters.fine:1` | no weave on cloth and skin; `characters` | H U | 1 | – | – | 0.5 % |
+| 12 | `vehicles.shadow:1` | cars cast to 30 m | M H U | – | 20 k | 8 | 1 % |
+| 13 | `flora.fine:1` | no relief and gloss on leaves | H U | 1 | – | – | 0.5 % |
+| 14 | `vehicles.rich:1` | no second sky under the lacquer | H U | 1 | – | – | 0.5 % |
+| 15 | `vehicles.light:1` | the light of head lamps on the road to 55 % of the distance; `player` | L M H U | 1 | 1.5 k | – | 1 % |
+| 16 | `streets.reach:1` | street furniture to 70 % of the distance; `streets` | M H U | – | 12 k | 3 | 1.5 % |
+| 17 | `flora.grass:1` | no blades of grass; `flora` | M H U | – | 25 k | 2 | 1.5 % |
+| 18 | `shadow.size:1` | cascades of 768² texels | M H U | – | – | – | 1 % |
+| 19 | `vehicles.cube:1` | the paint mirrors the made-up street, not the real one | H U | – | 60 k | 15 | 3 % |
+| 20 | `vehicles.hero:1` | your car is the `near` model | H U | – | 27 k | – | 1.5 % |
+| 21 | `characters.near:1` | people in full detail: 60 % of the distance and number; `characters` | M H U | – | 45 k | 10 | 2 % |
+| 22 | `traffic.cars:1` | 65 % of the driving cars | L M H U | – | 40 k | 8 | 1 % |
+| 23 | `police.units:1` | fewer units and officers; script counted in calls; `police` | L M H U | – | 15 k | 8 | 0.5 % |
+| 24 | `peds.people:1` | fewer people on the pavements; `peds` | L M H U | – | 20 k | 6 | 1 % |
+| 25 | `world.far:1` | tiles (houses, trees and streets of the outer ring) come from 75 % of the distance; those that stand stay | L M H U | – | 40 k | 6 | 1 % |
+| 26 | `world.near:1` | LOD0 comes from 72 % of the distance, never less than 200 m; what stands stays | M H U | – | 25 k | 4 | 1 % |
+| 27 | `post.bloom:1` | no glow round lights | M H U | 5 | – | 8 | 2 % |
+| 28 | `shadow.soft:2` | one comparison everywhere | M H U | 3 | – | – | 2 % |
+| 29 | `sky.detail:2` | the second one, too | M H U | 1 | – | – | 0.5 % |
+| 30 | `world.far:2` | … from 55 %, never less than 350 m: less work far away on a slow processor | L M H U | – | 30 k | 5 | 1 % |
+| 31 | `streets.reach:2` | … to 45 % | M H U | – | 8 k | 3 | 1 % |
+| 32 | `traffic.parked:2` | 30 %, to 60 % | L M H U | – | 30 k | 8 | 1 % |
+| 33 | `peds.people:2` | … fewer still | L M H U | – | 15 k | 4 | 1 % |
+| 34 | `characters.near:2` | … 36 % | M H U | – | 20 k | 5 | 1 % |
+| 35 | `vehicles.near:2` | … to 8 m | M H U | – | 11 k | 1 | 1 % |
+| 36 | `shadow.far:2` | two to 90 m | M H U | – | 10 k | 4 | 1 % |
+| 37 | `world.near:2` | … to 50 % | M H U | – | 70 k | 4 | 2 % |
+| 38 | `post.smaa:1` | edges are not smoothed | M H U | 11 | – | 3 | 5 % |
 | | `scale:0.85`, `scale:0.80` … | 28 %, 36 % of the pixels | all | | | | 8 %, 9 % |
 
 Tiers: those where the step is one (L M H U; those of Ultra are open to the player only). Reads count where the step acts, on High; triangles and calls are those of a busy view. **`share` is the part of the time of a frame on High
@@ -283,6 +299,17 @@ that the step is estimated to save. Nobody has measured it**: there is no GPU he
 - **Quick start.** For 3 s after Play, and after a tier the player chose or one that is tried again: windows of 1 s, and a jump over as many steps as the estimates ask for.
 - **The tier** goes down at the end of the ladder (High above 18 ms, Medium only above 28; Sharp 28 and 34), or at once when High would have to shrink to under 55 % of itself (`BARE`): whole Medium looks better than bare High.
   In the quick start scale and knobs go first, down to those 55 %, and two more windows must confirm it, about 4 s after Play: the first seconds are uploads. Later four windows. Knobs shed on the way stay shed; the scale is full again.
+- **Changes of tier in play** never stop the game. *Medium ↔ High ↔ Ultra* are **light** (`config.applyQuality(tier, { light: true })`): pixels, passes, shadows, clouds, cars, people and
+  sounds change; the world stays as it was built (`config.built`) and `terrain`, `buildings`, `streets`, `flora`, `landmarks` and `ocean` are not told (they do not get `quality:change`: the list is `BUILDERS` in `config.js`, and a unit test fails when a system under
+  `src/world` that listens is not on it). `config.quality` is the new tier at once; the others are told **one system a frame** (`game.takeTurn`, before the frame is drawn), about a dozen frames, and `post.ao` and `post.smaa` rest until the end, because the first frame that draws them makes three programs. Measured at 4×: the longest
+  frame of the change has 117 ms of script where it had 247 to 376. A handler of `quality:change` must therefore not count on another system having heard it, too. `config.knobs` is then a mixture (`lightKnobs`):
+  light counts and terrain steps are those of `built`, rings and shadows reach no farther than either tier, and `keep0`, `keep1` say to where tiles that stand may stay. Given up until the next start: the
+  plainer shaders of façades and ground, which only a rebuild brings. *Across Low* every system is made anew, 5 to 20 s on a slow phone. The pacer only **wishes** for it (`pacer.wish`, a row with `later` in its log), once, and goes on with the steps of its tier. The wish is stored for the next start and
+  offered in the pause menu (`game.offer`; page `quality-now` through `ui.addPage`, which says that everything is loaded again, with one row "Change now"). It goes, and the loss with it, when the tier has run for 30 s in a row at no more than nine tenths of the frame time at which it is given up, with whatever steps
+  it has taken (`KEPT`): one heavy place costs nobody his tier at the next start; what is stored then is the rung that holds.
+  Only a game that **crawls**, under 12 frames a second in every second for ten seconds (`Crawl`), is brought to Low while he plays, and only as the last resort: the first 15 s after Play and after a teleport do not count, nor 3 s after a pause or after whatever was done against it. A crawling High or Ultra first gets
+  the light change to Medium; a crawling Medium gives up every step that is left (on a phone); Low comes when it still crawls ten seconds after the last of these. The same holds on computers, where the rule of `main.js` makes the wish.
+  So Low is left or reached by itself once a session at most: a phone that could do more climbs at its next start. The player's own choice in the menu is always carried out whole and at once.
 - **A lost tier** is tried once more. After 120 s with room and nothing shed the scale goes to that which draws the pixels of the tier above (`TIER_PIXELS`; Medium 1.24) for one second. Does that hold the goal, the tier comes back, measured
   as at the start; else, or when it is lost a second time, it is left alone (`pacer.losses`).
 - **Up again.** After four calm windows the last step comes back; one that makes a long window within four windows is taken again at once, within 40 s counts as failed, too, and doubles the wait (64 windows at most). Failed twice:
@@ -292,8 +319,8 @@ that the step is estimated to save. Nobody has measured it**: there is no GPU he
   tenth of the script, it does not go down again for it. Script is the time from `gfx.beginFrame` to `Pace.frame`: simulation, streaming, jobs and the calls to WebGL; not the browser's own work.
 - **30 Hz of the system** (low power mode). On the title nothing is drawn: a steady 33 ms there is the display's own beat, and the cap is known. In play the scale goes to 0.65 for one second; frames that stay at 33 ms mean a cap
   (`pacer.capped`), and nothing is shed. Steady means: three quarters of the frames last 33 ms, next to none are shorter or last 50 ms. Under a cap, and with the battery saver, half of a frame's time is judged and the tier does not go up.
-- **Memory.** A rung that held for four windows is stored (`marginal.pace`: tier, goal, steps, `lost`, `losses: { tier, n, t }`) and used at the next start, for three days; `config.reason` is then `'held'`. Three days after a tier was **lost**
-  (`losses.t`, which later sessions leave as it is) everything is measured afresh, however often one plays. The memory belongs to one build: `buildOf()`, which is `data-build` of `<html>` if the page has it, else the lines where the core stands in `src/app.js` and, where the browser tells it, the size of that file; another build is
+- **Memory.** A rung that held for four windows is stored (`marginal.pace`: tier, goal, steps, `lost`, `losses: { tier, n, t, all }`) and used at the next start, for three days; `config.reason` is then `'held'`. Three days after a tier was **lost**
+  (`losses.t`, which later sessions leave as it is) everything is measured afresh, however often one plays. The memory belongs to one build: `buildOf()`, which is `data-build` of `<html>` if the page has it, which the package tool writes (`docs/systems/publish.md`), else the lines where the core stands in `src/app.js` and, where the browser tells it, the size of that file; another build is
   measured afresh from the first frame. A build that moves no line above the core is not told apart in a sandboxed frame. Another map (`manifest.build`), which is known only at Play, forgets what was lost: the tier then climbs after 16 s. Served from the sources there is no build to tell apart.
 - **Hitches** (`gfx.pace.hitches`: `list`, `count`, `commonest(n)`). A single frame of more than 40 ms and 2.4 times the median of the last 31. Its label is that of the longest slice of the scheduler when that explains a third of
   it, else `shaders` (more programs than before), `uploads` (more textures or geometries), `script` (our own code outside jobs), or `other` (browser, system, driver). They shed nothing while they are rare.
@@ -311,8 +338,10 @@ const remove = ctx.gfx.knobs.register({
 });                                                                     // also: ready(), raise, hold, release(tier); see knobs.js
 ```
 
-Register in `init`, remove in `dispose`. An id of the table takes the wired one over; a new id goes to the end of the ladder until `ORDER` in `knobs.js` names it. `apply` runs on `game:ready`, after `quality:change`, and when the level changes.
+Register in `init`, remove in `dispose`. An id of the table takes the wired one over; a new id goes to the end of the ladder until `ORDER` in `knobs.js` names it, and `tests/unit/core.ladder.test.mjs` fails until it does. `apply` runs on `game:ready`, after `quality:change`, and when the level changes.
 Also: `list(tier?)`, `level(id)`, `hand(id)`, `setHand(id, level | null)`, `choices(id)`, `steps(tier?)`.
+
+`node tests/perf/pace.mjs` drives three minutes on a slowed processor with the keeper on and lists what it did and every frame over 250 ms; `tests/e2e/core.pace.mjs` is one minute of it.
 
 Tests: `phoneperf.pace`, `phoneperf.ladder`, `phoneperf.steady` (unit: simulated GPUs, hitches, caps; steady patterns, script, memory); `phoneperf.pages.mjs` (the pages, counter and report by touch); `phoneperf.knobs.mjs` (every step on the real map and back). On a small view the report leaves out
 what never changes on a phone until it fits one screenshot, and names what is missing; `deviceReport()` has every line.
@@ -394,9 +423,12 @@ Named in the systems' documents but **not** wired, since they are fixed when the
   hold LOD0 quadrants is done, their LOD1 included, and the colliders are in place. It stays true until
   the focus is pinned to another place; unpinning keeps it.
 - **How far tiles come from** (`reach`: `near`, `far`, m; `Reach` in `stream.js`). On foot and in slow traffic: the radii of the tier. From 61 to 90 km/h they shrink to 200 and 700 m, and the
-  circles lie up to two seconds of driving ahead (quadrants within 120 m come from every side). When a job within 200 m has waited for more than 2 s they shrink step by step, to 130 and 500 m
-  after one second, and grow back while nothing near waits longer than 0.7 s. While the game waits for the surroundings: 130 and 500 m at once. **Tiles that are there stay** until the full radius of the tier plus 40 m, so
-  nothing is built twice for a change of speed; only what is not finished, and now lies outside the smaller circles, is given up. Given up: fine detail beyond 200 m, and houses beyond 700, on a motorway. Not in manual mode (tests). `node tests/perf/stream.virtual.mjs` drives the real stream and scheduler on a virtual clock and tells how late tiles are, without a browser and without noise: use it when you change any of this. The pace keeper can shrink the radii of the tier, too (`world.near`, `world.far`).
+  circles lie up to two seconds of driving ahead (quadrants within 120 m come from every side). When a job within 300 m that he has not passed, decals aside, has waited for more than 2 s they shrink step by step, to 130 and 500 m
+  after one second, and grow back while nothing near waits longer than 0.7 s. While the game waits for the surroundings: 130 and 500 m at once. **Tiles that are there stay** until the full radius of the tier plus 40 m, and what was begun is finished, so
+  no job of a tile runs twice in a pass. What lies ahead waits for its turn, however far; what he has passed comes last, and what nobody had begun with is taken off the list. Given up: fine detail beyond 200 m, and houses beyond 700, on a motorway. Not in manual mode (tests). `node tests/perf/stream.virtual.mjs` drives the real stream and scheduler on a virtual clock and tells how late tiles are, without a browser and without noise (the same numbers every time; one tile more or less can change them a lot, so compare several values of `--cost`): use it when you change any of this. The pace keeper can draw the circles in, too (`trim`, set by `world.near`, `world.far`): fewer come, none goes.
+- **The oldest-job rule** (K3) counts work within 300 m of the player that he has not passed, without decals (jobs of a quadrant with priority 2), which wait for all others by design. **Two seconds are not reached on High at 4×**: one quadrant is about 0.5 s of work there, jobs get 15 to 20 % of the time, so it alone
+  takes about three. Share of a drive in which the oldest was over 2 s old, `stream.virtual.mjs`, mean of costs 0.8, 0.9, 1 and 1.1: Medium 38 % in town, 29 % on the A5; High 41 and 30 %. With jobs at half the cost 6, 4, 22 and 7 %. What he sees is better than that: something missing within 120 m in 0 % of the time in town, 5 % on the A5. The price: what he passed half done is finished only when he stops, so the queue is then empty after 15 s (Medium in town) to a minute (High), not after three. A tile is held in the loader's cache (`world.retainTile`) from the moment it is asked for: with 24 tiles in play the cache used to
+  throw a new one away before it was in play, and a tile without data has no surface classes (grass in the middle of its roads).
 - `game.teleport` waits for `playable` and not for `ready` (in manual mode for `settle()` as before): the rest comes while he plays.
 - **LOD0 waits for LOD1 (S5).** The tile mask has one bit per tile, so an LOD0 quadrant may be shown only
   when the LOD1 of its whole tile is in the scene. Queue the LOD1 of such a tile with priority 1. In
@@ -424,7 +456,8 @@ cache. A tile file that fails three times is recorded as an error and delivered 
   them) resolve against the data root, so
   `ctx.assets.bitmap(ctx.world.manifest.terrain.overview.file)` works. `dataRoot` reads it.
 - `storage.available`, `get(key)`, `set(key, value) → persisted?`, `remove(key)`. Values are JSON;
-  the `marginal.` prefix is optional.
+  the `marginal.` prefix is optional. `watch(fn) → off`: `fn(full key, value, persisted?)` after every `set`, whoever called it; the value is the caller's object, not a copy.
+  `gameplay/save.js` follows the saves with it, to copy them to the player's store on the hosting page (`docs/systems/save.md`).
 - `i18n.register(id, { en, pt })` (nested objects become dotted keys), `t(key, vars)`,
   `number(value, digits)`, `lang`, `setLanguage(lang)`, `has(key)`, `missing()`. `missing()` also
   lists keys that were asked for and never registered (`'?:…'`).

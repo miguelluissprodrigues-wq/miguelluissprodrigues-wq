@@ -9,7 +9,7 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 | core | boot, frame loop, input, scheduler, tile stream, shell, saves, shared graphics state, debug camera, test library; not a registry system | `src/main.js` | [systems/core.md](systems/core.md) |
 | world | loader and queries for the world data, road and path graphs, geometry builders; not a registry system (`ctx.world`) | `src/world/data/index.js` | [systems/world.md](systems/world.md) |
 | `physics` | Rapier world, static colliders, queries, contacts, characters, interpolation | `src/physics/index.js` | [systems/physics.md](systems/physics.md) |
-| `freedrive` | free roam: the car that waits at the start, vehicles brought to the kerb, jumps to places, hour, weather, people at the start; until missions and `peds` | `src/dev/freedrive.js` | [systems/freedrive.md](systems/freedrive.md) |
+| `freedrive` | free roam: the car that waits at the start, vehicles brought to the kerb, jumps to places, hour, weather, a weapon, people at the start; until missions and `peds` | `src/dev/freedrive.js` | [systems/freedrive.md](systems/freedrive.md) |
 | `environment` | clock, sun, moon, sky, clouds, weather, all light values | `src/env/index.js` | [systems/environment.md](systems/environment.md) |
 | `post` | occlusion, glow, grading, antialiasing, tone mapping; nothing on Low | `src/gfx/post.js` | [systems/post.md](systems/post.md) |
 | `terrain` | the ground: near, far, backdrop, all surface classes | `src/world/terrain/index.js` | [systems/terrain.md](systems/terrain.md) |
@@ -22,18 +22,21 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 | vehicle models | procedural models and the catalogue; used by `vehicles`, not a registry system | `src/vehicles/visual/index.js` | [systems/vehiclevisual.md](systems/vehiclevisual.md) |
 | `characters` | procedural people and animation | `src/characters/index.js` | [systems/characters.md](systems/characters.md) |
 | `traffic` | moving vehicles, parked cars, signals, the train | `src/ai/traffic/index.js` | [systems/traffic.md](systems/traffic.md) |
+| `peds` | the people of the town; not in the manifest yet | `src/ai/peds/index.js` | [systems/peds.md](systems/peds.md) |
 | `audio` | all synthesised sound: vehicles, steps, ambience, town, menus | `src/audio/index.js` | [systems/audio.md](systems/audio.md) |
 | `radio` | six stations of generated music | `src/audio/radio/index.js` | [systems/radio.md](systems/radio.md) |
 | `player` | on foot, in and out of vehicles, driving input, cameras, health, prompts, readout | `src/player/index.js` | [systems/player.md](systems/player.md) |
-| `heat` | the alert of the police, 0 to 5, seen and search; being built | `src/gameplay/heat.js` | [systems/heat.md](systems/heat.md) |
-| `police` | officers, patrol cars and the pursuit; being built | `src/ai/police/index.js` | [systems/police.md](systems/police.md) |
-| `ui` | the display over the game and its menus; being built | `src/ui/index.js` | [systems/ui.md](systems/ui.md) |
+| `heat` | the alert of the police, 0 to 5, seen and search, slips and fines | `src/gameplay/heat.js` | [systems/heat.md](systems/heat.md) |
+| `police` | officers, patrol cars, the pursuit and the arrest | `src/ai/police/index.js` | [systems/police.md](systems/police.md) |
+| `combat` | fists and firearms, being hit, blood, armed people | `src/gameplay/combat/index.js` | [systems/combat.md](systems/combat.md) |
+| `missions` | the story and its missions; not in the manifest yet | `src/gameplay/missions/index.js` | [systems/missions.md](systems/missions.md) |
+| `ui` | the display over the game, the tile map, the menus, slips and postcards | `src/ui/index.js` | [systems/ui.md](systems/ui.md) |
 | brand | the name, the title and the loading screen; used by the shell, not a registry system | `src/ui/brand/index.js` | [systems/brand.md](systems/brand.md) |
 | `debugworld` | flat view of all world data; harness only, never in the manifest | `src/dev/debugworld.js` | [systems/debugworld.md](systems/debugworld.md) |
 | publish | builds and checks the package that is published; not part of the game | `tools/publish` | [systems/publish.md](systems/publish.md) |
 | pipeline | makes `data/` from the map sources; not part of the game | `tools/pipeline/run.py` | [systems/pipeline.md](systems/pipeline.md) |
 
-Manifest (`src/systems.manifest.js`): `physics freedrive environment post terrain ocean buildings flora vehicles characters streets player traffic audio radio`.
+Manifest (`src/systems.manifest.js`): `physics freedrive environment post terrain ocean buildings flora vehicles characters streets player traffic audio ui heat police combat radio`.
 
 Content: `src/content/vehicles.js` (19 vehicles), `src/content/characters.js` (cast, presets, outfits), `src/content/names.js`.
 
@@ -84,7 +87,7 @@ Still open: the published page in Chrome, Safari and Firefox, and on a phone (ne
 
 ## State of the build
 
-On foot and at the wheel among traffic, with sound, 2026-12-24, fifteen systems, on `data/` build `5d4c8a7414eb0ff4`.
+On foot and at the wheel among traffic, with sound, the display, police and weapons, 2026-12-25, nineteen systems, on `data/` build `5d4c8a7414eb0ff4`.
 
 **The first minutes**, tested through `index.html` on the real map by `tests/e2e/game.play.mjs`, by keyboard (High) and by thumb (Low) on an iPhone and an Android phone, upright and wide:
 
@@ -92,9 +95,16 @@ On foot and at the wheel among traffic, with sound, 2026-12-24, fifteen systems,
 - "Free roam" in the pause menu takes him to the casino gardens of Estoril with his car. There he takes a parked car of the traffic (a theft), drives up behind somebody who waits at the lamps of the Marginal,
   gets out, pulls the driver out (a carjack; the driver stumbles off and runs) and drives away in that car. One car is his; the ones he left are nobody's, and `traffic` drives round them and takes them away out of sight.
 - In every picture he stands on the ground (within 12 cm) or sits in the seat (within 35 cm); in about 300 looks a run the camera was never in a wall and nothing solid stood between it and him.
-- The touch layouts change with him; every control is at least 48 px, inside the safe area, and none overlaps another or the text. Buttons that nothing answers (map) are off.
+- The touch layouts change with him; every control is at least 48 px, inside the safe area, and none overlaps another or the text. Buttons that nothing answers are off.
 - Motorcycle, three-wheeler, van and bus, brought by the menu: in, away, out.
 - **Sound** (`GAME_PLAY=sound`): none before the first tap, then the town, steps, door, starter, engine, horn, a blow, the clicks of the menu; three volumes and a mute; a browser without sound plays the same opening.
+- **The display** (`ui`): clock and money, health and armour, the weapon with its rounds, alert row with the search, vehicle dial, station, prompts, notes and lines, the tile map with police and search zone; its menu has every page the shell had, "Settings" holds
+  picture (Smooth or Sharp, Advanced), sound, controls, language, weapons ("Blood and gore") and the device report. The readout of the shell is gone.
+- **The police** (`game.police`, by keys and mouse on High, by thumb on four phones): too fast before a patrol and then stopped, an officer comes to the door, a word, €60, over. Driven on: level 2, a second patrol and a motorcycle with sirens; out of their sight the search drains
+  and ends. Boxed in: the slip, the fine, his weapons gone, the pavement before the station four hours later. On foot he is run after; standing with empty hands he is taken unharmed. A shot in the street is level 3 at once: officers stop some 11 m off and fire. Knocked out: the
+  hospital's slip, €200, the pavement before the hospital. No unit came into being in view or moved faster than it drives.
+- **Fists and guns** (`game.fight`): a new game begins unarmed; the page "Free roam" gives each weapon. Three blows fell a man; an armed guard is hit and lies in a pool; from the wheel with pistol and sub-machine gun; at "Off" nothing red is drawn.
+- Without `economy` the wallet stays at €0: fines and bills add up in `heat.owed`, which nobody shows.
 - The package plays the same opening (`dist.smoke`), with the picture and the counts of the plain modules.
 
 **The traffic**, tested before `player` was in (`tests/e2e/traffic.game.mjs`; since then only its part `meet` on Low was repeated, see "Known defects and gaps"):
@@ -105,17 +115,21 @@ On foot and at the wheel among traffic, with sound, 2026-12-24, fifteen systems,
 - All 19 vehicles drive; vehicle, place, clock and weather are kept over a reload; keyboard, touch and gamepad.
 - Kerbs are lowered at marked crossings; columns under bridges, railway masts and the floor of island platforms are solid.
 
-**What a player trips over in the first two minutes**, in order:
+**What a player trips over in the first five minutes**, in order:
 
 1. Upright, "Turn the phone on its side" covers the bottom of the view just when he looks at himself for the first time (4 s, once).
-2. The people on the forecourt stand like posts; he walks through them, and so does a car.
-3. The car waits on the paving of the forecourt, about 10 m from the lane: the first metres go over paving, grass and a kerb. Nothing tells him where to go: no objective, no map.
-4. Doors do not open; he vanishes into the seat. On Low nobody is seen at the wheel of a closed car.
-5. Beside a car the camera has a roof in the lower half of the picture, upright most of all.
-6. The first music needs a second or more after the tap, and each new station too.
-7. A theft or a carjack has no consequence: no police, no heat.
-8. The pause menu has nine entries; on a phone held wide it has to be scrolled.
-9. "Rua Particular" and the like: signs of the map data that say nothing to a player.
+2. Nothing tells him what to do: a note says where his car is, and then there is no objective, no marker and no money to earn. The wallet shows €0 whatever he does; a fine is on the slip and nowhere else.
+3. The people on the forecourt stand like posts, at the station and wherever else he appears; he walks through them, and so does a car. They count as witnesses all the same.
+4. The car waits on the paving of the forecourt, about 10 m from the lane: the first metres go over paving, grass and a kerb.
+5. Doors do not open; he vanishes into the seat. On Low nobody is seen at the wheel of a closed car.
+6. At the wheel with the phone on its side the plate of the radio lies over his own car for 5 s with every new piece, nearer still when he is armed.
+7. Who drives as he likes past a patrol is told to pull over; if he brakes late it is out of sight already, and the alert ends by itself within 15 s. If he does stop, he waits some ten seconds until the officer is at the door, and nothing on the screen says that he should.
+8. A theft or a blow is phoned in by those who stand about: one line, 6 to 8 s later the alert, and mostly nobody has come by the time it is over.
+9. After an arrest he stands before the station at night, without a car or a marker to one, and the camera is behind the rail of a balcony of the house at his back.
+10. After the hospital he is in the hills north of the town, on foot, without a car.
+11. Guns are found nowhere: only the page "Free roam" gives them. All are held at arm's length like a pistol, and nobody loads visibly.
+12. Officers do not kneel or limp, show no handcuffs, and their vehicles' crews are no uniformed people.
+13. "Rua Particular" and the like: signs of the map data that say nothing to a player.
 
 **Vehicles in view** up to 200 m, moving, mean of 30 s (the High figure of `systems/traffic.md` in brackets):
 
@@ -145,7 +159,7 @@ From the build of 23 December, not measured again:
 1. Night away from the lamps is very dark: the marina, Birre and the A5 have no or one lamp within 60 m in the map, so only the car's own lights are there, and on Low their pool is faint. Under
    the lamps (station, old town, Marginal) the light is good on High; on Low the pools lie on the ground only, walls and cars stay dark. Map data, car look pass.
 2. Boca do Inferno and the capes are smooth mounds without cliffs, cave or arch. Height data; `landmarks`.
-3. Nobody walks but the player: a few people stand at the start. `peds`.
+3. Nobody walks but the player and the police: a few people stand about. `peds`.
 4. Venues and landmarks are missing up close (citadel, lighthouses, casino). `landmarks`.
 5. The far carriageway of the A5 is bare in places on Low: 22 vehicles do not fill a motorway.
 6. Double lines and edge lines have visible corners in bends (Estoril signals). `streets`.
@@ -154,10 +168,13 @@ From the build of 23 December, not measured again:
 **Known defects and gaps**
 
 - **Tests and the start on foot.** `phone.layout` and `phone.lifecycle` begin on foot, go to the wheel with `freedrive.reset()` and pass (24 December, evening). `phone.drive` (part `street`), `phoneperf.leak`
-  (part `laps`, Low) have the same change and pass. `traffic.game` has it too, but its part `meet` fails on Low: two vehicles of the traffic
-  touch each other (three reports in 345 s; nobody touches the player's car, they go round it and keep behind it). `traffic`. The other parts and `tools/publish/measure.mjs` have not been run since. `audio.game`, `radio.game` and `peds.look` name `freedrive` in their own list of systems and need `player` in it: their owners.
+  (part `laps`, Low) have the same change and pass. `traffic.game` has it too; on phones it now runs with the numbers of vehicles a phone
+  gets (`TRAFFIC_TIER=low|phone|high`), and `meet` passes on all three. `tools/publish/measure.mjs` has not been run since. `audio.game`, `radio.game` and `peds.look` name `freedrive` in their own list of systems and need `player` in it: their owners.
 - **The walker sinks into ground that rises by more than about 20°** (`Walker._move` in `src/player/walker.js`: the slower climb of a slope is taken for a seam, and the second try drops the rise). Seen at Parede, Boca do Inferno, Malveira and the
   marina. Until it is mended there, `freedrive` puts him back onto the ground in every step (`systems/freedrive.md`); the harness without `freedrive` still has the fault.
+- **Lines changed on 25 December where two systems meet.** `src/gameplay/heat/driving.js`, `heat.js`: who gets in off the road may roll to the street without an offence (the car waits on a forecourt with an officer on it). `src/ai/police/index.js`, `src/content/police.js`: by night only the nearest unit
+  with a siren keeps its head lamps on within 50 m (`POLICE.lamps`; four pairs burned the road out to white), and officers stop 11 m before one with a gun in his hand (`fire.apart`) where they had walked into it. `src/ui`: a note goes with the line it came from; upright a slip hides the line under it; the station
+  is shorter by the two buttons of `combat`; the page of keys knows aim, reload and weapon by touch, and fire and weapon at the wheel.
 - Lines changed for the integration in files of other tasks: `src/player/index.js` (the prompt of the seated player brings no icon, so that the button shows the arrow out of a door); `src/audio/index.js` (the setting
   `audio.on` with its row "Sound" as the mute that the brief of the integration asks for, and a guard for a missing audio context).
 - No frame rate has been measured on a real GPU or phone; Safari and Firefox are untested.
@@ -204,8 +221,8 @@ Where the real APIs differ from DESIGN, or help:
 
 ## Phone budgets
 
-Measured 2026-12-24, 12:05 to 12:48 UTC, on `data/` build `5d4c8a7414eb0ff4` with all fifteen systems of the manifest: `player`, `audio` and `radio` are in; no
-`landmarks`, `fx`, `ui`, police or walking people. The other tasks were writing to the tree meanwhile. `tests/e2e/phoneperf.budget.mjs` prints these numbers and, after each, the share of every limit that is used; it fails when a tier
+Measured 2026-12-25, 03:00 to 03:35 UTC, on `data/` build `5d4c8a7414eb0ff4` with all nineteen systems of the manifest, `ui`, `heat`, `police` and `combat` among them and the police at peace; no `landmarks`, `fx` or walking people.
+Other tasks were writing to the tree meanwhile. `tests/e2e/phoneperf.budget.mjs` prints these numbers and, after each, the share of every limit that is used; it fails when a tier
 leaves its budget (docs/PHONE.md §1; the memory limits stand in `PHONE_BUDGETS` of `src/core/config.js`).
 
 | tier | calls main + shadow + post | triangles main + shadow | `gpuMB` | in all, MB |
@@ -219,24 +236,39 @@ leaves its budget (docs/PHONE.md §1; the memory limits stand in `PHONE_BUDGETS`
 
 | tier | calls | triangles | `gpuMB` | in all |
 |---|---|---|---|---|
-| low | 43 % (Marginal) | 44 % (station) | 80 % (Marginal) | 61 % (A5) |
-| medium | 19 % main (station), 20 % shadow (marina) | 46 % main, 54 % shadow (marina) | **95 %** (Marginal) | 86 % (A5) |
-| high | 24 % (Marginal), 31 % (marina) | 74 %, **91 %** (marina) | 82 % (Birre) | 89 % (Birre) |
-| ultra | 30 % (station), 28 % (marina) | **92 %**, **91 %** (marina) | 82 % (Birre) | 90 % (Birre) |
+| low | 33 % (Marginal) | 46 % (station) | 85 % (Birre) | 63 % (A5) |
+| medium | 16 % main (station), 20 % shadow (marina) | 41 % main, 58 % shadow (marina) | **95 %** (Marginal) | 84 % (Birre) |
+| high | 19 %, 28 % (marina) | 75 %, **86 %** (marina) | 85 % (Marginal) | 89 % (A5) |
+| ultra | 24 % (station), 27 % (marina) | **92 %**, **90 %** (marina) | 84 % (Birre) | 90 % (Birre) |
 
 What is left at the worst place:
 
 | tier | calls | triangles | `gpuMB` | in all, MB |
 |---|---|---|---|---|
-| low | 86 | 222 k | 31 | 217 |
-| medium | 364 main, 161 shadow | 1.19 M main, 162 k shadow | 19 | 122 |
-| high | 340, 139 | 568 k, 32 k | 108 | 107 |
-| ultra | 315, 143 | 178 k, 31 k | 125 | 112 |
+| low | 100 | 217 k | 23 | 206 |
+| medium | 379 main, 161 shadow | 1303 k main, 148 k shadow | 21 | 140 |
+| high | 365 main, 144 shadow | 553 k main, 47 k shadow | 92 | 112 |
+| ultra | 341 main, 147 shadow | 174 k main, 35 k shadow | 108 | 109 |
+
+**What `ui`, `heat`, `police` and `combat` cost.** `tests/perf` on High, processor slowed four times, 180 s of driving through the town in real time, no pace keeper, on a machine on which the page waited for a processor in 20 % of the time (35 % in the last column), so that
+the milliseconds are too high throughout and only their proportions say something. Mean ms of script a frame at three fixed steps:
+
+| | without the four | with them, at peace | held at level 3, 120 s |
+|---|---|---|---|
+| whole frame, median / 95 % | 40 / 76 | 54 / 97 | 105 / 175 |
+| `police` | – | 0.9 | 5.5 |
+| `ui` | – | 0.7 | 1.6 |
+| `heat`, `combat` | – | 0.2, 0.2 | 0.5, 0.2 |
+| `vehicles` + `physics.step` + `traffic`, fixed steps | 6.1 | 9.9 | 22.4 |
+
+Their own hooks are 2 ms of 57, 4 %. The rest of the difference is the vehicles they bring (the patrols, at level 3 four pursuers more), more fixed steps in longer frames, and the neighbours on the machine. **A pursuit is the dearest thing in the game.** What a slow phone sheds: `police.units` (vehicles from level 3, two officers, a closed
+street), `combat.blood` (limbs, pools, wounds), fewer units by `PHONE_TIERS`; bodies that stay by tier (4 to 12). `ui` and `heat` have no knob. In the table below they are at peace: a dozen MB in all, and 8 MB of `gpuMB` together with the people that were rebuilt the same day.
 
 `player`, `audio` and `radio` together cost 5 to 10 MB in all (heap and buffers; the sounds are array buffers), 1 to 3 MB of `gpuMB` and no more than a few calls. The figures are those of a player at the wheel; on foot the
 picture is lighter, but the camera is nearer to the walls and to him.
 
-The post stage uses 22 of its 25 calls on every tier but Low. **Tightest: the shadow pass of high and ultra at the marina, and the memory of medium.** Parked and driving cars were most of that
+The post stage uses 22 of its 25 calls on every tier but Low. **Tightest: the shadow pass of high and ultra at the marina, and the memory of medium.** Medium had been at 401 MB: 21 MB came off (ribbons of the main roads without gaps and double vertices, 13.6 to 5.8 MB, on high and ultra too;
+far houses of medium as boxes, 20 to 11.6 MB; its overview picture at 0.6 of the size, 15.5 to 8.7 MB). Parked and driving cars were most of that
 shadow pass (381 k triangles there before): they no longer go into the last cascade, which begins where their shadows end (`spareFar` in `src/ai/traffic/index.js`).
 
 **How measured.** Chromium with software rendering, the reference phone as a profile (430 × 932, ratio 3, the pixels a phone gets). Calls, triangles and `gpuMB`: the
@@ -246,32 +278,32 @@ triangles of all stages but the shadow pass. JavaScript memory after a garbage c
 
 | tier | place | calls main + shadow + post | triangles, k, main + shadow | drive: km/h: calls, k triangles | `gpuMB` | heap + buffers + WASM, MB | in all, MB | textures, geometries | slices over 50 ms, longest |
 |---|---|---|---|---|---|---|---|---|---|
-| low | station forecourt | 56 + 0 + 0 | 178 + 0 | 68: 53, 154 | 128 | 36 + 115 + 30 | 309 | 72, 89 | 0, 15 |
-| low | old town | 57 + 0 + 0 | 138 + 0 | 65: 49, 147 | 127 | 39 + 117 + 31 | 314 | 70, 109 | 0, 16 |
-| low | marina | 54 + 0 + 0 | 177 + 0 | 74: 51, 140 | 128 | 40 + 118 + 31 | 317 | 70, 115 | 0, 13 |
-| low | Marginal, Estoril | 64 + 0 + 0 | 110 + 0 | 88: 54, 121 | 129 | 42 + 121 + 31 | 322 | 73, 122 | 0, 18 |
-| low | Birre | 49 + 0 + 0 | 164 + 0 | 58: 43, 141 | 128 | 44 + 125 + 31 | 329 | 70, 126 | 0, 12 |
-| low | A5, west end | 43 + 0 + 0 | 99 + 0 | 88: 44, 103 | 128 | 45 + 128 + 31 | 333 | 70, 129 | 0, 15 |
-| medium | station forecourt | 86 + 27 + 22 | 774 + 112 | 68: 118, 769 | 373 | 43 + 242 + 34 | 692 | 110, 155 | 0, 19 |
-| medium | old town | 78 + 26 + 22 | 808 + 137 | 65: 115, 777 | 373 | 45 + 242 + 38 | 698 | 110, 189 | 0, 16 |
-| medium | marina | 86 + 39 + 22 | 1010 + 188 | 74: 136, 829 | 379 | 47 + 245 + 38 | 708 | 108, 200 | 0, 20 |
-| medium | Marginal, Estoril | 85 + 32 + 22 | 675 + 77 | 88: 138, 601 | 381 | 50 + 250 + 38 | 718 | 110, 216 | 0, 15 |
-| medium | Birre | 79 + 32 + 22 | 785 + 145 | 58: 118, 671 | 380 | 53 + 254 + 38 | 725 | 111, 215 | 0, 12 |
-| medium | A5, west end | 61 + 16 + 22 | 756 + 56 | 88: 98, 642 | 381 | 55 + 255 + 38 | 728 | 108, 220 | 0, 11 |
-| high | station forecourt | 96 + 47 + 22 | 1287 + 227 | 68: 147, 1315 | 485 | 46 + 289 + 37 | 857 | 112, 165 | 0, 18 |
-| high | old town | 89 + 44 + 22 | 1347 + 279 | 65: 156, 1313 | 487 | 49 + 294 + 39 | 870 | 113, 198 | 0, 10 |
-| high | marina | 103 + 61 + 22 | 1632 + 318 | 74: 167, 1391 | 489 | 51 + 292 + 39 | 872 | 109, 206 | 0, 21 |
-| high | Marginal, Estoril | 110 + 51 + 22 | 1028 + 159 | 88: 202, 1147 | 491 | 54 + 296 + 39 | 880 | 112, 227 | 0, 14 |
-| high | Birre | 90 + 52 + 22 | 1399 + 303 | 58: 154, 1250 | 492 | 58 + 303 + 40 | 893 | 116, 234 | 0, 16 |
-| high | A5, west end | 65 + 32 + 22 | 1182 + 142 | 88: 124, 1131 | 491 | 55 + 303 + 40 | 889 | 109, 238 | 0, 41 |
-| ultra | station forecourt | 135 + 56 + 22 | 1620 + 255 | 68: 168, 1613 | 545 | 49 + 317 + 45 | 956 | 114, 173 | 0, 37 |
-| ultra | old town | 97 + 45 + 22 | 1684 + 282 | 65: 170, 1641 | 548 | 52 + 320 + 45 | 964 | 114, 198 | 0, 37 |
-| ultra | marina | 112 + 57 + 22 | 2022 + 319 | 74: 182, 1795 | 549 | 53 + 320 + 45 | 966 | 109, 207 | 0, 26 |
-| ultra | Marginal, Estoril | 118 + 54 + 22 | 1342 + 164 | 88: 193, 1434 | 554 | 56 + 321 + 45 | 976 | 117, 228 | 1, 62 |
-| ultra | Birre | 101 + 54 + 22 | 1692 + 314 | 58: 165, 1522 | 555 | 61 + 328 + 45 | 988 | 117, 230 | 0, 38 |
-| ultra | A5, west end | 84 + 30 + 22 | 1494 + 143 | 88: 134, 1397 | 553 | 63 + 328 + 45 | 988 | 109, 236 | 0, 30 |
+| low | station forecourt | 48 + 0 + 0 | 183 + 0 | 68: 48, 150 | 136 | 40 + 126 + 30 | 332 | 68, 78 | 0, 10 |
+| low | old town | 47 + 0 + 0 | 147 + 0 | 65: 43, 147 | 136 | 42 + 128 + 31 | 337 | 69, 95 | 0, 5 |
+| low | marina | 48 + 0 + 0 | 177 + 0 | 74: 44, 136 | 136 | 43 + 130 + 31 | 340 | 69, 97 | 0, 10 |
+| low | Marginal, Estoril | 50 + 0 + 0 | 113 + 0 | 88: 42, 115 | 136 | 44 + 130 + 31 | 341 | 69, 100 | 0, 11 |
+| low | Birre | 39 + 0 + 0 | 143 + 0 | 58: 39, 118 | 137 | 45 + 123 + 31 | 336 | 69, 101 | 0, 5 |
+| low | A5, west end | 40 + 0 + 0 | 91 + 0 | 88: 38, 89 | 136 | 45 + 132 + 31 | 344 | 69, 100 | 0, 9 |
+| medium | station forecourt | 71 + 23 + 22 | 716 + 116 | 68: 99, 672 | 373 | 47 + 239 + 32 | 690 | 109, 136 | 0, 20 |
+| medium | old town | 60 + 27 + 22 | 726 + 148 | 65: 101, 651 | 373 | 48 + 242 + 32 | 695 | 108, 159 | 0, 11 |
+| medium | marina | 68 + 39 + 22 | 897 + 202 | 74: 120, 739 | 378 | 49 + 240 + 32 | 699 | 106, 171 | 0, 17 |
+| medium | Marginal, Estoril | 68 + 28 + 22 | 598 + 83 | 88: 120, 536 | 379 | 50 + 240 + 32 | 701 | 108, 175 | 0, 12 |
+| medium | Birre | 68 + 36 + 22 | 715 + 163 | 56: 114, 616 | 378 | 52 + 247 + 33 | 710 | 109, 178 | 0, 6 |
+| medium | A5, west end | 49 + 14 + 22 | 614 + 65 | 88: 90, 507 | 376 | 53 + 245 + 33 | 708 | 106, 175 | 0, 25 |
+| high | station forecourt | 73 + 40 + 22 | 1292 + 224 | 68: 128, 1515 | 502 | 49 + 292 + 32 | 874 | 112, 140 | 0, 17 |
+| high | old town | 65 + 45 + 22 | 1380 + 300 | 65: 142, 1570 | 504 | 51 + 287 + 32 | 875 | 111, 166 | 0, 16 |
+| high | marina | 85 + 56 + 22 | 1647 + 303 | 74: 153, 1643 | 506 | 47 + 291 + 32 | 876 | 107, 172 | 0, 44 |
+| high | Marginal, Estoril | 72 + 36 + 22 | 1002 + 141 | 88: 169, 1128 | 508 | 48 + 296 + 32 | 884 | 110, 173 | 0, 36 |
+| high | Birre | 83 + 43 + 22 | 1412 + 286 | 54: 144, 1466 | 508 | 50 + 291 + 32 | 881 | 114, 192 | 0, 12 |
+| high | A5, west end | 52 + 25 + 22 | 1197 + 146 | 70: 107, 1307 | 507 | 50 + 299 + 32 | 888 | 108, 194 | 0, 15 |
+| ultra | station forecourt | 109 + 52 + 22 | 1614 + 249 | 68: 134, 1792 | 565 | 51 + 318 + 32 | 967 | 114, 147 | 0, 27 |
+| ultra | old town | 69 + 45 + 22 | 1703 + 307 | 65: 139, 1895 | 569 | 54 + 313 + 32 | 968 | 112, 171 | 0, 23 |
+| ultra | marina | 84 + 53 + 22 | 2026 + 315 | 74: 156, 2026 | 570 | 52 + 320 + 32 | 975 | 107, 177 | 0, 31 |
+| ultra | Marginal, Estoril | 87 + 36 + 22 | 1326 + 142 | 88: 173, 1506 | 571 | 54 + 324 + 32 | 981 | 115, 186 | 0, 15 |
+| ultra | Birre | 82 + 44 + 22 | 1686 + 295 | 58: 146, 1764 | 572 | 56 + 329 + 33 | 991 | 115, 197 | 0, 25 |
+| ultra | A5, west end | 58 + 19 + 22 | 1464 + 135 | 88: 120, 1650 | 569 | 55 + 327 + 33 | 984 | 107, 188 | 0, 16 |
 
-- Before first play (as plain modules, without the libraries, 2.0 MB): low 318 requests, 12.2 MB, 6.8 MB gzipped; medium 327, 12.8, 7.1; high 333, 13.4, 7.3; ultra 346, 14.7, 7.7. Limit 14 (gzipped).
+- Before first play (as plain modules, without the libraries, 2.0 MB): low 385 requests, 13.1 MB, 7.1 MB gzipped; medium 394, 13.7, 7.4; high 400, 14.3, 7.6; ultra 413, 15.5, 8.1. Limit 14 (gzipped).
 - Before `traffic` (23 December). **Two laps of 8.1 km**: Low 25.0 → 25.5 MB heap, 108.1 → 108.1 buffers, 32.8 → 32.8 WASM, 115.4 → 115.4 `gpuMB`; high 25.2 → 25.9, 245.9 → 246.5, 41.2 → 41.5,
   404.7 → 404.7. Textures, geometries and programs do not grow.
 - **Without `WEBGL_multi_draw`** (Firefox), with `traffic`: at most 113 calls on Low, 658 on high (276 main, 123 shadow, 22 post, 237 for the reflections of the followed car: old town). It runs; Low needs no merged path.

@@ -115,15 +115,15 @@ export function buildCrowdGeometry(far) {
   if (far) sph(3, [0, 0.088, 0.008], [0.09, 0.121, 0.106], one(L.hat), 0, 0.05, 1);   // hair or hat, whichever is on top
   else hair(BIT.hair, [0.088, 0.121, 0.103], 0.75, 0.12);
   if (!far) hair(BIT.long, [0.095, 0.122, 0.105], 0.6, 0.1);
-  loft([[[0, 1.37, 0.085], X, Z, 0.085, 0.02, one(L.hair), H, B.chest, 0.55], ...(far ? [] : [[[0, 1.5, 0.075], X, Z, 0.098, 0.045, one(L.hair), H, B.chest, 0.25]]), [[0, 1.66, 0.05], X, Z, 0.095, 0.062, one(L.hair), H]], far ? 4 : 7, { bt: BIT.long, girth: 0 });
+  loft([[[0, 1.37, 0.085], X, Z, 0.085, 0.02, one(L.hair), H, B.chest, 0.55], ...(far ? [] : [[[0, 1.5, 0.075], X, Z, 0.098, 0.045, one(L.hair), H, B.chest, 0.25]]), [[0, 1.66, 0.05], X, Z, 0.095, 0.062, one(L.hair), H]], far ? 4 : 7, { bt: BIT.long, girth: 0, capTop: far });
   if (!far) loft([[[0, 1.42, 0.15], X, Z, 0.012, 0.012, one(L.hair), H, B.chest, 0.4], [[0, 1.55, 0.14], X, Z, 0.028, 0.024, one(L.hair), H], [[0, 1.67, 0.1], X, Z, 0.02, 0.02, one(L.hair), H]], 5, { bt: BIT.tail, girth: 0 });
   // headgear
   if (!far) sph(4, [0, 0.105, 0], [0.093, 0.107, 0.112], one(L.hat), BIT.cap, 0, 1);
-  if (!far) loft([[[0, hy + 0.098, -0.115], X, Z, 0.066, 0.062, one(L.hat), H], [[0, hy + 0.108, -0.11], X, Z, 0.06, 0.058, one(L.hat), H]], 7, { bt: BIT.cap, girth: 0 });
+  if (!far) loft([[[0, hy + 0.098, -0.115], X, Z, 0.066, 0.062, one(L.hat), H], [[0, hy + 0.108, -0.11], X, Z, 0.06, 0.058, one(L.hat), H]], 6, { bt: BIT.cap, girth: 0 });
   if (!far) sph(3, [0, 0.11, 0], [0.095, 0.115, 0.112], one(L.hat), BIT.brim, 0, 0.96);
-  loft([[[0, hy + 0.1, 0], X, Z, 0.185, 0.2, one(L.hat), H], [[0, hy + 0.116, 0], X, Z, 0.17, 0.185, one(L.hat), H]], far ? 5 : 10, { bt: BIT.brim, girth: 0 });
-  if (!far) sph(6, [0, 0.068, -0.004], [0.122, 0.137, 0.144], one(L.hat), BIT.helmet);
-  if (!far) loft([[[0, hy + 0.03, -0.045], X, Z, 0.108, 0.108, one(L.shoes), H], [[0, hy + 0.12, -0.045], X, Z, 0.108, 0.108, one(L.shoes), H]], 9, { bt: BIT.helmet, girth: 0 });
+  loft([[[0, hy + 0.1, 0], X, Z, 0.185, 0.2, one(L.hat), H], [[0, hy + 0.116, 0], X, Z, 0.17, 0.185, one(L.hat), H]], far ? 5 : 8, { bt: BIT.brim, girth: 0 });
+  if (!far) sph(5, [0, 0.068, -0.004], [0.122, 0.137, 0.144], one(L.hat), BIT.helmet);
+  if (!far) loft([[[0, hy + 0.03, -0.045], X, Z, 0.108, 0.108, one(L.shoes), H], [[0, hy + 0.12, -0.045], X, Z, 0.108, 0.108, one(L.shoes), H]], 9, { bt: BIT.helmet, girth: 0, capTop: false, capLow: false });
   // skirt: the value of the last rings is the share of the way to the hem, applied by the shader
   const sk = (t) => [L.bottom, L.bottom, ALWAYS, t];
   const S = far ? [[1, 0.21, 0.19], [0, 0.145, 0.1]] : [[1, 0.215, 0.195], [0.66, 0.2, 0.17], [0.33, 0.185, 0.14], [0, 0.148, 0.1]];
@@ -136,8 +136,8 @@ export function buildCrowdGeometry(far) {
     }
   }
   if (!far) {
-    loft([[[0, 0.5, -0.16], X, Z, 0.16, 0.012, one(L.extra), B.hips, B.hips, 0], [[0, 0.8, -0.14], X, Z, 0.17, 0.012, one(L.extra), B.hips], [[0, 1.06, -0.108], X, Z, 0.14, 0.012, one(L.extra), B.hips]], 6, { bt: BIT.apron, girth: 0.9 });
-    loft([[[0, 0.96, -0.092], X, Z, 0.045, 0.01, one(L.extra), B.hips], [[0, 1.13, -0.088], X, Z, 0.04, 0.01, one(L.extra), B.spine], [[0, 1.33, -0.108], X, Z, 0.075, 0.01, one(L.extra), B.chest], [[0, 1.45, -0.075], X, Z, 0.045, 0.01, one(L.extra), B.chest]], 4, { bt: BIT.front, girth: 0.9, turn: Math.PI / 4 });
+    loft([[[0, 0.5, -0.16], X, Z, 0.16, 0.012, one(L.extra), B.hips, B.hips, 0], [[0, 0.8, -0.14], X, Z, 0.17, 0.012, one(L.extra), B.hips], [[0, 1.06, -0.108], X, Z, 0.14, 0.012, one(L.extra), B.hips]], 6, { bt: BIT.apron, girth: 0.9, capTop: false, capLow: false });
+    loft([[[0, 0.96, -0.092], X, Z, 0.045, 0.01, one(L.extra), B.hips], [[0, 1.13, -0.088], X, Z, 0.04, 0.01, one(L.extra), B.spine], [[0, 1.33, -0.108], X, Z, 0.075, 0.01, one(L.extra), B.chest], [[0, 1.45, -0.075], X, Z, 0.045, 0.01, one(L.extra), B.chest]], 4, { bt: BIT.front, girth: 0.9, turn: Math.PI / 4, capTop: false, capLow: false });
     loft([[[0, 1.06, 0.18], X, Z, 0.13, 0.075, one(L.extra), B.chest], [[0, 1.4, 0.18], X, Z, 0.13, 0.075, one(L.extra), B.chest], [[0, 1.47, 0.17], X, Z, 0.09, 0.05, one(L.extra), B.chest]], 6, { bt: BIT.pack, girth: 0 });
   }
   const boxy = [[0, 0.13, 0.125], [0, 0.72, 0.125]];

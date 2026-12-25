@@ -34,6 +34,9 @@ test('may one cross? signal, zebra, gap', async () => {
   assert.equal(c.clear(signal, 6, [], 0), false, 'red'); state = 'amber'; assert.equal(c.clear(signal, 6, [], 0), false); state = 'green'; assert.equal(c.clear(signal, 6, [], 0), true); state = { state: 'green' }; assert.ok(isGreen(state)); assert.equal(c.clear(signal, 6, [], 0), true);
   assert.deepEqual(calls[0], [crossings.signal[signal], 2]);
   c.begin(); c.note(zebra, false); c.note(signal, false); assert.equal(c.count(zebra), 1, 'waits at a zebra'); assert.equal(c.count(signal), 0, 'the signal decides'); c.note(signal, true); assert.equal(c.count(signal), 1); c.begin(); assert.equal(c.count(zebra) + c.count(signal), 0); assert.equal(c.count(-1), 0); assert.equal(c.count(1e6), 0);
+  // A zebra close to a junction: people wait for the signal of the street, so drivers do not wait for them.
+  const { edges } = world.roads; const e = crossings.edge[zebra]; const s = crossings.s[zebra]; const old = edges.signal[2 * e]; edges.signal[2 * e] = 4; crossings.s[zebra] = edges.length[e] - 6;
+  state = 'green'; c.note(zebra, false); assert.equal(c.signal(zebra), false); assert.equal(c.count(zebra), 0, 'green for drivers'); state = 'red'; assert.equal(c.signal(zebra), true); assert.equal(c.count(zebra), 1); state = 'green'; c.note(zebra, true); assert.equal(c.count(zebra), 1, 'on the carriageway he counts'); edges.signal[2 * e] = old; crossings.s[zebra] = s;
 });
 
 /** Somebody 6 m before a crossing of the fixture, about to take it. */
@@ -49,10 +52,12 @@ function walker(r, wanted) {
 test('waits at the kerb for the signal, then crosses', async () => {
   let state = 'red'; const r = await pedsRig({ at: [100, 130], traffic: { signalState: (i, g) => (g === 2 ? state : 'red') }, fill: false }); const { p, c, e } = walker(r, 'signal');
   r.run(25); assert.equal(p.state, 'kerb'); assert.ok(p.speed === 0); assert.equal(r.peds.waitingAt(c), 1); assert.equal(r.peds.onCrossing(c), 0);
-  assert.notEqual(r.world.surfaceAt(p.x, p.z), r.world.ids.surface.asphalt, 'on the pavement'); state = 'green'; let on = 0; r.run(12, () => { if (r.peds.onCrossing(c)) on++; }); assert.ok(on > 60, 'ticks on the crossing: ' + on); assert.notEqual(p.edge() >> 1, e); r.end();
+  assert.notEqual(r.world.surfaceAt(p.x, p.z), r.world.ids.surface.asphalt, 'on the pavement'); state = 'green'; let on = 0; r.run(12, () => { if (r.peds.onCrossing(c)) on++; }); assert.ok(on > 60, 'ticks on the crossing: ' + on); assert.notEqual(p.edge() >> 1, e); assert.equal(p.waited, 0, 'the next street is another matter'); r.end();
 });
-test('waits for a gap in the traffic', async () => {
-  const vehicles = { list: [] }; const r = await pedsRig({ at: [100, 130], vehicles, fill: false }); const { p, c } = walker(r, 'zebra'); const { crossings } = r.world.roads;
+for (const rails of [false, true]) test('waits for a gap in the traffic' + (rails ? ' of vehicles on rails' : ''), async () => {
+  const vehicles = { list: [] }; const none = { list: [] };
+  const traffic = rails ? { signalState: () => 'green', carsNear(x, z, m, out) { out.length = 0; for (const v of vehicles.list) out.push({ x: v.x, z: v.z, heading: v.heading, speed: v.speed, length: 4.2, width: 1.8, vehicle: null }); return out; } } : undefined;
+  const r = await pedsRig({ at: [-60, 140], vehicles: rails ? none : vehicles, traffic, fill: false }); const { p, c } = walker(r, 'zebra'); const { crossings } = r.world.roads;
   const q = r.world.roads.pointAlong(crossings.edge[c], crossings.s[c]); const y = r.world.heightAt(q[0], q[1]); let hit = false; r.ctx.events.on('ped:knockdown', () => { hit = true; });
   // A car every 25 m at 14 m/s that never gives way.
   for (let i = 0; i < 5; i++) vehicles.list.push(fakeVehicle(q[0] - Math.sin(q[2]) * 25 * i, q[1] + Math.cos(q[2]) * 25 * i, q[2], 14, { y, id: i + 1 })); let on = 0;
@@ -66,7 +71,7 @@ test('ten minutes on the fixture: on the graph, outside the buildings, off the c
   const inside = (x, z) => solid.some(([b, i]) => { let c = false; const v0 = b.vertStart[b.ringStart[i]]; const v1 = b.vertStart[b.ringStart[i] + 1]; for (let v = v0, w = v1 - 1; v < v1; w = v++) { const ax = b.xz[2 * v]; const az = b.xz[2 * v + 1]; const bx = b.xz[2 * w]; const bz = b.xz[2 * w + 1]; if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) c = !c; } return c; });
   const n = { samples: 0, street: 0, inside: 0, off: 0, fast: 0, float: 0, asleep: 0 }; const where = new Set(); let least = 99; let crossed = 0;
   r.run(600, (i) => {
-    for (const p of peds.list) { if (Math.hypot(p.x - p.px, p.z - p.pz) > 6.5 * H) n.fast++; if (p.state === 'walk' && Math.abs(p.y - p.py) > 0.09) n.float++; }
+    for (const p of peds.list) { if (Math.hypot(p.x - p.px, p.z - p.pz) > 6.5 * H * p.steps) n.fast++; if (p.state === 'walk' && Math.abs(p.y - p.py) > 0.09 * p.steps) n.float++; }
     if (i % 30) return; least = Math.min(least, peds.list.length);
     for (const p of peds.list) {
       n.samples++; where.add(p.edge() >> 1); if (p.onto) crossed++; const deck = !Number.isNaN(p.deckY); const s = world.surfaceAt(p.x, p.z);

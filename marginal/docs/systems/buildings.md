@@ -144,7 +144,7 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
 | hanging signs, aerials, air conditioners, dishes, washing | no | LOD0 | LOD0 | LOD0 |
 | tile designs and rooms | 8 × 128² | 16 × 256² | 16 × 256² | 16 × 256² |
 | sign atlas (one channel) | 512 × 832 | 1024 × 1664 | same | same |
-| far threshold | 270 m², boxes, within 3 km | 80 m² | 40 m² | 20 m² |
+| far threshold | 270 m², boxes, within 3 km | 80 m², boxes | 40 m² | 20 m² |
 
 ## Cost of a pixel
 

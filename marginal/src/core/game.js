@@ -31,6 +31,11 @@ export class Game {
     this._booted = false;
     this._changing = null;
     this._cardTimer = 0;
+    /** Tier that would run better but needs every system built anew: for the next start, or when the player asks (`takeOffer`). */
+    this.offer = null;
+    this._turns = [];                              // of a light change under way, see `takeTurn`
+    this._turned = null;
+    this._turning = false;
   }
 
   // --- pause -------------------------------------------------------------------------
@@ -228,12 +233,15 @@ export class Game {
   /**
    * Change the quality tier. A change across the Low boundary re-initialises every system. The tier in effect afterwards can be
    * lower (`config.allowed`); when that is the present one, nothing is built again.
+   *
+   * Core's own choice never stops the game while it is played: between Medium, High and Ultra the change is light (`Config.applyQuality`), one
+   * across the Low boundary is only offered (`offerQuality`), unless `now`. The light change takes a dozen frames, one system in each.
    * @param {'low'|'medium'|'high'|'ultra'} tier
-   * @param {{ auto?: boolean }} [o] auto: core's own choice; otherwise the player's, which is
-   *   remembered and ends auto-tiering
+   * @param {{ auto?: boolean, now?: boolean }} [o] auto: core's own choice; otherwise the player's, which is
+   *   remembered and ends auto-tiering. now: at once, with the loading pause if it takes one
    * @returns {Promise<void>} rejects, and changes nothing, when there is no such tier
    */
-  setQuality(tier, { auto = false } = {}) {
+  setQuality(tier, { auto = false, now = false } = {}) {
     if (!TIERS.includes(tier)) return Promise.reject(new RangeError('unknown quality tier: ' + tier));
     const { config } = this.ctx;
     if (!auto) {
@@ -242,18 +250,73 @@ export class Game {
     }
     const change = async () => {
       const to = config.allowed(tier);
-      if (to === config.quality) {
+      if (to === config.quality && (auto || config.built === to)) {
         if (!auto) config.applyQuality(tier);      // no change, but now for another reason
         return;
       }
       const crosses = (to === 'low') !== (config.quality === 'low');
+      const playing = auto && this._booted && this.phase === 'play';
+      if (crosses && playing && !now) {
+        this.offerQuality(to);
+        return;
+      }
       if (crosses && this._booted) await this.reinit(() => config.applyQuality(tier));
+      else if (playing) await this._light(tier);
       else config.applyQuality(tier);
+      this.offerQuality(null);
     };
     // One at a time: a reinit takes many frames.
     this._changing = (this._changing || Promise.resolve()).catch(() => {}).then(change);
     this._changing.catch(() => {});
     return this._changing;
+  }
+
+  /** The light change: every system is told in a frame of its own, or all of them together would make a pause of a quarter of a second. */
+  _light(tier) {
+    const { config, stream } = this.ctx;
+    const turns = [];
+    config.applyQuality(tier, { light: true, turns });
+    this._endTurns();
+    this._turns = turns;
+    if (!stream || stream.manual) while (this._turns.length) this.takeTurn();      // nobody draws frames by the clock
+    return this._turns.length ? new Promise((resolve) => { this._turned = resolve; }) : null;
+  }
+
+  /** During a light change: something more to do in a frame of its own, after all others. @returns {boolean} false: none is under way */
+  addTurn(fn) {
+    if (!this._turning) return false;
+    this._turns.push(fn);
+    return true;
+  }
+
+  /** Core: a frame is about to be drawn. Before it, because a new size of the canvas empties it. */
+  takeTurn() {
+    if (!this._turns.length) return;
+    this._turning = true;
+    this._turns.shift()();
+    this._turning = false;
+    if (!this._turns.length) this._endTurns();
+  }
+
+  _endTurns() {
+    this._turns = [];
+    this._turned?.();
+    this._turned = null;
+  }
+
+  /**
+   * A tier that would run better but needs a loading pause: the pace keeper stores it for the next start, the pause menu offers it.
+   * Emits `quality:offer { tier }`. @param {string|null} tier null: no longer
+   */
+  offerQuality(tier) {
+    if (tier === this.offer) return;
+    this.offer = tier;
+    this.ctx.events.emit('quality:offer', { tier });
+  }
+
+  /** The player takes the offer: the tier is changed now, core goes on choosing afterwards. @returns {Promise<void>} */
+  takeOffer() {
+    return this.offer ? this.setQuality(this.offer, { auto: true, now: true }) : Promise.resolve();
   }
 
   /**
@@ -264,6 +327,7 @@ export class Game {
   async reinit(change = () => {}) {
     const { stream, gfx, debug } = this.ctx;
     const release = this.pause('loading');
+    this._endTurns();                              // whoever was still to be told goes now
     try {
       const save = this.buildSave();
       const at = this.subject();
@@ -278,6 +342,7 @@ export class Game {
       } catch (error) {
         failed = { error };
       }
+      this.ctx.config.rebuilt?.();
       gfx.applyTier({ rebuild: true });
       await this._systems.init();
       stream.setFrozen(false);

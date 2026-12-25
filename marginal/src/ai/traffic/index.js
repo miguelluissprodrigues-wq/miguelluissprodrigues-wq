@@ -31,6 +31,11 @@ const SEE = 0.05;                      // slack of the view cone
 const HOUR = 120;                      // s of play in a game hour
 const RAIL_BODY = 160;                 // m within which the train is solid
 const TRAIN_SEEN = 1300;               // m
+const TOUCH = 15;                      // m round the player within which every vehicle has a body, however many that makes
+const AHEAD = 1.2;                     // s for which the way of the player and that of a vehicle are looked ahead
+const CLOSE = 8;                       // m between the two then: they may meet
+const SWAP = 4;                        // m by which somebody has to be nearer than the one whose body he takes
+const BESIDE = 0.7;                    // m from his line at which a driver counts as something in the way of others, wherever he is
 const DISTANT = 28;                    // m from the player beyond which a real vehicle feels the ground at half the rate
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -117,7 +122,7 @@ export default function create(ctx) {
 
   // ---- population -------------------------------------------------------------------------
 
-  /** Lanes in reach with the traffic they carry. */
+  /** Lanes in reach with the traffic they carry. Who drives fast is soon out of reach: on fast roads more have to start for as many to be there. */
   function survey(focus) {
     const { radius } = knobs();
     if (hyp(focus.x - lanesAt.x, focus.z - lanesAt.z) < 40 && lanesNear.length) return;
@@ -133,7 +138,7 @@ export default function create(ctx) {
         if (!net.alive[de]) continue;
         const w = net.weight[edges.cls[e]] * edges.length[e] * world.roads.laneCount(de) * (edges.flags[e] & net.flags.narrow ? 0.15 : 1);
         if (w <= 0) continue;
-        lanesNear.push({ de, w, x: (edges.xz[2 * edges.vertStart[e]] + edges.xz[2 * edges.vertStart[e + 1] - 2]) / 2, z: (edges.xz[2 * edges.vertStart[e] + 1] + edges.xz[2 * edges.vertStart[e + 1] - 1]) / 2 });
+        lanesNear.push({ de, w: w * clamp(((edges.speed[e] || 50) / 50) ** 2, 1, 5), x: (edges.xz[2 * edges.vertStart[e]] + edges.xz[2 * edges.vertStart[e + 1] - 2]) / 2, z: (edges.xz[2 * edges.vertStart[e] + 1] + edges.xz[2 * edges.vertStart[e + 1] - 1]) / 2 });
         lanesKm += w / 1000;
       }
     }
@@ -335,7 +340,10 @@ export default function create(ctx) {
     return false;
   }
 
-  /** Vehicles cast up to 60 m: a cascade of the sun's shadow that begins there gets none of them (a third of their triangles). */
+  /**
+   * Vehicles cast up to 50 or 60 m: a cascade of the sun's shadow that begins there gets none of them, and the first, which ends near the
+   * camera, only those that can throw a shadow into it.
+   */
   function spareFar() {
     const { children } = batch.object3D;
     if (hooked === children.length && hookedLast === children[children.length - 1]) return;
@@ -349,28 +357,55 @@ export default function create(ctx) {
       mesh.onBeforeShadow = (r, o, c, view, g, m, group) => {
         before(r, o, c, view, g, m, group);
         const { splits } = shadow;
+        if (view === cascades[0]) mesh.count = Math.min(mesh.count, mesh.userData.close ?? mesh.count);
         for (let i = 1; i < splits.length; i++) if (view === cascades[i] && splits[i - 1] >= casts[ctx.config.quality].shadow) mesh.count = 0;
       };
     }
   }
 
-  /** All bodies are taken: the farthest one goes back on rails if it is more than `beyond` metres away. */
-  function makeRoom(focus, beyond) {
+  /**
+   * How near a vehicle at (x, z) comes to the player, in metres: now, or within the next moments if both go on as they do. Who drives
+   * at him counts as standing just outside the circle of those he can touch.
+   */
+  function nearness(a, x, z, focus) {
+    const dx = x - focus.x; const dz = z - focus.z;
+    const d = hyp(dx, dz);
+    if (d < TOUCH) return d;
+    const { seg, x0 } = a.segs[a.front];
+    seg.track.at(a.X - x0, P);
+    const vx = P[2] * a.v - player.vx; const vz = P[3] * a.v - player.vz;
+    const vv = vx * vx + vz * vz;
+    if (vv < 1) return d;
+    const t = clamp(-(dx * vx + dz * vz) / vv, 0, AHEAD);
+    return hyp(dx + vx * t, dz + vz * t) < CLOSE ? TOUCH - 0.01 : d;
+  }
+
+  /** All bodies are taken: the farthest one gives its body up if it is farther away than `beyond` metres. */
+  function makeRoom(beyond) {
     let far = null; let most = beyond;
     for (const a of sim.agents) {
-      if (!a.phys || !a.body || a.away !== 0 || a.halt > 0 || a.reverse !== -Infinity || Math.abs(a.off - a.lat) > 0.5) continue;
-      const d = hyp(a.body.x - focus.x, a.body.z - focus.z);
-      if (d > most) { most = d; far = a; }
+      if (!a.phys || !a.body || a.near <= most || a.near < TOUCH || a.away !== 0 || a.halt > 0 || a.reverse !== -Infinity || Math.abs(a.off - a.lat) > 0.5) continue;
+      most = a.near; far = a;
     }
     if (far) demote(far);
     return far !== null;
   }
 
+  const next = [];                                     // on rails and in reach
+
+  /** Does somebody who is not ours drive within r metres? He may run into anybody, far from the player too. */
+  function foreign(x, z, r) {
+    for (const o of obstacles) if (o.vehicle && !o.still && hyp(x - o.x, z - o.z) < r) return true;
+    return false;
+  }
+
   function modes(focus) {
     const { real, dynamic } = knobs();
-    let left = 2;
     let bodies = 0;
-    for (const a of sim.agents) if (a.phys) bodies++;
+    next.length = 0;
+    for (const a of sim.agents) {
+      if (a.phys && a.body) { bodies++; a.near = nearness(a, a.body.x, a.body.z, focus); }
+    }
     for (const a of sim.agents) {
       if (a.phys) {
         const { vehicle } = a.phys;
@@ -389,17 +424,29 @@ export default function create(ctx) {
         if (vehicle.ghost && !shut && a.X > a.ghostX + 8) vehicle.ghost = false;
         const reach = 3 + a.v * 0.5;
         const leaving = !vehicles.solidAt(a.body.x + Math.sin(a.body.heading) * reach, a.body.z - Math.cos(a.body.heading) * reach);
-        if ((d > real * 1.25 || leaving || vehicle.frozen) && a.away === 0 && a.halt <= 0 && Math.abs(a.off - a.lat) < (a.slides ? 0.25 : 1.5) && a.reverse === -Infinity) demote(a);
+        if (((d > real * 1.25 && a.near >= TOUCH && !foreign(a.body.x, a.body.z, 55)) || leaving || vehicle.frozen) && a.away === 0 && a.halt <= 0 && Math.abs(a.off - a.lat) < (a.slides ? 0.25 : 1.5) && a.reverse === -Infinity) demote(a);
         continue;
       }
-      if (left <= 0) continue;
       sim.point(a, a.X - a.L / 2, P);
-      if ((a.onRails > sim.time || (sim.walls.size && walled(a))) && hyp(P[0] - focus.x, P[1] - focus.z) > 22) continue;
-      const away = hyp(P[0] - focus.x, P[1] - focus.z);
-      let near = away < real;
-      if (!near) for (const o of obstacles) if (o.vehicle && !o.still && hyp(P[0] - o.x, P[1] - o.z) < 45) near = true;
-      if (near && bodies >= dynamic && away < real * 0.6 && makeRoom(focus, away + 20)) bodies--;
-      if (near && bodies < dynamic && solid(a, P[0], P[1], Math.atan2(P[2], -P[3]))) { promote(a); left--; bodies++; }
+      const x = P[0]; const z = P[1];
+      const away = hyp(x - focus.x, z - focus.z);
+      if ((a.onRails > sim.time || (sim.walls.size && walled(a))) && away > 22) continue;
+      a.near = nearness(a, x, z, focus);
+      if (away < real || a.near < TOUCH || foreign(x, z, 45)) next.push(a);
+    }
+    // Two get a body in a frame, the nearest first; whoever the player may touch does not wait for his turn, nor for a free one.
+    for (let left = 2; next.length; left--) {
+      let i = 0;
+      for (let k = 1; k < next.length; k++) if (next[k].near < next[i].near) i = k;
+      const a = next[i];
+      next[i] = next[next.length - 1]; next.length--;
+      const touch = a.near < TOUCH;
+      if (!touch && left <= 0) break;
+      sim.point(a, a.X - a.L / 2, P);
+      if (!solid(a, P[0], P[1], Math.atan2(P[2], -P[3]))) { left++; continue; }
+      if (bodies >= dynamic) { if (makeRoom(a.near + SWAP)) bodies--; else if (!touch) break; }
+      promote(a);
+      bodies++;
     }
   }
 
@@ -417,7 +464,8 @@ export default function create(ctx) {
     if (vehicles) {
       for (const v of vehicles.list) {
         const a = v.agent;
-        if (v.slot || (a ? a.away < 0.6 && !a.bypass : v.owner === 'traffic')) continue;           // the last: on its way out
+        // Those of ours that are where the others expect them, on their line, are known to them by it. The last: on its way out.
+        if (v.slot || (a ? a.away < 0.6 && !a.bypass && a.reverse === -Infinity && Math.abs(a.off) < BESIDE : v.owner === 'traffic')) continue;
         if (!physics.isAlive(v.body)) continue;
         const p = v.body.translation(at); const q = v.body.rotation(turned); const u = v.body.isSleeping() ? NONE : v.body.linvel(speedOf);
         const heading = Math.atan2(-2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));

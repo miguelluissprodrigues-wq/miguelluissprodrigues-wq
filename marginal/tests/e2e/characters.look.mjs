@@ -32,8 +32,8 @@ if (part('sheets')) await run({ ...base, task: 'characters.look', quality: 'high
   await game.cmd('characters.clear');
 
   const clips = await game.eval(() => [...window.__game.ctx.systems.characters.clips]);
-  assert.equal(clips.length, 29);
-  for (let i = 0; i < 3; i++) {
+  assert.equal(clips.length, 31);
+  for (let i = 0; i < 4; i++) {
     await game.cmd('characters.sheet', { ...here, clips: clips.slice(i * 10, i * 10 + 10), perRow: 10, gap: 0.98, turn: -0.6 });
     await picture('clips-' + (i + 1), 1.0, 5.4);
     await game.cmd('characters.clear');
@@ -71,11 +71,12 @@ if (part('people')) await run({ ...base, task: 'characters.people', quality: 'hi
   await game.cmd('characters.lineup', { ...here, who: ['tico'], n: 1, turn: 0.35 }); await game.view({ x: here.x, y: y + 1.62, z: here.z + 1.1, yaw: 0, pitch: -0.03 }); await game.step(20); await game.render(); await shot('hero-face'); await game.cmd('characters.clear');
 });
 
-if (part('harm')) await run({ ...base, task: 'characters.harm', quality: 'high' }, async ({ game, shot }) => {
+if (part('harm')) await run({ ...base, sys: 'physics,debugworld,environment,post,characters', time: 12, task: 'characters.harm', quality: 'high' }, async ({ game, page, shot }) => {
   await game.settle();
   const y = await game.eval(() => window.__game.ctx.systems.physics.groundAt(-160, -250));
   await game.view({ x: -160, y: y + 1.35, z: -245.6, yaw: 0, pitch: -0.12 }); await game.step(2);
-  await game.eval(() => {
+  await game.eval(async () => {
+    window.__bones = (await import('/src/characters/skeleton.js')).B;
     const G = window.__game; const C = G.ctx.systems.characters; const all = window.__harm = []; const g = G.ctx.systems.physics.groundAt(-160, -250);
     const make = (i, preset, seed = 3) => { const c = C.create({ seed, preset }); c.object3D.position.set(-162.5 + i, g, -250); c.object3D.rotation.y = Math.PI; all.push(c); return c; };
     const people = [make(0, 'guard'), make(1, 'casual'), make(2, 'worker'), make(3, 'business'), make(4, 'casual', 9), make(5, 'policePatrol')]; G.step(20);
@@ -88,6 +89,20 @@ if (part('harm')) await run({ ...base, task: 'characters.harm', quality: 'high' 
     window.__harm.pieces = C.root.children.filter((o) => o.name === 'characters.piece').length;
   });
   await game.step(40); await game.render(); await shot('harm-front');
+  // The cuts are closed and bloody under the whole chain of light and post: nothing near them is burnt out, and there is red.
+  const cuts = await game.eval(() => {
+    const { ctx } = window.__game; const C = ctx.systems.characters; const V = window.__harm[0].object3D.position.constructor; const list = [];
+    const add = (v) => { v.project(ctx.camera); list.push([(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]); };
+    for (const o of C.root.children) if (o.name === 'characters.piece') add(o.position.clone());
+    for (const [i, bone] of [[4, 'foreR'], [5, 'shinL']]) { const c = window.__harm[i]; const a = c.anim; const b = window.__bones[bone]; add(c.object3D.localToWorld(new V(a.P[b * 3], a.P[b * 3 + 1], a.P[b * 3 + 2]))); }
+    return list;
+  });
+  const png = (await page.screenshot()).toString('base64');
+  const seen = await page.evaluate(async ([data, at]) => {
+    const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob()); const c = new OffscreenCanvas(image.width, image.height).getContext('2d'); c.drawImage(image, 0, 0);
+    return at.map(([x, y]) => { const d = c.getImageData(Math.round(x) - 9, Math.round(y) - 9, 19, 19).data; let burnt = 0; let red = 0; for (let i = 0; i < d.length; i += 4) { if (Math.min(d[i], d[i + 1], d[i + 2]) > 235) burnt++; if (d[i] > 40 && d[i] > 1.7 * d[i + 1] && d[i] > 1.7 * d[i + 2]) red++; } return { burnt, red }; });
+  }, [png, cuts]);
+  assert.equal(seen.length, 4); for (const s of seen) assert.ok(s.burnt === 0 && s.red > 2, 'a cut is white, or not bloody: ' + JSON.stringify(seen));
   assert.equal(await game.eval(() => window.__harm.pieces), 2);
   await game.cmd('characters.clip', 'collapse', {}); await game.step(80); await game.render(); await shot('harm-down');
   await game.eval(() => { for (const c of window.__harm) c.heal(); }); await game.step(2); await game.render();

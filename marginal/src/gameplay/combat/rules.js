@@ -97,9 +97,9 @@ const BODY = [['leg', 0.17, 0, 0.47], ['torso', 0.205, 0.47, 0.86], ['head', 0.1
 
 /**
  * Does a line meet somebody who stands? `o` origin, `d` unit vector, `p` `{ x, y, z, height }` with `y` at the feet, `max` m.
- * @returns {{ distance: number, zone: string } | null}
+ * @param {object} [out] to reuse @returns {{ distance: number, zone: string } | null}
  */
-export function meet(o, d, p, max = Infinity) {
+export function meet(o, d, p, max = Infinity, out = null) {
   const h = p.height || 1.75; const flat = d.x * d.x + d.z * d.z;
   if (flat < 1e-6) return null;
   const t = ((p.x - o.x) * d.x + (p.z - o.z) * d.z) / flat;
@@ -109,7 +109,9 @@ export function meet(o, d, p, max = Infinity) {
   for (const [zone, r, lo, hi] of BODY) {
     if (off > r || y < lo || y > hi) continue;
     const distance = Math.max(0, t - Math.sqrt((r * r - off * off) / flat));
-    return distance <= max ? { distance, zone } : null;
+    if (distance > max) return null;
+    if (!out) return { distance, zone };
+    out.distance = distance; out.zone = zone; return out;
   }
   return null;
 }
@@ -183,12 +185,16 @@ export function tyreOn(dims, wheels, o, d) {
   return best;
 }
 
-/** The crime of a deed against somebody: null when the law has nothing to say to the player about it. `foe`: he had attacked first. */
-export function crimeOf({ gun, down, officer, foe, def }) {
-  if (officer) return down || gun ? null : 'punch';                               // `police` reports officers who fall; the shot itself is `gunfire`
+/**
+ * The crime of a deed against somebody: null when the law has nothing to say to the player about it.
+ * @param {{ gun?: boolean, down?: boolean, stay?: boolean, officer?: boolean, felled?: boolean, foe?: boolean, def?: object }} o `gun`: by a round, a blast or fire, not by hand;
+ *   `stay`: he will not get up; `felled`: an officer who fell by our doing, not by that of `police`; `foe`: he had attacked first
+ */
+export function crimeOf({ gun, down, stay, officer, felled, foe, def }) {
+  if (officer) return felled ? 'officerDown' : down || gun ? null : 'punch';       // `police` reports those that it lets fall; the shot itself is `gunfire`
   if (foe) return null;
-  if (gun) return down ? 'killing' : 'assault';
-  return down ? 'assault' : def?.crime ?? 'punch';
+  if (stay) return 'killing';                                                    // whatever the weapon was
+  return gun || down ? 'assault' : def?.crime ?? 'punch';
 }
 
 // ---- being hit -------------------------------------------------------------------------------

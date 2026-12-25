@@ -18,6 +18,8 @@ await run({ task: 'heat.look', page: 'index', world: 'data', quality, manifest: 
   await page.click('#card-menu li:first-child button');
   await page.waitForSelector('#card', { state: 'hidden' });
   await game.step(20); await game.settle();
+  // A teleport waits for solid ground, which physics looks for once in ten frames: without a loop somebody has to drive them.
+  await game.eval(() => { const g = window.__game; const go = g.teleport; g.teleport = async (...a) => { let done = false; const p = go(...a).finally(() => { done = true; }); while (!done) { g.step(1); await new Promise((q) => setTimeout(q, 0)); } return p; }; });
   if (part('kinds')) {
     for (const [hour, name] of [[13, 'day'], ...(part('night') ? [[22.5, 'night']] : [])]) {
       await game.setTime(hour);
@@ -67,7 +69,7 @@ await run({ task: 'heat.look', page: 'index', world: 'data', quality, manifest: 
         const { RESPONSE } = await import(new URL('src/content/police.js', document.baseURI).href); Object.assign(RESPONSE[lvl], { box: false, pit: false });
         const walk = async (seconds, until) => { for (let i = 0; i < seconds * 10; i++) { g.step(6); if (i % 6 === 0) await g.settle(); if (until()) return true; } return false; };
         await walk(26, () => S.police.helicopter && Math.hypot(S.police.helicopter.x - S.player.position.x, S.police.helicopter.z - S.player.position.z) < 40 && (lvl < 5 || S.police.blocks.some((b) => b.exit)));
-        g.cmd['police.block'](75); window.walk = walk; const q = S.police.blocks.at(-1); return { heli: Boolean(S.police.helicopter), block: q && [q.x, q.z, q.width], blocks: g.cmd['police.stats']().blocks, units: g.cmd['police.stats']().units.map((u) => u.kind + ' ' + u.mode), level: S.heat.level };
+        g.cmd['police.block'](75); g.step(12); window.walk = walk; const q = S.police.blocks.at(-1); return { heli: Boolean(S.police.helicopter), block: q && [q.x, q.z, q.width], blocks: g.cmd['police.stats']().blocks, units: g.cmd['police.stats']().units.map((u) => u.kind + ' ' + u.mode), level: S.heat.level };
       }, level);
       console.log(level, name, JSON.stringify(r)); if (level === 5) assert.ok(r.blocks.some((b) => b.exit), 'a street round him is closed');
       assert.ok(r.heli && r.level === level, 'the helicopter is over him');

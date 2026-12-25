@@ -10,16 +10,21 @@ export const CREDIT = 'Map data © OpenStreetMap contributors (ODbL), via Overtu
 /** What the controls page lists, in this order. */
 export const LISTED = {
   foot: ['moveY', 'look', 'sprint', 'jump', 'crouch', 'interact', 'enterExit', 'attack', 'aim', 'reload', 'weaponNext', 'weaponPrev', 'cameraNext', 'map', 'pause'],
-  vehicle: ['throttle', 'brake', 'steer', 'handbrake', 'enterExit', 'interact', 'horn', 'headlights', 'lookBack', 'cameraNext', 'radioNext', 'radioPrev', 'map', 'pause'],
+  vehicle: ['throttle', 'brake', 'steer', 'handbrake', 'enterExit', 'interact', 'horn', 'headlights', 'lookBack', 'cameraNext', 'radioNext', 'radioPrev', 'fireOut', 'armOut', 'map', 'pause'],
   menu: ['menuUp', 'confirm', 'back'],
 };
 const DEVICES = ['kbm', 'gamepad', 'touch'];
 /** Where an action is on a touch screen when it has no button of its own: a string of `ui.touch.*`. Null: not on touch. */
 const TOUCH = {
-  moveY: 'stick', look: 'drag', sprint: 'brim', crouch: null, aim: null, reload: null, weaponNext: null, weaponPrev: null, headlights: 'playing', lookBack: null, steer: 'steer',
+  moveY: 'stick', look: 'drag', sprint: 'brim', crouch: null, aim: 'aim', reload: 'reload', weaponNext: 'weapon', weaponPrev: null, headlights: 'playing', lookBack: null, steer: 'steer',
   radioNext: 'note', radioPrev: 'note', menuUp: 'tap', confirm: 'tap', back: 'arrow',
 };
 const FOOT_ONLY = { cameraNext: 'playing' };
+/** From the wheel, by `combat` itself: `bindings.js` has no such actions there. Left out of the page without that system. */
+const FROM_WHEEL = {
+  fireOut: { kbm: (t) => t('core.key.Mouse0'), gamepad: () => 'B', touch: (t) => t('ui.touch.fire') },
+  armOut: { kbm: () => 'X', gamepad: () => '\u2192', touch: (t) => t('ui.touch.weapon') },
+};
 
 /**
  * The labels of the keys, buttons or places that do an action.
@@ -27,6 +32,7 @@ const FOOT_ONLY = { cameraNext: 'playing' };
  * @returns {string[]} empty: it cannot be done with this device
  */
 export function glyphsOf(t, action, device, context) {
+  if (FROM_WHEEL[action]) return [FROM_WHEEL[action][device](t)];
   const of = createGlyphs(t);
   if (device === 'touch') {
     const where = context === 'foot' && action in FOOT_ONLY ? FOOT_ONLY[action] : TOUCH[action];
@@ -111,6 +117,8 @@ export function createPages(host) {
             { type: 'choice', key: 'core.menu.size', id: 'size', options: named(['small', 'normal', 'large'], 'core.menu.'), ...setting('touch.size', 1) },
             { type: 'toggle', key: 'core.menu.left', id: 'left', ...setting('touch.left', false) },
           ] : []),
+          // The help is for keys, which are all or nothing: `player` leaves sticks and thumbs alone, so there the row would do nothing.
+          ...(input.device === 'kbm' || !flags.touch ? [{ type: 'toggle', key: 'ui.set.assist', id: 'assist', note: 'ui.set.assistNote', ...setting('drive.assist', true) }] : []),
           { type: 'range', key: 'core.menu.look', id: 'look', ...factor, format: percent, ...setting('core.sensitivity', 1) },
           { type: 'toggle', key: 'core.menu.invert', id: 'invert', ...setting('core.invertY', false) },
           { type: 'link', key: 'ui.menu.keys', id: 'keys', page: pages.keys },
@@ -127,7 +135,7 @@ export function createPages(host) {
           { type: 'choice', key: 'ui.keys.device', id: 'device', options: () => DEVICES.map((value) => ({ value, key: 'ui.keys.' + value })), get: () => now.device, set: (v) => { now.device = v; host.rebuild(); } },
           ...Object.keys(LISTED).flatMap((context) => [
             { type: 'text', head: true, key: 'ui.keys.' + context, id: 'head-' + context },
-            ...LISTED[context].map((action) => ({ action, glyphs: glyphsOf(ctx().t, action, now.device, context) })).filter((r) => r.glyphs.length)
+            ...LISTED[context].filter((action) => !FROM_WHEEL[action] || ctx().systems.combat).map((action) => ({ action, glyphs: glyphsOf(ctx().t, action, now.device, context) })).filter((r) => r.glyphs.length)
               .map(({ action }) => ({ type: 'keys', id: `${context}-${action}`, key: 'ui.action.' + action, glyphs: () => glyphsOf(ctx().t, action, now.device, context) })),
           ]),
         ],

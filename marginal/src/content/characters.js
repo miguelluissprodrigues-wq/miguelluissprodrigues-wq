@@ -102,10 +102,10 @@ export const OUTFITS = {
     top: { kind: 'shirt', color: CREAM, sleeve: 1, tuck: true }, over: { kind: 'jacket', color: 0xE6D23A, trim: 0xD8DCDD, bands: true, badge: true }, bottom: { kind: 'trousers', color: FORCE, cut: 'slim' }, shoes: { kind: 'boot', color: DARK, tall: true },
     hat: { kind: 'helmet', color: 0xECEDE6, trim: FORCE }, items: ['gloves', 'dutybelt', { kind: 'patch', color: FORCE }],
   },
-  // On foot in the old town and on the seafront: polo shirt, cap, short trousers in summer.
+  // On foot in the old town and on the seafront: a blue polo shirt and a coral cap, which tell them from the cream shirts of the patrol cars across a square; short trousers in summer.
   policeFoot: {
-    top: { kind: 'polo', color: CREAM, badge: true, tuck: true }, bottom: [{ kind: 'trousers', color: FORCE, cut: 'regular', fabric: 'canvas' }, { kind: 'shorts', color: FORCE, length: 0.54 }], shoes: { kind: 'sneaker', color: DARK, sole: DARK, sock: 0xE9E4D6 }, hat: { kind: 'cap', color: FORCE, trim: RED },
-    items: ['dutybelt', 'radio', { kind: 'patch', color: RED }], glasses: [null, null, sunnies],
+    top: { kind: 'polo', color: 0x4C86B8, badge: true, tuck: true }, bottom: [{ kind: 'trousers', color: FORCE, cut: 'regular', fabric: 'canvas' }, { kind: 'shorts', color: FORCE, length: 0.54 }], shoes: { kind: 'sneaker', color: DARK, sole: DARK, sock: 0xE9E4D6 }, hat: { kind: 'cap', color: RED, trim: FORCE },
+    items: ['dutybelt', 'radio', { kind: 'patch', color: CREAM }], glasses: [null, null, sunnies],
   },
   // Plain clothes: nothing tells but the badge at the belt line, the radio and the way they stand.
   policeDetective: [

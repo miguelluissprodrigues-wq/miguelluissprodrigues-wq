@@ -80,6 +80,9 @@ await run({ task: 'core.edges', touch: true, viewport: { width: 844, height: 390
   const pt = await labels();
   assert.deepEqual(pt, await want());
   assert.notDeepEqual(en, pt);
+  // The name goes with the action also when the picture stays: a car to get into, the same car with somebody in it.
+  const named = (label) => game.eval((l) => { const { input, t } = window.__game.ctx; input.setPrompt('enterExit', true, { icon: 'car', label: l }); window.__game.step(1); return [document.querySelector('#touch [data-touch=enterExit]').getAttribute('aria-label'), t(l)]; }, label);
+  for (const label of ['core.menu.quality', 'core.menu.controls', 'core.menu.quality']) { const [is, wanted] = await named(label); assert.equal(is, wanted); }
 });
 
 // Seed 0 is a seed; no seed and an unreadable one give the default.

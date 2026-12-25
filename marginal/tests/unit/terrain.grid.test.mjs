@@ -1,7 +1,7 @@
 /** Terrain meshes: nodes, diagonal, skirts, far chunks, backdrop. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { backdropRings, farChunk, highest, patchIndex, patchSize, patchVertices, rim } from '../../src/world/terrain/grid.js';
+import { backdropRings, farChunk, highest, patchIndex, patchSize, patchVertices, rim, roadNodes } from '../../src/world/terrain/grid.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
 const world = await loadFromDisk();
@@ -108,5 +108,45 @@ test('backdrop meets every far node of the border and faces up', async () => {
       const l = (k + 1) % m.border;
       assert.ok(open.has(`${k}>${l}`) !== open.has(`${l}>${k}`), `border edge ${k}`);
     }
+  }
+});
+
+test('coarse ground stays below every road, and the rim of the world where it is', () => {
+  let under = null;
+  for (const job = roadNodes(world); !under;) { const r = job.next(); if (r.done) under = r.value; }
+  const { roads } = world;
+  const { edges } = roads;
+  const below = (1 << world.ids.edgeFlag.tunnel) | (1 << world.ids.edgeFlag.garage);
+  for (const step of [10, 25, 125]) {
+    const n = 500 / step;
+    const plain = patchVertices(world, -400, -600, 500, step, 12);
+    const m = patchVertices(world, -400, -600, 500, step, 12, undefined, 0, under);
+    /** Height of the coarse triangles at a point. */
+    const at = ({ position }, x, z) => {
+      const i = Math.min(n - 1, Math.floor((x + 400) / step));
+      const j = Math.min(n - 1, Math.floor((z + 600) / step));
+      const y = (a, b) => position[3 * (a + b * (n + 1)) + 1];
+      const u = (x + 400) / step - i;
+      const v = (z + 600) / step - j;
+      return u + v <= 1 ? y(i, j) + (y(i + 1, j) - y(i, j)) * u + (y(i, j + 1) - y(i, j)) * v
+        : y(i + 1, j + 1) + (y(i, j + 1) - y(i + 1, j + 1)) * (1 - u) + (y(i + 1, j) - y(i + 1, j + 1)) * (1 - v);
+    };
+    let [seen, worst, before] = [0, -Infinity, -Infinity];
+    for (let e = 0; e < edges.count; e++) {
+      if (edges.flags[e] & below) continue;
+      for (let s = 0; s <= edges.length[e]; s += 3) {
+        for (const o of [-0.5, 0, 0.5]) {
+          const [x, z] = roads.pointAlong(e, s, [0, 0, 0], o * edges.width[e]);
+          if (x < -399 + step || z < -599 + step || x > 99 || z > -101) continue;          // the rim keeps its height
+          seen++;
+          before = Math.max(before, at(plain, x, z) - world.heightAt(x, z));
+          worst = Math.max(worst, at(m, x, z) - world.heightAt(x, z));
+        }
+      }
+    }
+    assert.ok(seen > 500, String(seen));
+    assert.ok(worst < Math.max(-0.05, before - 7.9), `step ${step}: ${worst.toFixed(2)} m above a road, ${before.toFixed(2)} before`);
+    for (let k = 0; k <= n; k++) for (const v of [k, k * (n + 1)]) assert.equal(m.position[3 * v + 1], plain.position[3 * v + 1]);
+    assert.ok(m.position.every((v, i) => v <= plain.position[i]), 'only ever lower');
   }
 });

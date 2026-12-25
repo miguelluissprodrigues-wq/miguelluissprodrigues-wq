@@ -5,7 +5,11 @@ import { CAST, OUTFITS, POPULATION, PRESETS } from '../../src/content/characters
 import { BIT, POSE_WIDTH, buildCrowdGeometry, crowdLook } from '../../src/characters/mesh/crowd.js';
 import { buildPerson } from '../../src/characters/mesh/dress.js';
 import { PRESET_NAMES, makePerson, pickPreset } from '../../src/characters/person.js';
-import { BONE_COUNT, buildSkeleton } from '../../src/characters/skeleton.js';
+import { B, BONE_COUNT, buildSkeleton } from '../../src/characters/skeleton.js';
+import { LAYERS, linear } from '../../src/characters/mesh/builder.js';
+import { DETAIL_LAYERS, DETAIL_SIZE, PERIOD, drawDetail } from '../../src/characters/mesh/detail.js';
+import { HAIR_STYLES, HeadShape, styleOf } from '../../src/characters/mesh/head.js';
+import { nearMaterial } from '../../src/characters/materials.js';
 
 const mesh = (p, detail) => buildPerson(p, buildSkeleton(p.shape), detail);
 
@@ -56,7 +60,7 @@ test('meshes are sound: finite, closed weights, sizes within bounds, at both det
   for (const preset of PRESET_NAMES) for (let seed = 0; seed < 5; seed++) for (const detail of [1, 0]) {
     const p = makePerson({ preset, seed }); const g = mesh(p, detail); const n = g.position.length / 3; const id = `${preset} ${seed}`;
     assert.ok(g.position.every(Number.isFinite) && g.normal.every(Number.isFinite), id);
-    assert.ok(g.triangles < (detail ? 5700 : 2900), `${id}: ${g.triangles} triangles`);
+    assert.ok(g.triangles <= (detail ? 5000 : 2900), `${id}: ${g.triangles} triangles`);
     let top = 0; let low = 9;
     for (let i = 0; i < n; i++) {
       const w = g.skinWeight[i * 4] + g.skinWeight[i * 4 + 1] + g.skinWeight[i * 4 + 2] + g.skinWeight[i * 4 + 3];
@@ -67,6 +71,24 @@ test('meshes are sound: finite, closed weights, sizes within bounds, at both det
     assert.ok(low > -0.01 && low < 0.02, `${id}: soles at ${low}`);
     assert.ok(top > p.height - 0.03 && top < p.height + 0.12, `${id}: ${top} for ${p.height}`);
     assert.ok(g.index.every((i) => i < n));
+  }
+});
+
+test('nobody can be seen through: a ray through the trunk meets a surface that faces it at every height, from the front and from behind', () => {
+  const faces = (g, x, y, way) => {
+    const p = g.position; const I = g.index;
+    for (let t = 0; t < I.length; t += 3) {
+      const a = I[t] * 3; const b = I[t + 1] * 3; const c = I[t + 2] * 3;
+      if ((p[a + 1] < y) === (p[b + 1] < y) && (p[b + 1] < y) === (p[c + 1] < y)) continue;
+      const x1 = p[a] - x; const y1 = p[a + 1] - y; const x2 = p[b] - x; const y2 = p[b + 1] - y; const x3 = p[c] - x; const y3 = p[c + 1] - y;
+      const d1 = (x1 * y2 - x2 * y1) * way; const d2 = (x2 * y3 - x3 * y2) * way; const d3 = (x3 * y1 - x1 * y3) * way; if (d1 > 0 && d2 > 0 && d3 > 0) return true;
+    }
+    return false;
+  };
+  for (const preset of PRESET_NAMES) for (let seed = 0; seed < (CAST[preset] ? 1 : 20); seed++) for (const detail of preset === 'tico' ? [1, 2] : [1]) {
+    const p = makePerson({ preset, seed }); const g = mesh(p, detail); const k = p.height / 1.75; const holes = [];
+    for (let h = 0.85; h < 1.42; h += 0.01) for (const x of [-0.1, -0.05, -0.029, 0.031, 0.052, 0.098]) for (const way of [1, -1]) if (!faces(g, x, h * k, way)) holes.push(`${h.toFixed(2)} ${way > 0 ? 'back' : 'front'}`);
+    assert.deepEqual(holes, [], `${preset} ${seed}: ${p.outfit.top?.kind} under ${p.outfit.over?.kind}`);
   }
 });
 
@@ -81,14 +103,14 @@ test('surfaces face outwards', () => {
 
 test('the reduced figures stay small, and their flags fit a float', () => {
   const mid = buildCrowdGeometry(false); const far = buildCrowdGeometry(true);
-  assert.ok(mid.triangles < 1260, String(mid.triangles)); assert.ok(far.triangles < 240, String(far.triangles));
+  assert.ok(mid.triangles <= 1200, String(mid.triangles)); assert.ok(far.triangles < 240, String(far.triangles));
   assert.ok(Math.max(...Object.values(BIT)) < 24); assert.equal(POSE_WIDTH, 82);
   for (const g of [mid, far]) assert.ok(g.position.every(Number.isFinite) && g.normal.every(Number.isFinite));
 });
 
-test('triangles stay within the budget: the player 14,000, people near by 4,500 on average, 5,700 with everything on', () => {
-  const near = []; for (const preset of PRESET_NAMES) for (let seed = 0; seed < 8; seed++) near.push(mesh(makePerson({ preset, seed }), 1).triangles);
-  assert.ok(Math.max(...near) < 5700, String(Math.max(...near))); assert.ok(near.reduce((a, b) => a + b) / near.length < 4500);
+test('triangles stay within the budget: the player 14,000, people near by 4,400 on average and never more than 5,000', () => {
+  const near = []; for (const preset of PRESET_NAMES) for (let seed = 0; seed < 30; seed++) near.push(mesh(makePerson({ preset, seed }), 1).triangles);
+  assert.ok(Math.max(...near) <= 5000, String(Math.max(...near))); assert.ok(near.reduce((a, b) => a + b) / near.length < 4400);
   const hero = mesh(makePerson({ preset: 'tico' }), 2).triangles; assert.ok(hero > 9000 && hero < 14000, String(hero));
 });
 
@@ -104,6 +126,9 @@ test('every kind of officer has clothes of its own', () => {
   const kinds = ['policePatrol', 'policeTraffic', 'policeFoot', 'policeDetective', 'policeIntervention', 'policeMaritime', 'guard']; const looks = new Set();
   for (const preset of kinds) { const o = makePerson({ preset, seed: 3 }).outfit; looks.add([o.hat?.kind, o.over?.kind, o.top.kind, o.bottom.kind].join()); }
   assert.equal(looks.size, kinds.length);
+  // As the middle and far figures show them: at 40 m the colours of chest, head and legs tell two kinds apart.
+  const shown = kinds.map((preset) => { const o = new Float32Array(32); crowdLook(makePerson({ preset, seed: 3 }), o, 0); return [...o.slice(8, 11), ...o.slice(16, 19), ...o.slice(24, 27)].map(Math.sqrt); });
+  for (let i = 0; i < kinds.length; i++) for (let j = 0; j < i; j++) assert.ok(Math.hypot(...shown[i].map((x, k) => x - shown[j][k])) > 0.25, `${kinds[i]} and ${kinds[j]} look the same from afar`);
 });
 
 test('a wrong word in an outfit throws when the person is made, and says what is wrong', () => {
@@ -125,4 +150,70 @@ test('any part but the bottom can be taken off any preset, and the mesh can be m
   // Trousers in the colour of an overall keep it without the overall.
   const own = [0x2F4A66, 0x3D434A, 0x8E3B34]; assert.ok(own.includes(makePerson({ preset: 'mechanic', outfit: { over: null } }).outfit.bottom.color));
   for (const kind of ['shorts', 'skirt', 'dress']) assert.ok(mesh(makePerson({ outfit: { bottom: { kind, color: 0x334455 } } })).position.every(Number.isFinite), kind);
+});
+
+test('faces: lids close over the ball and leave no gap, the look keeps the iris on it, and seeds give different faces', () => {
+  const shapes = [];
+  for (const preset of ['tico', 'bia', 'nigel', 'casual', 'oldLady', 'oldMan']) for (let seed = 0; seed < (CAST[preset] ? 1 : 12); seed++) {
+    const p = makePerson({ preset, seed }); const skel = buildSkeleton(p.shape); const h = new HeadShape(p, skel); const L = h.lines; const id = `${preset} ${seed}`;
+    for (let t = 0; t <= 1; t += 0.05) {
+      const x = L.ex - L.W + 2 * L.W * t; const up = L.lidUp(x); const low = L.lidLow(x);
+      assert.ok(up >= low - 1e-6 && up - low < 0.0165, `${id}: the eye is ${up - low} open`);
+      for (const y of [up, low]) assert.ok(Math.hypot(x - L.ex, y - 0.0725) < 0.0121 * Math.SQRT2 * 0.99, `${id}: a corner of the eye lies off the ball`);
+    }
+    assert.ok(L.lidUp(L.ex) - L.lidLow(L.ex) > 0.006, id + ': eyes shut');
+    // Lids of the mesh: what the bone of the lids moves down in a blink arrives at the lower lid.
+    const g = mesh(p, 2); const w = 4; let edge = 0;
+    for (let i = 0; i < g.position.length / 3; i++) for (let k = 0; k < w; k++) if (g.skinIndex[i * 4 + k] === B.lids && g.skinWeight[i * 4 + k] > 60) edge++;
+    assert.ok(edge > 12, `${id}: ${edge} vertices follow the lids`);
+    if (!CAST[preset]) shapes.push([h.relief(0, 0.04), h.relief(0, -0.0275), h.radii(-0.02)[0], L.W, L.mw]);
+  }
+  for (let k = 0; k < shapes[0].length; k++) assert.ok(new Set(shapes.map((s) => s[k].toFixed(5))).size > 20, 'measure ' + k + ' is the same for everybody');
+});
+
+test('six and more styles of hair for men and for women besides tied hair and bald, the same for the same person', () => {
+  const seen = { m: new Set(), f: new Set() };
+  for (const preset of Object.keys(PRESETS)) for (let seed = 0; seed < 80; seed++) { const p = makePerson({ preset, seed }); const s = styleOf(p); assert.equal(styleOf(makePerson({ preset, seed })), s); assert.ok(HAIR_STYLES.includes(s) || s === 'none', s); seen[p.female ? 'f' : 'm'].add(s); }
+  const tied = ['ponytail', 'bun', 'topknot', 'braid']; const loose = (set) => [...set].filter((s) => !tied.includes(s) && s !== 'bald');
+  assert.ok(loose(seen.m).length >= 6, [...seen.m].join()); assert.ok(loose(seen.f).length >= 5 && loose(new Set([...seen.f])).length + tied.length >= 9, [...seen.f].join());
+  for (const preset of Object.keys(CAST)) { const p = makePerson({ preset }); assert.equal(styleOf(p), p.hair.style, 'the cast keeps its hair'); }
+});
+
+test('hands: each has five fingers of its own bones, and the wrist goes on from the forearm without a step', () => {
+  for (const [preset, detail] of [['tico', 2], ['casual', 1]]) {
+    const p = makePerson({ preset, seed: 8 }); const g = mesh(p, detail); const near = (a, b) => Math.hypot(g.position[a * 3] - g.position[b * 3], g.position[a * 3 + 1] - g.position[b * 3 + 1], g.position[a * 3 + 2] - g.position[b * 3 + 2]);
+    for (const s of ['L', 'R']) {
+      const by = { tip: 0, thumb: 0 }; const fore = []; const hand = [];
+      for (let i = 0; i < g.position.length / 3; i++) { const w = (n) => [0, 1, 2, 3].reduce((a, k) => a + (g.skinIndex[i * 4 + k] === B[n + s] ? g.skinWeight[i * 4 + k] : 0), 0); if (w('tip') > 200) by.tip++; if (w('thumb') > 200) by.thumb++; const f = w('fore'); const h = w('hand'); if (f > 80 && h > 80) (g.uv[i * 2 + 1] === 0 ? hand : fore).push(i); }
+      assert.ok(by.tip >= 4 * 5 && by.thumb >= 6, `${preset} ${s}: ${JSON.stringify(by)}`); assert.ok(hand.length && fore.length);
+      for (const i of hand) assert.ok(Math.min(...fore.map((j) => near(i, j))) < 0.017, `${preset} ${s}: a gap at the wrist`);
+    }
+  }
+});
+
+test('under a protective vest the clothes are much lighter than the vest, and it says who they are on both sides', () => {
+  const light = (c) => { const [r, g, b] = linear(c); return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05; };
+  for (let seed = 0; seed < 6; seed++) {
+    const p = makePerson({ preset: 'policeIntervention', seed }); const { top, over, bottom } = p.outfit;
+    for (const g of [top, bottom]) assert.ok(light(g.color) > 4.5 * light(over.color), 'overall and vest are too much alike');
+    const m = mesh(p); const panel = linear(over.trim).map((x) => Math.round(Math.sqrt(x) * 255)); const at = [0, 0]; const span = [9, -9];
+    for (let i = 0; i < m.position.length / 3; i++) if (panel.every((x, k) => m.color[i * 4 + k] === x)) { at[m.position[i * 3 + 2] < 0 ? 0 : 1]++; span[0] = Math.min(span[0], m.position[i * 3 + 1]); span[1] = Math.max(span[1], m.position[i * 3 + 1]); }
+    assert.ok(at[0] > 8 && at[1] > 8, 'a panel in front and one behind: ' + at); assert.ok(span[1] - span[0] > 0.13, 'as high as a hand is long');
+  }
+});
+
+test('the detail texture: every layer has something on it, the face repeats its middle at the seam, and no piece of the work is long', () => {
+  const steps = drawDetail(); let r; let n = 0; do { r = steps.next(); n++; } while (!r.done);
+  const N = DETAIL_SIZE; assert.equal(r.value.length, N * N * 4 * DETAIL_LAYERS); assert.equal(PERIOD.length, DETAIL_LAYERS); assert.ok(n > 400, n + ' pieces');
+  for (let l = 0; l < DETAIL_LAYERS; l++) { const seen = new Set(); for (let i = 0; i < N * N * 4; i += 52) seen.add(r.value[l * N * N * 4 + i]); assert.ok(seen.size > 8, 'layer ' + l + ' is empty'); }
+  for (const l of [LAYERS.face, LAYERS.relief]) for (let y = 0; y < N; y += 5) for (const c of [2, 3]) { const o = (l * N * N + y * N) * 4; assert.equal(r.value[o + (N - 1) * 4 + c], r.value[o + c], 'a seam in the middle of the face'); }
+});
+
+test('the near material: solid people have no discard, the shader reads the detail texture as often as the document says', () => {
+  const made = []; const ctx = { gfx: { uniforms: { uNight: { value: 0 } }, litMaterial: () => ({}), extendMaterial: (m, o) => made.push(o), registerMaterial: (m) => m } };
+  nearMaterial(ctx, { value: null }, { detail: { value: null }, fine: { value: 1 } }); nearMaterial(ctx, { value: null }, { detail: { value: null }, fine: { value: 1 } }, true);
+  const code = (o) => o.fragmentHead + o.fragmentColor + o.fragmentEmissive;
+  assert.ok(!/discard/.test(code(made[0])) && /discard/.test(code(made[1])));
+  assert.equal(code(made[0]).match(/textureGrad\(/g).length, 4, 'face, its relief, the material, the folds: two at most on a pixel');
+  for (const o of made) assert.ok(!/undefined|NaN/.test(code(o) + o.vertexHead + o.vertexTransform));
 });

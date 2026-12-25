@@ -87,7 +87,7 @@ export class Run {
       if (turn !== this.turn) return;
     }
     for (const [key, a] of Object.entries(actors)) this.stage.bring(key, a);
-    for (const [name, c] of Object.entries(clauses)) { this.begin(name, c); if (bag?.clauses?.[name]) this.clauses.get(name).restore(bag.clauses[name]); }
+    for (const [name, c] of Object.entries(clauses)) { this.begin(name, c); if (bag?.clauses?.[name]) this.clauses.get(name).restore(bag.clauses[name], at); }
     if (put) this.stage.cover(false);
     this.state = 'play';
     this.enter(this.mission.steps.indexOf(step), true);

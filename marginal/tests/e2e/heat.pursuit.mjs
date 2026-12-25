@@ -17,6 +17,8 @@ await run({ task: 'heat.pursuit', page: 'index', world: 'data', quality, manifes
   await page.click('#card-menu li:first-child button');
   await page.waitForSelector('#card', { state: 'hidden' });
   await game.step(20); await game.settle(); await game.setTime(17.5);
+  // A teleport waits for solid ground, which physics looks for once in ten frames: without a loop somebody has to drive them.
+  await game.eval(() => { const g = window.__game; const go = g.teleport; g.teleport = async (...a) => { let done = false; const p = go(...a).finally(() => { done = true; }); while (!done) { g.step(1); await new Promise((q) => setTimeout(q, 0)); } return p; }; });
   await game.eval(async ([places]) => {
     const g = window.__game; const { ctx } = g; const S = ctx.systems; const { roads } = ctx.world;
     const T = window.__p = { jumps: [], spins: [], popped: [], arrests: 0, blocks: 0, spawned: 0, seconds: 0, seen: 0, near: 0, idle: 0, unitSeconds: 0, police: [], tick: [], km: 0, kinds: {}, wrecked: 0, next: 0 };
@@ -29,7 +31,7 @@ await run({ task: 'heat.pursuit', page: 'index', world: 'data', quality, manifes
     ctx.events.on('police:block', () => { T.blocks++; }); ctx.events.on('police:arrest', () => { T.arrests++; T.taken = true; });
     const was = new Map();
     T.begin = async (x, z) => {
-      T.quiet = true; const e = roads.nearestEdge(x, z, { connected: true }); const p = roads.lanePoint(2 * e.edge + e.dir, 0, e.s);
+      T.quiet = true; T.driver?.release(); /* his last car stays behind without a driver, as in the game */ const e = roads.nearestEdge(x, z, { connected: true }); const p = roads.lanePoint(2 * e.edge + e.dir, 0, e.s);
       S.freedrive.drive('coupe_a', { x: p[0], z: p[1], heading: p[2] }); g.step(5); await g.settle();
       T.driver = S.traffic.spawnScripted(S.player.vehicle, { driver: S.player.vehicle.driver });
       const u = S.police.spawnUnit('patrol', { x: p[0] - Math.sin(p[2]) * 25, z: p[1] + Math.cos(p[2]) * 25, heading: p[2] }); void u; T.quiet = false;
@@ -38,7 +40,7 @@ await run({ task: 'heat.pursuit', page: 'index', world: 'data', quality, manifes
     T.go = async (seconds, level) => {
       for (let i = 0; i < seconds * 10; i++) {
         if (S.heat.level !== level && !T.taken) { g.cmd['heat.lock'](level); S.heat.sight(true, S.player.position.x, S.player.position.z); }
-        if (T.taken) { g.cmd['heat.lock'](null); for (let k = 0; k < 80 && T.taken; k++) { document.querySelector('#heat-slip button, [data-hud=slip] button')?.click(); g.step(6); await g.settle(); await new Promise((q) => setTimeout(q, 10)); if (S.player.state === 'foot' && !S.heat.level) T.taken = false; } T.going = false; const [x, z] = places[(T.next + 3) % places.length]; await g.teleport(x, z, 0); await T.begin(x, z); continue; }
+        if (T.taken) { g.cmd['heat.lock'](null); let k = 0; for (; k < 600 && S.police.arresting; k++) { document.querySelector('#heat-slip button, [data-hud=slip] button')?.click(); g.step(6); await g.settle(); await new Promise((q) => setTimeout(q, 10)); } g.step(3); if (S.police.arresting || S.player.state !== 'foot' || S.heat.level) throw new Error(`not let go after ${k} rounds: ${JSON.stringify([S.police.arresting, S.player.state, S.heat.level])}`); T.taken = false; T.rounds = Math.max(T.rounds ?? 0, k); T.going = false; const [x, z] = places[(T.next + 3) % places.length]; await g.teleport(x, z, 0); await T.begin(x, z); continue; }
         if (!S.player.vehicle || S.player.vehicle.state.wrecked || S.player.vehicle.state.upsideDown) { T.wrecked++; const p = S.player.position; T.going = false; await T.begin(p.x, p.z); }
         S.player.vehicle.damage?.(-1); if (S.player.vehicle.state.health < 0.6) S.player.vehicle.repair();
         if (!T.going || !T.driver.alive) { if (!T.driver.alive) T.driver = S.traffic.spawnScripted(S.player.vehicle, { driver: S.player.vehicle.driver }); drive(); }
@@ -72,7 +74,7 @@ await run({ task: 'heat.pursuit', page: 'index', world: 'data', quality, manifes
   }
   const r = await game.eval(() => { const T = window.__p; const mid = (a, q) => [...a].sort((x, y) => x - y)[Math.floor(a.length * q)]; return { ...T, driver: 0, police: [mid(T.police, 0.5), mid(T.police, 0.95)], tick: [mid(T.tick, 0.5), mid(T.tick, 0.95)], longest: window.__game.cmd['police.stats']().longest }; });
   r.useless = r.idle / r.unitSeconds;
-  console.log(JSON.stringify({ seconds: Math.round(r.seconds), km: +r.km.toFixed(1), seen: +(r.seen / r.seconds).toFixed(2), near: +(r.near / r.seconds).toFixed(2), arrests: r.arrests, blocks: r.blocks, spawned: r.spawned, kinds: r.kinds, wrecked: r.wrecked, useless: +r.useless.toFixed(3), policeMs: r.police, frameMs: r.tick, longest: r.longest }));
+  console.log(JSON.stringify({ seconds: Math.round(r.seconds), km: +r.km.toFixed(1), seen: +(r.seen / r.seconds).toFixed(2), near: +(r.near / r.seconds).toFixed(2), arrests: r.arrests, rounds: r.rounds, blocks: r.blocks, spawned: r.spawned, kinds: r.kinds, wrecked: r.wrecked, useless: +r.useless.toFixed(3), policeMs: r.police, frameMs: r.tick, longest: r.longest }));
   console.log('heaviest frame', JSON.stringify(worst));
   assert.deepEqual(r.popped, [], 'in view'); assert.deepEqual(r.jumps, [], 'put somewhere'); assert.deepEqual(r.spins, [], 'on the spot');
   assert.ok(r.useless < 0.12, `units that stand about: ${r.useless}`); assert.ok(r.seen / r.seconds > 0.4); assert.ok(r.blocks > 0);

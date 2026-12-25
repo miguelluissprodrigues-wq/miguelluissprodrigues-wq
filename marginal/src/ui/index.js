@@ -54,6 +54,7 @@ export default function create(ctx) {
   let mode = ''; let laid = ''; let writers = {}; let dirty = true; let radioTold = null;
   /** The display was off in the last frame: what closed a menu does not answer a paper, too. */
   let unseen = true;
+  let armed = false; const app = document.getElementById('app');     // fire and weapon at the wheel are on the screen: a class of `combat`
   let using = false;                                // the button for `interact` is on the screen
   let started = false; let steady = 0; let last = '';
 
@@ -99,7 +100,7 @@ export default function create(ctx) {
     radioKey.innerHTML = ICONS.note;
     paper = new Papers(hud, ctx, { glyph: (a) => glyph(a, 'dialog'), sound });
     writers = {
-      off: toggler(hud, 'off'), dim: toggler(hud, 'dim'), ride: toggler(cluster.el, 'on'), key: toggler(radioKey, 'on'), riding: toggler(south, 'riding'),
+      off: toggler(hud, 'off'), dim: toggler(hud, 'dim'), signing: toggler(hud, 'signing'), ride: toggler(cluster.el, 'on'), key: toggler(radioKey, 'on'), riding: toggler(south, 'riding'),
     };
   }
 
@@ -150,7 +151,7 @@ export default function create(ctx) {
     const inset = view ? { ...view.inset, bottom: view.deck > 0 ? 0 : view.inset.bottom } : { top: 0, right: 0, bottom: 0, left: 0 };
     const o = {
       w, h, inset, touch, context, scheme: config.get('touch.scheme') === 'stick' ? 'stick' : 'buttons', size: [0.86, 1, 1.16][config.get('touch.size', 1)] || 1,
-      left: config.get('touch.left', false) === true, off,
+      left: config.get('touch.left', false) === true, off, deck: view?.deck ?? 0, bottom: view?.inset.bottom ?? 0, armed,
     };
     const key = JSON.stringify(o) + (window.devicePixelRatio || 1);
     if (key === laid) return;
@@ -295,6 +296,7 @@ export default function create(ctx) {
       unseen = off;
       if (!inPlay) return;
       if (using !== input.prompted('interact')) { using = !using; dirty = true; }
+      if (armed !== Boolean(app?.classList.contains('armed-ride'))) { armed = !armed; dirty = true; }       // the buttons of `combat`
       if (dirty) lay();
       if (!started) start();
       const p = playerOf();
@@ -311,6 +313,7 @@ export default function create(ctx) {
       talk.frame(dt);
       paper.frame(off ? 0 : rdt);
       writers.dim(paper.open);
+      writers.signing(Boolean(paper.slip));
       if (mode !== 'tall') tape.frame(heading, onTape, me);
 
       const facing = p ? p.heading : game.subject().heading || 0;
@@ -469,8 +472,8 @@ export default function create(ctx) {
       // Lines that systems wrote for core's shell, which is gone: news becomes a note. The readouts of `player` are ours.
       for (const m of list) {
         const line = (m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest?.('[data-line]');
-        if (line && !line.dataset.line.startsWith('player.') && line.textContent && line.textContent !== line.told) { line.told = line.textContent; notes.add({ text: line.textContent, seconds: 7 }); }
-        if (line && !line.textContent) line.told = '';
+        if (line && !line.dataset.line.startsWith('player.') && line.textContent && line.textContent !== line.told) { line.told = line.textContent; notes.drop(line); notes.add({ text: line.textContent, seconds: 7, from: line }); }
+        if (line && !line.textContent && line.told) { line.told = ''; notes.drop(line); }
       }
     });
     if (shell._lines) watcher.observe(shell._lines, { childList: true, subtree: true, characterData: true });

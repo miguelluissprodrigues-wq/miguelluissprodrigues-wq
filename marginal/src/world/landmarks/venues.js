@@ -21,7 +21,7 @@ export const VENUES = {
   kiosk: { size: [4, 6, 4.2], points: { door: [0, -3.7, 0], counter: [0, 4.4, Math.PI], server: [0, 1.6, 0, 0.5], terrace: [-5.4, 0.5, 0] } },   // the fixture world
   mare_store: { size: [6.1, 12, 7.2], points: { door: [0, 7.1, Math.PI], loft: [0, 5.4, 0, 3.9], load: [-1.8, 9.2, Math.PI], bench: [2.45, 6.7, 0], parking: [-3.4, 12.5, Math.PI / 2] } },
   bia_yard: { size: [12, 18, 7.6], points: { door: [-4.4, 10, Math.PI], garage: [0, 11.6, Math.PI], lift: [0, 4.6, 0], gate: [-0.1, 18, 0], parking: [6.8, 13.2, Math.PI] } },
-  quintela: { size: [22, 14, 7.4], points: { door: [0, 8, Math.PI], terrace: [-5, 10.5, 0], pool: [-3, 20, 0], gate: [0.3, 40, 0], parking: [6.5, 33, Math.PI], garage: [8.2, 8.6, Math.PI] } },
+  quintela: { size: [22, 14, 7.4], points: { door: [0, 8, Math.PI], terrace: [-5, 10.5, 0], pool: [-2.4, 20, 0], gate: [0.3, 40, 0], parking: [6.5, 33, Math.PI], garage: [8.2, 8.6, Math.PI] } },
   nigel_boat: { size: [12, 4, 6.3], centre: [-0.1, 3.3], level: 'anchor', points: { gangway: [3.1, 0, 0], berth: [-0.1, 3.3, -Math.PI / 2, -1.2], deck: [3.5, 3.3, 0, 0.05], mooring: [-4.2, 0, 0] } },
   site_cabin: { size: [8.1, 3, 3], points: { door: [-2.2, 2.6, Math.PI], desk: [1.6, 0.2, 0, 0.2], gate: [0, 15.5, 0], parking: [5.4, 9, Math.PI] } },
   spray_west: { size: [6, 9, 5], points: { entrance: [0, 7.5, Math.PI], bay: [0, 0, 0], exit: [0, -7.5, Math.PI], counter: [-3.9, 5.2, 0] } },
@@ -29,6 +29,47 @@ export const VENUES = {
   garage_monte: { size: [7, 9.1, 4.5], points: { garage: [-0.7, 6.6, Math.PI], door: [2.6, 5.3, Math.PI], parking: [-0.7, 7.6, 0] } },
   boat_shed: { size: [7.9, 14.1, 8], points: { door: [3.05, 7.9, Math.PI], garage: [-0.7, 9.6, Math.PI], slip: [0, -8.6, Math.PI], parking: [-0.7, 11.5, 0] } },
 };
+
+/** Places of the heavy things in the yards, `[x, z]` or `[x, z, turn]` in the venue's frame: the models and what is solid (`SOLIDS`) share them. */
+const YARD = {
+  storeBoat: [5.35, 1.2, 0.12], storeCrates: [-2.52, -6.85], storeDrum: [3.55, 4.8],
+  box: [9.7, 1.5], covered: [-10.6, 2.2, 0.3], wreck: [-10.9, -3.8, -0.5], tyres: [-8, -6.6], drums: [-7.67, -4.23], spares: [7, -10.2],
+  pool: { x: -10.5, z: -19, w: 13, d: 4.4 }, gate: [[-2.45, -40], [3.05, -40]], leaf: [6.1, -39.45],
+  toilet: [8.3, -1], pipes: [7.48, -6.6], bricks: [[-7.6, -3.2], [-7.6, -4.7]], heap: [-6.4, -9.2], mixer: [-3.6, -9.8], hoarding: [6.2, -15.32],
+  shedBoat: [-6.35, -2.6, 0.1], shedCrates: [-3.55, -7.6],
+};
+const TRAILER = { z: -0.05, w: 1.9, h: 1.3, d: 4.9 };
+/** Rim of the pool: level, flush with the ground at its upper side. `y(x, z)` = height of the ground. */
+const poolRim = (y, { x, z, w, d } = YARD.pool) => Math.max(y(x - w / 2, z + d / 2), y(x + w / 2, z + d / 2), y(x, z + d / 2)) + 0.08;
+
+const block = (y, [x, z, turn = 0], w, h, d, { up = 0, bottom = y(x, z) + up } = {}) => ({ x, y: bottom, z, w, h, d, turn });
+/**
+ * What nobody can walk or drive through in the yards, besides the walls that the building records give: venue → `y(x, z)` → boxes
+ * `{ x, y (bottom), z, w, h, d, turn }` in the venue's frame. Not solid: plants, posts under 0.2 m, stools, pots, small gear.
+ */
+export const SOLIDS = {
+  mare_store: (y) => [block(y, YARD.storeBoat, TRAILER.w, TRAILER.h, TRAILER.d), block(y, YARD.storeCrates, 0.7, 0.9, 1.05), block(y, YARD.storeDrum, 0.52, 0.88, 0.52)],
+  bia_yard: (y) => [
+    block(y, YARD.box, 2.44, 2.65, 6.06), block(y, YARD.covered, 1.64, 1.35, 3.7), block(y, YARD.wreck, 1.64, 1.45, 3.7),
+    block(y, YARD.tyres, 1.35, 0.9, 1.6), block(y, YARD.drums, 1.1, 0.88, 1.1), block(y, YARD.spares, 0.6, 0.4, 0.6),
+  ],
+  quintela: (y) => {
+    const p = YARD.pool;
+    const rim = poolRim(y);
+    return [
+      block(y, [p.x, p.z], p.w + 1.6, 1.4, p.d + 1.6, { bottom: rim - 1.4 }),
+      ...YARD.gate.map((g) => block(y, g, 0.7, 3.2, 0.7, { up: -0.3 })), block(y, YARD.leaf, 5.2, 2.2, 0.12, { up: 0.08 }),
+    ];
+  },
+  site_cabin: (y) => [
+    block(y, YARD.toilet, 1.1, 2.15, 1.1), block(y, YARD.pipes, 2.7, 1.5, 2.6), ...YARD.bricks.map((b, i) => block(y, b, 1.05, i ? 0.72 : 1.12, 1.05)),
+    block(y, YARD.heap, 2, 0.9, 2), block(y, YARD.mixer, 0.8, 1.4, 0.8),
+    ...[-1, 1].map((s) => block(y, [s * YARD.hoarding[0], YARD.hoarding[1]], 7.2, 2.2, 0.1)),
+  ],
+  spray_west: (y) => [block(y, [-4, -2.2], 0.75, 0.85, 2.4), block(y, [3.8, 1.6, 0.2], 0.6, 1.1, 1.4)],
+  boat_shed: (y) => [block(y, YARD.shedBoat, TRAILER.w, TRAILER.h, TRAILER.d), block(y, YARD.shedCrates, 0.7, 0.8, 0.45)],
+};
+SOLIDS.spray_east = SOLIDS.spray_west;
 
 /** Boat's hull lofted from stations `[z, half beam at the deck, half beam at the water, deck height]`, bow first. */
 function hull(k, stations, side, { keel = -0.35, stripe = null, deck = L.wood } = {}) {
@@ -105,31 +146,93 @@ function wheel(k, r, w, hub = L.zinc) {
   }
 }
 
-/** Shell of a small hatchback of no make, wheels optional; origin on the ground, nose to −z. */
-function shell(k, color, { wheels = true, cover = false } = {}) {
-  const body = cover ? look(KIND.PLAIN, color, { seed: 5 }) : paint(color);
-  const side = [[-1.85, 0.3], [-1.9, 0.62], [-1.75, 0.8], [-0.85, 0.94], [-0.2, 1.4], [1.0, 1.44], [1.75, 1.02], [1.85, 0.6], [1.8, 0.3]];
+/** Side of the hatchback as `[z, y]`: sill, nose, bonnet, foot and top of the windscreen, roof, tail. */
+const HATCH = [[-1.85, 0.3], [-1.92, 0.6], [-1.78, 0.8], [-0.85, 0.94], [-0.2, 1.4], [1.0, 1.44], [1.75, 1.02], [1.87, 0.6], [1.8, 0.3]];
+
+/** Shell of a small hatchback of no make; origin on the ground, nose to −z. `cover`: under a sheet; `wreck`: no wheels, bonnet up, lamps gone. */
+function shell(k, color, { wheels = true, cover = false, wreck = false } = {}) {
+  const body = cover ? look(KIND.PLAIN, color, { seed: 5 }) : paint(color, wreck ? 9 : 0);
+  const [sill, belt, cabin] = [0.82, 0.82, cover ? 0.74 : 0.66];
+  const across = (i) => (i === 4 || i === 5 ? cabin : i === 3 || i === 6 ? belt : sill);
+  const at = (i, s) => [s * across(i), HATCH[i][1], HATCH[i][0]];
+  const glass = look(KIND.GLASS, wreck ? '#3a4347' : '#4d5a60');
+  const both = (l, points, s) => k.face(l, s > 0 ? points : points.slice().reverse());
   for (const s of [-1, 1]) {
-    const x = s * 0.82;
-    const f = side.map(([z, y]) => [x, y, z]);
-    k.face(body, [[x, 0.3, 0], ...(s > 0 ? f : f.reverse())]);
-    if (!cover) {
-      const g = [[-0.62, 0.95], [-0.16, 1.32], [0.95, 1.36], [1.45, 1.0]].map(([z, y]) => [x + s * 0.012, y, z]);
-      quiet(k, () => k.face(look(KIND.GLASS, '#4d5a60'), s > 0 ? g : g.reverse()));
-    }
+    both(body, [0, 1, 2, 3, 6, 7, 8].map((i) => at(i, s)), s);
+    both(body, [3, 4, 5, 6].map((i) => at(i, s)), s);
+    if (cover) continue;
+    quiet(k, () => {
+      // Two windows with a pillar between, door joints, a rubbing strip, arches over the wheels.
+      const side = (z, y, out = 0.012) => [s * (belt + (cabin - belt) * Math.max(0, (y - 0.98) / 0.44) + out), y, z];
+      both(glass, [side(-0.62, 1.0), side(-0.14, 1.33), side(0.3, 1.35), side(0.3, 1.0)], s);
+      both(glass, [side(0.4, 1.0), side(0.4, 1.35), side(0.94, 1.36), side(1.42, 1.04)], s);
+      for (const z of [-0.72, 0.35]) both(L.dark, [side(z, 0.36, 0.006), side(z, 0.95, 0.006), side(z + 0.02, 0.95, 0.006), side(z + 0.02, 0.36, 0.006)], s);
+      both(L.dark, [side(-0.75, 0.55), side(-0.75, 0.6), side(0.8, 0.6), side(0.8, 0.55)], s);
+      for (const z of [-1.2, 1.2]) {
+        const n = 7;
+        const arc = Array.from({ length: n + 1 }, (_, i) => side(z - 0.39 * Math.cos((i * Math.PI) / n), 0.3 + 0.39 * Math.sin((i * Math.PI) / n), 0.008));
+        both(L.dark, arc, s);
+      }
+      if (!wreck) both(look(KIND.GLASS, '#dfe6e6'), [[s * 0.42, 0.62, -1.93], [s * 0.42, 0.76, -1.83], [s * 0.74, 0.76, -1.83], [s * 0.74, 0.62, -1.93]], -s);
+      else both(L.dark, [[s * 0.42, 0.62, -1.93], [s * 0.42, 0.76, -1.83], [s * 0.74, 0.76, -1.83], [s * 0.74, 0.62, -1.93]], -s);
+      both(paint('#8c2a24'), [[s * 0.5, 0.68, 1.865], [s * 0.76, 0.68, 1.865], [s * 0.76, 0.86, 1.82], [s * 0.5, 0.86, 1.82]], s);
+    });
   }
-  for (let i = 0; i + 1 < side.length; i++) {
-    const [a, b] = [side[i], side[i + 1]];
-    const pane = !cover && (i === 3 || i === 5);
-    k.face(pane ? look(KIND.GLASS, '#4d5a60') : body, [[0.82, a[1], a[0]], [-0.82, a[1], a[0]], [-0.82, b[1], b[0]], [0.82, b[1], b[0]]]);
+  for (let i = 0; i + 1 < HATCH.length; i++) {
+    if (wreck && i === 2) {                          // the engine left long ago: a dark hole under a raised bonnet
+      k.face(L.dark, [at(2, 1), at(2, -1), at(3, -1), at(3, 1)]);
+      k.sheet(body, [[0.78, 0.96, -0.88], [-0.78, 0.96, -0.88], [-0.74, 1.72, -1.4], [0.74, 1.72, -1.4]]);
+      quiet(k, () => k.rod(L.iron, [0.6, 0.86, -1.6], [0.6, 1.5, -1.25], 0.03));
+      continue;
+    }
+    k.face(body, [at(i, 1), at(i, -1), at(i + 1, -1), at(i + 1, 1)]);
   }
   k.face(L.dark, [[-0.82, 0.3, -1.85], [0.82, 0.3, -1.85], [0.82, 0.3, 1.8], [-0.82, 0.3, 1.8]]);
+  if (!cover) {
+    quiet(k, () => {
+      // Screens set in their frames, bumpers.
+      const pane = (i, out) => {
+        const [a, b] = [at(i, 1), at(i + 1, 1)];
+        const [dy, dz] = [b[1] - a[1], b[2] - a[2]];
+        const l = Math.hypot(dy, dz);
+        const p = (t, s) => [s * (a[0] + (b[0] - a[0]) * t - 0.07), a[1] + dy * t + (dz / l) * out, a[2] + dz * t - (dy / l) * out];
+        k.face(glass, [p(0.1, 1), p(0.1, -1), p(0.9, -1), p(0.9, 1)]);
+      };
+      pane(3, 0.012);
+      pane(5, 0.012);
+      k.box(L.iron, 0, 0.36, -1.9, 1.62, 0.16, 0.14);
+      k.box(L.iron, 0, 0.36, 1.86, 1.62, 0.16, 0.14);
+    });
+  }
   if (wheels) {
     for (const [x, z] of [[-0.75, -1.2], [0.75, -1.2], [-0.75, 1.2], [0.75, 1.2]]) {
       k.pushFrame(x, 0.3, z, 0);
       wheel(k, 0.3, 0.2);
       k.popFrame();
     }
+  }
+}
+
+/** Closed clump of leaves, a flattened ball round (x, y, z). */
+function clump(k, l, x, y, z, r, tall = 0.75) {
+  k.dome(l, x, y, z, r, r * tall, 7, 2);
+  k.tube(l, x, y - r * tall * 0.8, z, r * 0.35, r, r * tall * 0.8, 7, { cap: null, base: l });
+}
+
+/** `n` single leaves or bracts of `size` metres on the skin of a flattened ball, every one at a slant of its own. */
+function sprigs(k, looks, x, y, z, r, tall, n, size, seed = 0) {
+  const spin = 2.399963;                             // golden angle: even without a pattern
+  for (let i = 0; i < n; i++) {
+    const h = 1 - (1.75 * (i + 0.5)) / n;            // nothing grows underneath
+    const a = i * spin + seed;
+    const c = Math.sqrt(1 - h * h);
+    const o = [Math.sin(a) * c, h, Math.cos(a) * c];
+    const p = [x + o[0] * r, y + o[1] * r * tall, z + o[2] * r];
+    const t = [Math.cos(a), 0.5 * Math.sin(i * 1.7 + seed), -Math.sin(a)];
+    const u = [o[0] * 0.5 + 0.3 * Math.sin(i * 2.9), 0.75, o[2] * 0.5 + 0.3 * Math.cos(i * 3.7)];
+    const s = size * (0.8 + 0.4 * ((i * 7) % 5) / 4);
+    const at = (e, f) => [0, 1, 2].map((m) => p[m] + t[m] * e * s + u[m] * f * s);
+    k.sheet(looks[(i * 5 + Math.floor(i / 3)) % looks.length], [at(0, -0.5), at(0.42, 0), at(0, 0.6), at(-0.42, 0)]);
   }
 }
 
@@ -176,6 +279,7 @@ export function* nortada(k, s) {
   const side = s.tables.length ? Math.sign(s.tables.reduce((a, t) => a + t.x, 0)) || 1 : 1;
   const blue = paint(C.cobalt, 1);
   const top = floor + 2.72;
+  const back = (w > 5 ? VENUES.nortada : VENUES.kiosk).points.door[0];         // the way in for who works here
   k.prism(L.limestone, rect(0, 0, w, d), -0.6, floor, { cap: L.pave });
   // Panels up to the counter, posts, lintel; the back and the far side are closed.
   const [xo, xc] = [side * hw, -side * hw];
@@ -203,6 +307,13 @@ export function* nortada(k, s) {
   }
   for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.box(L.paintWhite, x * (hw - 0.14), floor, z * (hd - 0.14), 0.16, top - floor, 0.16);
   k.flat(look(KIND.WOOD, '#e6e0d0'), [ring], top - 0.02, true);
+  k.pushFrame(back, floor, hd - 0.12, Math.PI);
+  door(k, 0, 0, 0.9, 2.05, { leaf: L.paintWhite, frame: blue, f: 0.1, out: 0.07 });
+  quiet(k, () => {
+    k.box(blue, 0, 0.12, -0.04, 0.7, 0.75, 0.03);
+    k.box(L.iron, -0.33, 1.0, -0.06, 0.05, 0.16, 0.06);
+  });
+  k.popFrame();
   yield;
   // Counter tops.
   k.box(L.wood, 0, floor + 1.02, -hd + 0.02, w, 0.06, 0.56, { base: L.wood });
@@ -275,13 +386,15 @@ export function* nortada(k, s) {
       });
     }
     yield;
-    k.board(SIGNS.menu, xc * 0.62, floor + 1.58, hd + 0.02, 0.62, 0.86, { turn: Math.PI });
+    const by = back < 0 ? 1 : -side;                 // behind the kiosk: what stands there leaves the door free
+    k.board(SIGNS.menu, back + by * 1.15, floor + 1.58, hd + 0.02, 0.62, 0.86, { turn: Math.PI });
     const ax = side * (hw + 1.4);
     const az = -hd - 1.6;
     k.pushFrame(ax, s.ground.at(ax, az), az, side * 0.5);
     k.board(SIGNS.menu, 0, 0.52, -0.1, 0.6, 0.84, { back: L.wood });
     k.popFrame();
-    for (let i = 0; i < 3; i++) crate(k, xc * (0.5 - 0.24 * i), s.ground.at(xc * 0.4, hd + 0.4) + (i === 2 ? 0 : 0), hd + 0.42, 0.42, 0.3, 0.34, { l: paint(['#b3352b', '#2c5a46', '#d8a62e'][i]) });
+    const cx = back + by * 1.75;
+    for (let i = 0; i < 3; i++) crate(k, cx, s.ground.at(cx, hd + 0.4) + i * 0.3, hd + 0.3, 0.42, 0.3, 0.34, { turn: 0.07 * Math.sin(i * 5), l: paint(['#b3352b', '#2c5a46', '#d8a62e'][i]) });
   }
   yield;
   // The terrace: tables stand where the data has them.
@@ -394,11 +507,12 @@ export function* mareStore(k, s) {
     for (let i = 0; i < 4; i++) k.tube(look(KIND.PLAIN, '#cfbf95', { seed: i }), -1.75, y(-1.75, -hd - 1.7) + i * 0.07, -hd - 1.7, 0.33 - 0.02 * i, 0.32 - 0.02 * i, 0.07, 10, { cap: L.dark });
   });
   yield;
-  const [bx, bz] = [hw + 2.3, 1.2];
-  k.pushFrame(bx, y(bx, bz), bz, 0.12);
+  const [bx, bz, turn] = YARD.storeBoat;
+  k.pushFrame(bx, y(bx, bz), bz, turn);
   trailer(k, '#c4483a');
   k.popFrame();
-  drum(k, hw + 0.5, y(hw + 0.5, 4.8), 4.8, '#3b74ab');
+  const [ox, oz] = YARD.storeDrum;
+  drum(k, ox, y(ox, oz), oz, '#3b74ab');
 }
 
 /** Bia's workshop: corrugated shed, roller door up, a car on the lift, tyres, drums and a container in the yard. */
@@ -495,7 +609,7 @@ export function* biaYard(k, s) {
   for (const [x, z, n] of [[-7.6, -7.2, 6], [-8.35, -6.9, 4], [-7.7, -6.3, 5], [-8.4, -6.0, 3], [7.0, -10.2, 2]]) tyres(k, x, y(x, z), z, n);
   for (const [x, z, c] of [[-7.4, -4.6, '#3b74ab'], [-8.1, -4.3, '#3b74ab'], [-7.5, -3.8, '#a5342b']]) drum(k, x, y(x, z), z, c);
   yield;
-  const box = [9.7, 1.5];
+  const { box, covered, wreck } = YARD;
   k.pushFrame(box[0], y(...box), box[1], 0);
   k.box(look(KIND.RIBBED, '#b4512f', { seed: 8, a: 200 }), 0, 0.12, 0, 2.44, 2.5, 6.06);
   quiet(k, () => {
@@ -503,13 +617,12 @@ export function* biaYard(k, s) {
     for (const x of [-0.75, -0.35, 0.35, 0.75]) k.rod(L.zinc, [x, 0.2, -3.08], [x, 2.5, -3.08], 0.05);
   });
   k.popFrame();
-  const car = [-10.6, 2.2];
-  k.pushFrame(car[0], y(...car), car[1], 0.3);
+  k.pushFrame(covered[0], y(covered[0], covered[1]), covered[1], covered[2]);
   shell(k, '#6e8f9a', { cover: true });
   k.popFrame();
-  const wreck = [-10.9, -3.8];
-  k.pushFrame(wreck[0], y(...wreck) + 0.14, wreck[1], -0.5);
-  shell(k, '#a35a3c', { wheels: false });
+  yield;
+  k.pushFrame(wreck[0], y(wreck[0], wreck[1]) + 0.14, wreck[1], wreck[2]);
+  shell(k, '#a35a3c', { wheels: false, wreck: true });
   quiet(k, () => { for (const [a, b] of [[-0.6, -1.2], [0.6, -1.2], [-0.6, 1.2], [0.6, 1.2]]) k.box(L.concrete, a, -0.2, b, 0.3, 0.5, 0.3); });
   k.popFrame();
   for (const [x, z] of [[-2.9, -13.2], [2.9, -13.2]]) cone(k, x, y(x, z), z);
@@ -580,8 +693,8 @@ export function* quintela(k, s) {
     for (let z = -hd - 3.2; z > -38.5; z -= 1.15) k.box(L.pave, 0.15, y(0.15, z) - 0.2, z, 2.4, 0.25, 0.8);
   });
   // Pool along the contour, its rim level: flush at the upper side, a low wall at the lower one.
-  const pool = { x: -10.5, z: -19, w: 13, d: 4.4 };
-  const rim = Math.max(...[[-1, 1], [1, 1], [0, 1]].map(([i, j]) => y(pool.x + (i * pool.w) / 2, pool.z + (j * pool.d) / 2))) + 0.08;
+  const { pool } = YARD;
+  const rim = poolRim(y);
   const shore = rect(pool.x, pool.z, pool.w + 1.6, pool.d + 1.6);
   const water = rect(pool.x, pool.z, pool.w, pool.d);
   const hole = water.slice().reverse();
@@ -622,15 +735,15 @@ export function* quintela(k, s) {
   }
   yield;
   // Gate: two pillars at the ends of the wall, a steel leaf slid open behind it, lamps.
-  for (const [x, i] of [[-2.45, 0], [3.05, 1]]) {
-    const p = y(x, -40);
-    k.box(stone, x, p - 0.4, -40, 0.7, 3.3, 0.7, { cap: L.trim });
+  for (const [i, [x, z]] of YARD.gate.entries()) {
+    const p = y(x, z);
+    k.box(stone, x, p - 0.4, z, 0.7, 3.3, 0.7, { cap: L.trim });
     quiet(k, () => k.box(L.lamp, x, p + 2.9, -40, 0.26, 0.26, 0.26));
     k.glow(x, p + 3.05, -40, { size: 1.6, strength: 2.6 });
     if (i) quiet(k, () => k.box(L.zinc, x, p + 1.2, -40.37, 0.18, 0.3, 0.06));
   }
-  const p = y(6, -39.4);
-  k.box(paint('#2b3035', 3), 6.1, p + 0.08, -39.45, 5.2, 2.2, 0.08);
+  const [lx, lz] = YARD.leaf;
+  k.box(paint('#2b3035', 3), lx, y(lx, lz) + 0.08, lz, 5.2, 2.2, 0.08);
 }
 
 /** Two parallel boards of a canopy tent, posts, stripes; a car drives through. */
@@ -768,8 +881,9 @@ export function* siteCabin(k, s) {
   yield;
   // Yard.
   const sand = look(KIND.GRAVEL, '#c9ad77');
-  const heap = [-6.4, -9.2];
-  k.tube(sand, heap[0], y(...heap) - 0.4, heap[1], 2.2, 0.35, 1.7, 9);
+  const { heap } = YARD;
+  k.tube(sand, heap[0], y(...heap) - 0.4, heap[1], 2.2, 1.4, 1.35, 12, { cap: null });
+  k.tube(sand, heap[0], y(...heap) + 0.95, heap[1], 1.4, 0.3, 0.5, 12);
   for (let j = 0; j < 3; j++) for (let i = 0; i < 4 - j; i++) {
     const [x, z] = [6.4 + (i + j / 2) * 0.72, -6.6];
     k.pushFrame(x, y(7, z) + 0.36 + j * 0.62, z, 0);
@@ -777,13 +891,13 @@ export function* siteCabin(k, s) {
     k.popFrame();
   }
   for (let i = 0; i < 2; i++) {
-    const [x, z] = [-7.6, -3.2 - i * 1.5];
+    const [x, z] = YARD.bricks[i];
     k.box(L.wood, x, y(x, z) - 0.02, z, 1.1, 0.14, 1.1);
     k.box(look(KIND.ASHLAR, '#b5654a'), x, y(x, z) + 0.12, z, 1.0, i ? 0.6 : 1.0, 1.0);
   }
   yield;
   // Mixer, a portable toilet, a mast with floodlights.
-  const [mx, mz] = [-3.6, -9.8];
+  const [mx, mz] = YARD.mixer;
   k.pushFrame(mx, y(mx, mz), mz, 0.5);
   k.rod(orange, [-0.45, 0, 0], [0, 0.8, 0], 0.07);
   k.rod(orange, [0.45, 0, 0], [0, 0.8, 0], 0.07);
@@ -791,7 +905,7 @@ export function* siteCabin(k, s) {
   k.tube(orange, 0, 0.7, 0, 0.25, 0.44, 0.35, 9, { cap: null });
   k.tube(orange, 0, 1.05, 0, 0.44, 0.26, 0.4, 9, { cap: L.dark });
   k.popFrame();
-  const [px, pz] = [8.3, -1.0];
+  const [px, pz] = YARD.toilet;
   k.pushFrame(px, y(px, pz), pz, -Math.PI / 2);
   k.box(paint('#2e6f9a'), 0, 0, 0, 1.1, 2.15, 1.1, { cap: paint('#dfe5e6') });
   quiet(k, () => k.box(paint('#dfe5e6'), 0, 0.12, -0.56, 0.8, 1.9, 0.03));
@@ -856,14 +970,31 @@ export function* garageMonte(k, s) {
   if (!k.detail) return;
   for (let z = -hd + 0.9; z < hd - 0.9; z += 0.75) k.rod(L.wood, [-hw + 0.2, y + 2.53, z], [hw - 0.2, y + 2.53, z], 0.09);
   yield;
-  const pink = look(KIND.LEAVES, '#c23a7a');
+  // One stem at the corner, a green mass over the beams with flowers on it, and a fall of both down the front.
+  const pinks = ['#c23a7a', '#d14d8d', '#a82d68'].map((c) => look(KIND.LEAVES, c));
   const leaf = look(KIND.LEAVES, '#4d6d33');
-  for (let i = 0; i < 15; i++) {
-    const [x, z] = [hw - 0.5 - ((i * 41) % 17) / 17 * 3.2, -hd + 0.6 + ((i * 29) % 19) / 19 * 6.4];
-    const r = 0.42 + ((i * 13) % 7) * 0.06;
-    k.dome(i % 3 ? pink : leaf, x, y + 2.52, z, r, r * 0.6, 7, 2);
+  const [sx, sz] = [hw - 0.42, -hd - 0.16];
+  let from = [hw + 0.12, front - 0.1, -hd - 0.1];
+  for (const to of [[hw + 0.04, front + 1.3, -hd - 0.14], [hw - 0.1, top + 0.4, -hd - 0.1], [hw - 0.35, y + 2.4, -hd + 0.7]]) {
+    k.rod(L.wood, from, to, 0.09);
+    from = to;
   }
-  for (let i = 0; i < 7; i++) k.dome(i % 3 ? pink : leaf, hw - 0.35 - 0.2 * (i % 3), top + 0.55 - i * 0.28, -hd - 0.02 - 0.06 * (i % 2), 0.4 - i * 0.03, 0.32, 7, 2);
+  const many = k.detail > 1 ? 1 : 0.45;
+  const size = k.detail > 1 ? 0.17 : 0.26;
+  const bloom = [pinks[0], pinks[1], pinks[0], pinks[2], pinks[1], leaf];
+  for (let i = 0; i < 8; i++) {
+    const [x, z] = [sx - 0.15 - (i % 3) * 0.85, -hd + 0.75 + Math.floor(i / 3) * 1.25 + (i % 3) * 0.2];
+    clump(k, leaf, x, y + 2.66, z, 0.62, 0.36);
+    quiet(k, () => sprigs(k, i % 4 === 3 ? [leaf, leaf, pinks[1]] : bloom, x, y + 2.67, z, 0.64, 0.42, Math.round(34 * many), size, i));
+    yield;
+  }
+  for (let i = 0; i < 7; i++) {
+    const [x, h, r] = [sx + 0.12 * Math.sin(i * 2.4), top + 0.8 - i * 0.26, 0.4 - i * 0.035];
+    clump(k, leaf, x, h, sz + 0.04, r * 0.8, 0.8);
+    quiet(k, () => sprigs(k, bloom, x, h, sz + 0.02, r * 0.88, 0.82, Math.round((30 - 2 * i) * many), size * 0.9, i * 1.3));
+    yield;
+  }
+  yield;
   k.pushFrame(-1.2, y, 0.4, 0);
   table(k, { parasol: false, color: '#2c5a46' });
   k.popFrame();
@@ -906,9 +1037,10 @@ export function* boatShed(k, s) {
     k.face(dim, [[b, g, -hd + 0.1], [b, g, z], [b, H, z], [b, H, -hd + 0.1]]);
     k.flat(dim, [rect(0, -hd + 3.5, b - a, 7)], H - 0.05, true);
     // Sliding leaf: covers the right part of the opening, hangs from a rail.
-    k.box(L.iron, (x0 + x1) / 2 + 1.2, g + oh, -hd - 0.12, x1 - x0 + 2.8, 0.12, 0.1);
-    k.box(look(KIND.WOOD, '#f0ece0', { seed: 4 }), x1 + 0.35, g + 0.1, -hd - 0.12, 2.3, oh - 0.1, 0.1);
-    for (const t of [-1, 1]) k.rod(boards, [x1 + 0.35 - 1.05, g + 0.3 + (t > 0 ? 0 : oh - 0.6), -hd - 0.19], [x1 + 0.35 + 1.05, g + 0.3 + (t > 0 ? oh - 0.6 : 0), -hd - 0.19], 0.12);
+    const [leaf, wide] = [0.92, 2.3];                // its right end leaves the wicket free
+    k.box(L.iron, (x0 + x1) / 2 + 0.2, g + oh, -hd - 0.12, x1 - x0 + 0.5, 0.12, 0.1);
+    k.box(look(KIND.WOOD, '#f0ece0', { seed: 4 }), leaf, g + 0.1, -hd - 0.12, wide, oh - 0.1, 0.1);
+    for (const t of [-1, 1]) k.rod(boards, [leaf - 1.05, g + 0.3 + (t > 0 ? 0 : oh - 0.6), -hd - 0.19], [leaf + 1.05, g + 0.3 + (t > 0 ? oh - 0.6 : 0), -hd - 0.19], 0.12);
     k.box(white, x0 - 0.08, g, -hd - 0.03, 0.18, oh, 0.12);
   });
   k.pushFrame(-1.1, g + 0.72, -hd + 3.6, Math.PI);
@@ -928,8 +1060,9 @@ export function* boatShed(k, s) {
   });
   yield;
   if (!k.detail) return;
-  k.pushFrame(3.05, g, -hd, 0);                      // the small door is behind the leaf's track
-  lantern(k, 0.55, 2.6, -0.5);
+  k.pushFrame(3.05, Math.max(s.ground.at(3.05, -hd - 0.4), 0), -hd, 0);
+  door(k, 0, 0, 0.86, 2.05, { leaf: look(KIND.WOOD, '#2d6a5c', { seed: 6 }), frame: white, f: 0.12 });
+  lantern(k, 0, 2.55, -0.38);
   k.popFrame();
   for (const x of [-1, 1]) for (const z of [-3.5, 0.5, 4.3]) {
     k.pushFrame(x * hw, g + 1.7, z, x * Math.PI / 2);
@@ -938,8 +1071,8 @@ export function* boatShed(k, s) {
   }
   yield;
   const y = (x, z) => s.ground.at(x, z);
-  const [bx, bz] = [-hw - 2.4, -2.6];
-  k.pushFrame(bx, y(bx, bz), bz, 0.1);
+  const [bx, bz, turn] = YARD.shedBoat;
+  k.pushFrame(bx, y(bx, bz), bz, turn);
   trailer(k, '#e3e0d4');
   k.popFrame();
   quiet(k, () => {
@@ -947,7 +1080,7 @@ export function* boatShed(k, s) {
     // An old mast and oars along the wall, chain, an anchor painted white.
     k.rod(L.wood, [hw + 0.25, g + 0.5, -4.6], [hw + 0.3, g + 0.75, 5.2], 0.13);
     for (const z of [2.2, 2.7]) k.rod(L.wood, [hw + 0.12, g + 0.1, z], [hw + 0.12, g + 2.6, z + 0.3], 0.07);
-    const [ax, az] = [3.3, -hd - 1.6];
+    const [ax, az] = [hw + 1.0, -hd + 0.5];          // beside the shed, clear of both doors
     k.pushFrame(ax, y(ax, az) + 0.1, az, 0.6);
     k.rod(white, [0, 0, 0], [0, 1.5, 0.35], 0.12);
     k.rod(white, [-0.55, 0.35, 0], [0, 0, 0], 0.12);

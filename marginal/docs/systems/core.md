@@ -337,7 +337,7 @@ const remove = ctx.gfx.knobs.register({
   id: 'ocean.waves', system: 'ocean', label: 'ocean.knobs.waves',      // an i18n key of yours
   levels: ['knobs.level.full', 'knobs.level.less'],                     // finest first; core has all near off on full less least soft hard
   start: { medium: 1, high: 0, ultra: 0 },                              // the level a tier has by itself; a tier not named has no such knob
-  saves: [null, { reads: 0, triangles: 90000, calls: 0, share: 0.02 }], // each level over the one before it
+  saves: [null, { reads: 0, triangles: 90000, calls: 0, share: 0.02 }], // each level over the one before it; `calls` may be tier → number
   apply(level, tier) { … },                                             // now, without a rebuild, harmless when repeated
 });                                                                     // also: ready(), raise, hold, release(tier); see knobs.js
 ```
@@ -346,7 +346,9 @@ Register in `init`, remove in `dispose`. An id of the table takes the wired one 
 Also: `list(tier?)`, `level(id)`, `hand(id)`, `setHand(id, level | null)`, `choices(id)`, `steps(tier?)`.
 
 The renderer's own share: `node tests/perf/gfx.frame.mjs [--tier high] [--places town,avenue] [--list] [--heap] [--check]` counts what a parked frame gives WebGL, by name, and with `--check` fails when a program is looked up, more than 200 uniform calls are made, the block of the frame lies otherwise than WebGL
-says, or a material has a value of its own under a shared name; `node tests/perf/gfx.start.mjs [--throttle 4]` lists every long frame of the first twenty seconds with the programs made and the pictures sent in it. Unit: `core.frameblock`, `core.still`, `core.newcomers`.
+says, or a material has a value of its own under a shared name; `node tests/perf/gfx.start.mjs [--throttle 4]` lists every long frame of the first twenty seconds with the programs made and the pictures sent in it (processor time, not time by the clock: it must be repeated on a quiet machine before a frame over the limit is believed).
+Best of the runs of 25 December: at full speed no frame over 50 ms in the first twenty seconds on High (max 41 ms in the first second, then p95 12.6, max 25) and on Low (33, then p95 7.2, max 17); the only programs made after Play were those of a landmark on first sight, before it is shown. Slowed four times two frames
+after the first second passed 120 ms (184 and 258), at 1.8 and 2.3 s, with no program made and 8 ms of uploads in each: figures drawn by `characters.near` jobs, simulation and drawing together. Unit: `core.frameblock`, `core.still`, `core.newcomers`.
 
 `node tests/perf/pace.mjs` drives three minutes on a slowed processor with the keeper on and lists what it did and every frame over 250 ms; `tests/e2e/core.pace.mjs` is one minute of it.
 
@@ -512,18 +514,23 @@ new ShaderMaterial({
 - **What all programs share** is in one uniform block, sent once for each camera of a frame (`src/core/gfx/frameblock.js`, `gfx.block`): the matrices of the camera, fog, haze and cloud shade, exposure, the
   sun, the hemisphere light, the lamps of the pool and the cascades, and of `uniforms` all that is no texture. **You need not do anything**: declare and use the names as uniforms, as before. `shareFrame` takes the
   declarations out of every source (GLSL 3.00) before WebGL sees it, and three, which finds no uniform of that name, sets none. So **a name of `FIELDS` means the same in every shader**: `uTime`, `uNight`, `fogColor`, `viewMatrix`, `sunLights` … are the values of the
-  frame, whatever a material has under that name; call a value of your own differently. A new value that every program needs goes into `FIELDS` and `_fill`. The values are read when a camera is used (`block.use`), the last time before the scene is drawn: one written later counts in the next frame.
+  frame, whatever a material has under that name; call a value of your own differently. A material that does not is named in a console error at its first draw (`sharednames.js`). A new value that every program needs goes into `FIELDS` and `_fill`. The values are read when a camera is used (`block.use`), the last time before the scene is drawn: one written later counts in the next frame.
   Arrays that only your materials have are still sent for every material (three keeps no copy of arrays): keep them few, or put them into a texture.
   Measured with `gfx.frame.mjs` (a parked frame in town, draw calls muted, processor time of the main thread), before and now: High 297 and 92 uniform calls, 8.75 and 0 programs looked up, 7.5 and 2.3 ms, 111 and 38 kB of garbage, none of it from uploads any more; Medium 271 and
   84 calls; Low 84 and 49 calls, 1.5 and 1.1 ms. On a drive slowed four times `setProgram` is 1.3 % of the script time, where it was 27 %, and drawing takes 17 to 25 % less.
 - `still(root) → wake()`: nothing below this object moves; the matrix walk of every frame stops there. What is added below later, at any depth, is seen by itself in the next frame; after moving something below by hand call `wake()`. The scene and what lies
   directly in it work out their matrices only when moved: before, all matrices of all objects were multiplied anew in every frame. Set `matrixAutoUpdate = false` on what never moves, too.
-- **Casters** need no depth material: plain, instanced, skinned and batched ones each get a shared one (`casters.js`). An object with an `onBeforeShadow` of its own calls `super`'s, or sets `customDepthMaterial` itself; else three looks its program up anew in every frame. The same holds
+  **A matrix written by hand** (`matrixAutoUpdate = false` and `object.matrix.…`) is seen by itself only on what lies directly in the scene. Further down set `object.matrixWorldNeedsUpdate = true` after writing it, and after putting such an object below another parent: stock three gets there without, because it
+  multiplies everything in every frame. `updateMatrix()` sets the mark itself. What has its matrix worked out (the default) may be written, moved and hung anywhere without a thought.
+- **Casters** need no depth material: plain, instanced, skinned and batched ones each get a shared one (`casters.js`). An object with an `onBeforeShadow` of its own calls `super`'s, or sets `customDepthMaterial` itself; else three looks its program up anew in every frame. They are compiled with the side and the pictures that three gives them before a draw, which are part of a program's key. The same holds
   for one material on objects of two kinds (a mesh and a batch): make two. `node tests/perf/gfx.frame.mjs` names what is looked up; the number must be 0.
 - **Behind the loading screen** (`compile`): the programs of everything in the scene, hidden or not, and of its casters are compiled at once, in the driver's own time, then everything is drawn once into 16 × 16 pixels, because a program is
   finished, and a buffer or picture sent, only by a draw (not in tests). So put into the scene in `init` what the first minutes may show, if only hidden.
+  **In the middle of play** `compile(root = null)` compiles only what has no program yet, below `root` or in the whole scene, and draws nothing: hide the new things, await it, show them. The post chain has the programs of all tiers from the start; a system whose shaders differ from tier to tier
+  (the ground, the paving, the houses, the lights of the landmarks) has new ones made during a change of tier, in the driver's own time: seven from High to Medium, five back (`tests/e2e/core.tiers.mjs play`), no depth program among them and none asked for in the middle of a frame. (The first drawing after it still took 1 to 2 s in software: the first question put to WebGL about a program waits until the browser's own
+  drawing process has worked off everything before it. What a phone's makes of it has not been measured.)
 - **What comes later** (`newcomers.js`, not in tests): a mesh that is added with a material nobody has drawn is looked at once. If it needs a new program, that is made in the driver's own time, and the mesh, whose `layers` are empty until then, appears when it is ready, usually after a few
-  frames. A material of a known kind costs no wait. Not caught: a mesh whose geometry or material is set only after it was added; its first draw makes the program in the middle of the frame.
+  frames. A material of a known kind costs no wait. For 45 frames after `quality:change` the whole scene is looked at, so that a new material on a mesh that is there already waits in the same way. Not caught: a geometry or material that is set at another time after the mesh was added; its first draw makes the program in the middle of the frame.
 - `setRenderPipeline(fn | null)`, `sceneRT` (null on Low; a new object after a change of samples:
   re-read it on `gfx:resize` and `quality:change`), `renderScene()`.
 - `requestSceneRender({ camera, target, label, face, before, after })` — from `preRender`, every

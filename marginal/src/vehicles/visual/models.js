@@ -132,16 +132,16 @@ export function* buildModelSteps(id, level) {
     const v = p.position[i] - c[i % 3];
     p.position[i] = c[i % 3] + (Math.abs(v) < 0.04 ? v : v - Math.sign(v) * 0.018);
   }
+  const out = { skins: m.skins, bounds: m.bounds, main: m.index.length, glass: m.glass, split: m.split, layered: level !== 'mid', proxy: p.index.length };
+  for (const [key, Type] of [['position', Float32Array], ['normal', Int16Array], ['mat', Uint8Array], ['col', Uint8Array], ['extra', Float32Array], ['tags', Uint8Array], ['part', Uint16Array]]) {
+    yield;
+    const a = out[key] = new Type(m[key].length + p[key].length); a.set(m[key]); a.set(p[key], m[key].length);
+  }
   yield;
-  const join = (key, Type) => { const a = new Type(m[key].length + p[key].length); a.set(m[key]); a.set(p[key], m[key].length); return a; };
-  const index = new (total > 65535 ? Uint32Array : Uint16Array)(m.index.length + p.index.length);
+  const index = out.index = new (total > 65535 ? Uint32Array : Uint16Array)(m.index.length + p.index.length);
   index.set(m.index);
   for (let i = 0; i < p.index.length; i++) index[m.index.length + i] = p.index[i] + n;
-  return {
-    position: join('position', Float32Array), normal: join('normal', Int16Array), mat: join('mat', Uint8Array),
-    col: join('col', Uint8Array), extra: join('extra', Float32Array), tags: join('tags', Uint8Array), part: join('part', Uint16Array), skins: m.skins,
-    index, bounds: m.bounds, main: m.index.length, glass: m.glass, split: m.split, layered: level !== 'mid', proxy: p.index.length,
-  };
+  return out;
 }
 
 /** Only the shell of a type, for the tests: closed-surface and dimension checks. Null for the two-wheelers. */

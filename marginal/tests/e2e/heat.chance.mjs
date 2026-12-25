@@ -2,6 +2,7 @@
  * The police give him a chance (docs/systems/police.md, "Arrest"), by keys and by thumb on both phone layouts:
  *   order    level 1 on foot: he reads "Stop! Police!" with the time to choose and why; he stands, and it ends in a word
  *   bar      a hand on him: the bar fills; at half he runs, and it drains; a blow sends the officer reeling; he stands still: three seconds, then the slip
+ *   armed    a weapon in his hand before an officer: he reads how to end it, and puts it away
  *   wheel    boxed in at the wheel: the bar, six seconds; he drives off before it is full
  *   search   out of sight: what is left is counted down
  *   CHANCE=desk,pro-tall,iphone-wide   which; HEAT_TIER=low|high. Pictures: tests/out/heat/chance-*.png. SKIPPED without `data/`.
@@ -42,6 +43,13 @@ async function session(s, name) {
     if (touch) await touch.tap('[data-touch=attack]'); else { await page.mouse.down(); await game.step(3); await page.mouse.up(); } await game.step(8); const shoved = await holding(); const reel = await game.eval(() => window.__game.ctx.systems.police.officers.some((o) => o.reel > 0)); assert.ok(shoved < 0.25 && reel, JSON.stringify([shoved, reel])); await look('shove');
     await stage({ type: null }); await hand(); const t = await game.eval(async () => { let n = 0; await window.__t.go(9, () => { n += 2 / 60; return window.__t.heard('police:arrest').length > 0; }, 2); return n; }); assert.ok(t > 2.8 && t < 4.2, `${t} s until the arrest`); await game.step(70); await page.waitForTimeout(500); assert.equal(await game.eval(() => Boolean(document.querySelector('[data-hud=slip]'))), true);
     if (touch) await touch.tap('[data-hud=slip] button'); else await page.click('[data-hud=slip] button'); await game.step(40); await game.eval(async () => { await window.__t.free(); window.__game.step(20); });
+  });
+
+  await beat(name + ' armed', async () => {
+    await stage({ type: null }); await game.eval(() => { const g = window.__game; const T = window.__t; const S = g.ctx.systems; const p = T.at(13, 0.6); g.cmd['heat.set'](2, true); g.cmd['police.officer']('foot', p.x, p.z, T.h + 3.14); S.combat.give(S.player, 'pistol', 60); S.combat.select(S.player, 'pistol'); }); await game.step(20);
+    const v = await look('armed'); assert.equal(v.kind, 'armed', JSON.stringify(v)); console.log('  ', v.text, '|', v.why); const line = v.why;
+    if (touch) { await touch.tap('[data-arm=weapon]'); await game.step(2); await touch.tap('[data-pick=fists]'); } else await game.eval(() => { const S = window.__game.ctx.systems; S.combat.select(S.player, null); }); await game.step(20);
+    const w = await see(); assert.notEqual(w.kind, 'armed'); assert.notEqual(w.why, line); await game.eval(() => { window.__game.ctx.systems.combat.disarm(window.__game.ctx.systems.player, { all: true }); });
   });
 
   await beat(name + ' wheel', async () => {

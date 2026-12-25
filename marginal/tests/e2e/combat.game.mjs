@@ -17,6 +17,7 @@ import { MANIFEST } from '../../src/systems.manifest.js';
 import { WEAPONS } from '../../src/content/weapons.js';
 import { run } from './lib/browser.mjs';
 import { PHONES, runPhone } from './lib/phone.mjs';
+import { light } from './game.tools.mjs';
 
 try { await access(new URL('../../data/manifest.json', import.meta.url)); } catch { console.log('SKIPPED: no data/manifest.json'); process.exit(0); }
 const only = process.env.COMBAT_GAME?.split(','); const part = (name) => !only || only.includes(name);
@@ -51,8 +52,8 @@ const failed = []; const beat = async (name, fn) => { try { await fn(); console.
 const ROUNDS = 60; const band = (share, id, d, n) => { const [lo, hi] = WEAPONS[id].hits[d]; const one = 1 / n + 1e-9; assert.ok(share >= lo - one && share <= hi + one, `${id} at ${d} m: ${share.toFixed(3)} of ${n}, promised ${lo}…${hi}`); };
 const DESK = ['range', 'fists', 'guard', 'drive', 'tyre', 'people', 'gore', 'cost'];
 
-if (DESK.some(part)) await run({ task: 'combat.game', page: 'index', world: 'data', quality, manifest, viewport: { width: 960, height: 540 } }, async (session) => {
-  const { page, game, shot } = session; await open(session); await game.setTime(16);
+if (DESK.some(part)) await run({ task: 'combat.game', page: 'index', world: 'data', params: { roam: '1' }, quality, manifest, viewport: { width: 960, height: 540 } }, async (session) => {
+  const { page, game, shot } = session; await open(session); await light(session); await game.setTime(16);         // `light`: buttons as events made in the page, or a busy machine keeps them back for minutes
 
   if (part('range')) await beat('range', async () => {
     const rows = [];
@@ -134,7 +135,7 @@ if (DESK.some(part)) await run({ task: 'combat.game', page: 'index', world: 'dat
     await kill('full', 'shotgun', 'shinR'); await game.step(3); await game.render(); await shot('gore-burst'); await game.step(60); await game.render();
     let s = await game.cmd('combat.state'); assert.equal(s.blood.level, 'full'); assert.ok(s.blood.limbs === 1 && s.blood.marks > 0, JSON.stringify(s.blood)); await game.step(420); await game.render(); s = await game.cmd('combat.state'); assert.ok(s.blood.pools.length >= 1 && s.blood.pools[0].r > 0.2, JSON.stringify(s.blood)); await shot('gore-pool');
     // He walks through it: prints.
-    const prints = await game.eval(() => { const T = window.__c; const g = window.__game; const S = g.ctx.systems; const o = T.state().blood.pools[0]; const h = T.h; g.cmd['player.place'](o.x, o.z, h); g.step(4); const n = T.state().blood.marks; S.combat.select(S.player, null); g.cmd['player.look'](h, -0.35); g.ctx.input.press('KeyW'); g.step(80); g.ctx.input.release('KeyW'); return T.state().blood.marks - n; }); assert.ok(prints >= 4, `${prints} prints`); await game.eval(() => { const T = window.__c; window.__game.cmd['player.look'](T.h + Math.PI, -0.5); window.__game.step(30); }); await game.render(); await shot('gore-prints');
+    const prints = await game.eval(() => { const T = window.__c; const g = window.__game; const S = g.ctx.systems; const o = T.state().blood.pools[0]; const h = T.h; g.cmd['player.place'](o.x, o.z, h); g.step(4); const n = T.state().blood.marks; S.combat.select(S.player, null); g.cmd['player.look'](h, -0.35); g.ctx.input.press('KeyW'); g.step(120); g.ctx.input.release('KeyW'); return T.state().blood.marks - n; }); assert.ok(prints >= 4, `${prints} prints`); await game.eval(() => { const T = window.__c; window.__game.cmd['player.look'](T.h + Math.PI, -0.5); window.__game.step(30); }); await game.render(); await shot('gore-prints');
     await kill('reduced', 'shotgun', 'shinR'); await game.step(200); s = await game.cmd('combat.state'); assert.ok(s.blood.pools.length === 0 && s.blood.limbs === 0 && s.blood.marks > 0, JSON.stringify(s.blood));
     await kill('off', 'pistol', 'chest'); await game.step(3); s = await game.cmd('combat.state'); assert.ok(s.blood.marks === 0, JSON.stringify(s.blood)); await game.eval(() => { window.__game.ctx.systems.combat.setGore('full'); });
   });
@@ -149,10 +150,10 @@ if (DESK.some(part)) await run({ task: 'combat.game', page: 'index', world: 'dat
   });
 });
 
-if (part('phone')) for (const [name, phone] of [['tall', PHONES.pro.tall], ['wide', PHONES.pro.wide]]) await beat('phone ' + name, () => runPhone(phone, { task: 'combat.game', page: 'index', world: 'data', quality: 'low', manifest }, async (session) => {
+if (part('phone')) for (const [name, phone] of [['tall', PHONES.pro.tall], ['wide', PHONES.pro.wide]]) await beat('phone ' + name, () => runPhone(phone, { task: 'combat.game', page: 'index', world: 'data', params: { roam: '1' }, quality: 'low', manifest }, async (session) => {
   const { page, game, touch, shot } = session; await open(session); await game.setTime(17); await game.eval(async () => { const T = window.__c; await T.stage(); const { combat, player } = window.__game.ctx.systems; combat.give(player, 'pistol', 200); combat.give(player, 'shotgun', 40); window.near = T.dummy(12, 3); window.far = T.dummy(24, -5); }); await game.step(10);
   const shown = () => page.$$eval('#touch button', (l) => l.filter((e) => e.offsetParent !== null).map((e) => { const r = e.getBoundingClientRect(); return { id: e.dataset.arm ?? e.dataset.touch, x: r.x, y: r.y, w: r.width, h: r.height }; }).filter((e) => e.id));
-  await touch.tap('[data-arm=weapon]'); await game.step(30); assert.equal((await game.cmd('combat.state')).arm?.id, 'pistol', 'one tap draws');
+  await touch.tap('[data-arm=weapon]'); await game.step(2); assert.deepEqual(await page.$$eval('[data-pick]', (l) => l.map((e) => e.dataset.pick)), ['fists', 'pistol', 'shotgun'], 'the row of what he has'); await touch.tap('[data-pick=pistol]'); await game.step(30); assert.equal((await game.cmd('combat.state')).arm?.id, 'pistol', 'the second tap draws');
   const list = await shown(); for (const b of list) assert.ok(b.w >= 47.5 && b.h >= 47.5, `${b.id}: ${b.w} × ${b.h}`); for (const a of list) for (const b of list) if (a !== b && a.id < b.id) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.id} lies on ${b.id}`);
   assert.ok(list.some((b) => b.id === 'aim') && list.some((b) => b.id === 'attack')); await game.render(); await shot(`phone-${name}-drawn`);
   const thumb = await touch.down('[data-touch=attack]'); await game.step(70); let s = await game.cmd('combat.state'); assert.equal(s.lock?.kind, 'target', 'he is held'); let n = await game.eval(() => [window.near.hits, window.far.hits]); assert.ok(n[0] >= 1 && n[1] === 0, JSON.stringify(n)); await game.render(); await shot(`phone-${name}-fire`);

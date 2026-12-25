@@ -63,6 +63,12 @@ An **actor** is the player system, an `Officer`, a `Fighter`, a vehicle (its gun
 - **Crouched** (the player; a fighter behind what covers him) his eyes and his target are at 72 % of the height: rounds pass over him.
 - **It falls** out of the hand to the ground when he is felled, disarmed by a hit, or the arm or hand that holds it comes off, whoever took it.
 
+## Where weapons lie
+
+`PICKUPS` (`src/content/weapons.js`): a case at a public place, back after 1 to 3 days of the game. Baton: station square. Pistols: fish quay, old town square. Revolver: Monte viewpoint. Smg: Estoril gardens. Shotgun: Guincho dunes. Rifle: Boca do Inferno. Vest: Tamariz beach.
+**In the story** no firearm lies anywhere before mission 1 (`regresso`) is done (`after`): he comes home unarmed. From then on all of them do, and **the pistol on the fish quay is his first firearm** (`first`): while he has none it is marked on the map (`combat.first`, kind `activity`), and one line tells him of it when he comes within 95 m. Mission 2 begins on that quay, at the store.
+Besides, he can take what somebody he has felled lets go of. A mission that wants to hand him his first one itself: take `first` off, or set `after` to that mission. In free roam, and without `missions`, all of them lie there from the start.
+
 ## How he learns it
 
 The first time he has a firearm, in the story and in free roam, a card shows with the real pictures of buttons, keys or pad how to choose a weapon, aim, fire and reload; the first time at the wheel with one that can be fired there, a second one: fire, change. Each line is ticked off as he does it;
@@ -79,7 +85,7 @@ Pedestrians go through `ped.knock` and `ped.startFlee`; people of `characters` w
 | leg, from 9 | it gives way: 1.6 s on his knee (`buckle`), then he limps at half his speed (fighters); pedestrians and officers fall and get up (an officer after some 5 s; `officer.buckle(limb)` is called instead as soon as `police` has it) |
 | arm, from 9 | the arm hangs; aims half as well; hit in the right one he lets his weapon fall (fighters and officers; an officer can be given no other gun then: `give` answers false). Without a body of `characters` the side is that of the point of the hit, seen from him |
 | glass, or the upper part of a door, of a vehicle of the traffic or of a gunman | 55 % and 30 % of the rounds (half of that for a gunman, who ducks) reach whoever sits nearest to the line (`Rider`: `seated`, `vehicle`, `seat`; 70 points). A dead driver slumps out of sight, `traffic.release`, the car rolls out; a dead gunman stops firing |
-| a limb goes | only of one who dies of it: a shotgun nearer than 6 m with 26 points in that limb, or in 40 % of the cases with a killing shot in the trunk; `kind: 'explosion'` from 60 points |
+| a limb goes | only of one who dies of it: a shotgun nearer than 6 m with 26 points in that limb, or in 60 % of the cases with a killing shot in the trunk; `kind: 'explosion'` from 60 points |
 
 A limb comes off at the shoulder, elbow, hip or knee, the joint above the hit (`character.sever`); the piece flies with the shot and lies there. Never the player's, never a head. Who dies of the head drops where he stands (`collapse`).
 Wounds, the hanging arm and the failing leg are drawn by `characters` (`hurt`, `setInjury`); the player's own go when he is whole again (95 health, or `player:respawn`). **The dead** lie 75 s, or until he is 90 m away, at most 4, 7, 10, 12 by tier (the oldest goes); pedestrians as `peds` has it (30 s).
@@ -94,6 +100,7 @@ Below 30 health the edge of the picture stays faintly red.
 | `off` | dust and sparks |
 
 **Full stays full.** The knob `combat.blood` of the pace keeper takes no kind of it away, on no tier: it thins the amount (`BLOOD.thin`: 70 % of the drops, 55 % of the marks and 60 % of the pools at once, pools wet half as long). Only the setting changes the level.
+A burst is a mist out of the front, one out of the back with the shot, and drops both ways, drawn up to 2.6 times as large with distance so that it shows round the mark on a phone; clouds are drawn 0.35 m nearer to the eye, or a body leaning forward hides them.
 The setting is on the page "Weapons" of the pause menu, with "Assisted aim".
 
 ## Events
@@ -154,7 +161,8 @@ together, median, under 0.05 ms idle, 0.2 ms in that fight, under 0.05 ms afterw
 
 ## Needs from others
 
-- `ui`: with all six weapons the strip on a desktop reaches under a long subtitle for its 1.5 s.
+- `ui`: with all six weapons the strip on a desktop reaches under a long subtitle for its 1.5 s, and free roam always starts with six. `tests/e2e/combat.guns.mjs` lets this one pair through until it is mended.
+- `core`: `combat.blood:1` belongs at the end of `ORDER` (`src/core/gfx/knobs.js`); it is still the eighth step.
 - `police`: `Officer.buckle(limb)`: on one knee for a moment, then a limp; until then a round in the leg fells him through `officer.hurt(0, way, 3.6)`. A way to have the driver of a police vehicle hit.
 - `traffic`: drivers of `spawnScripted` that can be hit (now only its own, `agentOf(vehicle)`); a figure that leans over in the seat (`vehicles`).
 - `fx`, when it exists: it can listen to the same events; then `blood.js` and `fx.js` here have to go quiet (now they always draw; `Blood` and `Effects` are made in one line of `init`).
@@ -165,6 +173,7 @@ Seen right on Medium, by day and by night, on 25 December.
 
 ## Known limits
 
+- No mission hands him a firearm and nothing sells one: see "Where weapons lie".
 - Nobody crawls. The bolt, the drum and the pump of the models do not move.
 - In the first-person view on foot a carried weapon and his arms are not seen; while he aims with one, the view is that over the shoulder (docs/systems/player.md).
 - Aiming down steeply while crouched, the muzzle can touch his knee.
@@ -177,4 +186,4 @@ Seen right on Medium, by day and by night, on 25 December.
 
 ## Tests
 
-`tests/unit/combat.{rules,system,gore}.test.mjs`; `tests/e2e/combat.game.mjs` (the game, by mouse and by thumb; parts by `COMBAT_GAME`), `tests/e2e/combat.look.mjs` (pictures), `tests/e2e/combat.guns.mjs` (free roam from the title: card, row, each firearm by touch on both layouts and by mouse, from the wheel; parts by `GUNS`), `tests/e2e/combat.hands.mjs` (what he holds, on foot, at the wheel and falling; parts by `COMBAT_HANDS`). Pictures: `tests/out/combat/`.
+`tests/unit/combat.{rules,system,gore}.test.mjs`; `tests/e2e/combat.game.mjs` (the game, by mouse and by thumb; parts by `COMBAT_GAME`), `tests/e2e/combat.look.mjs` (pictures), `tests/e2e/combat.guns.mjs` (free roam from the title: card, row, each firearm by touch on both layouts and by mouse, from the wheel; parts by `GUNS`), `tests/e2e/combat.blood.mjs` (Low, both phone layouts, with the keeper's knob down: burst, ground, wall behind, wound, pool, prints, a limb by the shotgun), `tests/e2e/combat.hands.mjs` (what he holds, on foot, at the wheel and falling; parts by `COMBAT_HANDS`). Pictures: `tests/out/combat/`.

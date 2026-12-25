@@ -118,7 +118,15 @@ export function* buildCar(b, entry, design, level) {
   const pillar = design.pillar === 'black' ? S.gloss : S.paint;
   const bedStyle = design.bed ? style({ mat: MAT.trim, color: 0x202123 }) : style({ mat: MAT.interior, color: design.interior ?? 0x2a2a2c });
 
-  yield* shell.buildSteps(b, level === 'proxy' ? 'mid' : level, (row, n0, n1, y, cav) => {
+  if (level !== 'far' && level !== 'proxy' && !design.bus && design.doors[0]) design = { ...design, doors: design.doors.map((d, i) => (i ? d : { ...d, n0: shell.snap(level, d.n0), n1: shell.snap(level, d.n1) })) };
+  const door = level === 'far' || level === 'proxy' || design.bus ? null : design.doors[0]; const sill = door && Math.max(shell.section(door.n0).yb + 0.07, shell.section(door.n1).yb + 0.07, design.clad ? design.clad - 0.04 : 0);
+  /** Does a cell of the shell belong to a front door? Its skin from the sill to the belt, and the window, with its frame where the door has one. */
+  const ofDoor = (row, n, y) => door && within(n, [door.n0, door.n1]) && (row === 'side' ? y > sill : row === 'ledge' || row === 'seal' || row === 'glass' || (row === 'frame' && door.frame));
+  yield* shell.buildSteps(b, level === 'proxy' ? 'mid' : level, (row, n0, n1, y, cav, side) => {
+    const s = skinOf(row, n0, n1, y, cav);
+    return !cav && ofDoor(row, (n0 + n1) / 2, y) ? tagged(s, side < 0 ? TAG.doorL : TAG.doorR) : s;
+  });
+  function skinOf(row, n0, n1, y, cav) {
     const n = (n0 + n1) / 2;
     if (cav) return row === 'floor' || row === 'well' || row === 'lip' ? S.under : row === 'side' ? (y < (design.clad ?? 0) ? S.trim : S.paint) : row === 'ledge' ? S.paint : bedStyle;
     switch (row) {
@@ -141,7 +149,7 @@ export function* buildCar(b, entry, design, level) {
         return within(n, cabin) ? roofPaint : S.paint;
       default: return S.paint;
     }
-  });
+  }
 
   yield* wheels(b, entry, design, level);
   if (level === 'proxy') return;
@@ -156,6 +164,7 @@ export function* buildCar(b, entry, design, level) {
   yield* bumpers(b, shell, design, S, F, R, near, hero);
   yield;
   arches(b, shell, design, S, near, hero);
+  if (door) doorway(b, shell, S, door, sill, near);
   yield;
   yield* gaps(b, shell, design, S, { side, top, F, R }, near, hero);
   yield;
@@ -351,10 +360,27 @@ function* bumpers(b, shell, design, S, F, R, near, hero) {
   if (design.rearMesh) patch(b, R, rect(-0.72, 0.6, 0.72, 0.71), S.grille, { nu: 8, nv: 1, ...laid(0.006 + lift) });
 }
 
+/** What one sees when a front door stands open: the door has a card on its inner side and a thickness, the body a frame round the hole. Shut, none of it shows. */
+function doorway(b, shell, S, door, sill, near) {
+  const { n0, n1 } = door; const deep = 0.075; const rows = near ? 2 : 1; const cols = near ? 2 : 1; const top = (n) => shell.section(n).ys - 0.015;
+  b.both(() => {
+    const tag = b.flip ? TAG.doorL : TAG.doorR; const card = tagged(S.inner, tag); const rim = tagged(S.paint, tag);
+    const at = (n, t, off) => { const y = sill + (top(n) - sill) * t; return [shell.sideX(n, y) - off, y, n + shell.z0]; };
+    const e = 0.012; const k = b.chunk(40); const n = (i, d = 0) => n0 + d + ((n1 - n0 - 2 * d) * i) / cols;
+    k.grid(cols, rows, (i, j) => at(n(i, e), j / rows, deep), card);                  // seen from inside
+    for (const [m, turn] of near ? [[n0 + e, 1], [n1 - e, 0]] : [[n1 - e, 0]]) k.grid(1, rows, (i, j) => at(m, j / rows, (turn ? i : 1 - i) ? deep : 0.002), rim);
+    k.grid(cols, 1, (i, j) => at(n(i, e), 0, j ? deep : 0.002), rim); if (near) k.grid(cols, 1, (i, j) => at(n(i, e), 1, j ? 0.002 : deep), card);
+    const h = b.chunk(40);                                                          // the body: both posts and the sill, a hand deep
+    for (const [m, turn] of near ? [[n0 - 0.001, 0], [n1 + 0.001, 1]] : [[n1 + 0.001, 1]]) h.grid(1, rows, (i, j) => at(m, j / rows, (turn ? i : 1 - i) ? 0.13 : 0.003), S.paint);
+    h.grid(cols, 1, (i, j) => at(n(i), 0, j ? 0.17 : 0.003), S.paint);
+    if (!near) h.grid(1, 1, (i, j) => at(i ? n1 : n0, j, 0.17), S.under);             // there is no inside at this distance: dark
+  });
+}
+
 /** Lips round the wheel openings: they give the edge of the arch its thickness. */
 function arches(b, shell, design, S, near, hero) {
   const f = design.flare;
-  const seg = hero ? 36 : near ? 18 : 8;
+  const seg = hero ? 30 : near ? 13 : 8;
   const cy = shell.dims.wheelRadius;
   const s = f.black ? S.trim : S.paint;
   b.both(() => {
@@ -384,7 +410,7 @@ function* gaps(b, shell, design, S, { side, top, F, R }, near, hero) {
   const w = near ? 0.0075 : 0.011;
   const o = { off: near ? 0 : 0.014, step: hero ? 0.06 : near ? 0.11 : 0.3, drape: near ? 0.004 : 0 };
   // The shader draws the line inside a wider band, so that it stays smooth when it is thinner than a pixel.
-  const line = (surface, pts, width = w, more = 0) => ribbon(b, surface, pts, width * 3, { ...S.seam, shade: Math.round(width * 10000) }, { ...o, off: near ? 0 : o.off + more });
+  const line = (surface, pts, width = w, more = 0, tag = 0) => ribbon(b, surface, pts, width * 3, { ...S.seam, shade: Math.round(width * 10000), tag }, { ...o, off: near ? 0 : o.off + more });
   const fine = (pts) => {                                     // resample, then keep clear of the arches
     const out = [];
     for (let i = 0; i + 1 < pts.length; i++) {
@@ -400,17 +426,18 @@ function* gaps(b, shell, design, S, { side, top, F, R }, near, hero) {
   yield* both(b, function* flanks() {
     for (const d of design.doors) {
       yield;
-      line(side, fine([[d.n0, belt(d.n0)], [d.n0, low(d.n0)], [d.n1, low(d.n1)], [d.n1, belt(d.n1)]]));
+      const tag = d === design.doors[0] ? (b.flip ? TAG.doorL : TAG.doorR) : 0;      // the front one opens
+      line(side, fine([[d.n0, belt(d.n0)], [d.n0, low(d.n0)], [d.n1, low(d.n1)], [d.n1, belt(d.n1)]]), w, 0, tag);
       const [y0, y1] = [shell.section(d.n1).ys - 0.13, 0.032];
-      const s = design.chromeLine ? S.chrome : design.clad ? S.trim : S.paint;
+      const s = tagged(design.chromeLine ? S.chrome : design.clad ? S.trim : S.paint, tag);
       if (near) {                                             // a bow in front of its dark recess, and the lock
         const m = d.n1 - 0.145; const y = y0 + y1 / 2;
-        patch(b, side, rect(m - 0.075, y - 0.03, m + 0.06, y + 0.026), S.gloss, { nu: hero ? 8 : 5, nv: hero ? 4 : 2, off: 0.0022, round: 0.7 });
+        patch(b, side, rect(m - 0.075, y - 0.03, m + 0.06, y + 0.026), tagged(S.gloss, tag), { nu: hero ? 8 : 5, nv: hero ? 4 : 2, off: 0.0022, round: 0.7 });
         const [x, , z] = side.at(m, y, 0.03);
-        pod(b, [x, y, z], [0.013, 0.015, 0.108], hero ? 14 : 6, hero ? 10 : 4, s, { k: 0.55, map: ([px, py, pz]) => [px - (pz / 0.108) ** 2 * 0.016, py, pz] });
+        pod(b, [x, y, z], [0.013, 0.015, 0.108], hero ? 14 : 5, hero ? 10 : 3, s, { k: 0.55, map: ([px, py, pz]) => [px - (pz / 0.108) ** 2 * 0.016, py, pz] });
         for (const e of [-0.1, 0.1]) { const [ex, , ez] = side.at(m + e, y, 0.006); box(b, [ex, y, ez], [0.03, 0.022, 0.026], hero ? 0.005 : 0, s); }
       } else patch(b, side, rect(d.n1 - 0.24, y0, d.n1 - 0.05, y0 + y1), s, { nu: 1, nv: 1, off: 0.03, skirt: 0.032, crease: 50 });
-      if (near && d.frame && d.n1 < (design.backlight ?? [9])[0]) line(side, [[d.n1, belt(d.n1) + 0.03], [d.n1, roofLine(d.n1)]], 0.006);
+      if (near && d.frame && d.n1 < (design.backlight ?? [9])[0]) line(side, [[d.n1, belt(d.n1) + 0.03], [d.n1, roofLine(d.n1)]], 0.006, 0, tag);
     }
     yield;
     if (design.slide && !b.flip) {                            // sliding door on the kerb side, with its rail
@@ -485,7 +512,8 @@ function* extras(b, shell, design, S, { side, top, F, R }, near, hero) {
   const L = shell.length;
   if (design.chromeLine && design.windows?.length) {
     const [a, c] = [design.windows[0][0], design.windows[design.windows.length - 1][1]];
-    b.both(() => ribbon(b, side, [[a, shell.section(a).ys + 0.012], [(a + c) / 2, shell.section((a + c) / 2).ys + 0.012], [c, shell.section(c).ys + 0.012]], 0.012, S.chrome, { off: near ? 0 : 0.014, step: near ? 0.25 : 0.4, drape: near ? 0.003 : 0 }));
+    const m = design.doors[0]?.n1 ?? a;                       // the part along the front door goes with it
+    b.both(() => { for (const [from, to, tag] of [[a, m, b.flip ? TAG.doorL : TAG.doorR], [m, c, 0]]) if (to > from) ribbon(b, side, [[from, shell.section(from).ys + 0.012], [(from + to) / 2, shell.section((from + to) / 2).ys + 0.012], [to, shell.section(to).ys + 0.012]], 0.012, tagged(S.chrome, tag), { off: near ? 0 : 0.014, step: near ? 0.25 : 0.4, drape: near ? 0.003 : 0 }); });
   }
   if (design.rails) {
     const { n0, n1, h } = design.rails;
@@ -620,21 +648,22 @@ function cockpit(b, shell, design, S, near) {
 
 function mirrors(b, shell, design, S, near, hero) {
   const m = design.mirror;
-  const s = m.color === 'paint' ? S.paint : m.color === 'chrome' ? S.chrome : S.trim;
+  const door = design.doors[0]; const on = (st) => (door && !design.bus && m.n > door.n0 - 0.02 && m.n < door.n1 ? tagged(st, b.flip ? TAG.doorL : TAG.doorR) : st);
+  const paint = m.color === 'paint' ? S.paint : m.color === 'chrome' ? S.chrome : S.trim;
   const y = m.y ?? shell.section(m.n).ys + m.size[1] * 0.55 + 0.02;
   const x0 = shell.sideX(m.n, y);
   const z = m.n + shell.z0;
   b.both(() => {
     const x = x0 + (m.out ?? 0.05) + m.size[0] / 2;
-    const face = style({ mat: MAT.chrome, color: 0x9aa7b0 });
+    const s = on(paint); const face = on(style({ mat: MAT.chrome, color: 0x9aa7b0 }));
     const [w, h, l] = m.size;
     if (near) {                                               // a rounded shell, cut open at the back, with the glass inside a dark edge
       const flat = 0.5;
       const r = [w / 2, h / 2, l * 0.72];
       const at = [x, y, z + l * 0.14];
-      pod(b, at, r, hero ? 24 : 10, hero ? 14 : 6, s, { k: 0.62, cut: flat, taper: 0.04 });
-      for (const [f, dz, st, q] of [[0.93, 0.0015, S.gloss, 0.62], [0.84, 0.003, face, 0.62]]) {
-        const k = b.chunk(80); const n = hero ? 24 : 10;
+      pod(b, at, r, hero ? 24 : 9, hero ? 14 : 5, s, { k: 0.62, cut: flat, taper: 0.04 });
+      for (const [f, dz, st, q] of [[0.93, 0.0015, on(S.gloss), 0.62], [0.84, 0.003, face, 0.62]]) {
+        const k = b.chunk(80); const n = hero ? 24 : 9;
         const c = k.v(at[0], at[1], at[2] + r[2] * flat + dz);
         const ring = Array.from({ length: n }, (_, i) => { const t = (i / n) * Math.PI * 2; const e = (v) => Math.sign(v) * Math.abs(v) ** q; return k.v(at[0] + e(Math.cos(t)) * r[0] * f, at[1] + e(Math.sin(t)) * r[1] * f, at[2] + r[2] * flat + dz); });
         for (let i = 0; i < n; i++) k.tri(c, ring[i], ring[(i + 1) % n], st);
@@ -643,8 +672,8 @@ function mirrors(b, shell, design, S, near, hero) {
       box(b, [x, y, z], m.size, 0, s, { taper: [0.92, 0.9] });
       box(b, [x, y, z + l / 2 + 0.001], [w * 0.84, h * 0.78, 0.006], 0, face);
     }
-    if (m.stalk) tube(b, [[x0 - 0.03, y - 0.13, z], [x, y - 0.04, z]], 0.009, near ? 6 : 3, S.chrome);
-    else box(b, [x0 + (m.out ?? 0.05) / 2, y - m.size[1] * 0.3, z - 0.01], [(m.out ?? 0.05) + 0.08, 0.035, 0.06], 0, S.trim);
+    if (m.stalk) tube(b, [[x0 - 0.03, y - 0.13, z], [x, y - 0.04, z]], 0.009, near ? 6 : 3, on(S.chrome));
+    else box(b, [x0 + (m.out ?? 0.05) / 2, y - m.size[1] * 0.3, z - 0.01], [(m.out ?? 0.05) + 0.08, 0.035, 0.06], 0, on(S.trim));
   });
 }
 

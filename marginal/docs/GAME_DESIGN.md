@@ -35,7 +35,7 @@ Tone: sun, salt, dry humour, small-town loyalties. A crime caper (see the amendm
 | **Íris Valadão** | runs the night races on the Marginal with her crew, *a Linha*. Rival, then ally. |
 | **Vasco Quintela** | developer, antagonist. Charming in public, patient, ruthless. Lives in a modern walled compound in the Quinta da Marinha area. |
 | **Hélder "Caixão" Caixeiro** | Quintela's driver and enforcer, former rally co-driver. Recurring chase opponent. |
-| **Inspetora Salomé Rocha** | detective who wants Quintela and is happy to use Tico to get him. |
+| **Inspetora Teodora Rocha** | detective who wants Quintela and is happy to use Tico to get him. |
 | **Dona Amélia** | elderly neighbour being squeezed out of her home; her thread is the heart of chapter 3. |
 
 Quintela's company and every other organisation in the story are invented. No real
@@ -796,14 +796,14 @@ anything they did not do. Real history is told only as history (C5).
 
 | in the game (invented) | role | the history it echoes |
 |---|---|---|
-| **Dr. Bernardo "o Notas" Salvaterra** | Quintela's private banker. His *Casa Bancária Salvaterra* makes the land deals legal with documents that are genuine, issued on a forged authority. Soft-spoken, collects old banknotes. | The banknote affair of 1925: real notes printed for a forged contract, and a bank founded to spend them. |
+| **Dr. Bernardo "o Notas" Montemor** | Quintela's private banker. From two rented rooms above the square he makes the land deals legal with documents that are genuine, issued on a forged authority. Soft-spoken, collects old banknotes. | The banknote affair of 1925: real notes printed for a forged contract, and a bank founded to spend them. |
 | **Íris Valadão** and *a Linha* | The night racers also "tax" the big villas and quietly pay the fishermen's quarter's debts. | The nineteenth-century bandit of the north remembered as robbing the rich to give to the poor. |
 | **Hélder "Caixão" Caixeiro** | Quintela's enforcer. His men wait for couriers where the road passes under the motorway viaduct. | The robber who waylaid travellers on Lisbon's aqueduct in the 1830s. |
 | **Nigel "o Inglês" Ashdown** | Keeps his grandfather's wartime ledger of who paid whom on this coast, and half believes in the gold it mentions. | Wartime Estoril: neutral ground where agents of both sides and exiled royalty shared the same hotels and gaming rooms, and wolfram money passed through. |
 | **Dona Fortunata "a Madrinha"** | Keeps the old town's savings in biscuit tins and lends at friendly interest. An ally with her own books. | The informal "people's bankers" of the 1980s. |
 
-Missions 7 and 11 turn on Salvaterra's papers; mission 9's courier carries the tins;
-the ledger of mission 12 is Ashdown's grandfather's as well as Quintela's. Salvaterra is
+Missions 7 and 11 turn on Montemor's papers; mission 9's courier carries the tins;
+the ledger of mission 12 is Ashdown's grandfather's as well as Quintela's. Montemor is
 met in mission 3 (he owns the classic convertible) and Dona Fortunata in mission 2 (she
 is one of the cooks' creditors, waiting at the square).
 
@@ -842,7 +842,7 @@ no plaque stands on private ground. Reading all eight unlocks a postcard set.
   the coast's public places (Tico and the van on the fish quay at dawn; Tia Graça at the
   kiosk at noon; Bia under a car in the yard; Nigel on the pontoon at dusk; Íris and her
   car on the Marginal at night under coral and teal signs; Inspetora Rocha by a patrol
-  car at the station; Caixão under the viaduct; Dona Fortunata at her window; Salvaterra
+  car at the station; Caixão under the viaduct; Dona Fortunata at her window; Montemor
   with the convertible on the Estoril gardens; Quintela above the bay). Flat colour
   planes with a second tone of shadow and a rim of light, bold shapes, readable at phone
   size; the palette runs from dawn through noon to a neon night. Each has a caption
@@ -866,7 +866,7 @@ in vehicles (and on the pause menu's music page); on foot the town is heard.
 
 | station | idiom |
 |---|---|
-| **Marginal 98** | sunset synth-pop: arpeggios, gated drums, warm pads |
+| **Contramaré FM** | sunset synth-pop: arpeggios, gated drums, warm pads |
 | **Fado Elétrico** | twelve-string plucked figures in minor keys over a modern beat |
 | **Baía Lounge** | bossa and soft jazz: nylon guitar, brushed kit, vibraphone |
 | **Linha Noite** | house and techno for the night races |
@@ -962,9 +962,10 @@ New game asks who he is.
 - **Tiago "Tico" Maré**, as in section 3: the story from below.
 - **The Inspector**: an invented inspector of the Polícia Judiciária on this coast, good
   at the work and for sale. He begins with a service pistol, an unmarked car with a blue
-  light for the dashboard, and the powers of C11 turned round: he can stop, question,
-  search, fine and arrest, and he can look away for a price. In place of the alert level
-  he carries **suspicion**: what colleagues, witnesses and the honest Inspetora Salomé
+  light for the dashboard, a badge he can show, and the powers of C11 turned round: he
+  can stop, question, search, fine and arrest, and he can look away for a price, or
+  worse (C18). In place of the alert level
+  he carries **suspicion**: what colleagues, witnesses and the honest Inspetora Teodora
   Rocha notice. Money and standing pull against each other, and his choices are kept.
 The two stories are the same weeks in the same town and cross each other: a chase one
 flees is the chase the other leads. Each lead has a first chapter of three missions
@@ -1047,3 +1048,48 @@ fishermen's sea). Real phenomena, places and customs may be named. Real people, 
 cases, clubs, banks and firms never are (C4, C16).
 **Order of work:** the first part (the 1980s) for both leads comes first, three missions
 each, with its dressing; then the parts in order.
+
+### C18. People answer
+The owner's words: "The PJ cop we can play as should also be able to show his badge etc.
+I want this game to foster interaction between people. We can pull people over and
+decide to be straight or really [bent] plant drugs do everything."
+**One button, anyone.** Near any person, and at any driver's window, one button opens a
+small card of what can be done with this person now, by who the player is and what he
+holds. As anyone: greet, ask (the way, the time, what happened here, who runs what),
+pay, hire (a lift, a lookout, a pair of hands), calm, apologise, threaten. As the
+inspector also: show the badge, ask for papers, question, search (the person, a bag, a
+vehicle, its boot), seize, fine, arrest, let go; and the other way: take money, ask a
+favour for looking away, tip somebody off, turn somebody into an informant, put
+something from his own pocket into theirs and find it, and write the report true or
+false. He can pull any driver over with the blue light (C11 turned round).
+**People answer as who they are.** Temper, trade, what they know, what they remember
+of him and who is watching decide whether they comply, argue, lie, pay, inform, run,
+call for help, fight, or (from the 2010s) film it. What is seen is remembered and
+travels: a name in each quarter and with each crowd (the fishermen, the night, the
+builders, the force), which opens and closes doors, prices, help and ambushes.
+**Straight or bent is his to choose, every time.** The game never forces either. Straight
+work builds standing and cases that hold. Bent work pays and ties him to everyone who
+knows. A planted find makes an arrest stick and can come back through the person, a
+lawyer, or an honest colleague. Suspicion (C12) grows with witnesses, with papers that
+do not add up, with complaints and with colleagues' tempers.
+**Limits.** Nobody under age appears. Nothing sexual. No choice or reaction is keyed to
+a person's colour, origin or faith. Cruelty for its own sake is never rewarded: it
+costs standing, raises suspicion and is remembered.
+
+### C19. The story bible
+`docs/STORY.md` (written 25 December by a panel: three proposals, two judges, one bible,
+an independent reader, a mend) is the later word on the story: **O Mar Não Passa
+Recibo / The Sea Gives No Receipts**, a saga in five tides (I Preia-Mar, 12 June 1987
+to 13 June 1989; II Nortada, 1996 to 1999; III Ressaca, 2002 to 2008; IV Nevoeiro,
+2011 to 2016; V Baixa-Mar, now: the missions already built). Three people are played:
+**José "Zé" Maré** from the street in parts I to IV, his son **Tico** in part V as
+built, and **Custódio "Lápis" Rocha** with the badge in all five: Zé's friend from
+childhood, Tico's godfather, and the father of Inspetora Teodora Rocha. Section 4 of
+the bible holds the six missions of the 1980s as sheets (`vespera`, `latas`,
+`nevoeiro` for the street; `farol`, `valores`, `auto` for the badge), three nights each
+played from both sides; section 5 what the town wears in 1987; section 6 the rules of
+the badge (suspicion as five eyes, standing, the powers of C11 and C18 and their
+price); section 7.5 the few things the built game changes (three names that echoed
+real ones, one line, nine ages, two voices); section 9 what each system still owes
+the story. Where the bible and sections 2 to 4 of this document differ, the bible wins.
+The planner accepted its lead structure (three people, one hand-on at the end).

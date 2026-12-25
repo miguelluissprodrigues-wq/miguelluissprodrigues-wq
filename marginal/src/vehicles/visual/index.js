@@ -18,6 +18,7 @@ import { encodePlate } from './atlas.js';
 import { boundsOf } from './bounds.js';
 import { applyDent, dentRadius, dropPart, hangBumper, lampFails } from './damage.js';
 import { HERO, Motion, VEHICLE_KNOBS, beamOf, chooseLevel, disposeLibrary, dress, gloomOf, groundOf, hasOverlay, instanceBuffer, libraryOf, makeMeshes, releaseGeometry, wrapGeometry } from './library.js';
+import { Doors, hingesOf } from './doors.js';
 import { packPair, packSteer, packThree } from './material.js';
 import { TAG } from './mesh.js';
 import { LEVELS, entryOf, modelName } from './models.js';
@@ -150,11 +151,26 @@ class VehicleVisual {
   _show() {
     this._mesh.geometry = this._glass.geometry = this._geometry(this._drawn);
     dress(this._lib, this._mesh, this._glass, this._drawn === HERO);
+    this._doors?.refresh();
     this._showGlass();
   }
 
   _showGlass() {
     this._glass.visible = this._mesh.visible && hasOverlay(this._mesh.geometry.userData);
+    this._doors?.show(this._mesh.visible);
+  }
+
+  /** Sides on which it has a front door that opens: `[-1, 1]`, or none (two wheels, the bus, the three-wheeler). */
+  get doors() { return hingesOf(this.model) ? [-1, 1] : []; }
+
+  /**
+   * Open a front door, or shut it. Nothing moves by itself: call it every frame of the movement.
+   * @param {-1|1} side left or right @param {number} amount 0 shut … 1 wide open (62°)
+   * @returns {boolean} whether there is such a door
+   */
+  setDoor(side, amount) {
+    if (!this._doors) { if (!(amount > 0)) return this.doors.includes(side); this._doors = new Doors(this); }
+    const had = this._doors.set(side, amount); this._showGlass(); return had;
   }
 
   /** Contact shadow and blur of the wheels; the lamps that burn by day. */
@@ -294,7 +310,7 @@ class VehicleVisual {
       this._own[level] = undefined;
       releaseGeometry(g, model, this._data);                  // frees the deformed copies
       const fresh = this._geometries[level] = wrapGeometry(model, this._data);
-      if (this._mesh?.geometry === g) this._mesh.geometry = this._glass.geometry = fresh;
+      if (this._mesh && (this._mesh.geometry === g || this._doors?.of === g)) { this._mesh.geometry = this._glass.geometry = fresh; this._doors?.refresh(); }
       return;
     }
     if (own && own.shape === this._shape && own.dent === this._dentCount && (own.settled || !(model.settling || own.local !== own.used))) return;
@@ -339,9 +355,9 @@ class VehicleVisual {
     settled.ask(model);
   }
 
-  /** @param {number} mask bit i shows the dummy on seat i */
+  /** @param {number} mask bit i shows the dummy on seat i; bit 16: the one on seat 0 lies over the wheel */
   setOccupants(mask) {
-    const v = mask & 0xffff;
+    const v = mask & 0x1ffff;
     if (this._a[9] === v) return;
     this._a[9] = v;
     this._data.buffer.needsUpdate = true;
@@ -356,7 +372,7 @@ class VehicleVisual {
     this._lib.handover(k);
     this._mesh.visible = distance < k.box;
     this._motion.update(this.ctx.time.now);
-    const drawn = k.hero && this._lib.claimHero(this, distance, k.hero) ? HERO : chooseLevel(k, distance, this.level, this._lib.low);
+    const drawn = k.hero && this._single() && this._lib.claimHero(this, distance, k.hero) ? HERO : chooseLevel(k, distance, this.level, this._lib.low);
     if (drawn === HERO && k.cube && this.object3D.parent) this._lib.street.follow(this, this.object3D);
     const level = this.level = drawn === HERO ? 0 : drawn;
     const changed = drawn !== this._drawn;
@@ -373,6 +389,12 @@ class VehicleVisual {
     if (this._shed && !this._shed.alive) this._shed = null;
     this._track();
   }
+
+  /**
+   * May it have the finest model and the mirror of its street? On a phone only the one that is driven: on foot every car he walked past was built
+   * anew in the finest detail, most of a second of work each.
+   */
+  _single() { const { config, systems } = this.ctx; return this.followed || !config.phone || !systems?.player; }
 
   /** How fast it goes, for what falls off. */
   _track() {
@@ -393,6 +415,7 @@ class VehicleVisual {
   setLivery(livery) {
     const name = modelName(this.type, livery);
     if (name === this.model) return;
+    this._doors?._clear();
     this._geometries.forEach((g, level) => { if (g) releaseGeometry(g, this._lib.model(this.model, level), this._data); });
     this._geometries.length = this._own.length = 0;
     this.model = name;
@@ -431,7 +454,7 @@ class VehicleVisual {
       // well above the lamps: asphalt sends light back to the driver, a matt surface lit that flat stays black.
       scratch.p.set((right - left) * d.width * 0.36, 1.9, -(d.wheelbase / 2 + d.overhangF) + 1).applyMatrix4(o.matrixWorld);
       scratch.d.set(0, -0.095, -1).transformDirection(o.matrixWorld);
-      SPOT.intensity = 120 * (left + right) * l.head * night;
+      SPOT.intensity = this._lib.glare.ask(120 * (left + right) * l.head * night, this.followed, this.ctx.time);
       this._spot.set(SPOT);
     }
     if (point) {
@@ -445,6 +468,7 @@ class VehicleVisual {
 
   /** Free the vehicle's own buffers and lamps. Remove `object3D` from the scene yourself. */
   dispose() {
+    this._doors?.dispose();
     this._lib.releaseHero(this);
     this._shed?.dispose();
     this._spot?.release();

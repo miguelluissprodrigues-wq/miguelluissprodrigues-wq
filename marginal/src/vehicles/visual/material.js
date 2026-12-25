@@ -21,7 +21,7 @@ export const STRIDE = 24;
 export const SLOT = {
   iPaint: 0,    // linear colour, finish and dirt (packPaint)
   iLampA: 4,    // head, daytime and fog lamps (packThree), tail, brake, reverse
-  iLampB: 8,    // indicators (packPair), seats taken (bit mask), siren and steady beacons (packPair), damage
+  iLampB: 8,    // indicators (packPair), seats taken (bit mask; bit 16: the driver lies over the wheel), siren and steady beacons (packPair), damage
   iPose: 12,    // steer of the front wheels (packSteer), spin of wheels 1…3
   iTravel: 16,  // suspension of wheels 1…4
   iMisc: 20,    // plate, seed, contact shadow + wheel blur (packPair), spin of wheel 4
@@ -91,6 +91,13 @@ vec3 vehTurn(vec3 p) {
 vec3 vehPlace(vec3 p) {
   float m = aMat.z;
   if (aMat.w > 0.5 && mod(floor(iLampB.y / exp2(aMat.w - 1.0)), 2.0) < 0.5) return vec3(0.0, 0.5, 0.0);
+  if (aMat.w > 0.5 && aMat.w < 1.5 && iLampB.y > 65535.5) {   // aExtra of a figure: its hip. It sinks forward and to the door, the hands fall from the wheel
+    vec3 q = p - aExtra; float bend = smoothstep(0.02, 0.5, q.y);
+    if (q.z < -0.16 && q.y > 0.14) { q.y -= 0.24; q.z += 0.06; }
+    float a = -0.72 * bend;
+    q = vec3(q.x + sign(aExtra.x) * 0.1 * bend, q.y * cos(a) - q.z * sin(a), q.y * sin(a) + q.z * cos(a));
+    return aExtra + q;
+  }
   if (m < 0.5) return p;
   p = aExtra + vehTurn(p - aExtra);
   if (m < 6.5 || (m > 7.5 && m < 8.5) || m > 10.5) p.y += iTravel[vehWheel()];

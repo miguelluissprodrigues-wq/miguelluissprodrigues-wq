@@ -145,7 +145,7 @@ export function pitAim(along, side) {
 }
 
 /**
- * Seconds towards an arrest. In a vehicle: standing, with a vehicle of ours within `unit` m or somebody at the door.
+ * Seconds towards an arrest. In a vehicle: standing, with a vehicle of ours within `unit` m or somebody at the door. Quick with somebody at the door or two vehicles round him, slow for one alone.
  * @param {number} meter 0…1 @param {{ speed, units, officers, seen }} now numbers within reach
  * @param {{ still, seconds, alone, ease }} tune @param {number} h s
  */
@@ -156,10 +156,12 @@ export function arrestMeter(meter, { speed, units, officers, seen }, tune, h) {
 }
 
 /**
- * On foot, the same bar: held, cornered or lying there. One of them cannot hold somebody who runs; two can.
- * @param {number} meter 0…1 @param {{ near: number, speed: number, down?: boolean }} now officers within reach, m/s of the player, whether he lies on the ground @param {object} tune `POLICE.grab`
+ * On foot, the same bar: held or cornered. One of them cannot hold somebody who runs; two can. While he lies there it never gets full, and it waits until he has had time to run.
+ * @param {number} meter 0…1 @param {{ near: number, speed: number, down?: boolean, rising?: boolean }} now officers within reach, m/s of the player, whether he lies on the ground, or has only just got up @param {object} tune `POLICE.grab`
  */
-export function grabMeter(meter, { near, speed, down = false }, tune, h) {
-  const held = near > 0 && (down || speed < (near >= tune.pack ? tune.run : tune.loose));
+export function grabMeter(meter, { near, speed, down = false, rising = false }, tune, h) {
+  if (near > 0 && down) return meter > tune.lying ? Math.max(tune.lying, meter - h * tune.ease) : Math.min(tune.lying, meter + (0.5 * h) / tune.seconds);
+  const held = near > 0 && speed < (near >= tune.pack ? tune.run : tune.loose);
+  if (held && rising) return meter;
   return held ? Math.min(1, meter + h / tune.seconds) : Math.max(0, meter - h * tune.ease);
 }

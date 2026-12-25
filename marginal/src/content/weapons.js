@@ -72,7 +72,7 @@ export const PEOPLE = { health: 70, lie: 7, gone: 75, far: 90, shoveSpeed: 3.4 }
  */
 export const WOUND = {
   head: { from: 16, amount: 200 }, leg: { from: 9, limp: 0.5 }, arm: { from: 9, skill: 0.5 },
-  limb: { near: 6, least: 26, chance: 0.4, kind: 'explosion', blast: 60 },
+  limb: { near: 6, least: 26, chance: 0.6, kind: 'explosion', blast: 60 },
 };
 
 /** Blood. m, s. `pool`: radius under the dead and under who only lies there; `spread` s it takes; `soles`, `treads`: m that prints go on after a pool.
@@ -86,7 +86,7 @@ export const CAR = {
   glassFrom: 0.62, engine: 0.27, engineTimes: 3,     // share of the height above which there is glass; of the length that is bonnet; a round there counts so many times
   smoke: 0.42, burn: 0.13, burnRate: 0.05, heat: 7,  // health at which it smokes and, after shots, burns; health a second then; player's health a second inside
   flames: 26,                                        // s
-  flat: { grip: 0.84, brake: 0.93, spring: 0.62, drag: 0.55 },  // for each flat tyre; `drag`: share of its load that it holds back
+  flat: { grip: 0.84, brake: 0.93, spring: 0.62, drag: 0.6 },  // for each flat tyre; `drag`: share of its load that it holds back
 };
 
 /** Guards and Caixão's men. `keep` m from him by weapon. */
@@ -101,16 +101,16 @@ export const ENEMY = {
 
 /**
  * What lies about in public places, by anchor. `side` and `ahead` in m from the anchor; the place is then moved to free ground. It comes back
- * after `days` days of the game.
+ * after `days` days of the game. `after`: in the story not before this mission is done; free roam knows no such thing. `first`: his first firearm in the story, told and marked on the map while he has none.
  */
 export const PICKUPS = [
   { id: 'station.baton', item: 'baton', anchor: 'meet.station', side: 9, ahead: 4, days: 1 },
-  { id: 'quay.pistol', item: 'pistol', anchor: 'meet.fish_quay', side: 3, ahead: -4, days: 1 },
-  { id: 'oldtown.pistol', item: 'pistol', anchor: 'meet.oldtown_square', side: -5, ahead: 3, days: 1 },
-  { id: 'monte.revolver', item: 'revolver', anchor: 'meet.monte_view', side: 3, ahead: 2, days: 2 },
-  { id: 'gardens.smg', item: 'smg', anchor: 'meet.estoril_gardens', side: 7, ahead: 5, days: 2 },
-  { id: 'dunes.shotgun', item: 'shotgun', anchor: 'meet.guincho_dunes', side: 4, ahead: 3, days: 2 },
-  { id: 'boca.rifle', item: 'rifle', anchor: 'meet.boca', side: 4, ahead: -3, days: 3 },
+  { id: 'quay.pistol', item: 'pistol', anchor: 'meet.fish_quay', side: 3, ahead: -4, days: 1, after: 'regresso', first: true },
+  { id: 'oldtown.pistol', item: 'pistol', anchor: 'meet.oldtown_square', side: -5, ahead: 3, days: 1, after: 'regresso' },
+  { id: 'monte.revolver', item: 'revolver', anchor: 'meet.monte_view', side: 3, ahead: 2, days: 2, after: 'regresso' },
+  { id: 'gardens.smg', item: 'smg', anchor: 'meet.estoril_gardens', side: 7, ahead: 5, days: 2, after: 'regresso' },
+  { id: 'dunes.shotgun', item: 'shotgun', anchor: 'meet.guincho_dunes', side: 4, ahead: 3, days: 2, after: 'regresso' },
+  { id: 'boca.rifle', item: 'rifle', anchor: 'meet.boca', side: 4, ahead: -3, days: 3, after: 'regresso' },
   { id: 'beach.armour', item: 'armour', anchor: 'meet.beach_tamariz', side: 3, ahead: 3, days: 1 },
 ];
 /** m; m; s that a dropped one lies; share of `give` in one that was dropped; how many dropped ones lie at once, by tier: the oldest goes. */

@@ -83,7 +83,8 @@ export class Walker {
     this.way = 0;
     this.vx = 0; this.vz = 0; this.vy = 0;
     this.wish = 0; this.windUp = -1; this.airTime = 0; this.jumped = false; this.step = 0; this.fading = 0; this.sunk = 0; this.idle = 0;
-    this.climb = null; this.rest = 0; this.reach = 0; this.gap = 0;
+    this.climb = null; this.rest = 0; this.reach = 0; this.gap = 0; this.keeps = 1;   // keeps: share of a move that the slope leaves
+    this.ride = this.above = OFFSET;         // m that his body really is above the ground under its middle
     this.out = { x: 0, y: 0, z: 0, grounded: false };
     this.R = physics.RAPIER;
     this.ball = new this.R.Ball(0.22);
@@ -102,7 +103,7 @@ export class Walker {
     this._be(this.upright);
     this.x = x; this.y = y; this.z = z; this.heading = heading;
     this.phase = 'ground'; this.grounded = true; this.climb = null;
-    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.push = this.slip = this.spin = this.way = this.leadX = this.leadZ = this.leadXBefore = this.leadZBefore = this.short = this.step = this.fading = this.sunk = this.lift = this.liftBefore = 0;
+    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.push = this.slip = this.spin = this.way = this.leadX = this.leadZ = this.leadXBefore = this.leadZBefore = this.short = this.step = this.fading = this.sunk = this.lift = this.liftBefore = 0; this.keeps = 1; this.ride = this.above = OFFSET;
     this.windUp = -1; this.wish = 0; this.airTime = 0; this.jumped = false; this.idle = 0; this.wet = 0;
     this.events.length = 0;
     return this.body;
@@ -164,7 +165,7 @@ export class Walker {
    * @param {{ dx: number, dz: number, push: number, sprint?: boolean, crouch?: boolean, jump?: boolean, face?: number|null,
    *   strafe?: number, pushX?: number, pushZ?: number, glide?: { x, y, z }|null }} c `dx`, `dz`: wanted direction, unit; `push` 0…1 of the stick; `face`: heading to hold;
    *   `strafe`: m/s straight in that direction without turning first; `pushX`, `pushZ`: m by which something solid moves him in this tick;
-   *   `meet`: a person in his way, `{ x, z, k }`: unit vector away from them, 0…1 of the way towards them that is taken from him;
+   *   `meet`: a person in his way, `{ x, z, most, back }`: unit vector away from them, m/s that he may still go towards them, m that he is too near;
    *   `glide`: where his feet are after this tick, whatever stands there (sideways between two parked cars)
    */
   tick(h, c) {
@@ -191,7 +192,8 @@ export class Walker {
     this.fading -= this.fading * k;
     this.step += (this.fading - this.step) * k;
     this.sunk += ((this._pool ? -GAIT.basin : 0) - this.sunk) * share(9, h);
-    this.lift = this.step + this.sunk - OFFSET;
+    this.ride += (this.above - this.ride) * 0.12;
+    this.lift = this.step + this.sunk - this.ride;
     const m = Math.exp(-LEAD * h); this.leadX *= m; this.leadZ *= m;
     this.body.setNextKinematicRotation(this.physics.headingQuat(this.heading));
   }
@@ -315,13 +317,14 @@ export class Walker {
       this.idle += 1;
       if (this.idle % 10 !== 1) { this._settle(0, h); this.body.setNextKinematicTranslation(P); return; }
       const g = this.physics.groundAt(this.x, this.z, this.y + 0.3);
+      const above = P.y - g; if (above > 0 && above < 0.05) this.above = above;
       if (Math.abs(g - this.y) < 0.12 && this.idle > 1) { this._settle(0, h); this.body.setNextKinematicTranslation(P); return; }
     } else this.idle = 0;
     if (!this.grounded) this.vy = Math.max(this.vy - GAIT.gravity * h, -GAIT.terminal);
     else if (!up) this.vy = 0;
-    if (c.meet) {                                                                 // somebody stands in his way: towards them he goes no further, and gently back from too near
-      const { x, z, k } = c.meet; const into = Math.min(0, this.vx * x + this.vz * z) * k; const back = Math.max(0, k - 1 + 0.4) * 0.5 - into;
-      this.vx += x * back; this.vz += z * back; this.held = true;
+    if (c.meet) {                                                                 // somebody stands in his way: towards them he goes no further, and back from too near
+      const { x, z, most, back } = c.meet; const into = -(this.vx * x + this.vz * z); const less = Math.max(0, into - most) + back * 2;
+      this.vx += x * less; this.vz += z * less; this.held = less > 0;
     } else this.held = false;
     D.x = this.vx * h + (c.pushX || 0); D.z = this.vz * h + (c.pushZ || 0);
     D.y = this.grounded && !up ? -Math.max(0.02, this.v * h * 0.6, Math.min(this.gap, 0.075)) : this.vy * h;
@@ -333,13 +336,13 @@ export class Walker {
     // ---- what became of it
     const went = Math.hypot(out.x, out.z);
     if (this.grounded && !up) this._stepped();
-    const real = went / h;
-    const wanted = Math.hypot(D.x, D.z); this.short = this.grounded && !up && !shoved && !this.held && went < wanted * 0.95 ? this.short + 1 : 0;
+    const real = went / h; const { keeps } = this;                               // uphill the ground itself takes a share: neither a kerb nor a wall
+    const wanted = Math.hypot(D.x, D.z) * keeps; this.short = this.grounded && !up && !shoved && !this.held && went < wanted * 0.95 ? this.short + 1 : 0;
     if (this.short > 0 && this.short <= SHORT && went > wanted * 0.2) {
-      this.leadX += D.x - out.x; this.leadZ += D.z - out.z; const l = Math.hypot(this.leadX, this.leadZ); if (l > 0.12) { this.leadX *= 0.12 / l; this.leadZ *= 0.12 / l; }
+      this.leadX += D.x * keeps - out.x; this.leadZ += D.z * keeps - out.z; const l = Math.hypot(this.leadX, this.leadZ); if (l > 0.12) { this.leadX *= 0.12 / l; this.leadZ *= 0.12 / l; }
     }
-    if (!shoved && real < this.v - 0.4 && (this.short === 0 || this.short > SHORT - 2)) {                                        // a wall: he does not run against it
-      this.v += (Math.max(real, 0.5 * GAIT.walk * (moves ? 1 : 0)) - this.v) * 0.2; this.push = Math.min(this.push, 0);
+    if (!shoved && real < this.v * keeps - 0.4 && (this.short === 0 || this.short > SHORT - 2)) {                                        // a wall: he does not run against it
+      this.v += (Math.max(real / keeps, 0.5 * GAIT.walk * (moves ? 1 : 0)) - this.v) * 0.2; this.push = Math.min(this.push, 0);
       if (!this.grounded) { this.vx = out.x / h; this.vz = out.z / h; }
     }
     this._settle(shoved ? this.v : real, h);
@@ -375,7 +378,7 @@ export class Walker {
     const { out, physics } = this;
     physics.moveCharacter(this.body, d, out);
     const want = Math.hypot(d.x, d.z);
-    if (!ground || want < 0.008 || Math.hypot(out.x, out.z) > want * 0.7) return;
+    if (!ground || want < 0.008 || Math.hypot(out.x, out.z) > want * 0.7 * this.keeps) return;
     const { x, y, z } = out;
     TRY.x = d.x; TRY.y = SEAM; TRY.z = d.z;
     physics.moveCharacter(this.body, TRY, out);
@@ -398,13 +401,16 @@ export class Walker {
 
   /** What a move went up or down beside the slope he stands on is a step: taken out of the picture here, it fades in from there. */
   _stepped() {
-    const { out, physics } = this;
+    const { out, physics } = this; this.keeps = 1;
     A.x = P.x + out.x; A.y = P.y + out.y + 0.3; A.z = P.z + out.z;
     const ground = physics.raycast(A, DOWN, 0.3 + STAIR, physics.GROUPS.mask.ground);
     if (!ground || ground.normal.y < STEEP) return;
     const { normal: n } = ground;
+    // What the slope leaves of the way he was to go: the part of the move that lies in the ground.
+    const w = Math.hypot(D.x, D.z); const into = D.x * n.x + D.y * n.y + D.z * n.z;
+    if (w > 0.001) this.keeps = clamp(((D.x - into * n.x) * D.x + (D.z - into * n.z) * D.z) / (w * w), 0.4, 1);
     const off = out.y + (n.x * out.x + n.z * out.z) / n.y;
-    if (Math.abs(off) < STEP) return;
+    if (Math.abs(off) < STEP) { this.above = clamp(ground.distance - 0.3, 0, 0.05); return; }
     this.step = clamp(this.step - off, -0.5, 0.5); this.fading = clamp(this.fading - off, -0.5, 0.5);
   }
 

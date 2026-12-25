@@ -15,7 +15,7 @@ export const CAST = {
     outfit: { bottom: { kind: 'dress', color: 0x2A2630, length: 0.32, flare: 0.05, sleeve: 0.6 }, over: { kind: 'cardigan', color: 0x7A2438 }, shoes: { kind: 'shoe', color: 0x1D1D20 }, glasses: { kind: 'clear', color: 0xB8923A }, items: ['earrings', 'bag'] },
   },
   salvaterra: {
-    name: 'Dr. Salvaterra', preset: 'business', seed: 12,
+    name: 'Dr. Montemor', preset: 'business', seed: 12,
     outfit: { top: { kind: 'shirt', color: 0xEDE9E0, sleeve: 1, tuck: true }, over: { kind: 'blazer', color: 0x5A5148 }, bottom: { kind: 'trousers', color: 0x5A5148, cut: 'regular' }, shoes: { kind: 'shoe', color: 0x2A1E16 }, glasses: { kind: 'clear', color: 0x2A2A2A }, items: ['tie', 'pocket', 'briefcase'] },
   },
   xana: { name: 'Xana', preset: 'waiter', seed: 5 },

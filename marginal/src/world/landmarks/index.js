@@ -3,9 +3,10 @@
  * Documentation: docs/systems/landmarks.md.
  *
  * Draws the `bld` records that `buildings` skips (flags landmark and venue), the venue props (terrace tables, Nigel's boat),
- * the far silhouettes and beams of the lighthouses and the light of the breakwater. No colliders: they are physics' own.
+ * the far silhouettes and beams of the lighthouses and the light of the breakwater. Walls are solid through the prisms of `physics`; for the heavy
+ * things in the yards of the venues it asks `physics` for one fixed body a venue (`solids`).
  *
- * Public API: `get(id)`, `venue(anchorId)`, `label(id)`, `list()`, `ownsProp(type, ref)`, `count()`, `check()`.
+ * Public API: `get(id)`, `venue(anchorId)`, `solids(anchorId)`, `label(id)`, `list()`, `ownsProp(type, ref, x, z, heading)`, `count()`, `check()`.
  * Events consumed: tile:enter, quad:lod, tile:exit, quality:change. Emits none. Tier knobs: `KNOBS`, plus core's rings and
  * `shadowDistance`.
  */
@@ -20,7 +21,7 @@ import { Shine } from './lights.js';
 import { surfaceMaterial } from './material.js';
 import { rehearse } from './registry.js';
 import { ATLAS, drawSigns } from './signs.js';
-import { boundsOf, itemsOf, recordBox, siteOf, venueOf } from './site.js';
+import { boundsOf, crossesBerth, itemsOf, recordBox, siteOf, siteSteps, solidsOf, venueOf } from './site.js';
 
 /** near: detail of LOD0 models (LOD1 is always 0); room: buffers for the fullest place of the real world; glows shown at once. */
 const KNOBS = {
@@ -47,6 +48,7 @@ export default function create(ctx) {
   const records = new Map();                        // tile key → { tile, items, lod1, quads }
   const boxes = new Map();                          // landmark id → { [record key]: recordBox }
   const boats = new Map();                          // '<tile>.<item>' → { mesh, pose, lamps }
+  const yards = new Map();                          // '<tile>.<q>' → fixed bodies of the yards in it
   let main = null;
   let shade = null;
   let shadowMaterial = null;
@@ -152,7 +154,7 @@ export default function create(ctx) {
 
   /** One item at a level of detail → `{ main, shade, lamps, lights }`; yields between the parts of the model. */
   function* build(rec, item, detail, into) {
-    const { build: make, site } = siteOf(ctx.world, rec.tile.data, item);
+    const { build: make, site } = yield* siteSteps(ctx.world, rec.tile.data, item);
     yield;
     site.furnish = !ctx.systems.streets;             // `streets` draws every table of the data; without it they are ours
     const kit = new Kit(site.frame, { detail });
@@ -266,6 +268,31 @@ export default function create(ctx) {
     stale = true;
   }
 
+  // --- what is solid in the yards ----------------------------------------------------------
+
+  /** While a quadrant is near, its venues have a body: one a venue, made by `physics`. */
+  function fence(rec, q) {
+    const key = rec.tile.key + '.' + q;
+    const { physics } = ctx.systems;
+    if (yards.has(key) || !physics?.createBody) return;
+    const bodies = [];
+    for (const id of new Set(rec.items.filter((i) => i.kind === 'venue' && i.q === q).map((i) => i.id))) {
+      const boxes = solidsOf(ctx.world, id);
+      if (!boxes.length) continue;
+      const { x, y, z } = ctx.world.anchor(id);
+      const { ColliderDesc } = physics.RAPIER;
+      const colliders = boxes.map((b) => ColliderDesc.cuboid(b.w / 2, b.h / 2, b.d / 2).setTranslation(b.x - x, b.y - y, b.z - z)
+        .setRotation({ x: 0, y: Math.sin(-b.heading / 2), z: 0, w: Math.cos(b.heading / 2) }));
+      bodies.push(physics.createBody({ kind: 'prop', type: 'fixed', x, y, z, colliders, tag: { kind: 'static', source: 'venue', type: -1 } }));
+    }
+    yards.set(key, bodies);
+  }
+
+  function unfence(key) {
+    for (const body of yards.get(key) || []) ctx.systems.physics?.removeBody(body);
+    yards.delete(key);
+  }
+
   function dropBoats(tileKey) {
     for (const [key, b] of boats) {
       if (tileKey && b.tile !== tileKey) continue;
@@ -361,9 +388,11 @@ export default function create(ctx) {
     const rec = records.get(tile.key);
     if (!rec || !rec.items.some((i) => i.q === q && i.kind !== 'boat')) return;
     if (lod === 0) {
+      fence(rec, q);
       queueQuad(rec, q);
       return;
     }
+    unfence(tile.key + '.' + q);
     rec.turn[q]++;
     if (rec.lod1) swap(rec);
     else {
@@ -379,6 +408,7 @@ export default function create(ctx) {
     rec.quads.forEach(release);
     if (rec.lod1) rec.lod1.forEach(release);
     dropBoats(tile.key);
+    for (let q = 0; q < 4; q++) unfence(tile.key + '.' + q);
     for (const l of lighthouses) main.show(l.piece, !standing(l));
     stale = true;
   }
@@ -507,13 +537,20 @@ export default function create(ctx) {
     return out;
   }
 
-  /** True for props that this system draws: venue boats, and venue tables while there is no `streets` system. */
-  const ownsProp = (type, ref) => ref >= 0 && (type === ctx.world.ids.propType.venueBoat || (type === ctx.world.ids.propType.table && !ctx.systems.streets));
+  /**
+   * True for props of the data that nobody else shall draw: venue boats, venue tables while there is no `streets` system, and, where the place is
+   * given (`heading` in radians), ordinary boats whose berth a venue's boat takes.
+   */
+  function ownsProp(type, ref, x, z, heading = 0) {
+    const { propType } = ctx.world.ids;
+    if (type === propType.boat) return x !== undefined && crossesBerth(ctx.world, x, z, heading);
+    return ref >= 0 && (type === propType.venueBoat || (type === propType.table && !ctx.systems.streets));
+  }
 
   /** @param {boolean} [fresh] measure the longest slice anew from here on */
   function count(fresh = false) {
     const out = {
-      tiles: records.size, boats: boats.size, glows: shine ? shine.mesh.geometry.instanceCount : 0, worst,
+      tiles: records.size, boats: boats.size, yards: [...yards.values()].reduce((n, l) => n + l.length, 0), glows: shine ? shine.mesh.geometry.instanceCount : 0, worst,
       main: main ? main.count() : null, shadow: shade ? shade.count() : null,
     };
     if (fresh) worst = { ms: 0, slice: 0, key: '' };
@@ -540,10 +577,12 @@ export default function create(ctx) {
   }
 
   const venue = (id) => venueOf(ctx.world, id);
+  /** Boxes in a venue's yard that are solid, besides its walls: `{ x, y (middle), z, w, h, d, heading }[]`. */
+  const solids = (id) => solidsOf(ctx.world, id);
 
   return {
     id: 'landmarks',
-    get, venue, label, list, ownsProp, count, check,
+    get, venue, solids, label, list, ownsProp, count, check,
 
     init() {
       ctx.i18n.register('landmarks', STRINGS);
@@ -558,7 +597,7 @@ export default function create(ctx) {
       ctx.events.on('quad:lod', onLod);
       ctx.events.on('tile:exit', onExit);
       ctx.events.on('quality:change', onQuality);
-      for (const [name, fn] of Object.entries({ get, venue, list, count, check, label })) ctx.debug.register('landmarks.' + name, fn);
+      for (const [name, fn] of Object.entries({ get, venue, solids, list, count, check, label })) ctx.debug.register('landmarks.' + name, fn);
       unregister = ctx.gfx.knobs?.register({
         id: 'landmarks.detail', system: 'landmarks', label: 'landmarks.knob', levels: ['full', 'less', 'least'].map((w) => 'knobs.level.' + w),
         start: { low: 0, medium: 0, high: 0, ultra: 0 }, saves: [null, { triangles: 9000, share: 0.006 }, { triangles: 7000, share: 0.005 }],
@@ -595,6 +634,7 @@ export default function create(ctx) {
       disposed = true;
       unregister?.();
       dropBoats();
+      for (const key of [...yards.keys()]) unfence(key);
       dropResources();
       records.clear();
       if (lamp) lamp.release();

@@ -69,6 +69,7 @@ export class StaticColliders {
     if (!this.byTile.has(tile)) this.byTile.set(tile, [null, null, null, null]);
     this.byTile.get(tile)[q] = quad;
     this._consider(quad);
+    this.check();                      // out of reach it gets no colliders: who waited for it need not wait for a frame to be told
   }
 
   /** Metres from the focus to a quadrant. */
@@ -106,6 +107,7 @@ export class StaticColliders {
    * @returns {Promise<boolean>} true when every quadrant within r was at LOD0
    */
   ensureAround(x, z, r) {
+    for (const quad of this.quads.values()) this._consider(quad);
     return new Promise((resolve) => {
       this._waiters.push({ x, z, r, resolve });
       this.check();
@@ -149,7 +151,7 @@ export class StaticColliders {
   _state(x, z, r) {
     const { world, stream, config } = this.ctx;
     const { focus } = stream;
-    const near = Math.min(config.knobs.lod0Radius, stream.reach?.near ?? Infinity);
+    const near = Math.min(config.knobs.lod0Radius, stream.reach?.near ?? Infinity, this.reach);
     const ts = world.tileSize;
     let state = 'complete';
     for (const { ix, iz } of tilesWithin(world, x, z, r)) {
@@ -162,8 +164,6 @@ export class StaticColliders {
         const quad = this.quads.get(key + '.' + q);
         const d = rectDistance(focus.x, focus.z, rect.x0, rect.z0, rect.x1, rect.z1);
         if (quad ? !quad.built && (quad.wanted || d <= this.reach) : d <= near) {
-          // After a short jump a quadrant is in reach that was not before. `look` asks for it, but not while no frame runs.
-          if (quad && !quad.wanted) this._consider(quad);
           state = 'pending';
         } else if (state === 'complete' && (!quad || !quad.built)) state = 'partial';
       }

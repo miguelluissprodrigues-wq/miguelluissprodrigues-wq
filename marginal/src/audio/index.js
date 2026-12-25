@@ -213,10 +213,11 @@ export default function create(ctx) {
     walker.key = c; walker.character = c; walker.x = at.x; walker.y = at.y; walker.z = at.z; return walker;
   }
 
-  /** The engine of the player's vehicle is made before the first tap, so that it is there at the first turn of the key. */
-  let warmed = null;
-  function warm() {
-    const v = ownVehicle(); if (!v || v.type === warmed) return; warmed = v.type;
+  /** The engine of the player's vehicle is made before the first tap, so that it is there at the first turn of the key; on foot, that of the vehicle he may get into next. */
+  let warmed = null; let asked = 0;
+  function warm(dt) {
+    let v = ownVehicle(); if (!v) { if ((asked -= dt) > 0) return; asked = 0.5; const p = ctx.systems.player?.position; v = p ? ctx.systems.vehicles?.nearest?.(p.x, p.z, 9) : null; }
+    if (!v || v.type === warmed) return; warmed = v.type;
     bank.engine(ENGINE_OF[v.spec.class] || 'four', { redline: v.spec.redline, speeds: layerSpeeds(v.tuning?.idle || 850, v.spec.redline, tier.layers), sr: tier.engineRate }, SOON); bank.want(HORN_OF[v.spec.class] || 'horn.car', 0, SOON); bank.want(STARTER_OF[v.spec.class] || 'starter', 0, SOON);
   }
 
@@ -391,11 +392,11 @@ export default function create(ctx) {
   /** Sounds and notes of the radio are made here, a little in every frame; while a menu stands over the game there is more time. */
   function make(rdt) {
     const { shop } = maker; if (!shop?.pending) return; const loading = ctx.game.isPausedFor?.('loading');
-    shop.run(shop.share(rdt, !loading && (ctx.time.paused || (ctx.game.phase && ctx.game.phase !== 'play')), !loading && ctx.scheduler.pending === 0));
+    shop.run(shop.share(rdt, !loading && (ctx.time.paused || (ctx.game.phase && ctx.game.phase !== 'play')), !loading && ctx.scheduler.pending === 0, loading));
   }
 
   function work(rdt) {
-    hourBefore = ctx.time.clock; clock += rdt; if (able) warm(); if (!graph) return; const c = shared.context; if (c.state !== 'running' || machine.stuck) return;
+    hourBefore = ctx.time.clock; clock += rdt; if (able) warm(rdt); if (!graph) return; const c = shared.context; if (c.state !== 'running' || machine.stuck) return;
     const t0 = performance.now(); const now = c.currentTime;
     const paused = ctx.time.paused || (ctx.game.phase && ctx.game.phase !== 'play'); const { glide } = graph; glide.game.to(paused ? 0 : 1, now);
     const down = clock < ducked.until ? 1 - ducked.amount : 1; glide.duck.to(down, now, down < 1 ? 0.06 : 0.3); glide.musicDuck.to(down, now, down < 1 ? 0.06 : 0.3);

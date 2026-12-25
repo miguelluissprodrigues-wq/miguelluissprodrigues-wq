@@ -1,12 +1,13 @@
 /**
- * Sound in the game itself, `index.html` on a phone: silent until the first tap, heard after Play, the engine follows the pedal, the horn sounds, pause is
+ * Sound in the game itself, `index.html` on a phone: silent until the first tap, heard after Play; the sounds of the first minute are there when the title is; he
+ * begins on foot and hears his steps; at the wheel the engine follows the pedal, the horn sounds, pause is
  * silent, the settings work and stay in the page; and three hosts that refuse sound, where the game must play on. Three boots; frames are driven, never waited for.
  */
 import assert from 'node:assert/strict';
 import { run } from './lib/browser.mjs';
 import { PHONES, runPhone } from './lib/phone.mjs';
 
-const SYSTEMS = ['physics', 'freedrive', 'environment', 'terrain', 'ocean', 'vehicles', 'characters', 'audio'];
+const SYSTEMS = ['physics', 'freedrive', 'environment', 'terrain', 'ocean', 'vehicles', 'characters', 'player', 'audio'];
 /** Frames until the clock of the sound has moved on by `s` seconds; the loudest and the mean level on the way. */
 const hear = (game, s) => game.eval(async (seconds) => {
   const { audio } = __game.ctx.systems; const from = audio.now(); let peak = 0; let sum = 0; let n = 0;
@@ -24,6 +25,10 @@ await runPhone(PHONES.pro.tall, { task: 'audio.game', page: 'index', manifest: S
   await touch.tap('#card-menu li:first-child button');
   await page.waitForFunction(() => window.__game.ctx.systems.audio.running); assert.equal(await game.eval(() => navigator.audioSession.type), 'playback');
   await game.settle(); await make(game); s = await game.cmd('audio.stats'); assert.ok(s.limit === 40);
+  // On foot first: steps, and no engine.
+  assert.equal(await game.cmd('audio.own'), null, 'he begins on foot'); await game.eval(() => { window.__walk = true; __game.ctx.input.addProvider({ poll(i) { if (window.__walk) i.addAxis('moveY', 1); } }); }); await hear(game, 2.5); await game.eval(() => { window.__walk = false; });
+  const steps = Object.entries(await game.cmd('audio.tally')).filter(([k]) => k.startsWith('step.')).reduce((a, [, n]) => a + n, 0); console.log('steps', steps); assert.ok(steps >= 3, `${steps} steps`);
+  await game.cmd('freedrive.reset'); await game.step(30); await make(game); await hear(game, 2);
   const idle = await hear(game, 2.5); console.log('idle', idle); assert.ok(idle.rms > 0.004 && idle.peak < 0.98);
   let own = await game.cmd('audio.own'); assert.equal(own.type, 'hatch_a'); assert.ok(own.ready && own.start <= 0, 'the engine runs');
   const gas = await touch.down('[data-touch=throttle]'); const pull = await hear(game, 3); await gas.up(); own = await game.cmd('audio.own'); console.log('pulling away', pull, own.rpm); assert.ok(own.rpm > 1400); assert.ok(pull.rms > 1.5 * idle.rms, 'louder under load');

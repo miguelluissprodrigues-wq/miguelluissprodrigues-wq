@@ -105,3 +105,18 @@ await run({ task: 'physics.world', sys: 'physics', at: '-60,165', params: { grou
   await game.cmd('physics.debugDraw', false);
   assert.equal(await game.eval(() => window.__game.ctx.scene.getObjectByName('physics') === undefined), true);
 });
+
+// A teleport in test mode ends without a single frame of the loop, on every tier: near by, where quadrants are at LOD0 already, and far away.
+for (const quality of ['low', 'medium', 'high', 'ultra']) {
+  await run({ task: 'physics.world', sys: 'physics', at: '-60,165', quality, params: { ground: 1 } }, async ({ game }) => {
+    const out = await game.eval(async () => {
+      const g = window.__game; const { ctx } = g; const { physics } = ctx.systems; const at = []; const frame = ctx.time.frame;
+      for (const [x, z] of [[60, -60], [120, -60], [300, -300], [-60, 165]]) {
+        const done = await Promise.race([g.teleport(x, z, 0).then(() => true), new Promise((r) => { setTimeout(r, 60000, false); })]); if (!done) return { at, stuck: [x, z] };
+        at.push(await physics.ensureAround(x, z, 80));
+      }
+      return { at, frames: ctx.time.frame - frame };
+    });
+    console.log(quality, JSON.stringify(out)); assert.ok(!out.stuck, `never arrived at ${out.stuck}`); assert.ok(out.at.every((v) => v === true), JSON.stringify(out)); assert.equal(out.frames, 0);
+  });
+}

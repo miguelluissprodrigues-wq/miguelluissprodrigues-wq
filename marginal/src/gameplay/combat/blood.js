@@ -64,7 +64,7 @@ export class Blood {
     this.marks = new Marks('combat.blood', this.material, tier.pools + tier.marks); this.marks.mesh.renderOrder = gfx.layers.DECAL + 1;
     this.smear = new PlaneGeometry(1, 1); const cell = new Float32Array(16); for (let i = 0; i < 4; i++) { cell[4 * i] = SMEAR; cell[4 * i + 1] = 0.92; cell[4 * i + 2] = 1e6; } this.smear.setAttribute('aGore', new BufferAttribute(cell, 4));
     root.add(this.marks.mesh);
-    this.pools = []; this.next = 0; this.pool = 0; this.parts = []; this.stains = []; this.coming = []; this.walkers = new WeakMap(); this.rolling = new WeakMap(); this.beat = 0; this.wetUntil = 0;
+    this.pools = []; this.next = 0; this.pool = 0; this.parts = []; this.stains = []; this.coming = []; this.walkers = new WeakMap(); this.rolling = new WeakMap(); this.beat = 0; this.wetUntil = 0; this.walls = 0;          // marks thrown on walls so far
     const on = (type, fn) => this.offs.push(ctx.events.on(type, fn));
     on('combat:hit', (e) => this.hit(e)); on('combat:down', (e) => this.down(e));
     on('ped:knockdown', ({ ped, by, speed = 4 }) => { if (by?.spec) this.run(ped, by, speed); });
@@ -123,6 +123,7 @@ export class Blood {
 
   /** @param {number|null} heading of the top of the picture; null: any way round */
   mark(p, n, cell, size, alpha, heading, long = size) {
+    if (n.y < 0.5) this.walls++;
     const { tier } = this; const i = tier.pools + this.next; this.next = (this.next + 1) % this.most('marks'); this.marks.put(i, this.lay(p, n, size, long, heading ?? this.sys.random() * 6.28), cell, alpha, this.now.value);
   }
 

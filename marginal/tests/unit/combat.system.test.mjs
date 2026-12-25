@@ -120,7 +120,7 @@ test('rounds find the tyre they are aimed at, and the bonnet makes it smoke and 
   const { p, release } = await scene(); const q = ahead(p, 9); const car = r.vehicles.spawn('hatch_a', { ...q, heading: p.heading + Math.PI / 2, parked: true }); r.physics.sync(); step(0.3); combat.give(player, 'rifle', 200); combat.select(player, 'rifle'); step(0.5);
   const at = (x, y, z) => { const c = car.body.translation(); const s = Math.sin(p.heading + Math.PI / 2); const k = Math.cos(p.heading + Math.PI / 2); const o = player.position; return { x: c.x + k * x - s * z - o.x, y: c.y + y - (o.y + 1.42), z: c.z + s * x + k * z - o.z }; };
   const w = car.wheels.findIndex((o) => o.x > 0 && o.z < 0); const res = combat.fire(player, at(car.wheels[w].x, 0.28, car.wheels[w].z), { spread: 0 }); assert.equal(res.what, 'tyre', JSON.stringify([res.what, res.distance])); assert.deepEqual(car.flat, [w]);
-  for (let i = 0; i < 40 && !ctx.debug.cmd['combat.state']().fires; i++) { step(0.2); if (combat.armed(player).dry) { combat.reload(player); step(2.4); } combat.fire(player, at(0.6, 0.6, -1.5), { spread: 0 }); }
+  for (let i = 0; i < 40 && !ctx.debug.cmd['combat.state']().fires; i++) { step(0.2); if (combat.armed(player).dry) { combat.reload(player); step(2.4); } combat.fire(player, at(0.6, 2 * car.spec.dims.wheelRadius + 0.1, -1.5), { spread: 0 }); }          // over the wheel, whatever its size
   assert.ok(ctx.debug.cmd['combat.state']().fires === 1 && car.state.health < 0.2); step(6); assert.ok(car.state.wrecked, 'burnt out'); release();
 });
 

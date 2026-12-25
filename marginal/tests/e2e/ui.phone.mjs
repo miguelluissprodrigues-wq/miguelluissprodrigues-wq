@@ -108,7 +108,7 @@ if (wanted('words')) {
       await game.eval(() => { window.__game.ctx.systems.ui.setWeapon({ id: 'pistol', clip: 12, reserve: 48 }); });
       await game.cmd('ui.objective', true, true); await game.cmd('ui.heat', 5, true); await game.cmd('ui.vitals', 60, 80); await game.cmd('ui.money', 1234567); await game.cmd('ui.ask');
       for (const kind of ['money', 'mission', 'warning']) await game.cmd('ui.notify', kind);
-      await game.eval((line) => window.__game.ctx.systems.ui.subtitle('Dr. Salvaterra', line, 12), LINES[lang]);
+      await game.eval((line) => window.__game.ctx.systems.ui.subtitle('Dr. Montemor', line, 12), LINES[lang]);
       await game.step(40);                                    // the money has run to its sum
     };
     const words = () => game.eval(() => {

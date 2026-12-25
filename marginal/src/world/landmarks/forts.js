@@ -2,7 +2,7 @@
  * Sea forts, the citadel and the three lighthouses. Every builder is `function* (k, s)` as described in `registry.js`.
  */
 import { C, KIND, L, look } from './looks.js';
-import { area, cornerAngle, edge, frontEdge, inside, on, outlineDistance, rect, round, safeInset, simplify } from './shape.js';
+import { area, cornerAngle, edge, frontEdge, inside, on, outlineDistance, rect, round, safeInset, simplify, toLocal, toWorld } from './shape.js';
 import { breastwork, door, facades, parapetRoof, quiet, railing, sentry, tiledRoof } from './parts.js';
 
 const OCHRE = '#d7b67c';
@@ -48,27 +48,28 @@ export function* curtain(k, s, { wear = 'stone', boxes = 4, step = 5, top = s.H 
   return { deck, inner: safeInset(head, 1.4), head, lean };
 }
 
-/** Gate in the front wall: arch, stone surround, a carved panel above, a lamp on each side. */
-function gate(k, s, head, lean, deck, { label = null } = {}) {
-  const e = edge(head, frontEdge(head));
+/** Gate in the wall `e` (default: the front), `w` by `h`: arch, stone surround, a carved panel above, a lamp on each side. */
+function gate(k, s, head, lean, deck, { label = null, e = edge(head, frontEdge(head)), w = 2.2, h = 3.1 } = {}) {
   const mid = on(e, e.l / 2);
-  const ground = s.ground.at(mid[0], mid[1] - 1);
-  const floor = Math.min(Math.max(ground, 0), deck - 3.6);
+  const ground = s.ground.at(...on(e, e.l / 2, 1));
+  const floor = Math.min(Math.max(ground, 0), deck - h - 0.5);
   const turn = Math.atan2(e.nx, -e.nz);
   // The battered wall leans back: the gate stands upright in front of it.
   const out = lean * Math.max(0, 1 - floor / Math.max(deck, 1)) + 0.12;
   k.pushFrame(mid[0] + e.nx * out, floor, mid[1] + e.nz * out, turn);
-  k.box(L.limestone, 0, -1.2, 0.4, 4.4, 5.1, 0.8);
+  const [jamb, top] = [w + 2.2, h + 0.8];
+  k.box(L.limestone, 0, -1.2, 0.4, jamb, top + 1.2, 0.8);
   k.pushFrame(0, 0, -0.01, 0);
-  door(k, 0, 0, 2.2, 3.1, { arch: true, leaf: look(KIND.WOOD, '#4d3a2a'), out: 0.14, f: 0.3 });
+  door(k, 0, 0, w, h, { arch: true, leaf: look(KIND.WOOD, '#4d3a2a'), out: 0.14, f: 0.3 });
   k.popFrame();
   quiet(k, () => {
-    k.box(L.trim, 0, 3.9, 0.3, 4.8, 0.22, 1.1);
-    k.box(L.trim, 0, 4.12, 0.3, 1.5, 1.1, 0.5);
-    k.gable(L.trim, 0, 5.2, 0.3, 1.9, 0.6, 0.4, { over: 0.05, wall: L.trim });
+    k.box(L.trim, 0, top, 0.3, jamb + 0.4, 0.22, 1.1);
+    k.box(L.trim, 0, top + 0.22, 0.3, 1.5, 1.1, 0.5);
+    k.gable(L.trim, 0, top + 1.3, 0.3, 1.9, 0.6, 0.4, { over: 0.05, wall: L.trim });
+    if (w > 2.6) for (const x of [-1, 1]) for (const [y, d] of [[-0.6, 1.1], [top * 0.62, 0.95]]) k.box(L.trim, x * (jamb / 2 - 0.32), y, 0.35, 0.5, top * 0.62 + (y < 0 ? 0.6 : -top * 0.24), d);
   });
-  if (label) k.board(label, 0, 5.9, 0.1, label.ratio * 0.9, 0.9, { light: 40 });
-  for (const x of [-1.75, 1.75]) k.glow(x, 2.6, -0.3, { size: 1.2, strength: 2 });
+  if (label) k.board(label, 0, top + 2, 0.1, label.ratio * 0.9, 0.9, { light: 40 });
+  for (const x of [-1, 1]) k.glow(x * (w / 2 + 0.65), 2.6, -0.3, { size: 1.2, strength: 2 });
   k.popFrame();
 }
 
@@ -128,12 +129,25 @@ export const fort = ({ wear = null, keep = 0.42, floors = 1, label = null, boxes
   }
 };
 
-/** One record of the citadel: a rampart where it is long or large, else a rendered barrack with a tiled roof. */
-export function* citadel(k, s) {
+/**
+ * One record of the citadel: a rampart where it is long or large, else a rendered barrack with a tiled roof. `gateAt`: metres east and south of
+ * the landmark's place; the rampart wall that passes there has the gate.
+ */
+export const citadel = ({ gateAt }) => function* (k, s) {
   const ring = s.rings[0];
   const size = Math.abs(area(ring));
   if (s.w / s.d > 4.5 || s.d / s.w > 4.5 || size > 2000) {
-    const { deck, inner } = yield* curtain(k, s, { boxes: size > 2000 ? 3 : 2, step: 7 });
+    const { deck, inner, head, lean } = yield* curtain(k, s, { boxes: size > 2000 ? 3 : 2, step: 7 });
+    const c = toWorld(s.frame, ...(s.landmark('cidadela_de_cascais') || [1e6, 0]));
+    const at = toLocal(s.frame, c[0] + gateAt[0], c[1] + gateAt[1]);
+    const i = head.findIndex((_, j) => { const e = edge(head, j); return e.l > 7 && outlineDistance([e.p, e.q], ...at) < 2.5; });
+    if (i >= 0) {
+      const e = edge(head, i);
+      s.enter(e, 2.4 + lean);
+      s.gate = true;
+      gate(k, s, head, lean, deck, { e, w: 2.9, h: 4.1 });       // also from afar: people look for it
+      yield;
+    }
     if (size > 2000 && k.detail) {
       for (let i = 0; i < inner.length; i += 3) {     // old guns along the platform
         const e = edge(inner, i);
@@ -172,7 +186,7 @@ export function* citadel(k, s) {
   quiet(k, () => k.box(L.trim, 0, 2.98, -0.05, 2.7, 0.2, 0.34));
   k.popFrame();
   k.glow(p[0] + e.nx * 0.4, y + 3.3, p[1] + e.nz * 0.4, { size: 1.2, strength: 1.8 });
-}
+};
 
 /**
  * Lighthouses: `top` = metres above sea level of the gallery, `sides`, `r` = half width; light: seconds of one turn, number of
@@ -217,6 +231,7 @@ export function* santaMarta(k, s) {
   const blue = look(KIND.PAINT, '#2c5f9e', { seed: 4 });
   const white = look(KIND.PAINT, '#f1f0ea', { seed: 5 });
   const bands = 9;
+  s.enter(edge(ring, frontEdge(ring)));
   const y0 = 2.4;
   k.prism(L.limestone, ring, -1, y0, { cap: null });
   const h = (s.H - y0) / bands;
@@ -302,6 +317,18 @@ export function* guia(k, s) {
   k.band(L.trim, ring, top - 0.24, top, 0.1);
   facades(k, ring, s.party[0], { y0: Math.max(top - 3.5, 0), n: 1, h: 3.3, top, pattern: 'classic', bay: 3.6, wall, seed: 11 });
   yield;
+  const e = edge(ring, frontEdge(ring));
+  s.enter(e);
+  const m = on(e, e.l / 2, 0.02);
+  const y = Math.max(s.ground.at(...on(e, e.l / 2, 0.5)), 0);
+  if (top - y > 2.6) {
+    k.pushFrame(m[0], y, m[1], Math.atan2(e.nx, -e.nz));
+    k.box(wall, 0, -0.4, 0.05, 2.1, Math.min(3.3, top - y) + 0.4, 0.12);        // a blank piece of wall, whatever window was there
+    k.pushFrame(0, 0, -0.03, 0);
+    door(k, 0, 0, 1.0, 2.15, { leaf: look(KIND.WOOD, C.green), f: 0.2 });
+    k.popFrame();
+    k.popFrame();
+  }
   tiledRoof(k, s.rings, top, { pitch: 0.36, over: 0.4, maxRise: 2.8, still: s.party, wall });
 }
 

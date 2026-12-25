@@ -8,7 +8,7 @@
  * - Lights that do not reach a pixel cost nothing there, and lamps of the pool that are out cost one comparison.
  * - The environment map lights matt surfaces with `IBL_DIFFUSE` of its strength (the hemisphere light gives the rest) and is
  *   mirrored at full strength; matt surfaces mirror what lights them already, without a read of their own.
- * - The factors of the mirror image come from a formula instead of a table on Medium (`uGfxPlain`, of the frame: `frameblock.js`).
+ * - On Medium (`uGfxPlain`) the filter has two comparisons instead of four, and the factors of the mirror image come from a formula instead of a table (the value is of the frame: `frameblock.js`).
  * - `gfx_surround`: the hook for what the surroundings do to the light of the sky (`SURROUND` below).
  */
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, ShaderChunk } from 'three';
@@ -59,7 +59,15 @@ const APPLY_SURROUND = `
 
 /** 3 × 3 tent from four hardware-filtered comparisons, exact at any position: no dots, no steps. */
 const FILTER = `
+uniform float uGfxPlain;
 #if defined( SHADOWMAP_TYPE_PCF )
+  // Medium: two of them on a diagonal, each the mean of 2 × 2 texels.
+  float gfxFairShadow( sampler2DShadow shadowMap, vec2 mapSize, vec2 tile, vec3 at ) {
+    vec2 k = vec2( tile.y, 1.0 );
+    vec2 p = at.xy * k + vec2( tile.x * tile.y, 0.0 );
+    vec2 aside = vec2( 0.4, - 0.4 ) * k / mapSize;
+    return 0.5 * ( texture( shadowMap, vec3( p + aside, at.z ) ) + texture( shadowMap, vec3( p - aside, at.z ) ) );
+  }
   float gfxSoftShadow( sampler2DShadow shadowMap, vec2 mapSize, vec2 tile, vec3 at ) {
     vec2 uv = at.xy * mapSize;
     vec2 base = floor( uv + 0.5 );
@@ -102,7 +110,7 @@ const SUN_SHADOW = `
         at.z = clamp( at.z, 0.0, 1.0 );
         #if defined( SHADOWMAP_TYPE_PCF )
           lit += share * ( soft
-            ? gfxSoftShadow( shadowMap, sunLightShadow.shadowMapSize, cascade.xy, at )
+            ? ( uGfxPlain > 0.5 ? gfxFairShadow( shadowMap, sunLightShadow.shadowMapSize, cascade.xy, at ) : gfxSoftShadow( shadowMap, sunLightShadow.shadowMapSize, cascade.xy, at ) )
             : texture( shadowMap, vec3( ( at.x + cascade.x ) * cascade.y, at.yz ) ) );
         #else
           lit += share;

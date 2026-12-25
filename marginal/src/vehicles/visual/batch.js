@@ -39,6 +39,8 @@ function upload(buffer, range, from, to) {
 const LONG = 20;
 /** A pool that has been empty for so many seconds is given back: geometry, instance data, two objects of the scene. */
 const EMPTY = 40;
+/** Metres round a vehicle out of the picture: its pose may be three frames old (`seen`). */
+const LATE = 3.5;
 const TURN = Math.PI * 2;
 /** Write a number into the look of a vehicle; what is new counts as a change (`item.version`). */
 function put(item, i, v) {
@@ -80,7 +82,7 @@ export class VehicleBatch {
    */
   add(o) {
     checkPose(o);
-    const item = { id: this._next++, type: modelName(o.type, o.livery), matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, head: 0, fog: 0, lightFrame: -1, lightSlot: 0, lightOn: undefined, version: 0, pose: new Float64Array(7).fill(NaN), dims: entryOf(o.type).dims, motion: new Motion() };
+    const item = { id: this._next++, type: modelName(o.type, o.livery), matrix: new Matrix4(), data: new Float32Array(STRIDE), level: 3, shown: true, head: 0, fog: 0, lightFrame: -1, lightSlot: 0, lightOn: undefined, version: 0, pose: new Float64Array(7).fill(NaN), dims: entryOf(o.type).dims, motion: new Motion() };
     this._writeLook(item.data, 0, o.type, o);
     this._items.set(item.id, item);
     this.setPose(item.id, o);
@@ -122,8 +124,13 @@ export class VehicleBatch {
   /** Dummies on the seats, a bit mask. */
   setOccupants(id, mask) {
     const item = this._items.get(id);
-    if (item) put(item, 9, mask & 0xffff);
+    if (item) put(item, 9, mask & 0x1ffff);
   }
+
+  /**
+   * Did it, or the light of its lamps, count in the picture of the last frame? The pose of one that did not may be a few frames old.
+   */
+  seen(id) { const item = this._items.get(id); return !item || item.shown; }
 
   /** @returns {boolean} whether there was such a vehicle */
   remove(id) {
@@ -180,18 +187,20 @@ export class VehicleBatch {
     for (const item of this._items.values()) {
       const e = item.matrix.elements;
       const d = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z);
-      item.distance = d;
+      item.distance = d; item.shown = false;
       if (d >= k.box) continue;
       if (item.head > 0 || item.fog > 0) {                    // before it is culled: its light may be seen when it is not
         const beam = beamOf(this.ctx, k, d);
+        if (beam > 0) item.shown = true;
         if (beam > 0) lib.road.add(item, e, item.dims, item.head * beam, item.head * beam, item.fog * beam, this._below);
       }
       const level = item.level = chooseLevel(k, d, item.level, lib.low);
       if (d > k.shadow + 10) {                                // nearer ones may throw a shadow into view
         sphere.center.set(e[12], e[13] + 1, e[14]);
-        sphere.radius = lib.model(item.type, level).sphere.radius + 0.5;
+        sphere.radius = lib.model(item.type, level).sphere.radius + LATE;
         if (!frustum.intersectsSphere(sphere)) continue;
       }
+      item.shown = true;
       item.motion.update(now);
       put(item, 4, packThree(item.head, item.motion.day, item.fog));
       put(item, 22, groundOf(this.ctx, k, level, d, 1, item.motion.blur));

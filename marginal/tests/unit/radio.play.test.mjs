@@ -1,6 +1,7 @@
 /** Placing notes: on a stand-in for WebAudio. Never in the past, no heap after a stop, never more voices than allowed, nothing left over; and the instruments. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Hall } from '../../src/audio/radio/hall.js';
 import { Nodes } from '../../src/audio/synth/nodes.js';
 import { describe, finish, work } from '../../src/audio/synth/dsp.js';
 import { CATALOGUE, STATION_IDS, compose } from '../../src/audio/radio/compose.js';
@@ -115,4 +116,17 @@ test('who listens does not wait behind idle work: what is still to be done is as
   const jobs = []; const t = new Transmitter({ run: (fn, label, idle = false) => { jobs.push([label, idle]); return new Promise(() => {}); }, samples: null, tier: () => TIERS.high, random: () => 0.5, onTrack() {} }); t.warm('linhanoite'); t.on('linhanoite'); assert.deepEqual(jobs, [['radio.piece', true], ['radio.piece', false]]);
   const asked = []; const s = new Samples((fn, label, idle) => { asked.push(idle); return new Promise(() => {}); }); s.want(['kick:60'], true); s.want(['kick:60'], true); s.want(['kick:60']); s.want(['kick:60']); assert.deepEqual(asked, [true, false]);
   s.wantHall(48000, true); s.wantHall(48000, true); s.wantHall(48000); s.wantHall(48000); assert.deepEqual(asked, [true, false, true, false]);
+});
+
+test('an echo of another sample rate is brought to that of the context: the convolver never refuses it', () => {
+  const had = globalThis.AudioBuffer; globalThis.AudioBuffer = class { constructor({ numberOfChannels, length, sampleRate }) { Object.assign(this, { numberOfChannels, length, sampleRate, duration: length / sampleRate }); this.data = Array.from({ length: numberOfChannels }, () => new Float32Array(length)); } getChannelData(c) { return this.data[c]; } copyToChannel(a, c) { this.data[c].set(a.subarray(0, this.length)); } };
+  try {
+    class Strict extends Node { set buffer(b) { if (b.sampleRate !== this.context.sampleRate) throw new Error('NotSupportedError'); this.b = b; } get buffer() { return this.b; } }
+    for (const [from, to] of [[48000, 44100], [44100, 48000], [48000, 48000], [16000, 48000]]) {
+      const context = new Context(); context.sampleRate = to; context.createConvolver = () => new Strict(context); const nodes = new Nodes(context);
+      const echo = new AudioBuffer({ numberOfChannels: 2, length: from, sampleRate: from }); for (let c = 0; c < 2; c++) echo.getChannelData(c).forEach((_, i, a) => { a[i] = Math.exp(-i / from * 6) * (1 + c); });
+      const hall = new Hall(nodes, echo); while (!hall.ready) hall.grow(); assert.equal(hall.parts.length, 5); let sum = 0; for (const [room] of hall.parts) for (const v of room.buffer.getChannelData(1)) sum += v;
+      const want = echo.getChannelData(1).reduce((a, v) => a + v, 0); assert.ok(Math.abs(sum / want - 1) < 0.01, `${from} → ${to}: ${sum / want}`);
+    }
+  } finally { globalThis.AudioBuffer = had; }
 });

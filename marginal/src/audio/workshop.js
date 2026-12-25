@@ -8,6 +8,8 @@
 
 /** Ranks, first come first served within one. NOW: it should sound this moment; SOON: the first minute, the vehicle he sits in; LATER: the station that is set; IDLE: rare sounds. */
 export const NOW = 0;
+/** The first minute: behind what is asked for this moment, before all else, and with a larger share while the loading screen shows. */
+export const BEGINNING = 0.5;
 export const SOON = 1;
 export const LATER = 2;
 export const IDLE = 3;
@@ -16,8 +18,10 @@ export const IDLE = 3;
 const SHARE = [0.1, 0.07, 0.04, 0.025];
 const LEAST = [1, 0.8, 0.5, 0.25];
 const MOST = 5;
-/** While nothing moves (the title, a menu, a loading screen): ms a frame. */
+/** While nothing moves (the title, a menu): ms a frame. */
 const STILL = 9;
+/** While the loading screen shows, for what is wanted in the first minute (`BEGINNING`): ms a frame. */
+const LOADING = 6;
 
 /** What one long slice may cost the frames after it, at most, ms. */
 const DEBT = 12;
@@ -49,9 +53,9 @@ export class Workshop {
     this._queue.splice(i, 1); job.rank = rank; this._insert(job);
   }
 
-  /** ms that a frame of `dt` seconds has for sound. @param {boolean} still nothing moves: there is time @param {boolean} spare nobody else has work */
-  share(dt, still = false, spare = false) {
-    if (!this._queue.length) return 0; if (still) return STILL; const { rank } = this._queue[0];
+  /** ms that a frame of `dt` seconds has for sound. @param {boolean} still nothing moves: there is time @param {boolean} spare nobody else has work @param {boolean} loading the loading screen shows */
+  share(dt, still = false, spare = false, loading = false) {
+    if (!this._queue.length) return 0; if (still) return STILL; if (loading && this._queue[0].rank < SOON) return LOADING; const rank = Math.floor(this._queue[0].rank);
     return Math.min(Math.max(dt * 1000 * SHARE[rank] * (spare ? 3 : 1), LEAST[rank]), MOST);
   }
 

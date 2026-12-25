@@ -3,7 +3,8 @@
  *   card     the card with the controls comes, has room, ticks off what he does, goes, and does not come again
  *   <id>     each firearm: picked from the row, aimed, fired at somebody at 9 m, met where the mark is, loaded again, put away
  *   wheel    from the window: fire and weapon buttons, the row holds what can be fired there
- *   GUNS=desk,pro-tall,iphone-wide,low   which; GUNS_TIER=low|high. Pictures: tests/out/combat/guns-*.png. SKIPPED without `data/`.
+ *   story    New game: no firearm on the quay before mission 1 is done, then the pistol, told, taken by a tap
+ *   GUNS=desk,pro-tall,iphone-wide,story   which; GUNS_TIER=low|high. Pictures: tests/out/combat/guns-*.png. SKIPPED without `data/`.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -63,6 +64,18 @@ async function session(s, name) {
   });
 }
 
+/** New game: the quay is empty until mission 1 is done; then the case with the pistol lies there, is told and marked, and he takes it by a tap. */
+async function story(s) {
+  const { game, page, touch } = s;
+  await beat('story quay', async () => {
+    await begin(s); const there = () => game.eval(async () => { const g = window.__game; const a = g.ctx.world.anchor('meet.fish_quay'); await g.teleport(a.x, a.z, a.heading ?? 0); await g.settle(); g.step(150); const S = g.ctx.systems; return { guns: S.combat.pickups.list.filter((p) => p.item === 'pistol').map((p) => ({ id: p.id, x: p.x, z: p.z })), owned: g.cmd['combat.state']().owned, mark: S.ui.markers().some((m) => (m.id ?? m[0]) === 'combat.first') }; });
+    const early = await there(); assert.deepEqual(early.guns, []); assert.deepEqual(early.owned, []);
+    await game.eval(() => { const g = window.__game; window.notes = []; g.ctx.events.on('ui:notify', (e) => window.notes.push(e.text)); g.cmd['missions.leave'](); g.cmd['missions.pass']('regresso'); }); const now = await there(); assert.equal(now.guns.length, 1, JSON.stringify(now)); const [p] = now.guns; assert.equal(p.id, 'quay.pistol'); assert.ok((await game.eval(() => window.notes)).includes('combat.lies')); await look(s, 'story-told');
+    await game.eval((q) => { const g = window.__game; g.cmd['player.place'](q.x + 1.2, q.z, -1.57); g.cmd['player.look'](-1.57, -0.3); g.step(30); }, p); await look(s, 'story-case'); await touch.tap('[data-touch=interact]'); await game.step(100); assert.deepEqual((await combat(game)).owned, ['pistol']); assert.equal(await page.isVisible('#combat .lesson'), true, 'the card'); await look(s, 'story-armed'); assert.deepEqual(await game.eval(() => window.__game.ctx.i18n.missing()), []);
+  });
+}
+
 if (part('desk')) await run({ task: 'combat.guns', page: 'index', world: 'data', quality, params: { roam: '0' }, viewport: { width: 1280, height: 720 } }, (s) => session(s, 'desk'));
 for (const [name, phone, lang] of [['pro-tall', PHONES.pro.tall, 'en'], ['iphone-wide', PHONES.iphone.wide, 'pt']]) if (part(name)) await runPhone(phone, { task: 'combat.guns', page: 'index', world: 'data', quality, lang, params: { roam: '0' } }, (s) => session(s, name));
+if (part('story')) await runPhone(PHONES.pro.tall, { task: 'combat.guns', page: 'index', world: 'data', quality, params: { roam: '0' } }, story);
 end();

@@ -27,11 +27,11 @@ const CSS = `
 #heat-line:empty{display:none}
 #heat-box{position:absolute;left:50%;top:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:4px;width:max-content;max-width:min(340px,92cqw);color:#fff;text-align:center;font:500 14px/1.25 "Barlow",system-ui,sans-serif}
 #heat-why{background:rgba(27,27,29,.74);padding:3px 9px;border-radius:2px}#heat-why:empty{display:none}
-#heat-note{box-sizing:border-box;width:min(270px,88cqw);background:rgba(27,27,29,.88);border-top:3px solid #3B82F6;padding:6px 10px 8px}#heat-note[hidden]{display:none}
+#heat-note{box-sizing:border-box;max-width:100%;width:min(270px,88cqw);background:rgba(27,27,29,.88);border-top:3px solid #3B82F6;padding:6px 10px 8px}#heat-note[hidden]{display:none}
 #heat-note b{display:block;font:700 19px/1.15 "Barlow Condensed","Arial Narrow",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.04em}
 #heat-note .fill{height:9px;margin:5px 0 4px;background:rgba(255,255,255,.22)}#heat-note .fill i{display:block;height:100%;background:#6FB0FF;transform-origin:0 50%}
 [data-touch][data-layout=wide] #heat-note{width:min(218px,30cqw)}[data-touch][data-layout=wide] #heat-box{max-width:max(228px,30cqw);font-size:13px}
-#heat-note.flight{border-color:#F0A03C}#heat-note.flight .fill i{background:#F0A03C}
+#heat-note.armed{border-color:#F0A03C}#heat-note.armed .fill{display:none}#heat-note.flight{border-color:#F0A03C}#heat-note.flight .fill i{background:#F0A03C}
 #heat-note.arrest{border-color:#E0452B}#heat-note.arrest .fill i{background:#E0452B}
 #heat-slip{position:absolute;inset:0;display:none;pointer-events:auto;touch-action:none;cursor:pointer;background:transparent}
 #heat-slip.on{display:block}
@@ -82,7 +82,7 @@ export class HeatHud {
   }
 
   /**
-   * The order, that he counts as fleeing, or the bar before an arrest; null: none. Called every frame. @param {{ kind: 'order'|'flight'|'arrest', value: number, hint: string } | null} o
+   * The order, that he counts as fleeing, that they see a weapon in his hand, or the bar before an arrest; null: none. Called every frame. @param {{ kind: 'order'|'flight'|'armed'|'arrest', value: number, hint: string } | null} o
    */
   notice(o) {
     const key = o ? o.kind + o.hint : '';
@@ -101,6 +101,9 @@ export class HeatHud {
     this.box.style.visibility = hidden ? 'hidden' : '';
     if ((!this.whyText && !this.noteKey) || (this.placed += dt) < 0.5) return;
     this.placed = 0; const root = this.root.getBoundingClientRect(); const at = (this.ctx.uiRoot.querySelector('#hud [data-hud=heat]') ?? this.row).getBoundingClientRect(); if (!at.height) return;
+    // Upright, the map lies beside it: as wide as there is room.
+    const map = this.ctx.uiRoot.querySelector('#hud [data-hud=chart]')?.getBoundingClientRect(); const beside = map && map.width > 1 && map.bottom > at.bottom && map.top < at.bottom + 8 + this.box.offsetHeight && map.left > root.left + root.width * 0.4;
+    const most = beside ? Math.floor(map.left - root.left - 16) + 'px' : ''; if (most !== this.box.style.maxWidth) this.box.style.maxWidth = most;
     const half = this.box.offsetWidth / 2; const x = Math.min(Math.max(at.left + at.width / 2 - root.left, half + 8), root.width - half - 8);
     // In a wide view with buttons over it: beside those at the top, not under them.
     let edge = Infinity; const low = at.bottom + 8 + this.box.offsetHeight; if (this.ctx.input.device === 'touch') for (const b of this.ctx.uiRoot.querySelectorAll('#touch [data-touch]')) { const r = b.getBoundingClientRect(); if (r.width > 1 && r.top < low && r.bottom > at.bottom && r.left > root.left + root.width * 0.4) edge = Math.min(edge, r.left - root.left - 8 - half); }

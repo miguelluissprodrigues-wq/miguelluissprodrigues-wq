@@ -185,7 +185,7 @@ Patches of three's `ShaderChunk`, applied before the first program; a changed th
 - The size of a cascade follows the view in steps, because the cameras open with speed: too small, it grows 7 % beyond what is needed, and it shrinks (to 3 % above) only when
   16 % too large. A swing of the field of view by ±8° twice in ten seconds gives 12 sizes of texel and no cascade off its turn. So a texel is up to 16 % larger than the table below while driving.
 - The start-up probe (`probe.js`, `compare`) draws and compares the same formats: 16-bit depth beside one byte of colour.
-- Filter: a 3 × 3 tent from four comparisons, no noise; `soft` cascades have it, the others a single comparison with the hardware's own filtering. In the band before a border two cascades are read, with the filter only when both have it, else once each: so the border costs Medium nothing. Offset along the normal in texels of
+- Filter: a 3 × 3 tent from four comparisons, no noise; `soft` cascades have it, the others a single comparison with the hardware's own filtering. On Medium the filter has two comparisons on a diagonal, 0.8 texel apart (`gfxFairShadow`): an edge near the camera is as wide, with a little more of the texels' grid in it. In the band before a border two cascades are read, with the filter only when both have it, else once each: so the border costs Medium nothing. Offset along the normal in texels of
   the cascade, depth bias 5 cm. A pixel reads one cascade, two in the last tenth before a border, never three.
 - A device with textures under 3072 px gets smaller cascades.
 
@@ -201,7 +201,7 @@ Patches of three's `ShaderChunk`, applied before the first program; a changed th
 | `dither` | 0.006 | 0.004 | 0.004 | 0.004 |
 | `shadow`: cascade size, ends (m) | none | 1024: 35, 160 | 1024: 18, 65, 260 | 1536: 22, 80, 320 |
 | … drawn every … frames | – | 1, 2 | 1, 2, 4 | 1, 2, 2 |
-| … `soft`: read with four comparisons | – | the first | all | all |
+| … `soft`: read with the filter | – | the first, two comparisons | all, four | all, four |
 | … texel, phone's wide view (cm) | – | 10, 48 | 5.2, 20, 79 | 4.2, 16, 64 |
 
 `shadowMapSize` and `shadowDistance` in `src/core/config.js` name the same size and the last end: casters are gathered by them.
@@ -212,15 +212,28 @@ Texture reads, each shadow comparison counted; before = the build of 24 December
 
 | share of the light in every lit material | before, medium to ultra | ultra, high | medium | low |
 |---|---|---|---|---|
-| shadow map, one cascade | 9 | 4 | 4 to 35 m, then 1 | 0 |
+| shadow map, one cascade | 9 | 4 | 2 to 35 m, then 1 | 0 |
 | shadow map, in the band before a border | 18, up to 27 | 8 | 2 | 0 |
 | surface looks away from the sun | 9 to 27 | 0 | 0 | 0 |
 | three's lobe table | 1 | 1 | 0: a formula | 0 |
 | light of the sky | 1 | 1 | 1 | 0 |
 | mirror image (with a clearcoat one more) | 1 | 1, matt 0 | 1, matt 0 | 0 |
-| **matt, in the open** | 12 | 6 | 5, then 2 | 0 |
-| **worst** | 30 | 11 | 6 (7 with a clearcoat) | 0 |
+| **matt, outside the band** | 12 | 6 | 3, then 2 | 0 |
+| **with a mirror image, outside the band** | 12 | 7 | 4, then 3 | 0 |
+| **worst: with a mirror image, in the band** | 30 | 11 | 4 (5 with a clearcoat) | 0 |
 | vertex shader: cloud shade | 1 | 1 | 1 | 0 |
+
+What people and vehicles pay in all, their own pictures included (`characters.md`, `vehiclevisual.md`), and what part of High that is. The first 18 m, where they fill the screen, lie outside the band.
+
+| | High, outside / in the band | Medium, outside / in | share, outside / in |
+|---|---|---|---|
+| people, matt cloth and skin | 8 / 12 | 4 / 4 | 50 % / 33 % |
+| people, with a mirror image | 9 / 13 | 5 / 5 | 56 % / 38 % |
+| vehicles, solid paint, glass, chrome | 5 / 9 | 3 / 3 | 60 % / 33 % |
+| vehicles, metallic paint | 6 / 10 | 3 / 3 | 50 % / 30 % |
+| vehicles, number plate and lettering | 6 / 10 | 4 / 4 | 67 % / 40 % |
+
+So the 60 % asked for is met everywhere but on plates and lettering, a few hundred pixels. Until the evening of 25 December Medium read four comparisons in the first cascade, too, and met it in the band only (people 78 %, solid paint 100 % outside).
 
 | the sky | before, medium to ultra | before, low | ultra, high | medium | low |
 |---|---|---|---|---|---|
@@ -275,7 +288,7 @@ The ultra column is worked out from the sizes; the other three are read from the
 - Shadow pass on High at the four places: 13 to 41 calls, 86,000 to 300,000 triangles in a frame in which the near cascade and a far one are due.
 - Texture units: shadow map and captured sky take one each of a lit material. The most in one program is 9 (`terrain.lod0`) of 16, the shadow map and the sky among them.
 - Counts at the same places and hours before and after this round of saving, 1280 × 720, main + shadow + post: High, station 18:30, 70 + 32 + 22 calls, 1.26 M + 0.14 M triangles; Medium 64 + 14 + 22,
-  0.71 M + 0.09 M; Low 42, 0.17 M. They did not change: what was saved is reads, texels of the map and memory (High −11 MB, Medium −7.5 MB, Low +2.1 MB for its painted clouds).
+  0.71 M + 0.09 M; Low 42, 0.17 M (the 22 of post are 5 on Medium and 7 on High since 25 December, `post.md`). They did not change: what was saved is reads, texels of the map and memory (High −11 MB, Medium −7.5 MB, Low +2.1 MB for its painted clouds).
 - What was given up: a little softness of the filter's own (5 × 5 to 3 × 3 texels, which are larger now, so that edges are as soft on the ground as before but their finest detail is coarser); shadows beyond 35 m on Medium
   have harder edges; crumbs of the clouds on Medium; clouds follow the wind and a change of weather one to two seconds later.
 
@@ -284,7 +297,7 @@ The ultra column is worked out from the sizes; the other three are read from the
 - While the cover of the clouds changes (over a minute), their edges move on in steps of one to two seconds, a picture at a time.
   Each new picture is a small step while driving, too: 0.4 of 255 on average over the sky against 0.1 between ordinary frames, up to 78 in single pixels of the edges.
 - The cascades share one texture, so a phone's GPU, which draws in tiles, has to load and store the held ones, too, whenever one is drawn. A layer for each would spare that; three's sun light cannot draw into layers.
-- Medium pays 6 reads for light at its worst where High pays 11 (55 %), 2 against 6 on matt ground beyond 35 m; in the sky 8 against 13. The formula for the mirror image (`gfxDfg` in `lightchunks.js`, `uGfxPlain`) is a pair of polynomials fitted to three's table: on what is no metal the mirror image is off by 0.006 of what it shows on average, 0.023 at most; a change between Medium and High takes effect at once, without a new program. With its smaller picture a frame of Medium comes to about half of one of High.
+- Medium pays 4 reads for light on what mirrors where High pays 7 (57 %; 11 in the band), 3 against 6 on matt ground (50 %), 2 against 6 beyond 35 m; in the sky 8 against 13. The formula for the mirror image (`gfxDfg` in `lightchunks.js`, `uGfxPlain`) is a pair of polynomials fitted to three's table: on what is no metal the mirror image is off by 0.006 of what it shows on average, 0.023 at most; a change between Medium and High takes effect at once, without a new program. With its smaller picture a frame of Medium comes to about half of one of High.
 - Two evaluations of the light run per frame (`update`, `preRender`), about 3 µs each. They create no objects; the JavaScript engine still
   boxes some numbers (about 250 bytes each).
 - `stats().ms.environment` is a running mean: for some frames after `setTime` or `setWeather` it shows the capture.

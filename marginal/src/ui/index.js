@@ -124,8 +124,9 @@ export default function create(ctx) {
     const zone = plate('plate-zone', 'zone'); const street = plate('plate-street', 'street');
     const row = el('div', 'purse', east);
     row.dataset.hud = 'purse';
-    const hour = el('b', 'clock', row); const sum = el('b', 'money', row);
-    east.parts = { box, needle: styler(needle, 'transform'), zone, street, none: toggler(street.p, 'none'), clock: texter(hour), money: texter(sum), long: toggler(row, 'long'), sum };
+    const hour = el('b', 'clock', row); const date = el('i', 'date', row); const sum = el('b', 'money', row);
+    const small = el('i', 'date', box);              // on a phone the row has no room for it: it stands at the foot of the map
+    east.parts = { box, needle: styler(needle, 'transform'), zone, street, none: toggler(street.p, 'none'), clock: texter(hour), dates: [texter(date), texter(small)], dated: toggler(east, 'dated'), money: texter(sum), long: toggler(row, 'long'), sum };
   }
 
   /** A long name of a district: two lines upright; on its side, where there is no room below, the letters stand closer. */
@@ -419,11 +420,13 @@ export default function create(ctx) {
     east.parts.none(!names.street);
     if (names.street) write(east.parts.street, names.street);
     east.parts.clock(clock(time.clock));
+    const date = ctx.era?.written() ?? ''; for (const write of east.parts.dates) write(date); east.parts.dated(Boolean(date));       // today: no date
   }
 
   function purseFrame(dt) {
     const sum = fed.money ?? ctx.systems.economy?.money ?? 0;
-    if (purse.shown === null) { purse.shown = purse.from = purse.to = sum; purse.lang = ''; }
+    if (purse.coin !== i18n.currency) { purse.coin = i18n.currency; purse.shown = null; }        // changed at the bank, not earned or lost
+    if (purse.shown === null) { purse.shown = purse.from = purse.to = sum; purse.at = COUNT; purse.lang = ''; }
     if (sum !== purse.to) {
       purse.from = purse.shown;
       purse.to = sum;

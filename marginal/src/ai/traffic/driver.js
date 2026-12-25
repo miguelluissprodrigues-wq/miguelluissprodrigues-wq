@@ -4,6 +4,7 @@
  * Where no colliders exist his vehicle runs on rails along his way.
  */
 import { Track, boxesOverlap } from './track.js';
+import { Retreat, givesWay, wayBack } from './giveway.js';
 import { drive, measure } from './wheelman.js';
 
 const REPLAN = 1.6;                    // s between two looks at a moving target
@@ -11,7 +12,12 @@ const ASIDE = [-0.6, 0.5, -1.2, -1.8, -2.6, -3.4];          // m beside his line
 const SIGHT = 32;                      // m within which he steers straight for it
 const ROOM = 1.6;                      // m behind him without which he does not back up
 const FACE = 8;                        // s that somebody has stood nose to nose with him before he makes space
+const MEET = 2;                        // s nose to nose with another driver under orders before one of them backs up
+const PACE = 1.5;                      // m/s backwards: a walk
+const WALL = 0.4;                      // m that a wall behind him counts as farther off than it is: it does not come nearer by itself
 const LEAVE = 0.7;                     // m he leaves to whoever stands behind him
+const DISTANT = 28;                    // m from the player beyond which its wheels feel the ground in every fourth tick only
+const LOOK = 3;                        // ticks between two looks at the road
 const P = { x: 0, y: 0, z: 0 };
 const D = [0, 0, 0, 0];
 const POSE = {};
@@ -82,7 +88,7 @@ export function routeTrack(world, from, to, limit = Infinity) {
 
 export class Driver {
   /**
-   * @param {object} sys what traffic shares: `{ ctx, sim, signals, vehicles, boxes(x, z, r, not) }`
+   * @param {object} sys what traffic shares: `{ ctx, sim, signals, vehicles, boxes(x, z, r, not, out) }`
    * @param {object} vehicle a Vehicle @param {boolean} owned remove the vehicle with the driver
    */
   constructor(sys, vehicle, owned) {
@@ -102,7 +108,10 @@ export class Driver {
     /** s that something standing has shut his way; X up to which he stays beside his line. */
     this.shut = 0;
     this.aside = -Infinity;
+    /** s for which he has stood nose to nose with another driver under orders, and his way back when it is he who makes room (`giveway.js`). */
+    this.nose = 0; this.retreat = null;
     this._done = null;
+    this._turn = vehicle.id;
     /** m that he is still beside the way he is led along on rails; see `_rails`. */
     this.off = { x: 0, y: 0, z: 0 }; this.fresh = false;
     const { dims } = vehicle.spec;
@@ -149,6 +158,7 @@ export class Driver {
     if (this.released) return;
     this._finish(false);
     this.released = true;
+    this.vehicle.distant = 0;
     this.sys.release(this);
   }
 
@@ -163,7 +173,7 @@ export class Driver {
     this.target = target;
     this.options = options;
     this.arrived = false;
-    this.way = null;
+    this.way = null; this.retreat = null;
     this.since = Infinity;
     return new Promise((resolve) => { this._done = resolve; });
   }
@@ -201,6 +211,7 @@ export class Driver {
     this.way = way;
     this.aside = -Infinity;                              // X starts anew
     this.fresh = true;
+    this._turn = -1;                                     // look at once
     this.fast = limit;
     const { a } = this;
     a.segs = [{ seg: { track: way.track, len: way.track.len }, x0: 0 }];
@@ -217,8 +228,11 @@ export class Driver {
     if (!vehicle.alive || this.released) { this._finish(false); return; }
     const { sim, vehicles } = sys;
     const rails = vehicle.mode === 'rails';
-    if (!rails) measure(a, sim, h);
-    else {
+    if (!rails) {
+      const f = sys.focus(); const p = vehicle.body.translation(P);
+      vehicle.distant = this.order === 'idle' ? 0 : Math.hypot(p.x - f.x, p.z - f.z) > DISTANT ? 2 : 1;
+      measure(a, sim, h);
+    } else {
       const p = vehicle.body.translation(P);
       a.body = { x: p.x, y: p.y, z: p.z, heading: this.heading ?? 0, climb: 0 };
     }
@@ -227,6 +241,7 @@ export class Driver {
     if (this.order === 'idle' || vehicle.state.wrecked) {
       if (vehicle.state.wrecked) this._finish(false);
       if (!rails) vehicle.setInput({ throttle: 0, brake: 0.6, steer: 0 });
+      else if (a.v = 0, this._solidHere(b)) { vehicle.setSpeed(0); vehicle.setRails(false); }      // on rails he is a rock that flings away what touches him
       return;
     }
     if (this.order === 'flee' && this.target?.alive === false) this.target = null;       // nobody to run from: on from where he is
@@ -243,6 +258,11 @@ export class Driver {
       if (this.since > 0.7) { this.since = 0; if (!this._plan(b) && !this.way && !chase) { this._finish(false); this.order = 'idle'; return; } }
     }
     if (rails) { this._rails(h); return; }
+    if (this.retreat) {
+      if (this.retreat.tick(h, b, this._behind())) return;
+      this.retreat = null; this.way = null; this.since = Infinity; this.nose = -4;
+      return;
+    }
     if (this._backOut(h)) return;
     if (chase && far < SIGHT) { this._straight(t, far); return; }
     if (!this.way) { vehicle.setInput({ throttle: 0, brake: 0.4 }); return; }
@@ -252,8 +272,16 @@ export class Driver {
     if (!vehicles.solidAt(b.x + Math.sin(b.heading) * (6 + a.v * 0.4), b.z - Math.cos(b.heading) * (6 + a.v * 0.4))) { vehicle.setRails(true); this.heading = b.heading; }
   }
 
-  /** Speed and place on the road for the way ahead. */
+  /** Speed and place on the road for the way ahead: looked at in every third tick. */
   _along(h) {
+    const { a } = this;
+    if (++this._turn % LOOK === 0) this._ahead(LOOK * h);
+    if (this.order === 'idle') return;
+    a.lat += clamp(a.latTo - a.lat, -2.6 * h, 2.6 * h) * Math.min(1, a.v / 4);
+    if (a.horn > 0) a.horn -= h;
+  }
+
+  _ahead(h) {
     const { a, way, options, sys } = this;
     const { track } = way;
     const left = track.len - a.X;
@@ -275,7 +303,7 @@ export class Driver {
       }
     }
     // ---- who is in the way: past him if there is space, behind him if not
-    const boxes = sys.boxes(a.body.x, a.body.z, 45, this.vehicle);
+    const boxes = sys.boxes(a.body.x, a.body.z, 45, this.vehicle, AHEAD);
     const reach = Math.min(40, 8 + a.v * 1.6);
     let blocker = null;
     const free = (lat) => {
@@ -292,6 +320,7 @@ export class Driver {
     };
     if (boxes.length) {
       const here = free(0);
+      this._meet(here, blocker, h);
       if (here === Infinity) { if (hot || a.X > this.aside) a.latTo = 0; } else if (!hot) {
         // Parked, broken down, left standing: round it, slowly, on the side that needs the least room. Who drives is followed.
         // So is somebody who has come the other way and waits for him to make space.
@@ -304,7 +333,7 @@ export class Driver {
         } else {
           stop(here - 1.5);
           if (still && here < 7 && a.v < 0.3) this.shut += h; else if (a.v > 1) this.shut = 0;
-          if (this.shut > 4) { if (this._behind() > ROOM) { this.shut = -6; this.backing = 2.2; this.turn = 0.001; } else this.shut = 3; }      // too close to turn out; those behind him have to make the space
+          if (this.shut > 4 && !(this.nose > 0)) { if (this._behind() > ROOM) { this.shut = -6; this.backing = 4; this.turn = 0.001; } else this.shut = 3; }      // too close to turn out; those behind him have to make the space
         }
       } else {
         let best = here; let lat = 0;
@@ -314,9 +343,20 @@ export class Driver {
         if (here < 14) a.horn = 0.3;
       }
     } else a.latTo = 0;
-    a.lat += clamp(a.latTo - a.lat, -2.6 * h, 2.6 * h) * Math.min(1, a.v / 4);
-    if (a.horn > 0) a.horn -= h;
     a.a = acc;
+  }
+
+  /** Another driver under orders stands before his nose and neither gets past: after two seconds one of them makes room. */
+  _meet(here, o, h) {
+    const { a, sys } = this; const b = a.body;
+    const other = here < 9 && o?.vehicle && a.v < 0.5 && Math.hypot(o.vx, o.vz) < 0.5 && Math.cos(o.heading - b.heading) < -0.5 ? sys.driverOf(o.vehicle) : null;
+    if (!other?.a.body || other.order === 'idle') { this.nose = Math.min(this.nose + h, 0); return; }
+    this.nose += h;
+    if (this.nose < MEET || other.retreat || this.vehicle.mode === 'rails' || other.vehicle.mode === 'rails') return;
+    this.nose = MEET - 1;                                 // asked again after a second
+    const { world } = sys.ctx; const all = sys.boxes(b.x, b.z, 80, null, ROUND).filter((q) => q.vehicle !== this.vehicle && q.vehicle !== o.vehicle);
+    const mine = wayBack(world, b, this.vehicle.spec, other.vehicle.spec, all); const his = wayBack(world, other.a.body, other.vehicle.spec, this.vehicle.spec, all);
+    if (mine && givesWay({ cost: mine.cost, id: this.vehicle.id }, { cost: his ? his.cost : Infinity, id: other.vehicle.id })) this.retreat = new Retreat(this.vehicle, other.vehicle, mine.pts);
   }
 
   /** Straight at the target, or up behind it. */
@@ -341,12 +381,13 @@ export class Driver {
       const back = Math.max(0, -vehicle.state.speed);
       const slow = this._behind() < LEAVE + back * 0.15 + (back * back) / 6;
       this.backing = slow && back < 0.15 ? 0 : this.backing - (slow ? 0 : h);
-      if (slow) vehicle.setInput({ throttle: 0, brake: 0.8, steer: this.turn, handbrake: 0 }); else vehicle.setInput({ throttle: -0.7, brake: 0, steer: this.turn, handbrake: 0 });
+      if (slow) vehicle.setInput({ throttle: 0, brake: 0.8, steer: this.turn, handbrake: 0 }); else vehicle.setInput({ throttle: back < PACE ? -0.45 : 0, brake: back > PACE + 0.4 ? 0.3 : 0, steer: this.turn, handbrake: 0 });
       if (this.backing <= 0) { this.way = null; this.since = Infinity; this.aside = -Infinity; }
       return true;
     }
     this.stuck = Math.abs(vehicle.state.speed) < 0.5 && vehicle.input.throttle > 0.2 ? this.stuck + h : Math.max(0, this.stuck - h);
-    if (this.stuck > 1.6 && vehicle.spec.reverse !== 0) { this.stuck = 0; if (this._behind() > ROOM) { this.backing = 1.5; this.turn = a.yaw > 0 ? -0.8 : 0.8; } }
+    if (this.nose > 0) this.stuck = 0;
+    if (this.stuck > 1.6 && vehicle.spec.reverse !== 0) { this.stuck = 0; if (this._behind() > ROOM) { this.backing = 2.2; this.turn = a.yaw > 0 ? -0.8 : 0.8; } }
     return false;
   }
 
@@ -357,14 +398,25 @@ export class Driver {
     const s = Math.sin(b.heading); const c = Math.cos(b.heading);
     const tail = a.L - a.over - a.wb / 2;
     let room = Infinity;
-    for (const o of sys.boxes(b.x, b.z, 16, this.vehicle)) {
+    for (const o of sys.boxes(b.x, b.z, 16, this.vehicle, BEHIND)) {
       const dx = o.x - b.x; const dz = o.z - b.z;
       const back = c * dz - s * dx;                      // + behind him
       if (back <= 0) continue;
       const turn = o.heading - b.heading;
       const along = Math.abs(Math.cos(turn)); const across = Math.abs(Math.sin(turn));
-      if (Math.abs(c * dx + s * dz) > a.hw + 0.3 + o.hw * along + o.hl * across) continue;
-      room = Math.min(room, back - tail - o.hl * along - o.hw * across - Math.max(0, s * o.vx - c * o.vz));
+      const aside = Math.abs(c * dx + s * dz) - a.hw - o.hw * along - o.hl * across; const gap = back - tail - o.hl * along - o.hw * across;
+      if (aside > (gap < 0 ? 0.02 : 0.3)) continue;       // beside him already: he gets past by a hand
+      room = Math.min(room, gap - Math.max(0, s * o.vx - c * o.vz));
+    }
+    // Walls, posts, trees: from both corners of the tail, as high as a bumper.
+    const { physics } = sys.ctx.systems;
+    if (physics) {
+      RAY.dir.x = -s; RAY.dir.z = c;
+      for (const side of [-0.85, 0.85]) {
+        RAY.from.x = b.x - s * (tail - 0.3) + c * a.hw * side; RAY.from.y = b.y + 0.55; RAY.from.z = b.z + c * (tail - 0.3) + s * a.hw * side;
+        const hit = physics.raycast(RAY.from, RAY.dir, 4, physics.GROUPS.STATIC | physics.GROUPS.TERRAIN, RAY.o);
+        if (hit && Math.abs(hit.normal.y) < 0.7) room = Math.min(room, hit.distance - 0.3 + WALL);
+      }
     }
     return room;
   }
@@ -386,8 +438,13 @@ export class Driver {
     if (l > 0) { const k = Math.max(0, 1 - (Math.max(a.v, 4) * h) / l); off.x *= k; off.y *= k; off.z *= k; p.x += off.x; p.z += off.z; py += off.y; }
     vehicle.rail(p.x, py, p.z, p.heading, Math.atan2(f - r, a.wb), a.v, p.steer);
     this.heading = p.heading;
-    const s = Math.sin(p.heading) * 8; const c = Math.cos(p.heading) * 8;
-    if (sys.vehicles.solidAt(p.x, p.z) && sys.vehicles.solidAt(p.x + s, p.z - c) && sys.vehicles.solidAt(p.x - s, p.z + c)) vehicle.setRails(false);
+    if (this._solidHere(p)) vehicle.setRails(false);
+  }
+
+  /** Are the colliders there on which he and the metres before and behind him stand? */
+  _solidHere({ x, z, heading }) {
+    const { vehicles } = this.sys; const s = Math.sin(heading) * 8; const c = Math.cos(heading) * 8;
+    return vehicles.solidAt(x, z) && vehicles.solidAt(x + s, z - c) && vehicles.solidAt(x - s, z + c);
   }
 }
 
@@ -398,5 +455,7 @@ function place(order, t) {
   if (!Number.isFinite(t.x) || !Number.isFinite(t.z)) throw new RangeError(`Driver.${order}: x ${t.x}, z ${t.z}`);
 }
 
+const AHEAD = []; const BEHIND = []; const ROUND = [];   // boxes near him
+const RAY = { from: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 0 }, o: { out: {} } };
 const ME = {};
 const HIM = {};

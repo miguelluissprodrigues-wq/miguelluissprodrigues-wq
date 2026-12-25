@@ -34,6 +34,11 @@ export const GROUPS = Object.freeze({
       collision: pack(CHARACTER, TERRAIN | STATIC | KERB | VEHICLE | CHARACTER | PROP | SENSOR),
       solver: pack(CHARACTER, PROP),
     }),
+    /** A character who is moved by the controller: it asks what stands in his way, the world need not look for it. */
+    walker: Object.freeze({
+      collision: pack(CHARACTER, VEHICLE | CHARACTER | PROP | SENSOR),
+      solver: pack(CHARACTER, PROP),
+    }),
     prop: same(PROP, ALL),
     // Not specified in R6: a trigger volume reports vehicles and characters, nothing else.
     sensor: same(SENSOR, VEHICLE | CHARACTER),
@@ -45,6 +50,8 @@ export const GROUPS = Object.freeze({
     ground: pack(ALL, TERRAIN | STATIC | KERB),
     sight: pack(ALL, TERRAIN | STATIC | VEHICLE | CHARACTER | PROP),
     character: pack(ALL, TERRAIN | STATIC | KERB | VEHICLE | PROP),
+    /** What `character` stops at, but for the terrain. */
+    things: pack(ALL, STATIC | KERB | VEHICLE | PROP),
     all: pack(ALL, ALL),
   }),
 });

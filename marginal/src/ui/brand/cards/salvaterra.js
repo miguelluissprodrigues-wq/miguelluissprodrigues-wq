@@ -1,4 +1,4 @@
-/** Dr. Bernardo "o Notas" Salvaterra with his convertible at the Estoril gardens, a fan of old banknotes in his hand. */
+/** Dr. Bernardo "o Notas" Montemor (the file keeps the key of his first name) with his convertible at the Estoril gardens, a fan of old banknotes in his hand. */
 import { INK as I } from '../palette.js';
 import { SKIN, face, fist, head, neck, piece, sleeve, trunk } from '../people.js';
 import { box, cloud, houses, palmTree, poly, sideCar, sky, soft } from '../scenery.js';

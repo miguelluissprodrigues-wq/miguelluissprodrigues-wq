@@ -13,7 +13,7 @@ weather; reads `world.roads`, tile `parking`, `world.places`. Null-checked peers
 | `wheelman.js` | steering and pedals of a real vehicle |
 | `fleet.js` | which type, colour and plate, where and when; which slot is taken |
 | `parking.js` | parked vehicles |
-| `driver.js` | drivers under orders (`spawnScripted`) |
+| `driver.js`, `giveway.js` | drivers under orders (`spawnScripted`); who of two of them makes way |
 | `train.js`, `trainmodel.js` | timetable and poses; the picture |
 | `knobs.js`, `overlay.js` | tier table; debug picture |
 
@@ -28,7 +28,8 @@ weather; reads `world.roads`, tile `parking`, `world.places`. Null-checked peers
 | `reserve({ edges?, x?, z?, r? })` → `release()` | nobody starts on these streets (edge ids, or all within a circle) or turns into them unless his lane leads nowhere else; who is there drives on; slots in the circle are not filled. Call `clearArea` too for an empty street now. No finite numbers: `RangeError` |
 | `spawnScripted(type \| vehicle, { x, z, y?, heading, color?, plate?, seed?, driver? })` → `Driver` | below |
 | `release(vehicle)` | gives a vehicle of the traffic away: `owner` and our stand-in driver (`'dummy'`) become null. See "Vehicles nobody owns": **set `owner` or `driver` to keep it** |
-| `carsNear(x, z, r, out?)` → `[{ x, z, heading, speed, length, width, type, vehicle }]` | driving vehicles, **also those on rails**, which are not in `vehicles.list` (`vehicle` null) |
+| `carsNear(x, z, r, out?)` → `[{ x, z, heading, speed, length, width, type, vehicle }]` | driving vehicles, **also those on rails**, which are not in `vehicles.list` (`vehicle` null). With `out`, an array of an earlier call, its entries are written over: do not keep them |
+| `knockOut(vehicle)` → boolean | the driver is hit and lets go: works for the traffic, for drivers under orders (their promise gives false, `alive` ends) and for any other figure at a wheel; not for the player (false). He lies over the wheel, the vehicle rolls out and belongs to nobody. Emits `traffic:driverDown { vehicle }` |
 | `agentOf(vehicle)` | our driver of it, or null |
 | `levelCrossings` → `[{ x, z, edge, s, closed }]` | live; 1 in the data |
 | `trains()` → `[{ id, x, y, z, heading, speed, stopped, station, shown }]` | front carriage |
@@ -51,7 +52,11 @@ d.follow(vehicle, { gap: 12 }); d.ram(vehicle); d.flee(fromVehicleOrPoint); d.st
   numbers a `RangeError`, at the call. When the target despawns, the promise gives false and he is `idle` (`flee`: he goes on). A released driver answers every order with false.
 - `follow`, `flee`, `ram` ignore limits and lamps, pass others where there is space and use the horn.
 - Fields: `vehicle`, `order` (`idle drive follow flee ram`), `arrived`, `alive`. `release()` leaves the vehicle standing; it is despawned later out of sight.
-- He drives a real vehicle where `vehicles.solidAt` holds, and the same vehicle in rails mode elsewhere. Stuck: he backs out and plans again. He never backs into anybody: with less than 1.6 m free behind him he stays, and he stops 0.7 m before whoever stands or comes up there.
+- He drives a real vehicle where `vehicles.solidAt` holds, and the same vehicle in rails mode elsewhere; idle, too, it becomes a real one again as soon as the ground is solid. Stuck: he backs out at a walk
+  (1.5 m/s) and plans again. He never backs into anybody, nor into walls, posts and trees (two rays from the corners of his tail): with less than 1.6 m free behind him (1.2 before a wall) he stays, and he
+  stops 0.7 m before whoever stands or comes up there, 0.3 m before a wall.
+- **Nose to nose** with another driver under orders for 2 s where neither gets past: one of the two backs up along the street to the next place where both have room (up to 64 m, round one corner,
+  not into a road faster than 45 km/h if the other has a way at all), stands there at the edge and lets the other one by. It is the one with the shorter way back; when that is the same, the younger.
 - Lawful too, he drives slowly round what stands in his lane (parked, broken down, left): the least of six offsets that is free, 3.4 m to the left at most; too close to turn out,
   he backs up first. Behind somebody who drives, or a person, he stops; when one of the traffic has stood nose to nose with him for 8 s, he makes space, too.
 - He does not take part in the right of way of junctions; ordinary traffic treats him as an obstacle and brakes.
@@ -64,7 +69,7 @@ that wants to keep such a vehicle (a garage, the player's own car) sets `vehicle
 
 ## Events
 
-Emitted: `traffic:spawn { car, vehicle }` (`vehicle` null on rails; sent again with the vehicle when it becomes a real one), `traffic:despawn { car }`,
+Emitted: `traffic:driverDown { vehicle }` (`knockOut`), `traffic:spawn { car, vehicle }` (`vehicle` null on rails; sent again with the vehicle when it becomes a real one), `traffic:despawn { car }`,
 `traffic:horn { x, z, type }`, `traffic:crossing { x, z, closed }` (bell of the level crossing; also `audio.play('bell', { x, z })`). A `car` has `id`, `type`, `v`.
 
 Consumed: `game:ready`, `game:teleport`, `tile:enter`, `tile:exit`, `quality:change`, `config:change` (`traffic.density` 0…2, the player's setting),
@@ -75,7 +80,7 @@ Consumed: `game:ready`, `game:teleport`, `tile:enter`, `tile:exit`, `quality:cha
 
 - `peds.onCrossing(crossingIndex)` → number of people drivers must let pass there: on the carriageway, plus those waiting at a zebra without a signal. As `peds` has it.
 - `peds.list` with `x, z, h, speed, state`: who is on asphalt or cobble outside `stay settle busy kerb` is braked for.
-- `player.vehicle`: null means on foot; then the player is braked for and parked cars within 7 m become real ones to get into.
+- `player.vehicle`: null means on foot; then the player is braked for and parked cars within 5 m become real ones to get into.
 - A siren is `vehicle.input.lights.siren` on a moving vehicle: drivers within 65 m ahead of it move right and slow down. Nothing else is asked of `police`.
 - Who wants to see vehicles on rails (pedestrians before they cross, the map) must use `carsNear`: `vehicles.list` holds the real ones only.
 - `streets` shows the lamps from `signalState`.
@@ -134,12 +139,24 @@ On a phone (`config.phone`, `PHONE_KNOBS`; `tableOf(config)` is the table in for
 | | low | medium | high | ultra |
 |---|---|---|---|---|
 | `cars` | 18 | 30 | 42 | 54 |
-| `dynamic` / `real` (m) | 7 / 38 | 10 / 48 | 12 / 55 | 16 / 65 |
+| `dynamic` / `real` (m) | 6 / 34 | 8 / 40 | 8 / 42 | 12 / 52 |
 | `radius` / `appear` (m) | 210 / 150 | 270 / 220 | 300 / 230 | 340 / 260 |
 | `parked` / `bodies` / `reach` (m) | 30 / 18 / 90 | 70 / 34 / 130 | 110 / 44 / 160 | 150 / 60 / 190 |
 
-`dynamic` does not count those the player may touch ("Rails and bodies"). Given up there: a third of the cars, and that somebody else than the player can push a car beyond 55 m. The pace keeper sheds more (`traffic.bodies`, `traffic.parked`, `traffic.cars`; `core.md`).
-Everywhere: a real vehicle more than 28 m from the player looks at the ground under its wheels every other tick only (`vehicle.distant`).
+`dynamic` does not count those the player may touch ("Rails and bodies"). Given up there: a third of the cars, and that somebody else than the player can push a car beyond 42 m. The pace keeper sheds more (`traffic.bodies`, `traffic.parked`, `traffic.cars`; `core.md`).
+Everywhere, what is done less often than every tick (since 25 December):
+
+| | how often |
+|---|---|
+| wheels of a real vehicle look at the ground (`vehicle.distant`) | every other tick; every fourth beyond 28 m |
+| hands, feet and eyes of its driver (`measure`, `drive`) | every tick; every other beyond 28 m |
+| a driver decides, and the lists of who is where follow | every third tick; every sixth beyond `real` + 25 m (`agent.lazy`) |
+| what is no agent (`gather`), parked cars that may be hit | every third tick; in between things go on as they went |
+| trains | when the clock has moved; a quarter of that with none within 320 m |
+| a driver under orders looks at the road ahead | every third tick |
+| pose of a vehicle on rails that is not in the picture (`batch.seen`) | every fourth frame |
+
+Nothing new starts within 5 m of a pedestrian.
 
 **What is kept.** The ways across a junction, with their tables, are let go beyond 2 × `radius` + 400 m from the player (`net.forget`, when he has moved 40 m) unless somebody uses them; lanes stay. The way of a
 bus is kept only where it sweeps over others.
@@ -211,5 +228,5 @@ No contact between two of ours and none with the van in these 14 runs. The stree
 
 ## Tests
 
-`tests/unit/traffic.{network,rules,signals,system,passing,upkeep,walled,bodies}.test.mjs`; the rig is `tests/lib/traffic-rig.mjs` (`simRig`, `trafficRig`), which belongs to this system. `tests/e2e/traffic.soak.mjs` (long runs),
+`tests/unit/traffic.{network,rules,signals,system,passing,upkeep,walled,bodies,driver}.test.mjs`; the rig is `tests/lib/traffic-rig.mjs` (`simRig`, `trafficRig`), which belongs to this system. `tests/e2e/traffic.soak.mjs` (long runs),
 `traffic.look.mjs` (pictures and vehicles in view), `traffic.phone.mjs` (cost on phones), `traffic.game.mjs` (the game itself, on Low and High with the table of a phone and on High of a desktop: two laps in the traffic, the player's car in their way, pictures), `tests/unit/traffic.walled.test.mjs`. Pictures: `tests/out/traffic/`.

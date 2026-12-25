@@ -82,15 +82,16 @@ const STAMP = {
   info: '<path d="M4 13q3-3 5 0t5 0 5 0 5 0M4 19q3-3 5 0t5 0 5 0 5 0M4 25q3-3 5 0t5 0 5 0 5 0" fill="none" stroke="#F3EBD2" stroke-width="2"/>',
   mission: '<path d="M8 6h2v22H8zM10 7l12 5-12 5z" fill="#F3EBD2"/>',
   money: '<circle cx="14" cy="17" r="8" fill="none" stroke="#F3EBD2" stroke-width="2.4"/><path d="M18 13.4a4.6 4.6 0 100 7.2M9.6 15.8h6M9.6 18.6h6" fill="none" stroke="#F3EBD2" stroke-width="1.7"/>',
+  escudo: '<circle cx="14" cy="17" r="8" fill="none" stroke="#F3EBD2" stroke-width="2.4"/><path d="M16.800 14.600q-.8-1.200-2.800-1.200c-3.400 0-3.400 3.300 0 3.600s3.400 3.600 0 3.600q-2 0-2.800-1.200M14 11.600v10.800" fill="none" stroke="#F3EBD2" stroke-width="1.600"/>',
   warning: '<path d="M12.4 7h3.2l-.5 12.6h-2.2zM12.3 22.4h3.4v3.4h-3.4z" fill="#F3EBD2"/>',
 };
 const COLOUR = { info: '#1F4E8C', mission: '#C4683F', money: '#2BA6A0', warning: '#1B1B1D' };
 /** A perforated stamp of 28 × 34 in the colour of the kind. */
-const miniStamp = (kind) => {
+const miniStamp = (kind, currency) => {
   let holes = '';
   for (let x = 2; x <= 26; x += 4) holes += `M${x} 0h0M${x} 34h0`;
   for (let y = 3; y <= 31; y += 4) holes += `M0 ${y}h0M28 ${y}h0`;
-  return `<svg viewBox="0 0 28 34" aria-hidden="true"><path d="M0 0h28v34H0z" fill="${COLOUR[kind]}"/>${STAMP[kind]}<path d="${holes}" stroke="#F3EBD2" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+  return `<svg viewBox="0 0 28 34" aria-hidden="true"><path d="M0 0h28v34H0z" fill="${COLOUR[kind]}"/>${STAMP[kind === 'money' && currency === 'PTE' ? 'escudo' : kind]}<path d="${holes}" stroke="#F3EBD2" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 };
 
 export class Notes {
@@ -152,7 +153,7 @@ export class Notes {
     card.dataset.kind = kind;
     const words = el('p', '', card);
     this._write(words, note);
-    el('span', 'stamp', card).innerHTML = miniStamp(kind);
+    el('span', 'stamp', card).innerHTML = miniStamp(kind, this.i18n.currency);
     this.el.prepend(card);
     this.shown.unshift({ el: card, words, note, left: note.seconds || STAY });
   }

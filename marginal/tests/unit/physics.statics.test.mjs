@@ -1,3 +1,4 @@
+import { TIER_KNOBS } from '../../src/core/config.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rig } from '../lib/physics-rig.mjs';
@@ -365,3 +366,22 @@ test('a short jump without a frame in between: colliders that were out of reach 
   await wait;
   r.done();
 });
+
+// `game.teleport` in test mode: the stream works its jobs off, but no frame runs until the promise resolves.
+for (const quality of ['low', 'medium', 'high', 'ultra']) {
+  test(`${quality}: a teleport resolves without a frame, wherever it goes`, async () => {
+    const { lod0Radius, lod1Radius } = TIER_KNOBS[quality];
+    const r = await rig({ at: [-160, 160], lod0: lod0Radius, lod1: lod1Radius, settings: { 'physics.reach': REACH } }); const { ctx, physics } = r;
+    await r.go(-160, 160);
+    for (const [x, z] of [[60, -60], [100, -60], [420, -380], [-160, 160], [-150, 40]]) {
+      ctx.stream.setFocus(x, z); let early = null; physics.ensureAround(x, z, 330).then((v) => { early = v; });      // asked before anything is there
+      await ctx.stream.settle(); await new Promise((resolve) => { setTimeout(resolve, 0); }); assert.notEqual(early, null, `(${x}, ${z}): who asked at once is told`);
+      for (const radius of [80, 190, 400]) {
+        const all = await Promise.race([ctx.stream.drain(physics.ensureAround(x, z, radius)), new Promise((resolve) => { setTimeout(resolve, 4000, 'never'); })]);
+        assert.notEqual(all, 'never', `(${x}, ${z}), ${radius} m`); if (radius === 80) assert.ok(lod0Radius < REACH || all, `(${x}, ${z})`);
+      }
+      const { stream } = ctx; for (const tile of stream.active.values()) for (let q = 0; q < 4; q++) { const s = stream.quadRect(tile, q); if (rectDistance(x, z, s.x0, s.z0, s.x1, s.z1) < Math.min(80, lod0Radius)) assert.ok(physics.isBuilt(tile, q)); }
+    }
+    r.done();
+  });
+}

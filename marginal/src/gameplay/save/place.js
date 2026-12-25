@@ -4,6 +4,7 @@
  */
 import { VEHICLES } from '../../content/vehicles.js';
 import { standHeight } from '../../player/drive.js';
+import { TODAY } from '../era/calendar.js';
 
 const NEAR = 250;                        // m within which the vehicle he left is put back, as in `player`
 
@@ -17,6 +18,7 @@ export const fresh = () => ({
   combat: { v: 1, weapons: {}, now: null, taken: {} },
   missions: { v: 1, done: {}, flags: {}, tiles: [], hints: [] },
   economy: { v: 1, money: 0 },
+  era: { v: 1, day: TODAY, at: 1 },
   save: { v: 1, played: 0 },
 });
 
@@ -45,6 +47,8 @@ export function leftover({ systems }) {
  *   already; behind the title `missions` keeps it for itself until Play
  */
 export async function put(ctx, save, neutral = {}) {
+  // Another year may be another world: that one first, with new systems, before any of them is spoken to.
+  await ctx.era?.open(save?.systems?.era);
   const { systems, game, world, events } = ctx;
   const { missions, heat, player, vehicles, freedrive, physics } = systems;
   if (missions?.current) missions.leave();

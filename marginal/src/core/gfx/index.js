@@ -21,7 +21,7 @@ import { FrameBlock } from './frameblock.js';
 import { Lights } from './lights.js';
 import { Counter } from './counter.js';
 import { Knobs } from './knobs.js';
-import { Newcomers } from './newcomers.js';
+import { Newcomers, lacksProgram } from './newcomers.js';
 import { Pace, heldRung } from './pace.js';
 import { DeviceReport } from './report.js';
 import { missingCard } from '../hostcheck.js';
@@ -141,8 +141,11 @@ export class Gfx {
     this.knobs = new Knobs(ctx);
     ctx.i18n.register('knobs', KNOB_STRINGS);
     wireKnobs(ctx, this, this.knobs);
+    /** What casters are compiled for: three draws a shadow map with the lights of the scene, but without its air, which is part of a program's key. */
+    this.shade = { traverseVisible: (fn) => this.scene.traverseVisible(fn) };
     /** Things that come later; see `newcomers.js`. */
     this.newcomers = new Newcomers(this);
+    ctx.events.on('quality:change', () => this.newcomers.sweep());
     this.pace = new Pace(ctx, this.knobs);
     this.counter = new Counter(ctx);
     this.report = new DeviceReport(ctx);
@@ -567,6 +570,7 @@ export class Gfx {
     if (this.width < 2 || this.height < 2) return;
     const { renderer } = this;
     if (this._cube.step()) this._useEnvironment();
+    this.newcomers.frame();
     const info = renderer.info.render;
     const c0 = info.calls;
     const t0 = info.triangles;
@@ -611,6 +615,7 @@ export class Gfx {
     const still = time.paused && !this.ctx.flags.test && !!game && !game.isPausedFor('loading');
     if (sun.castShadow) sun.shadow.prepare(this.uniforms.uKeyDir.value, this.camera, this.reversedDepth, still);
     renderer.shadowMap.needsUpdate = true;
+    renderer.autoClear = true;                         // whoever turned it off and failed: the picture is cleared all the same
     renderer.setRenderTarget(this.sceneRT);
     renderer.render(this.scene, this.camera);
     renderer.setRenderTarget(null);
@@ -620,21 +625,30 @@ export class Gfx {
    * Everything the scene holds is made ready behind the loading screen: its programs, those of the shadow maps, too, all at once in the
    * driver's own time; and then each thing is drawn once into a corner of a few pixels, hidden ones and those out of view as well, because
    * a program is finished, and a buffer or a picture sent, only when something is drawn with it.
+   *
+   * In the middle of play only what has no program yet is compiled, and nothing is drawn: keep it hidden until the promise is settled.
+   * @param {import('three').Object3D} [root] look only at this and what is below it
    */
-  async compile() {
+  async compile(root = null) {
     const { renderer, scene, camera } = this;
     const { sun } = this.lights;
+    const inPlay = this.ctx.game.phase === 'play' && !this.ctx.game.isPausedFor('loading');
+    let what = scene;
+    if (inPlay || root) {
+      const list = [];
+      (root || scene).traverse((o) => { if (!inPlay || lacksProgram(this, o)) list.push(o); });
+      what = { traverse: (fn) => list.forEach(fn), traverseVisible() {} };
+    }
     renderer.setRenderTarget(this.sceneRT);
-    const done = [renderer.compileAsync(scene, camera)];
+    const done = [renderer.compileAsync(what, camera, scene)];
     if (sun.castShadow && sun.shadow.map) {
       renderer.setRenderTarget(sun.shadow.map);
-      done.push(renderer.compileAsync(castersOf(scene), camera, scene));
+      done.push(renderer.compileAsync(castersOf(what, renderer.properties), camera, this.shade));
     }
     renderer.setRenderTarget(null);
     await Promise.all(done);
     if (this.ctx.flags.test) return;                   // what a test adds is there at once
-    // Not in the middle of play, where a system may ask for its new programs.
-    if (this.ctx.game.phase !== 'play' || this.ctx.game.isPausedFor('loading')) this._drawAll();
+    if (!inPlay && !root) this._drawAll();
     this.newcomers.watch();
   }
 

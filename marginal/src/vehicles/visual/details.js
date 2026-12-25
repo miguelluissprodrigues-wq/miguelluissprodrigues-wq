@@ -311,7 +311,7 @@ const HAIR = [0x2a211c, 0x4a3425, 0x1b1a1b, 0x7a5a38];
  *   hands and feet: targets (right side, then left)
  */
 export function occupant(b, at, seat, level, { hands, feet, helmet = false, back = 0.22, legs = true, floor = -9 } = {}) {
-  const near = level === 'near' || level === 'hero';
+  const near = level === 'near' || level === 'hero'; const first = b.chunks.length;
   const pick = (list, k) => list[(seat * 3 + k) % list.length];
   const cloth = style({ mat: MAT.cloth, seat: seat + 1, color: 0x808080, shade: 0.5 });   // dyed by the shader
   const trousers = style({ mat: MAT.cloth, seat: seat + 1, color: pick([0x2c3340, 0x3b3a38, 0x55524a, 0x27354a], 1) });
@@ -361,6 +361,8 @@ export function occupant(b, at, seat, level, { hands, feet, helmet = false, back
     limb([[x + d * 0.09, y, z], knee, foot], [0.085, 0.062, 0.045], trousers, level === 'hero' || feet);
     if (near) box(b, [foot[0], foot[1] - 0.03, foot[2] - 0.05], [0.09, 0.07, 0.24], level === 'hero' || feet ? 0.02 : 0, style({ mat: MAT.cloth, seat: seat + 1, color: 0x1d1c1c }));
   }
+  // Every point knows the hip it hangs on: about that the shader bends a driver who has been hit.
+  for (let c = first; c < b.chunks.length; c++) { const { uv } = b.chunks[c]; for (let i = 0; i < uv.length; i += 3) { uv[i] = x; uv[i + 1] = y; uv[i + 2] = z; } }
 }
 
 /** Car seat for the hip point `p`; `w` its width. */

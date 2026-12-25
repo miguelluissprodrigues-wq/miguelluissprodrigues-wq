@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Object3D, Scene } from 'three';
 import { VEHICLES } from '../../src/content/vehicles.js';
+import { hingesOf } from '../../src/vehicles/visual/doors.js';
 import { boundsOf } from '../../src/vehicles/visual/bounds.js';
 import { applyDent, dropPart } from '../../src/vehicles/visual/damage.js';
 import { LIVERIES } from '../../src/vehicles/visual/designs.js';
@@ -113,4 +114,19 @@ test('paint reads the sky once for the lacquer and once for the metal, and only 
   const light = reflection(0.4, '');
   assert.equal(reads(light), 0);
   assert.ok(/uVehRich > 0\.5 && vehMetal > 0\.05\) radiance = vehHaze/.test(light));
+});
+
+test('front doors: a part of its own that is whole, with a hinge at its front edge and something behind it', () => {
+  for (const id of ['city_a', 'hatch_a', 'sedan_a', 'coupe_a', 'super_a', 'suv_a', 'van_a', 'pickup_a', 'classic_a']) for (const level of ['mid', 'near', 'hero']) {
+    const m = buildModel(id, level); const h = hingesOf(id); const lo = {}; const hi = {}; let n = 0; let glass = 0;
+    for (let i = 0; i < m.main; i += 3) {
+      const tags = [0, 1, 2].map((k) => m.tags[m.index[i + k]]); if (!tags.some((t) => t === TAG.doorL || t === TAG.doorR)) continue;
+      assert.ok(tags[0] === tags[1] && tags[1] === tags[2], 'a triangle belongs to one part'); n++; if (m.mat[4 * m.index[i]] === MAT.glass) glass++;
+      for (let k = 0; k < 3; k++) for (let a = 0; a < 3; a++) { const v = m.position[3 * m.index[i + k] + a]; const o = tags[0] === TAG.doorL ? lo : hi; o[a] ??= [9, -9]; o[a][0] = Math.min(o[a][0], v); o[a][1] = Math.max(o[a][1], v); }
+    }
+    assert.ok(n > 20 && (glass > 0 || id === 'classic_a'), `${id} ${level}: ${n} triangles, ${glass} of glass`);
+    assert.ok(lo[0][1] < -0.4 && hi[0][0] > 0.4, 'each on its side'); assert.ok(hi[2][1] - hi[2][0] > 0.8 && hi[2][1] - hi[2][0] < 1.6, `${id} ${level}: ${hi[2]}`); assert.ok(hi[1][0] < 0.62 && hi[1][1] > 0.75, `${id} ${level}: from ${hi[1]}`);
+    assert.ok(Math.abs(h[1].z - hi[2][0]) < 0.22 && h[1].x > 0.5 && h[-1].x === -h[1].x, `${id} ${level}: hinge ${JSON.stringify(h[1])}, door from ${hi[2][0]}`);
+  }
+  assert.equal(hingesOf('moto_a'), null); assert.equal(hingesOf('bus_a'), null);
 });

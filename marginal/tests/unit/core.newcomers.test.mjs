@@ -1,7 +1,7 @@
 /** What comes into the scene later waits for its program out of sight, once, and is then as it was. Casters share their depth materials. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BufferGeometry, Float32BufferAttribute, Group, InstancedMesh, Mesh, MeshStandardMaterial, Scene, Texture } from 'three';
+import { BackSide, BufferGeometry, DoubleSide, Float32BufferAttribute, FrontSide, Group, InstancedMesh, Mesh, MeshStandardMaterial, Scene, Texture } from 'three';
 import { castersOf, choose } from '../../src/core/gfx/casters.js';
 import { Newcomers } from '../../src/core/gfx/newcomers.js';
 
@@ -87,4 +87,49 @@ test('every kind of caster has one depth material, those with cut-out pictures k
   assert.equal(seen.length, 5);
   assert.deepEqual([seen[1], seen[2], seen[4]], [plain[1].customDepthMaterial, many.customDepthMaterial, mine]);
   assert.equal(seen[3].alphaTest, 0.5);
+});
+
+test('a depth material is compiled as it will be drawn: with the side and the pictures three gives it', () => {
+  const front = thing('a'); const both = thing('b'); const own = thing('c');
+  both.material.side = DoubleSide;
+  own.material.map = new Texture();
+  own.customDepthMaterial = new MeshStandardMaterial();
+  const scene = new Scene();
+  scene.add(front, both, own);
+  scene.traverse((o) => { o.castShadow = true; });
+  const seen = [];
+  castersOf(scene).traverse(({ material: m }) => seen.push([m.side, m.map]));
+  assert.deepEqual(seen, [[BackSide, null], [DoubleSide, null], [BackSide, own.material.map]]);
+  const known = new Map();
+  const properties = { get: (m) => known.get(m) || known.set(m, {}).get(m) };
+  const compiled = () => { const n = []; castersOf(scene, properties).traverse((o) => { n.push(o.material); properties.get(o.material).currentProgram = {}; }); return n.length; };
+  front.material.side = DoubleSide;
+  assert.equal(compiled(), 3);
+  assert.equal(compiled(), 1, 'a shared one that has its program is not compiled again, one of a system may have changed');
+  front.material.side = FrontSide;
+  assert.equal(compiled(), 2, 'but for a side it has not been seen from');
+  both.material.side = BackSide;
+  for (const p of known.values()) p.__version = 0;
+  assert.equal(compiled(), 1, 'once drawn it keeps the program it has');
+});
+
+test('after a change of tier what got another material waits as well, but not what shares one between two kinds', async () => {
+  const { scene, n, finish } = stage();
+  const a = thing('wall'); const b = thing('kerb');
+  const both = new InstancedMesh(geometry, b.material, 2);
+  scene.add(a, b, both);
+  n.watch();
+  n.sweep(3);
+  n.frame();
+  await finish();
+  assert.deepEqual([a, b, both].map((o) => o.layers.mask), [1, 1, 1]);
+  a.material = thing('fine wall').material;
+  n.frame();
+  assert.deepEqual([a, b, both].map((o) => o.layers.mask), [0, 1, 1]);
+  await finish();
+  assert.equal(a.layers.mask, 1);
+  n.frame();
+  a.material = thing('third wall').material;
+  n.frame();
+  assert.equal(a.layers.mask, 1, 'the time is over');
 });

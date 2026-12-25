@@ -30,8 +30,13 @@ const STALL_DEPTH = 0.55;              // m of water over the ground line that s
 const FLOOD_TIME = 10;                 // s until an open-water car has no buoyancy left
 const TILT_ON = Math.cos((80 * Math.PI) / 180);
 const TILT_OFF = Math.cos((60 * Math.PI) / 180);
+const SLUMPED = 65536;                 // bit of the occupants: the driver lies over the wheel (`visual/material.js`)
 const BLINK = 1.4;                     // Hz
 const O = -0;
+
+/** Weather in which people drive with head lamps on by day, and in which they switch the fog lamps on. */
+export const isMurky = (w) => (w?.rain ?? 0) > 0.15 || (w?.fog ?? 0) > 0.4;
+export const isFoggy = (w) => (w?.rain ?? 0) > 0.45 || (w?.fog ?? 0) > 0.4;
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const moveTo = (v, to, step) => (v < to ? Math.min(v + step, to) : Math.max(v - step, to));
@@ -143,9 +148,9 @@ export class Vehicle {
     this.mode = 'dynamic';
     /** True while a dynamic vehicle waits for the colliders under it: without them only the terrain is solid. */
     this.frozen = false;
-    /** Set by whoever drives it when nobody can see its wheels work: they look at the ground every other tick only, and take it for flat meanwhile. */
-    this.distant = false;
-    this._turn = 0;
+    /** Set by whoever drives it when nobody feels its wheels work: they look at the ground every other tick only (1), or every fourth (2), and take it for flat meanwhile. */
+    this.distant = 0;
+    this._turn = this.id & 3;
 
     const n = spec.wheels;
     this.state = {
@@ -219,6 +224,7 @@ export class Vehicle {
     this.drag = dragForTopSpeed(spec, tuning, this.mass);
 
     this._ghost = false;
+    this._slumped = false;
     this._steer = 0;                   // filtered steering input
     this._analogue = 0;                // s for which steering counts as an analogue stick
     this._throttle = 0;
@@ -233,7 +239,7 @@ export class Vehicle {
     this._fresh = true;
     this._dirty = true;                // the visual has not seen the latest state
     this._lampsNew = false;
-    this._lamps = { head: 0, brake: 0, reverse: 0, indL: 0, indR: 0, siren: 0 };
+    this._lamps = { head: 0, fog: 0, brake: 0, reverse: 0, indL: 0, indR: 0, siren: 0 };
     this._cast = { exclude: this.body, out: null };
     this._setWheel = { steer: 0, spin: 0, travel: 0 };
   }
@@ -276,17 +282,45 @@ export class Vehicle {
    */
   setOccupant(seat, who) {
     this.seats[seat].occupant = who || null;
-    let mask = 0;
+    if (seat === 0 && who) this._slumped = false;
+    this._seat();
+  }
+
+  _seat() {
+    let mask = this._slumped ? 1 | SLUMPED : 0;
     this.seats.forEach((s, i) => { if (s.occupant === 'dummy') mask |= 1 << i; });
     if (this.visual) this.visual.setOccupants(mask);
   }
 
   /**
+   * Open or shut the front door of a side, for whoever gets in or out: call it every frame of the movement.
+   * @param {-1|1} side left or right @param {number} amount 0 shut … 1 wide open @returns {boolean} whether it has such a door
+   */
+  setDoor(side, amount) { return Boolean(this.visual?.setDoor?.(side, amount)); }
+
+  /** Does a figure lie over the wheel, with nobody driving? */
+  get slumped() { return this._slumped; }
+
+  /**
+   * Whoever drives is hit and lets go of the wheel: the figure sinks forward in its seat, `driver` is null, the engine idles, the vehicle rolls
+   * out along the bend it was in and stops. Whoever sits down there next takes the place. For a driver of the traffic, or one under orders, call
+   * `traffic.knockOut(vehicle)`, which ends his orders, too.
+   */
+  slump() {
+    this.setOccupant(0, null);
+    this._slumped = true; this._seat();
+    const { input, state, tuning } = this;
+    const steer = clamp(state.steerAngle / tuning.lock + (this.id & 1 ? 0.05 : -0.05), -0.9, 0.9);
+    this.setInput({ throttle: 0, brake: 0.1, steer, handbrake: 0, horn: false, lights: input.lights && typeof input.lights === 'object' ? { ...input.lights, siren: false } : input.lights });
+  }
+
+  /**
    * Latch the driving input; missing fields keep their value.
    * @param {{ throttle?: number, brake?: number, steer?: number, handbrake?: number, horn?: boolean,
-   *   lights?: boolean | { head?: boolean, left?: boolean, right?: boolean, hazard?: boolean, siren?: boolean } }} i
+   *   lights?: boolean | { head?: boolean, left?: boolean, right?: boolean, hazard?: boolean, siren?: boolean, fog?: boolean } }} i
    *   throttle −1…1 (negative: reverse, engaged below 1 m/s, the brake above), brake 0…1, steer
-   *   −1 left … 1 right, handbrake 0…1. `lights` undefined: head lamps at night while occupied.
+   *   −1 left … 1 right, handbrake 0…1. `lights` undefined: head lamps at night, in rain and in fog
+   *   while occupied; `fog` left out: fog lamps with the head lamps in heavy rain and in fog.
    */
   setInput(i) {
     const { input } = this;
@@ -695,11 +729,10 @@ export class Vehicle {
   _suspension(h, comX, comY, comZ) {
     const { wheels, sag, hard, body, tuning, state, spec: { dims } } = this;
     const { physics } = this.sys;
-    const mask = physics.GROUPS.mask.wheel;
     DOWN.x = -U.x; DOWN.y = -U.y; DOWN.z = -U.z;
     state.onGround = 0;
     this.onStatic = true;
-    const again = this.distant && (++this._turn & 1) === 1;
+    const again = this.distant > 0 && (++this._turn & (this.distant > 1 ? 3 : 1)) !== 0;
     for (const w of wheels) {
       w.travel0 = w.travel;
       const { hit } = w;
@@ -707,7 +740,7 @@ export class Vehicle {
       ORIGIN.y = P.y + R.y * w.x + U.y * hard - F.y * w.z;
       ORIGIN.z = P.z + R.z * w.x + U.z * hard - F.z * w.z;
       this._cast.out = hit;
-      let on = again && w.touch === 1 && hit.tag.kind === 'static' ? overPlane(hit, hard + sag) : physics.raycast(ORIGIN, DOWN, hard + sag, mask, this._cast) !== null;
+      let on = again && w.touch === 1 && hit.tag.kind === 'static' ? overPlane(hit, hard + sag) : physics.wheelRay(ORIGIN, DOWN, hard + sag, this._cast) !== null;
       const { normal: n, point } = hit;
       if (on) {
         w.dist = hit.distance;
@@ -974,9 +1007,12 @@ export class Vehicle {
     const set = L && typeof L === 'object' ? L : null;
     const live = !state.wrecked && !state.stalled;
     const manned = this.driver !== null || Math.abs(state.speed) > 0.5;
-    const head = set && set.head !== undefined ? set.head : typeof L === 'boolean' ? L : manned && night > 0.3;
+    const { weather } = this.sys.ctx.env;
+    const head = set && set.head !== undefined ? set.head : typeof L === 'boolean' ? L : manned && (night > 0.3 || isMurky(weather));
+    const fog = set && set.fog !== undefined ? set.fog : head && L !== false && isFoggy(weather);
     const on = (now * BLINK) % 1 < 0.5 ? 1 : 0;
     this._lamp('head', live && head ? 1 : 0);
+    this._lamp('fog', live && fog ? 1 : 0);
     this._lamp('brake', live && !this.parked && state.brake > 0.02 ? 1 : 0);
     this._lamp('reverse', live && state.gear === -1 && state.throttle < 0 ? 1 : 0);
     this._lamp('indL', live && set && (set.left || set.hazard) ? on : 0);

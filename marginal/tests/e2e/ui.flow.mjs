@@ -62,9 +62,9 @@ if (wanted('keys')) {
     await press('KeyR');
     assert.match(await page.textContent('#hud [data-hud=station].on'), /\w/, 'the radio names its station');
     assert.equal(await page.isVisible('#radio .plate'), false, 'one plate, ours');
-    await game.eval(() => window.__game.ctx.events.emit('radio:track', { station: 'x', name: 'Hora Laranja', artist: 'A', title: 'B', length: 1 }));
+    await game.eval(() => window.__game.ctx.events.emit('radio:track', { station: 'x', name: 'Contramaré FM', artist: 'A', title: 'B', length: 1 }));
     await game.step(1);
-    assert.match(await page.textContent('#hud [data-hud=station].on'), /Hora Laranja.*A — B/);
+    assert.match(await page.textContent('#hud [data-hud=station].on'), /Contramaré FM.*A — B/);
     await game.eval(() => window.__game.ctx.events.emit('ui:notify', { text: 'Hello', kind: 'info' }));
     await game.eval(() => window.__game.ctx.events.emit('heat:change', { level: 2, prev: 0 }));
     await game.step(2);

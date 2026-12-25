@@ -1,6 +1,7 @@
 /**
  * What the followed car mirrors: a small cube of the street round it, one face a frame. Only the sky and the near ground,
- * paving, buildings and landmarks are in it; everything else is hidden while it is drawn. High and ultra only.
+ * paving, buildings and landmarks are in it; everything else is hidden while it is drawn. High and ultra only. On a phone a face is drawn in
+ * every third frame only: with six to seven per cent of the script of a frame it was the dearest single thing about a car.
  */
 import { CubeCamera, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Vector3, WebGLCubeRenderTarget } from 'three';
 
@@ -20,6 +21,8 @@ const ORDER = [0, 4, 1, 5, 2, 0, 4, 1, 5, 3];
 const FADE = 0.35;
 /** Beyond so many metres in one frame the vehicle is somewhere else: what the cube shows is of no use any more. */
 const JUMP = 8;
+/** Frames from one face to the next on a phone; while the cube is not complete, every other frame has one. */
+const PHONE = 3;
 const at = new Vector3();
 /** How far the houses on a side are said to be: metres before anybody has looked, least, most. */
 const GUESS = 14;
@@ -40,6 +43,7 @@ export class StreetCube {
      *  `uVehCubeFar`: metres from there to the houses on that side, without which an old face shows them in another place than a new one. */
     this.uniforms = { uVehCube: { value: null }, uVehCubeOn: { value: 0 }, uVehCubeAt: { value: Array.from({ length: 6 }, () => new Vector3()) }, uVehCubeFar: { value: new Array(6).fill(GUESS) } };
     this._looks = 0;
+    this._frames = 0;
     this.target = null;
     this.rig = new CubeCamera(0.4, FAR, null);
     this.owner = null;
@@ -97,12 +101,15 @@ export class StreetCube {
       on.value = 0;
       for (const face in SIDES) this._measure(+face, 1);
     }
+    const phone = Boolean(this.ctx.config?.phone); const turn = this._frames = (this._frames + 1) % 6;
     if (this._drawn !== 63) {                                 // three frames for the first round
+      if (phone && turn % 2) return;
       let will = this._drawn;
-      for (let n = 0, f = 0; f < 6 && n < 2; f++) if (!(will & (1 << f))) { will |= 1 << f; this._face(f, will === 63); n++; }
+      for (let n = 0, f = 0; f < 6 && n < (phone ? 1 : 2); f++) if (!(will & (1 << f))) { will |= 1 << f; this._face(f, will === 63); n++; }
       return;
     }
     if (on.value < 1) on.value = Math.min(on.value + dt / FADE, 1);
+    if (phone && turn % PHONE) return;
     if (moved < 0.002 && ++this._still > ORDER.length && this._still % 12) return;   // standing: now and then
     if (moved >= 0.002) this._still = 0;
     this._face(ORDER[this._step], this._step % 2 === 1);      // the blurred levels every other time

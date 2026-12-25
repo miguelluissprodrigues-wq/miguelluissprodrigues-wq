@@ -508,7 +508,7 @@ export default function create(ctx) {
     }
     if (there || (order.still > 8)) {                                             // nobody can get to him: through the loudspeaker
       if (heat.arrestable) {                                                       // no matter of words: the bar, for as long as he lets them
-        meter = Math.min(1, meter + h / (him.vehicle ? POLICE.arrest.seconds : POLICE.grab.seconds));
+        if (player.state !== 'down') meter = Math.min(1, meter + h / (him.vehicle ? POLICE.arrest.seconds : POLICE.grab.seconds));
         if (meter >= 1) { const { by } = order; order = null; void arrest(by); }
         return;
       }
@@ -518,7 +518,7 @@ export default function create(ctx) {
         o?.character?.stop?.({ layer: 'upper', fade: 0.3 }); o?.watch(null);
         stops++;
         if (!order.free) heat.charge(HEAT.fines[1], 'fine');
-        heat.say(null, order.free ? 'heat.warned' : 'heat.fined', 4);
+        heat.say(null, order.free ? 'heat.warned' : 'heat.fined', 4, { n: HEAT.fines[1] });
         order = null;
         heat.clear('warning');
       }
@@ -648,11 +648,11 @@ export default function create(ctx) {
     if (level > 1 && was < surrender.seconds && hands >= surrender.seconds) { player.character?.play('handsUp', { layer: 'upper', fade: 0.3 }); say(first?.kind ?? nearest()?.kind ?? 'patrol', 'up', 2.5, true); }
     if (was >= surrender.seconds && hands === 0) player.character?.stop?.({ layer: 'upper', fade: 0.2 });
     if (level < 2) return;
-    let by = null; let near = 0;
+    up = player.state === 'down' ? 0 : up + h; let by = null; let near = 0;
     for (let i = 0; i < officers.length; i++) { const o = officers[i]; if (!o.down && o.reel <= 0 && Math.abs(o.y - him.y) < 1.4 && hyp(o.x - him.x, o.z - him.z) < (player.state === 'down' ? 2.2 : grab.reach)) { near++; by ??= o; } }
-    reach.near = near; reach.speed = him.speed; reach.down = player.state === 'down' && player.health > 0;
+    reach.near = near; reach.speed = him.speed; reach.down = player.state === 'down' && player.health > 0; reach.rising = up < grab.rise;
     meter = grabMeter(meter, reach, grab, h);
-    if (meter >= 1 && by && (player.state === 'foot' || player.state === 'down')) { void arrest(by.kind); return; }
+    if (meter >= 1 && by && player.state === 'foot') { void arrest(by.kind); return; }
     if (!near || him.speed <= 1.5 || hands > 0 || player.state === 'down') return;
     for (let i = 0; i < officers.length; i++) {
       const o = officers[i]; if (o.down || o.reel > 0 || o.swing > 0 || Math.abs(o.y - him.y) >= 1.4 || hyp(o.x - him.x, o.z - him.z) >= grab.reach) continue;
@@ -665,7 +665,7 @@ export default function create(ctx) {
       systems.audio?.play?.('punch', { x: him.x, y: him.y + 1.2, z: him.z });
     }
   }
-  let pushed = 0; let doorSaid = false; const held = { speed: 0, units: 0, officers: 0, seen: false }; const reach = { near: 0, speed: 0, down: false };
+  let pushed = 0; let doorSaid = false; const held = { speed: 0, units: 0, officers: 0, seen: false }; const reach = { near: 0, speed: 0, down: false, rising: false }; let up = 9;                         // s since he got up
 
   /** From an officer to the outside of his vehicle. */
   function distanceToBody(o) {
@@ -744,6 +744,7 @@ export default function create(ctx) {
     if (!now && ctx.time.now - lineAt < 7) return;
     lineAt = ctx.time.now;
     heat.say('police.name.' + kind, key, seconds);
+    ctx.events.emit('speech', { kind: 'police', speaker: 'police.name.' + kind, key, seconds });
   }
 
   function nearest() {
@@ -909,7 +910,7 @@ export default function create(ctx) {
       if (!started) return;
       kit?.update(dt, ctx.time.now);
       heli.update(dt);
-      feed(dt); shine(); tellHim();
+      feed(dt); shine(); tellHim(dt);
       if (show) show.draw(units, officers, him, way, trail);
     },
 
@@ -965,15 +966,17 @@ export default function create(ctx) {
   }
   let fed = 0; const marks = [];
 
-  /** What he sees of it: the order and the time to choose, that he is taken to be running away, the bar before an arrest. One object, for ever. */
+  /** What he sees of it: the order and the time to choose, that he is taken to be running away, that a weapon in his hand is why they fire, the bar before an arrest. One object, for ever. */
   const notice = { kind: 'order', value: 0, hint: '', off: false };
-  function tellHim() {
+  let urged = 0;                                         // s of this alert that he was told to put it away
+  function tellHim(dt) {
     if (!heat.notice) return;
     const { stop } = POLICE; notice.kind = '';
+    if (!heat.level) urged = 0;
     if (busy || !heat.level) { heat.notice(null); return; }
     if (meter > 0.01) { notice.kind = 'arrest'; notice.value = meter; notice.hint = him.vehicle ? 'drive' : player.state === 'down' ? 'down' : 'foot'; } else if (order && order.talk === 0) {
       if (order.run > 0.3) { notice.kind = 'flight'; notice.value = order.run / HEAT.resisting.seconds; notice.hint = 'flight'; } else { notice.kind = 'order'; notice.value = clamp(1 - order.t / stop.choose, 0, 1); notice.hint = order.still > 0 ? 'wait' : him.vehicle ? 'pull' : 'stand'; }
-    }
+    } else if (heat.level > 1 && heat.state === 'seen' && player.armed && player.state === 'foot' && him.speed < POLICE.grab.loose && urged < POLICE.urge) { urged += dt; notice.kind = notice.hint = 'armed'; notice.value = 0; }
     heat.notice(notice.kind ? notice : null);
   }
 

@@ -31,7 +31,9 @@ Sounds, engine loops and the notes, pieces and hall of the radio are made in sli
   station that is set but not heard (`LATER`), 2.5 % for rare ones (`IDLE`); three times that while the scheduler has nothing to do, never over 5 ms a frame. In a menu and behind the title 9 ms a
   frame. A slice that took longer than the share is taken off the next frames. When everything is made it costs nothing: nothing is made twice.
 - What is asked for while it still waits moves up (`hurry`): a loop that should sound, the station he turns to.
-- The first list (`FIRST` in `bank/index.js`) is what somebody hears who walks off and takes a car; dear sounds that only some places have (`murmur`, `lap`, `wave`) come after it, or when the
+- What nobody may miss in the first minute (`BEGIN` in `bank/index.js`: steps, door, starter, horn, rolling and skidding tyres, buttons; rank `BEGINNING`) goes before all else and has 6 ms of a frame while the
+  loading screen shows. On foot the engine of the nearest vehicle within 9 m is made too, so that it is there at the first turn of the key.
+- The next list (`FIRST`) is what somebody hears who walks off and takes a car; dear sounds that only some places have (`murmur`, `lap`, `wave`) come after it, or when the
   place asks for them.
 - `tone` reads its sine from a table, and plucked partials end 87 dB down instead of being computed on: `murmur` 265 → 128 ms, `ui.passed` 293 → 25, `ui.failed` 75 → 13, a horn 33 → 14 (Node, busy
   machine, best of four). The difference to the sounds of before is 90 dB below them.
@@ -314,7 +316,7 @@ playBuffer(nodes, bus, { buffer: drum, at: audio.now() + 0.1, gain: 0.8 });     
 - Voices of the radio are on top of the limits above: at most 12 sources on Low, 24 else (own proposal; PHONE.md has no number). Render drums and chords into buffers.
 - On a tier change across Low all systems are disposed and made again; keep the state of the station in `serialize`.
 
-`synth/nodes.js`: `new Nodes(context)` — `gain(v)`, `filter(type, f, q, dB)`, `panner(v)`, `splitter(n)`, `delay(most)`, `convolver(buffer)`, `compressor(o)`, `shaper(curve)`, `source(buffer, { loop, rate })`, `oscillator(type | PeriodicWave, f)`,
+`synth/nodes.js`: `new Nodes(context)` — `gain(v)`, `filter(type, f, q, dB)`, `panner(v)`, `splitter(n)`, `delay(most)`, `convolver(buffer)` (an echo of another sample rate than the context's is brought to it: a convolver would refuse it), `compressor(o)`, `shaper(curve)`, `source(buffer, { loop, rate })`, `oscillator(type | PeriodicWave, f)`,
 `drop(...nodes)` (stops and disconnects), counts `live`, `made`, `sources`. `new Glide(param, tau = 0.03, eps = 0.004)` — `to(value, now, tau?)` without clicks, nothing for a change below `eps`; `set(value)` at once.
 
 `synth/notes.js` (each voice disconnects itself when it has ended; returns `{ end, stop(at) }`):
@@ -422,3 +424,6 @@ feedback, dispose }`; `noiseChannels(seconds, sampleRate, { color, seed, channel
 `tests/unit/audio.{sounds,voices,unlock}.test.mjs` (the second brings its own stand-in for WebAudio); `tests/e2e/audio.render.mjs` (offline renders, `tests/out/audio/renders.json` and `.wav`), `audio.unlock.mjs` (start, ways out, Sound page, on a phone and as hosted), `audio.game.mjs` (phone: tap, pedal, horn, pause, settings, tier change, sound
 refused), `audio.drive.mjs` (three simulated minutes at the pace of the sound; `--high` for High), `audio.town.mjs` (on foot with `player`, `traffic`, `peds`: level where the game begins, steps, landings, water, doors, starter, alarm, bells, siren, thunder).
 **Pace.** Frames stepped faster than the audio clock pile sounds up in the strips; `stolen` and `missed` mean something only when `now()` keeps up with the frames.
+
+**Slices of the synth.** What walks over a whole array does 2,048 samples between two `yield`s, `saturate` 512, `tone` 256 when it has more than three partials; `strike` yields within a partial. The state of a filter
+lives in an array of doubles and each block is a plain function: nothing is allocated per block.

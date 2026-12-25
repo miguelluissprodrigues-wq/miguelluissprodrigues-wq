@@ -23,7 +23,8 @@ at the height `y`, for the light on the road and a bumper that falls; without it
 | `model` | name of its model: the type, or `type:livery` |
 | `setDamage(level)` | 0…1: scratches and dull paint from the start; from 0.35 the lamps of the four corners fail one after the other (dark, cracked cover; `lampFails` in `damage.js` says which when), and a dead head lamp lights the road no more: with one left the light is half as strong, with none there is none; cracked glass from about 0.5; a bumper hanging from one side from 0.65 (the end with the deeper dents), which falls off at 0.88, bounces and slides over the ground as it is there (slopes, decks) and lies for 30 s. **0 is a full repair, removes the dents and brings the bumper back** |
 | `deform(localPoint, localDir, amount)` | dent: `localDir` is the direction of the push, into the body; `amount` its depth in metres (below 2 mm ignored, one dent at most 0.32, sum at one place at most 0.32). Radius 0.28 + 1.3 × amount, at most 0.75 m. The paint is scratched and dull where the dents are. Plates, grilles, lamps, gaps and lettering follow the bent paint and stay on it (`settle.js`). The last 24 dents are kept and shown on every level but `box`. Only the level in view is rebuilt at once, the others when `lod` picks them |
-| `setOccupants(mask)` | bit i shows the built-in dummy on seat i (every seat of the catalogue, at most 16). Default none. Inside closed bodies they are drawn on the `near` level only |
+| `setOccupants(mask)` | bit i shows the built-in dummy on seat i (every seat of the catalogue, at most 16), bit 16 (65536): the one on seat 0 lies over the wheel. Default none. Inside closed bodies they are drawn on the `near` level only |
+| `setDoor(side, amount)`, `doors` | opens a front door: "Doors" |
 | `lod(distance)` | metres to the camera, at most once a frame, from `preRender`: picks the level (kept 10 % longer than chosen), shadow casting, visibility, blur of the wheels, the daytime lamps (lit until 20 s after the wheels last turned), asks the core pool for lamps and draws one face of the reflection cube. Call it every frame |
 | `level` | 0 near, 1 mid, 2 far, 3 box. The one single visual that the camera follows is drawn with a finer `near` and mirrors its street (see "The followed car"); its `level` is 0 |
 | `followed` | `false`. Set it to `true` on the vehicle that is driven, if you know which one it is: within the range it is then the followed one at once, whatever the camera looks at. Not needed for the chase camera |
@@ -171,7 +172,7 @@ within 50 m (medium 60), and in the first cascade of the sun only those within 2
 
 Limits: 60 000, 16 000, 4 500, 800 (`tests/unit/vehiclevisual.models.test.mjs` holds each class close to its figure). People are part of `near`, seat taken or not.
 
-**The reflection cube** costs one more render a frame while the followed car moves (every twelfth frame when it stands): on the real map
+**The reflection cube** costs one more render a frame while the followed car moves (on a phone, `config.phone`, one in every third frame, and only the car that is driven has it: it was 6 to 7 % of the script of a frame) (every twelfth frame when it stands): on the real map
 5 to 8 draw calls and 59 000 to 78 000 triangles (stage `aux` of `stats()`). It draws what lies within 140 m, and never more than two faces a frame: when another vehicle becomes the
 followed one, or it jumps more than 8 m, the made-up street stands in for three frames and the cube fades in over 0.35 s. It takes 9 MB (`vehicles.street`; 5.8 before), the
 lettering 2.7 MB (0.7 on Low).
@@ -285,3 +286,23 @@ camera, 60° vertical field: 178 px/m at 2233 × 1030, 402 px/m if 2 000 pixels 
 `tests/e2e/vehiclevisual.polish.mjs` (police by day, night and on patrol, details of the followed car, damage and the falling bumper, programs compiled ahead, overdraw: `police-*.png`, `detail-*.png`, `damage.png`,
 `overdraw.png`). `scenes` also saves ten frames of a drive past lit windows, `clip-0…9.png`. `qv1-*.png` are the pictures before this pass.
 A test that wants the reflections calls `render()` three times, steps 26 frames and renders again: the cube fills with two faces a frame and fades in.
+
+## Doors (`doors.js`)
+
+The skin, window (with its frame where the door has one), handle, mirror, chrome and shut lines of the front doors are tagged in the model (`TAG.doorL`, `TAG.doorR`), on `mid`, `near` and `hero`. The
+edges of the door lie on a row of corners of the shell: `Shell.stations` moves one there, or `Shell.snap` moves the edge by up to 5.5 cm (9 on `mid`). Behind it are a card on the inner side, the
+thickness of the door, two posts and a sill; on `mid`, which has no inside, a dark pane.
+While both doors are shut the vehicle is drawn as ever, in one piece: no cost. `visual.setDoor(-1 | 1, amount)` draws the body without the open door and the door as a mesh of its own that turns about
+its hinge (`hingesOf(model)`), front edge, upright axis. Both share the vertices of the model or of its dented copy; what is made is one index per model and pair of doors, about 1 ms the first
+time. An open door costs two draw calls. It casts no shadow; the closed car's shadow stays. Bonnet and boot do not open: there is nothing under them.
+
+## Lamps in a bunch
+
+Four cars close behind the player burnt the road out to white: 69 % of the lower half of the picture in `vehiclevisual.convoy.mjs` on High. Two things added up. The real spots (240 cd each) now share
+a budget (`Glare` in `library.js`): the driven car has all of its own, the others 100 cd together, or 280 when nobody drives. The strips of light on the road brighten the ground one after the
+other, so a vehicle with lit neighbours within 32 m along the road gives less, by (1 + 0.9 × neighbours)^−1.8; the followed one keeps nearly all of its light. Now 4.5 % (2.4 % with his lamps alone:
+the white of the markings). Both glide, no lamp jumps.
+
+## On a phone
+
+`config.phone` with a `player` system: only the vehicle that is driven gets `hero` and the cube. On foot every car he walked past was built in the finest detail, 0.1 s of work each at full speed.

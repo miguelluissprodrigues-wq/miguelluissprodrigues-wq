@@ -11,6 +11,7 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { EventBus } from '../core/events.js';
+import { mastsOf } from '../world/data/masts.js';
 import { Contacts, UNTAGGED } from './contacts.js';
 import { DebugDraw } from './debugdraw.js';
 import { GROUPS, queryMask } from './groups.js';
@@ -24,6 +25,9 @@ const SYNC_H = 1e-9;
 const GRAVITY = 9.81;
 const CAPSULE_R = 0.3;
 const CHARACTER_MASS = 75;
+const GAP = 0.01;                      // m between the ground and the feet of who walks, as the controller leaves it on level ground
+const SNAP = 0.3;                      // m that a character who stands goes down with the ground
+const GENTLE = Math.cos((43 * Math.PI) / 180);   // steepness of the terrain up to which its height is worked out instead of asked of Rapier
 // A ray that starts on, or runs along, a grid line of the heightfield can slip between two
 // cells (R7). Exactly vertical rays lean a little (into the world), every ray starts beside the line, and one
 // that still ends below the terrain without a hit is cast again from close by.
@@ -97,6 +101,8 @@ export default function create(ctx) {
   const removals = new Set();                  // bodies to remove at the end of the tick
   const sleepers = [];                         // bodies to put to sleep after the next step
   const kinematics = new Map();                // handle → body made kinematic by us
+  const standing = new Map();                  // handle of a character whose last move ended on ground → on the terrain itself?
+  const under = [0, 1, 0];                     // normal of the terrain
   const collision = new RAPIER.CharacterCollision();
   const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   const hitNormal = new Float32Array(3);
@@ -155,6 +161,7 @@ export default function create(ctx) {
       for (let i = body.numColliders() - 1; i >= 0; i--) contacts.forget(body.collider(i).handle);
       interpolation.remove(body);
       kinematics.delete(body.handle);
+      standing.delete(body.handle);
       world.removeRigidBody(body);
     }
     removals.clear();
@@ -233,6 +240,7 @@ export default function create(ctx) {
       controller.setMaxSlopeClimbAngle((45 * Math.PI) / 180);
       controller.setMinSlopeSlideAngle((50 * Math.PI) / 180);
 
+      if (ctx.world.roads) mastsOf(ctx.world);  // worked out once for the whole world, 25 ms: now, not in the first quadrant of play
       statics = new StaticColliders(ctx, { create: createStatic, remove: removeStatic, sync: physics.sync, seen: () => steps + syncs, reach: ctx.config.get('physics.reach') });
       if (terrainMode === 'tiles') {
         ctx.events.on('tile:enter', ({ tile }) => addTerrain(tile.key, tileHeightfieldDesc(ctx.world, tile.ix, tile.iz)));
@@ -292,6 +300,7 @@ export default function create(ctx) {
       interpolation.clear();
       removals.clear();
       kinematics.clear();
+      standing.clear();
       sleepers.length = 0;
       terrain.clear();
       if (contacts) contacts.dispose();
@@ -418,6 +427,44 @@ export default function create(ctx) {
     },
 
     /**
+     * The ground under a wheel: `raycast` for a ray that points roughly down, at two thirds of its price. The terrain comes from its known
+     * heights, only what stands on it is asked of Rapier.
+     * @param {{x,y,z}} origin @param {{x,y,z}} dir of length 1 @param {number} maxDist m
+     * @param {{ exclude?: object, out: object }} opts as for `raycast`; `out` must have all fields @returns {object|null} `out`
+     */
+    wheelRay(origin, dir, maxDist, opts) {
+      if (terrainMode !== 'world' || !(dir.y < -0.5)) return physics.raycast(origin, dir, maxDist, GROUPS.mask.wheel, opts);
+      const { x, y, z } = origin;
+      const { x: dx, y: dy, z: dz } = dir;
+      if (!Number.isFinite(x + y + z + dx + dy + dz + maxDist)) throw new TypeError(`physics.wheelRay: not a finite number: ${x}, ${y}, ${z}`);
+      const { heightAt, normalAt } = ctx.world;
+      set(ray.origin, x, y, z);
+      set(ray.dir, dx, dy, dz);
+      const hit = castNormal(maxDist, GROUPS.mask.things, opts);
+      const { out } = opts;
+      // Along the plane of the triangle under the hub, and once more from where that ends: it may be the next triangle.
+      normalAt(x, z, under);
+      let t = ((y - heightAt(x, z)) * under[1]) / -(dx * under[0] + dy * under[1] + dz * under[2]);
+      normalAt(x + dx * t, z + dz * t, under);
+      t += ((y + dy * t - heightAt(x + dx * t, z + dz * t)) * under[1]) / -(dx * under[0] + dy * under[1] + dz * under[2]);
+      if (t >= 0 && t <= (hit ? castTime : maxDist)) {
+        out.collider = terrain.get('world');
+        out.tag = TERRAIN_TAG;
+        out.distance = t;
+        set(out.normal, under[0], under[1], under[2]);
+      } else {
+        if (!hit) return null;
+        t = castTime;
+        out.collider = world.colliders.get(castHandle);
+        out.tag = contacts.tagOf(castHandle);
+        out.distance = t;
+        set(out.normal, hitNormal[0], hitNormal[1], hitNormal[2]);
+      }
+      set(out.point, x + dx * t, y + dy * t, z + dz * t);
+      return out;
+    },
+
+    /**
      * Sweep a shape. Same options and result as `raycast`, plus `rotation` handling:
      * `distance` is how far the shape travels, `point` the contact point, `normal` the
      * normal of the surface that was hit.
@@ -509,7 +556,8 @@ export default function create(ctx) {
      */
     setupBody(body, kind, tag) {
       checkBody('setupBody', body);
-      const g = GROUPS.body[kind];
+      // Between two things that nobody pushes there is no contact, but Rapier looks after the pair in every step: 3 µs a person.
+      const g = kind === 'character' && body.isKinematic() ? GROUPS.body.walker : GROUPS.body[kind];
       const { ActiveEvents, ActiveCollisionTypes: T } = RAPIER;
       body.recomputeMassPropertiesFromColliders();
       const threshold = 2 * body.mass() * GRAVITY;
@@ -647,14 +695,43 @@ export default function create(ctx) {
     moveCharacter(body, delta, out = { x: 0, y: 0, z: 0, grounded: false }) {
       checkBody('moveCharacter', body);
       check('moveCharacter', delta);
-      controller.computeColliderMovement(body.collider(0), delta, undefined, GROUPS.mask.character);
-      controller.computedMovement(vec);
-      out.x = vec.x;
-      out.y = vec.y;
-      out.z = vec.z;
-      out.grounded = controller.computedGrounded() && !tooSteep();
       body.translation(vec2);
-      set(vec2, vec2.x + out.x, vec2.y + out.y, vec2.z + out.z);
+      // Three quarters of a move of the controller went into the heightfield, the height of which is known. So the terrain is left out
+      // there and put under his feet here; only where it is steep (he slides, or does not get up) Rapier does all of it.
+      const { x, y, z } = vec2;
+      const { heightAt, normalAt } = ctx.world;
+      const near = y + Math.min(delta.y, 0) - heightAt(x + delta.x, z + delta.z) < 1;
+      const steep = near && (normalAt(x, z, under)[1] < GENTLE || normalAt(x + delta.x, z + delta.z, under)[1] < GENTLE);
+      controller.computeColliderMovement(body.collider(0), delta, undefined, steep ? GROUPS.mask.character : GROUPS.mask.things);
+      controller.computedMovement(vec);
+      let { x: mx, y: my, z: mz } = vec;
+      // Too near a wall the controller goes back from it by the gap it keeps, and at the next move there again: he would tremble there.
+      if (mx * delta.x + mz * delta.z < 0) mx = mz = 0;
+      let grounded = controller.computedGrounded() && !tooSteep();
+      let onTerrain = false;
+      if (near && !steep) {
+        const ny = normalAt(x + mx, z + mz, under)[1];
+        const over = y + my - heightAt(x + mx, z + mz) - GAP - CAPSULE_R * (1 / ny - 1);     // of his round foot over the slope
+        const stood = standing.get(body.handle);
+        if (over < 0) {
+          my -= over; grounded = onTerrain = true;
+        } else if (!grounded && stood !== undefined && delta.y <= 0 && over < SNAP) {
+          let free = stood;                    // from a kerb or a step he may still hang with the side of his foot
+          if (!free) {
+            set(vec, mx, my - over, mz);
+            controller.computeColliderMovement(body.collider(0), vec, undefined, GROUPS.mask.things);
+            controller.computedMovement(vec);
+            free = vec.y < my - over + 0.005 && Math.abs(vec.x - mx) + Math.abs(vec.z - mz) < 0.005;
+          }
+          if (free) { my -= over; grounded = onTerrain = true; }
+        }
+      }
+      if (grounded) standing.set(body.handle, onTerrain); else standing.delete(body.handle);
+      out.x = mx;
+      out.y = my;
+      out.z = mz;
+      out.grounded = grounded;
+      set(vec2, x + mx, y + my, z + mz);
       body.setNextKinematicTranslation(vec2);
       return out;
     },

@@ -1,7 +1,7 @@
 /** The workshop of the sounds: order, share of the time, moving up, errors; and what the bank and the notes of the radio ask of it. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Bank, STOCK } from '../../src/audio/bank/index.js';
+import { Bank, BEGIN, STOCK } from '../../src/audio/bank/index.js';
 import { Samples } from '../../src/audio/radio/samples.js';
 import { IDLE, LATER, NOW, SOON, Workshop, makerOf } from '../../src/audio/workshop.js';
 import { finish, tone } from '../../src/audio/synth/dsp.js';
@@ -71,4 +71,13 @@ test('the hall that was made before there was a context, for another sample rate
   samples.wantHall(8000, true); while (shop.pending) shop.run(50); assert.equal(samples.impulse.rate, 8000);
   const t = new Transmitter({ run, samples, tier: () => ({ hall: true }), random: () => 0.5, onTrack() {} }); t.connect(nodes, node()); for (let i = 0; i < 4; i++) { t.pump(0.1); while (shop.pending) shop.run(50); await later(); }
   assert.equal(samples.impulse.rate, 11025); assert.equal(made.length, 1, 'once'); t.connect(nodes, node()); assert.ok(gone.includes(made[0]), 'and given back with its context');
+});
+
+test('the first minute: its sounds stand before all others, and have a large share while the loading screen shows', () => {
+  const shop = new Workshop(); const run = (fn, rank, label) => shop.add(fn, rank, label); run.hurry = (p, rank) => shop.hurry(p, rank);
+  const bank = new Bank(run, { wrap: (channels) => ({ channels }) }); for (const [n, rank] of [...STOCK].reverse()) bank.want(n, 0, rank);
+  assert.deepEqual(shop._queue.slice(0, BEGIN.length).map((j) => j.label).sort(), BEGIN.map((n) => 'audio.' + n).sort());
+  for (const n of ['step.hard', 'door.open', 'door.close', 'starter', 'horn.car', 'roll.asphalt', 'skid.hard']) assert.ok(BEGIN.includes(n), n);
+  assert.ok(shop.share(1 / 60, false, false, true) >= 4); assert.ok(shop.share(1 / 60) <= 2);
+  while (shop._queue[0].rank < 1) shop.run(5); assert.ok(BEGIN.every((n) => bank.get(n))); assert.ok(shop.share(1 / 60, false, false, true) <= 2, 'then the map comes first again');
 });

@@ -27,7 +27,7 @@ export const LANDMARKS = {
   farol_de_santa_marta: { build: forts.santaMarta, front: 340 },
   farol_da_guia: { build: forts.guia, front: 0 },
   forte_de_sao_bras: { build: forts.saoBras, front: 80 },
-  cidadela_de_cascais: { build: forts.citadel },
+  cidadela_de_cascais: { build: forts.citadel({ gateAt: [42.2, 15.1] }) },
   forte_da_cadaveira: { build: fort({ wear: 'white', keep: 0.5 }), front: 100 },
   forte_da_guia: { build: fort({ keep: 0.4 }), front: 45 },
   forte_de_oitavos: { build: fort({ keep: 0.32 }), front: 30 },
@@ -91,6 +91,8 @@ export const VENUES = {
   'venue.boat_shed': { build: venues.boatShed, spec: venues.VENUES.boat_shed },
   'venue.nigel_boat': { build: venues.nigelBoat, spec: venues.VENUES.nigel_boat, floats: true },
 };
+/** What is solid in a yard besides the walls: `(y(x, z)) → boxes`, see `SOLIDS` in `venues.js`. */
+export const solidsAt = (id) => venues.SOLIDS[id.replace('venue.', '')] || null;
 /** Any other venue record. */
 export const VENUE = { build: venues.mareStore, spec: { size: [6, 12, 6], points: { door: [0, 7, Math.PI] } } };
 
@@ -114,7 +116,7 @@ export function* rehearse(newKit) {
     tables: [[7, 0], [9, 2], [7, 3], [9, -2]].map(([x, z]) => ({ x, y: 0, z })), ground: { at: () => 0.2, min: 0.1, max: 0.3 },
     world: () => 0, landmark: () => null, light() {}, enter() {}, free: () => true,
   });
-  for (const build of [KINDS.church, KINDS.fort, KINDS.station, KINDS.hotel, KINDS.casino, venues.nortada, venues.biaYard, venues.mareStore]) {
+  for (const build of [KINDS.church, KINDS.fort, KINDS.station, KINDS.hotel, KINDS.casino, KINDS.hospital, KINDS.shopping, GENERIC, venues.nortada, venues.biaYard, venues.mareStore, venues.sprayTent, venues.garageMonte, venues.boatShed]) {
     const kit = newKit(site().frame);
     for (const _ of build(kit, site())) yield;
     kit.take();

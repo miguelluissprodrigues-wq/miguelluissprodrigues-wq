@@ -49,6 +49,31 @@ export function disposeLibrary(ctx) {
   libraries.delete(ctx.gfx);
 }
 
+/** Candela that the real head lamps near the camera have together, besides those of the vehicle that is driven. */
+const TOGETHER = 100;
+/** … and when nobody drives: on foot. */
+const ON_FOOT = 280;
+
+/**
+ * Four cars close behind the player, each with a spot of 240 cd, burnt the road out to white. So all but the driven one share what the eye takes:
+ * each says every frame how much it would give, and gets a share by what all said in the frame before.
+ */
+export class Glare {
+  constructor() { this._frame = -1; this._sum = 0; this._driven = false; this._share = 1; this._last = 0; }
+
+  /** @param {number} candela asked for @param {boolean} driven @param {{ frame: number, now: number }} time @returns {number} candela to give */
+  ask(candela, driven, time) {
+    if (time.frame !== this._frame) {
+      const want = this._sum > 0 ? Math.min(1, (this._driven ? TOGETHER : ON_FOOT) / this._sum) : 1; const dt = Math.min(Math.max(time.now - this._last, 0), 0.2);
+      this._share = this._last && dt < 0.2 ? this._share + (want - this._share) * (1 - Math.exp(-dt * 5)) : want;      // no lamp jumps when another comes
+      this._frame = time.frame; this._last = time.now; this._sum = 0; this._driven = false;
+    }
+    if (driven) { this._driven = true; return candela; }
+    this._sum += candela;
+    return candela * this._share;
+  }
+}
+
 class Library {
   constructor(ctx, low) {
     this.ctx = ctx;
@@ -72,6 +97,8 @@ class Library {
     /** Light of all lamps on the road. */
     this.road = new RoadLight(ctx, low);
     this.scheduler = ctx.scheduler;
+    /** How bright the real head lamps may be together. */
+    this.glare = new Glare();
     /** The one vehicle that is drawn at `hero`. */
     this.followed = new Followed();
   }

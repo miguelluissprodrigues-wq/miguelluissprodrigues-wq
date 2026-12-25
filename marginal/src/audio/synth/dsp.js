@@ -8,7 +8,7 @@
  */
 import { mulberry32 } from '../../core/hash.js';
 
-export const BLOCK = 8192;
+export const BLOCK = 2048;
 /** Cost of a sine beside a multiplication or two. */
 export const SINE = 4;
 /**
@@ -41,22 +41,25 @@ export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 export const decibels = (v) => 20 * Math.log10(Math.max(v, 1e-9));
 
+/*
+ * What walks over a block is a plain function that keeps its state in an array: numbers that live across a `yield` are made into objects at every one of them.
+ */
+function brown(buf, i, end, next, gain, s) { let d = s[0]; for (; i < end; i++) { d = 0.996 * d + 0.09 * (next() * 2 - 1); buf[i] += gain * d; } s[0] = d; }
+function white(buf, i, end, next, gain) { for (; i < end; i++) buf[i] += gain * (next() * 2 - 1); }
+function pink(buf, i, end, next, gain, s) {
+  let a = s[0]; let b = s[1]; let c = s[2];
+  for (; i < end; i++) {
+    const w = next() * 2 - 1;
+    a = 0.99765 * a + w * 0.099046; b = 0.963 * b + w * 0.2965164; c = 0.57 * c + w * 1.0526913;
+    buf[i] += gain * 0.28 * (a + b + c + w * 0.1848);
+  }
+  s[0] = a; s[1] = b; s[2] = c;
+}
+
 /** Add noise. `color`: 'white', 'pink' (−3 dB an octave), 'brown' (−6 dB). */
 export function* noise(buf, seed, gain = 1, color = 'white') {
-  const next = mulberry32(seed >>> 0);
-  let a = 0; let b = 0; let c = 0; let d = 0;
-  for (let i = 0; i < buf.length;) {
-    const end = Math.min(i + BLOCK, buf.length);
-    if (color === 'white') for (; i < end; i++) buf[i] += gain * (next() * 2 - 1);
-    else if (color === 'pink') {
-      for (; i < end; i++) {
-        const w = next() * 2 - 1;
-        a = 0.99765 * a + w * 0.099046; b = 0.963 * b + w * 0.2965164; c = 0.57 * c + w * 1.0526913;
-        buf[i] += gain * 0.28 * (a + b + c + w * 0.1848);
-      }
-    } else for (; i < end; i++) { d = 0.996 * d + 0.09 * (next() * 2 - 1); buf[i] += gain * d; }
-    yield worked(BLOCK);
-  }
+  const next = mulberry32(seed >>> 0); const state = new Float64Array(3); const block = color === 'white' ? white : color === 'pink' ? pink : brown;
+  for (let i = 0; i < buf.length; i += BLOCK) { block(buf, i, Math.min(i + BLOCK, buf.length), next, gain, state); yield worked(BLOCK); }
   return buf;
 }
 
@@ -73,43 +76,44 @@ export function biquad(type, f, q, sr, db = 0) {
   return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
 }
 
+/** One block of a filter; `s`: x1, x2, y1, y2. `keep` false: only the state is wanted. */
+function pass(buf, i, end, c, s, keep) {
+  const b0 = c[0]; const b1 = c[1]; const b2 = c[2]; const a1 = c[3]; const a2 = c[4]; let x1 = s[0]; let x2 = s[1]; let y1 = s[2]; let y2 = s[3];
+  for (; i < end; i++) {
+    const x = buf[i]; const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = x; y2 = y1; y1 = y;
+    if (keep) buf[i] = y;
+  }
+  s[0] = x1; s[1] = x2; s[2] = y1; s[3] = y2;
+}
+
 /**
  * Filter in place. `wrap`: the array is a loop, and the filter starts in the state it ends in, so the seam stays silent.
  * @param {'lowpass'|'highpass'|'bandpass'|'peak'} type
  */
 export function* filter(buf, sr, type, f, q = 0.707, { wrap = false, db = 0 } = {}) {
-  const [b0, b1, b2, a1, a2] = biquad(type, f, q, sr, db);
-  const n = buf.length;
-  let x1 = 0; let x2 = 0; let y1 = 0; let y2 = 0;
-  if (wrap) {
-    for (let i = Math.max(0, n - Math.ceil(sr * 0.2)); i < n; i++) {
-      const x = buf[i]; const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-      x2 = x1; x1 = x; y2 = y1; y1 = y;
-    }
-  }
-  for (let i = 0; i < n;) {
-    const end = Math.min(i + BLOCK, n);
-    for (; i < end; i++) {
-      const x = buf[i]; const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-      x2 = x1; x1 = x; y2 = y1; y1 = y;
-      buf[i] = y;
-    }
-    yield worked(BLOCK);
-  }
+  const c = Float64Array.from(biquad(type, f, q, sr, db)); const state = new Float64Array(4); const n = buf.length;
+  if (wrap) { pass(buf, Math.max(0, n - Math.ceil(sr * 0.2)), n, c, state, false); worked(Math.min(n, Math.ceil(sr * 0.2))); }
+  for (let i = 0; i < n; i += BLOCK) { pass(buf, i, Math.min(i + BLOCK, n), c, state, true); yield worked(BLOCK); }
   return buf;
 }
 
-/** Band-pass whose centre moves: `at(t)` gives Hz. A state-variable filter, stable for f below sr / 6. */
-export function* sweep(buf, sr, at, q = 2, kind = 'bandpass') {
-  let low = 0; let band = 0; let f = 0.1; const damp = 1 / q;
-  for (let i = 0; i < buf.length; i++) {
+function sweepBlock(buf, i, end, sr, at, damp, mode, s) {
+  let low = s[0]; let band = s[1]; let f = s[2];
+  for (; i < end; i++) {
     if ((i & 31) === 0) f = 2 * Math.sin(Math.PI * clamp(at(i / sr), 10, sr / 6.5) / sr);
     low += f * band;
     const high = buf[i] - low - damp * band;
     band += f * high;
-    buf[i] = kind === 'lowpass' ? low : kind === 'highpass' ? high : band * damp;
-    if (i % BLOCK === BLOCK - 1) yield worked(2 * BLOCK);
+    buf[i] = mode === 0 ? band * damp : mode === 1 ? low : high;
   }
+  s[0] = low; s[1] = band; s[2] = f;
+}
+
+/** Band-pass whose centre moves: `at(t)` gives Hz. A state-variable filter, stable for f below sr / 6. */
+export function* sweep(buf, sr, at, q = 2, kind = 'bandpass') {
+  const state = Float64Array.of(0, 0, 0.1); const mode = kind === 'lowpass' ? 1 : kind === 'highpass' ? 2 : 0;
+  for (let i = 0; i < buf.length; i += BLOCK) { const end = Math.min(i + BLOCK, buf.length); sweepBlock(buf, i, end, sr, at, 1 / q, mode, state); if (end < buf.length) yield worked(2 * BLOCK); }
   worked(2 * (buf.length % BLOCK)); return buf;
 }
 
@@ -162,7 +166,7 @@ export function* tone(buf, sr, { f, a = 1, partials = [[1, 1]], from = 0, second
   const freq = typeof f === 'function' ? f : null; const amp = typeof a === 'function' ? a : null;
   let ph = 0; let hz = freq ? 0 : f; let lev = amp ? 0 : a; let next = lev;
   // Sixteen samples at a time. The sine comes from a table: `Math.sin` here was half of what all sounds together cost.
-  const mult = Float64Array.from(partials, (p) => p[0]); const gain = Float64Array.from(partials, (p) => p[1]); const count = mult.length;
+  const mult = Float64Array.from(partials, (p) => p[0]); const gain = Float64Array.from(partials, (p) => p[1]); const count = mult.length; const some = count > 3 ? 255 : 1023;
   for (let k = 0; k < i1 - i0; k += 16) {
     if (freq) hz = freq(k / sr);
     if (amp) { lev = k ? next : amp(0); next = amp((k + 16) / sr); }
@@ -174,31 +178,36 @@ export function* tone(buf, sr, { f, a = 1, partials = [[1, 1]], from = 0, second
       buf[i0 + k + j] += v * (lev + slope * j);
     }
     if (ph > 1e6) ph -= 1e6;
-    if ((k & 1023) === 1008) yield worked(1024 * SINE * count);
+    if ((k & some) === some - 15) yield worked((some + 1) * SINE * count);
   }
-  worked((Math.max(0, i1 - i0) & 1023) * SINE * partials.length); return buf;
+  worked((Math.max(0, i1 - i0) & some) * SINE * partials.length); return buf;
+}
+
+/** Damped sine from its recursion; `s`: the last two values. */
+function ring(buf, i, end, c, rr, s) {
+  let y1 = s[0]; let y2 = s[1];
+  for (; i < end; i++) { const y = c * y1 - rr * y2; y2 = y1; y1 = y; buf[i] += y; }
+  s[0] = y1; s[1] = y2;
 }
 
 /** Struck body: decaying partials `[[Hz, gain, seconds to −60 dB], …]` from time `at`. */
 export function* strike(buf, sr, partials, at = 0, gain = 1) {
-  const i0 = Math.round(at * sr);
+  const i0 = Math.round(at * sr); const state = new Float64Array(2);
   for (const [f, g, t60] of partials) {
     if (f > sr * 0.45) continue;
-    const w = TAU * f / sr; const r = Math.exp(-6.908 / (t60 * sr)); const c = 2 * r * Math.cos(w);
-    let y1 = 0; let y2 = -g * gain * Math.sin(w) / r; const n = Math.min(buf.length, i0 + Math.ceil(t60 * sr * 1.1));
-    for (let i = i0; i < n; i++) { const y = c * y1 - r * r * y2; y2 = y1; y1 = y; buf[i] += y; }
-    yield worked(Math.max(0, n - i0));
+    const w = TAU * f / sr; const r = Math.exp(-6.908 / (t60 * sr)); const n = Math.min(buf.length, i0 + Math.ceil(t60 * sr * 1.1));
+    state[0] = 0; state[1] = -g * gain * Math.sin(w) / r;
+    for (let i = i0; i < n; i += BLOCK) { const end = Math.min(i + BLOCK, n); ring(buf, i, end, 2 * r * Math.cos(w), r * r, state); yield worked(end - i); }
   }
   return buf;
 }
 
+function bend(buf, i, end, drive) { for (; i < end; i++) buf[i] = Math.tanh(buf[i] * drive) / drive; }
+
 /** Bend with tanh: `drive` 1 is gentle, 4 is strong; the level for small signals stays. */
 export function* saturate(buf, drive = 1) {
-  for (let i = 0; i < buf.length;) {
-    const end = Math.min(i + BLOCK, buf.length);
-    for (; i < end; i++) buf[i] = Math.tanh(buf[i] * drive) / drive;
-    yield worked(BLOCK * SINE);
-  }
+  const step = BLOCK / SINE;
+  for (let i = 0; i < buf.length; i += step) { bend(buf, i, Math.min(i + step, buf.length), drive); yield worked(BLOCK); }
   return buf;
 }
 

@@ -136,6 +136,8 @@ export function parapetRoof(k, rings, y, h = 0.9, { wall = L.white, coping = L.t
 
 /** Stone doorway with a dark or coloured leaf in a wall whose outward side is −z of the present frame. (x, y) = foot of its middle. */
 export function door(k, x, y, w, h, { arch = false, leaf = L.wood, frame = L.trim, f = 0.22, out = 0.08, steps = 0 } = {}) {
+  const [wx, wy, wz] = k.point(x, y, 0);
+  k.doors.push({ x: wx, y: wy, z: wz, w, h });
   const n = arch && k.detail ? 6 : arch ? 3 : 1;
   const spring = arch ? h - w / 2 : h;
   const top = Array.from({ length: n + 1 }, (_, i) => {
@@ -158,6 +160,20 @@ export function door(k, x, y, w, h, { arch = false, leaf = L.wood, frame = L.tri
     }
   }
   for (let i = 0; i < steps; i++) k.box(L.limestone, x, y - 0.17 * (i + 1), -0.2 - 0.17 * (i + 1), w + 0.7 + 0.34 * i, 0.17, 0.4 + 0.34 * i);
+}
+
+/** Double door of glazed leaves in a stone surround, as at stations and public buildings; stands like `door`. */
+export function doubleDoor(k, x, y, w, h, { leaf = look(KIND.WOOD, '#2f5a4a', { seed: 6 }), frame = L.trim, f = 0.24, steps = 0 } = {}) {
+  door(k, x, y, w, h, { leaf, frame, f, out: 0.12, steps });
+  if (!k.detail) return;
+  quiet(k, () => {
+    k.box(leaf, x, y, -0.06, 0.09, h, 0.05);
+    for (const s of [-1, 1]) {
+      const [cx, a] = [x + s * w * 0.26, w * 0.3];
+      k.face(look(KIND.GLASS, C.glass, { a: 44 }), [[cx + a / 2, y + h * 0.36, -0.05], [cx - a / 2, y + h * 0.36, -0.05], [cx - a / 2, y + h - 0.16, -0.05], [cx + a / 2, y + h - 0.16, -0.05]]);
+      k.box(L.zinc, x + s * 0.1, y + 0.92, -0.1, 0.04, 0.34, 0.05);
+    }
+  });
 }
 
 /** Cross of iron or stone, standing at (x, y, z), facing front. */

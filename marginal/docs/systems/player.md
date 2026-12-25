@@ -92,9 +92,9 @@ Consumed: `game:ready`, `game:teleport`, `vehicle:impact`, `vehicle:despawn` (hi
 | standing → running | 0.43 s to 95 %: the push grows (`ease`, `jerk` of `GAIT`), it is not there at once; stops within 0.85 m |
 | turn about | under 0.45 s to within 11°, at most 9.5 rad/s standing and 5 at a sprint, beginning and ending softly (`turnAccel`); while he aims up to 14. He goes where he faces, sideways slip under 1.4 m/s while turning; what is left of walking aside when he stops aiming runs out at 13 m/s² |
 | aside, back | while he aims, 1.9 m/s, straight back 1.3; `Walker.way`: rad from where he faces to where he goes, for `setLocomotion` |
-| people | he does not walk through them (`PERSON`, 0.58 m between the middles): the nearer, the less of his way towards them is left; he slides round, they are not pushed. Not on his way to a door |
+| people | he does not walk through them (`PERSON`, 0.58 m between the middles): from 1.2 m on he goes towards them no faster than 10 m/s for every metre that is left until 0.44 m (`TOUCH`), so that a sprint ends there too; he slides round, they are not pushed. When he stands and somebody comes within half a metre he gives way, at most 1.6 m/s, to the side of whoever walks. Not on his way to a door |
 | jump | 0.66 m high, 0.6 s in the air, 3 to 4.6 m at a sprint; leaves the ground 0.085 s after the button; asked for 0.13 s too early or 0.1 s too late it still counts |
-| steps, slopes | 0.35 m; up to 45°, slides from 47°; stands on 35 % without creeping (under 5 mm in 8 s) |
+| steps, slopes | 0.35 m; up to 45°, slides from 47°; stands on 35 % without creeping (under 5 mm in 8 s). Uphill he has what the controller leaves of the move: at 8 to 30 % at least 1 − 0.9 · slope of his speed, evenly (`Walker.keeps`; what is missing beyond that is a kerb or a wall) |
 | stairs of the footbridge | no tick in the air. The figure as drawn, per frame at 60 Hz with any share between two ticks: at most 4.3 cm up at a run, 6.8 cm at a sprint, never more than 0.6 cm down; at 120 Hz 2.1 and 3.4 cm |
 | climbing | jump at a wall up to 1.35 m; out of the water up to 2.4 m above his feet (about 1.2 m above the sea), by itself |
 | falls | hurt from 3.3 m: 5 m about 20, 8 m about 55, 14 m all |
@@ -102,6 +102,7 @@ Consumed: `game:ready`, `game:teleport`, `vehicle:impact`, `vehicle:despawn` (hi
 
 Steps are taken out of the picture and fade in (`Walker.lift`, m to add to the height of the body; `liftBefore`: of the tick before). Whoever draws him takes `liftBefore + (lift − liftBefore) · ctx.time.alpha`, as
 the body itself is interpolated. A step is what a move goes up or down beside the slope of the ground under him.
+`Walker.ride` is what his body really keeps above the ground under its middle (1 to 3 cm, by slope); he is drawn that much lower.
 
 Gravity on foot is 14 m/s²: with 9.81 a jump of this height hangs in the air. `Walker._move` repeats a move 5 cm higher when the controller stops dead on a seam between ground triangles, and keeps
 of that lift what the ground there really rises: walked in twelve directions from the fifteen places of free roam, and up, down and across 21° to 40°, he is never more than 2 cm (made ground: 9 cm) under it, and the safety net of `freedrive` has nothing to do.
@@ -116,12 +117,21 @@ Place and heading of the figure, `lift`, `lead`, the vehicle and his way into it
 |---|---|---|
 | steady walk, run, sprint: speed per drawn frame off its mean | 0.5 % | 0.3 % |
 | camera against him from frame to frame | 0.6 mm | 2.2 mm (it has a damped arm now) |
-| a foot that is down slips, most of all stances: walk / run / sprint | 4.4 / 2.9 / 4.6 cm | 0.4 / 0.1 / 0.3 cm |
-| the same while he stops / turns about / turns on the spot | 57 / 27 / 22 cm | 0.6 / 2.3 / 2.0 cm |
+| a foot that is down slips, most of all stances, at a steady walk / run / sprint | 4.4 / 2.9 / 4.6 cm | 0.4 / 0.1 / 0.3 cm |
+| the same, the worst of 24 phases of the stride: he starts, walk / run / sprint / aiming | – | 0.9 / 1.3 / 2.8 / 0.7 cm |
+| … stops | 57 cm (one phase) | 0.9 / 1.0 / 1.3 / 0.6 cm |
+| … turns about | 27 cm (one phase) | 1.5 / 1.1 / 1.0 / 0.4 cm |
+| … turns aside | – | 1.4 / 2.3 / 0.3 / 1.5 cm |
 | jerk of the head in a turn (change of its speed in one frame) | 13 m/s | under 1.6 m/s |
 | fastest turn | 13.7 rad/s | 8.7 rad/s |
 | getting off a motorcycle: hips in one frame | 0.93 m | 0.08 m |
 | getting into a car, 120 Hz: hips in one frame | 0.12 m | 0.04 m |
+| camera in one frame at 60 Hz: knocked down / up again / out of the water | 0.43 m | 0.08 / 0.06 / 0.13 m |
+| out of a van / minibus / bus: camera in one frame at 60 Hz | 7.1 / 10.2 / 18.1 m (a cut) | 0.25 / 0.24 / 0.27 m |
+| into a bus: camera, hips in one frame at 60 Hz (hips on the way out) | 1.34, 0.21 (0.25) m | 0.29, 0.11 (0.16) m |
+| phone: change of the rate at which the view comes round, in one frame at 60 Hz | 96 °/s | 3.5 °/s |
+
+In the page itself, in real time (`player.motion.mjs live`, Low, software rendering): 108 to 128 drawn frames of 17 to 100 ms, uneven by 0.4 %; with the processor slowed four times 60 to 70 frames, 0.4 %.
 
 ## Vehicles
 
@@ -146,9 +156,11 @@ Place and heading of the figure, `lift`, `lead`, the vehicle and his way into it
 ## Cameras
 
 `cameraNext` cycles; both choices are saved. All are cast free with a ball a little larger than the near plane, stay 0.35 m above ground and sea, ease in when the casts 17° to each side are blocked, are in front of a wall at once and go out slowly.
-On foot a standing vehicle higher than 1.75 m brings the camera closer, with his back against it into his head (he is not drawn then); over lower ones it rises. With something at his right it looks over his left shoulder. From one to another 0.7 s, except to and from the roadside and out of a bus or minibus. Angles pass through `gfx.fovFor`.
+On foot a standing vehicle higher than 1.75 m brings the camera closer, with his back against it into his head (he is not drawn then); over lower ones it rises. With something at his right it looks over his left shoulder. From one to another 0.7 s, except to and from the roadside. Such a vehicle takes its room from the camera on a spring (`veil` of `CameraRig`), walls at once. Angles pass through `gfx.fovFor`.
 
-- **The arm** (`LENS.foot.arm`): on foot the point the camera turns about follows him as if damped, 11 /s (30 while he aims): at a steady run it is 0.35 m behind, and evenly so whatever the length of the frames. A look by thumb is spread over the frames (`thumb`, 38 /s; not while he aims), its speed is the setting `core.sensitivity`. One camera goes over to another in 0.7 s.
+- **The arm** (`LENS.foot.arm`): on foot the point the camera turns about follows him as if damped, 11 /s (30 while he aims): at a steady run it is 0.35 m behind, and evenly so whatever the length of the frames. A look by thumb is spread over the frames (`thumb`, 38 /s; not while he aims), its speed is the setting `core.sensitivity`. One camera goes over to another in 0.7 s, on longer ways at about 9 m/s, 2.1 s at most.
+- **Round a high vehicle** (`LENS.over`, 2.5 m: vans, minibuses, buses): between the chase camera and him it goes beside the vehicle and then along it, over the roof when he is on the other side, and keeps him in view. While he walks to the door of anything higher than 1.75 m by himself the view goes with him (`led`).
+- **Springs** (`follow` of util.js, no edge at either end): bending low, the way out to the shoulder and to which, a high vehicle in the way, and the rate at which the view comes round by itself (`swing`); that ends between 2.1 and 2.9 rad from where he goes, and at once with a look.
 - **On foot**: 3.1 m or 5.2 m behind, over the right shoulder; aiming 1.55 m. **First person** shows no arms and no weapon; while he aims with something in his hands (`setArmed`) the view goes over the shoulder and comes back afterwards, the choice stays. While the pointer is not locked (touch, pad, drag mode) the view comes round behind him as he goes.
 - **Chase**: 2.6 m + 1.2 × length; from 6 to 40 m/s up to 24 % further and 8° wider; looks into the bend and along a slide, takes up half the slope, shows the ground when reversing, swings back 2 s after a look-drag. `lookBack` turns it.
   Below 7 m/s it steps up to 18° aside for posts and trunks; faster, they pass. On foot he gets the same at any speed, but not while he aims; walking goes by `rig.yaw` as before, `aim()` along the picture.
@@ -187,10 +199,10 @@ high +2 main calls and 0.5 MB (167 calls, 1.04 M + 237 k, 416 MB in all; the tra
 ## Known limits
 
 - Crouched he is drawn low and rounds pass over him, but the capsule keeps its height: he does not fit under anything.
-- Doors do not open in the picture: the models have none.
+- Doors do not open in the picture: the models have none, the panels belong to the body. He goes through the closed door.
 - Posts and trunks are avoided on foot and below 7 m/s, never faded: neither `streets` nor `flora` can fade one. From a fast vehicle they flick past.
 - The `drive` clip has no setting for how far ahead the feet are: on the scooter his toes come through the foot of the shield.
-- Out of a bus, minibus or van the camera cuts to him: the way from behind it leads through it.
+- On a slope the soles stay level: at 10 % the lower edge of one is 1.7 cm in the ground, at 30 % 4.1 cm.
 - Head lamps and radio have no button in the touch layouts, nor has the camera on foot.
 - In a narrow gap between two parked cars his shoulders may touch them in the picture.
 - He does not ride along on top of a moving vehicle.
@@ -199,4 +211,4 @@ high +2 main calls and 0.5 MB (167 calls, 1.04 M + 237 k, 416 MB in all; the tra
 
 `tests/unit/player.{walker,vehicle,logic,crouch,motion}.test.mjs`; `motion` with `tests/lib/motion-rig.mjs` (`motionRig`: loop, physics, vehicles, characters, player and cameras in Node with frames of any length; `film`, `steady`, `slips`, `pops`, `leap`); rig `tests/lib/player-rig.mjs` (`playerRig`: real physics, vehicles and player, input set by the test). `tests/e2e/player.town.mjs` (fixture, keyboard), `player.phone.mjs` (thumbs, both layouts),
 `player.data.mjs` (real town with traffic; parts `street carpark oldtown views`), `player.frames.mjs` (the chase camera on seven types at 0, 60 and 150 km/h or 95 % of the top speed, him in the seat of seven, the camera under the footbridge;
-parts `speed seat bridge`), `player.motion.mjs` (strips of consecutive frames; parts `walk run turn stop aim kerb door idle bail`), `player.game.mjs` (`index.html`: title, menu, save). Pictures: `tests/out/player/`.
+parts `speed seat bridge`), `player.motion.mjs` (strips of consecutive frames; parts `walk run turn stop aim kerb door idle bail live`), `player.game.mjs` (`index.html`: title, menu, save). Pictures: `tests/out/player/`.

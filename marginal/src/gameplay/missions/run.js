@@ -178,7 +178,7 @@ export class Run {
 
   // ---- for verbs and clauses ------------------------------------------------------------------
 
-  mouth() { return { words: (k) => this.stage.words(k), say: (who, key, seconds) => this.stage.say(who, key, seconds), hush: () => this.stage.say(null) }; }
+  mouth() { return { words: (k) => this.stage.words(k), say: (who, key, seconds) => { this.stage.say(who, key, seconds); this.emit('speech', { kind: 'story', by: who, key, seconds, body: this.stage.people?.get(who) ?? null, talk: this.talk }); }, hush: () => this.stage.say(null) }; }
 
   /** Lines beside the game; those under way are finished first. */
   say(lines) { if (this.talk && !this.talk.done) this.talk.add(lines); else this.talk = new Talk(this.mission.id, this.mouth(), lines); }

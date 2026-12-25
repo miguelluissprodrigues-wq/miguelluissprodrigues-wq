@@ -45,7 +45,7 @@ function pace(speed, out) {
   const v = Math.max(0, speed); let i = 0;
   while (i < PACE.length - 2 && v >= PACE[i + 1][1]) i++;
   let k = clamp((v - PACE[i][1]) / (PACE[i + 1][1] - PACE[i][1]), 0, 1);
-  if (i === 0) k = v < 0.02 ? 0 : k ** 0.7;
+  if (i === 0) k *= (1.1 / (k + 0.1)) ** 0.3;                 // early into the step, but without an edge at 0 over which a foot would jump
   if (i === 3) k = smooth(0, 1, k);                            // from walking to running
   out.i = i; out.k = k;
   return out;

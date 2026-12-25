@@ -140,3 +140,17 @@ test('the card with the controls is due once for the story and once for free roa
 });
 
 test('bearing is a compass', () => { assert.equal(bearing(0, -1), 0); assert.equal(bearing(1, 0), Math.PI / 2); });
+
+test('weapons that lie about: in the story none before its first mission is done, then the pistol on the quay, marked and told; in free roam all from the start', async () => {
+  const { Pickups } = await import('../../src/gameplay/combat/pickups.js'); const { MISSIONS } = await import('../../src/content/missions/index.js'); const guns = PICKUPS.filter((p) => WEAPONS[p.item]?.kind === 'gun');
+  for (const p of guns) assert.ok(MISSIONS.some((m) => m.id === p.after), p.id); assert.deepEqual(PICKUPS.filter((p) => p.first).map((p) => p.id), ['quay.pistol']);
+  const world = (missions, roaming) => {
+    const marks = new Map(); const notes = []; const owned = new Set(); const ctx = { t: (k) => k, time: { day: 0 }, config: {}, game: { roaming }, world: { anchor: () => ({ x: 0, y: 1, z: 0, heading: 0 }), heightAt: () => 1 }, systems: { missions, ui: { setMarker: (id, m) => { if (m) marks.set(id, m); else marks.delete(id); } } } };
+    const p = new Pickups({ ctx, physics: { GROUPS: { STATIC: 1, VEHICLE: 2 }, groundAt: () => 1, raycast: () => null }, root: null, owns: (id) => owned.has(id), take: (id) => { owned.add(id); return true; }, gun: () => owned.size > 0, note: (k) => notes.push(k) });
+    const look = () => { p.wait = 0; p.update(1 / 60, { x: 30, y: 1, z: 0 }); return p.list.filter((x) => WEAPONS[x.item]?.kind === 'gun').map((x) => x.id); }; return { p, ctx, marks, notes, look };
+  };
+  const story = { done: [] }; const a = world(story, false); assert.deepEqual(a.look(), []); assert.equal(a.marks.size, 0); assert.deepEqual(a.notes, []); assert.ok(a.p.list.some((x) => x.item === 'baton'));
+  story.done = ['regresso']; assert.equal(a.look().length, guns.length); a.look(); assert.equal(a.marks.size, 1); assert.deepEqual(a.notes, ['combat.lies']); a.p._take(a.p.list.find((x) => x.id === 'quay.pistol')); a.look(); assert.equal(a.marks.size, 0, 'he has one'); assert.equal(a.notes.length, 1);
+  a.ctx.game.roaming = true; story.done = []; assert.ok(a.look().length > 0); a.ctx.game.roaming = false; assert.deepEqual(a.look(), [], 'a new story: gone again');
+  for (const free of [world(undefined, false), world({ done: [] }, true)]) { assert.equal(free.look().length, guns.length); assert.equal(free.marks.size, 0); assert.deepEqual(free.notes, []); }
+});

@@ -140,7 +140,7 @@ export default function create(ctx) {
     const d = describe(it); const { i18n, t, world } = ctx;
     const when = new Date(d.t).toLocaleString(i18n.lang === 'pt' ? 'pt-PT' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const place = (Number.isFinite(d.x) && Number.isFinite(d.z) && world.zoneAt?.(d.x, d.z)) || 'Cascais';
-    return t(d.missions === 1 ? 'save.about1' : 'save.about', { when, place, missions: d.missions, money: money(i18n, d.money) });
+    return t(d.missions === 1 ? 'save.about1' : 'save.about', { when, place, missions: d.missions, money: money(i18n, d.money, d.currency ?? 'EUR') });
   };
   const here = () => usable(storage.get(SLOTS.auto.key));
 

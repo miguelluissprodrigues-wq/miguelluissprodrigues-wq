@@ -196,6 +196,7 @@ function addTiles(world, { baseUrl, fetchJson, tileCacheSize }) {
             const j = await fetchJson(`${baseUrl}tiles/t_${ix}_${iz}.json`);
             if (j.v !== FORMAT || j.ix !== ix || j.iz !== iz) throw new Error(`tile ${ix}_${iz}: wrong file`);
             tile = decodeTile(j, ix, iz, world);
+            world.dress?.(tile);                    // `era`: what was not built yet in the year that is played
           }
           tiles[slot] = tile;
           used[slot] = ++clock;
@@ -210,6 +211,8 @@ function addTiles(world, { baseUrl, fetchJson, tileCacheSize }) {
     }
     return p;
   };
+  /** `era`: decode every tile anew from now on. While no tile is in play. */
+  world.forget = () => { tiles.fill(null); grids.fill(null); cached = 0; };
   world.getTile = (ix, iz) => (inBounds(ix, iz) ? tiles[ix + iz * tilesX] : null);
   world.retainTile = (ix, iz) => { retained[slotOf(ix, iz)]++; };
   world.releaseTile = (ix, iz) => {

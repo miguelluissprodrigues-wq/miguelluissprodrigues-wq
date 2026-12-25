@@ -6,6 +6,7 @@
  * Exports for tests: `PLACES`, `kerbSpots`, `kerbSpot`.
  * Consumes `player:spawn`, `core:play`, `player:respawn`, `mission:pass`, `mission:leave` (the waiting car), `game:teleport`, `player:enterVehicle`. Emits nothing.
  */
+import { PARTS } from '../content/eras.js';
 import { VEHICLES } from '../content/vehicles.js';
 import { VEHICLE_NAMES } from '../content/names.js';
 import { SLOTS } from '../content/weapons.js';
@@ -415,6 +416,7 @@ export default function create(ctx) {
         set: arm,
       }] : []),
       ...(environment ? [
+        ...(ctx.era ? [{ type: 'list', key: 'era.year', close: true, get: () => ctx.era.part, options: () => PARTS.map((p) => ({ value: p.part, key: `era.part.${p.id}.name` })), set: (part) => { if (part !== ctx.era.part) ctx.era.set(part).catch((error) => ctx.debug.error('freedrive', error, 'year')); } }] : []),
         { type: 'range', key: 'freedrive.time', min: 0, max: 23.75, step: 0.25, big: 0.5, get: () => ctx.time.clock % 24, set: (h) => environment.setTime(h), format: clock },
         {
           type: 'list', key: 'freedrive.weather', options: () => kinds.map((value) => ({ value, key: 'freedrive.' + value })),

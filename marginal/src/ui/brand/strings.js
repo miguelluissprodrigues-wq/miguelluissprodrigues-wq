@@ -1,7 +1,7 @@
 /** Words of the title and loading screens; `src/core/strings.js` registers them as `core.title.*`. Names of people are the same in both languages. */
 const NAMES = {
-  tico: 'Tico Maré', graca: 'Tia Graça', rocha: 'Inspetora Salomé Rocha', iris: 'Íris Valadão', bia: 'Bia Sardinha', fortunata: 'Dona Fortunata',
-  salvaterra: 'Bernardo Salvaterra', nigel: 'Nigel “o Inglês” Ashdown', caixao: 'Hélder “Caixão” Caixeiro', quintela: 'Vasco Quintela',
+  tico: 'Tico Maré', graca: 'Tia Graça', rocha: 'Inspetora Teodora Rocha', iris: 'Íris Valadão', bia: 'Bia Sardinha', fortunata: 'Dona Fortunata',
+  salvaterra: 'Bernardo Montemor', nigel: 'Nigel “o Inglês” Ashdown', caixao: 'Hélder “Caixão” Caixeiro', quintela: 'Vasco Quintela',
 };
 
 /** Tips are about things that are in the game; one that no longer is goes out with it. */

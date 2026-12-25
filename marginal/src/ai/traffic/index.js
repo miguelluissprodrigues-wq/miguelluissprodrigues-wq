@@ -2,9 +2,9 @@
  * traffic — driving vehicles, parked vehicles, signals and the suburban train (DESIGN 5.6, 6; exact API and numbers in
  * docs/systems/traffic.md).
  *
- * Public: `signalState`, `signalRemaining`, `density`, `clearArea`, `reserve`, `spawnScripted`, `release`, `carsNear`, `agentOf`,
+ * Public: `signalState`, `signalRemaining`, `density`, `clearArea`, `reserve`, `spawnScripted`, `release`, `knockOut`, `carsNear`, `agentOf`,
  * `levelCrossings`, `trains`, `stats`.
- * Emits `traffic:spawn`, `traffic:despawn`, `traffic:horn`, `traffic:crossing`. Consumes `game:ready`, `game:teleport`, `tile:enter`,
+ * Emits `traffic:spawn`, `traffic:despawn`, `traffic:horn`, `traffic:crossing`, `traffic:driverDown`. Consumes `game:ready`, `game:teleport`, `tile:enter`,
  * `tile:exit`, `quality:change`, `config:change`, `crime`, `vehicle:impact`, `player:enterVehicle`, `physics` `contact:start`.
  * Tier knobs: `knobs.js`. Debug: `traffic.stats|show|at|signals|train|density|clear|force`.
  *
@@ -17,15 +17,17 @@ import { tableOf } from './knobs.js';
 import { Network } from './network.js';
 import { Signals } from './signals.js';
 import { Sim } from './sim.js';
+import { isFoggy, isMurky } from '../../vehicles/vehicle.js';
 import { drive, measure } from './wheelman.js';
 import { look, pickType, rush, specOf } from './fleet.js';
-import { Parking, basis } from './parking.js';
+import { Parking, basis, fill } from './parking.js';
 import { TRAIN, Trains } from './train.js';
 import { Driver } from './driver.js';
 import { hyp } from './track.js';
 
 const PER_KM = 26;                     // vehicles per km of lane on a main road at rush hour, before the cap
 const EVERY = 0.25;                    // s between two looks at the population
+const SMOOTH = 0.49;                   // of a new speed of the player, at every look
 const NEAREST = 28;                    // m from the player: nothing starts nearer, even at the start
 const SEE = 0.05;                      // slack of the view cone
 const HOUR = 120;                      // s of play in a game hour
@@ -36,7 +38,10 @@ const AHEAD = 1.2;                     // s for which the way of the player and 
 const CLOSE = 8;                       // m between the two then: they may meet
 const SWAP = 4;                        // m by which somebody has to be nearer than the one whose body he takes
 const BESIDE = 0.7;                    // m from his line at which a driver counts as something in the way of others, wherever he is
-const DISTANT = 28;                    // m from the player beyond which a real vehicle feels the ground at half the rate
+const FULL = 3;                        // ticks between two looks at the things on the road; in between they go on as they went
+const REST = 4;                        // frames between two poses of a vehicle that nobody sees
+const OUT = 25;                        // m beyond the reach of bodies from which a vehicle on rails is asked in every fourth frame only whether it comes near
+const DISTANT = 28;                    // m from the player beyond which the wheels of a real vehicle look at the ground in every fourth tick; nearer in every other
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const at = { x: 0, y: 0, z: 0 };
@@ -66,6 +71,7 @@ export default function create(ctx) {
   let ready = false; let started = false;
   let scale = 1; let setting = 1; let forced = null;
   let since = 0; let draws = 0; let ms = 0; let tickMs = 0;
+  let round = 0; let trainAt = NaN; let trainNear = true; let trainRests = 0;
   let offs = [];
   let lanesNear = []; let lanesAt = { x: Infinity, z: Infinity }; let lanesKm = 0;
   let industry = new Map();
@@ -228,7 +234,7 @@ export default function create(ctx) {
       lane.track.at(s, P);
       const d = hyp(P[0] - focus.x, P[1] - focus.z);
       if (d > radius || d < NEAREST || !world.getTile(world.tileAt(P[0], P[1]).ix, world.tileAt(P[0], P[1]).iz)) continue;
-      if (blocked(P[0], P[1], 9)) continue;
+      if (blocked(P[0], P[1], 9) || (!open && ctx.systems.peds?.nearest?.(P[0], P[1], 5))) continue;      // nor on top of people who talk in a lane
       if (!open && !hidden(P[0], net.height(lane, s, P[0], P[1]) + 0.6, P[1])) continue;
       const key = hash32(world.manifest.seed ?? 20260, 331, draws++);
       const type = pickType(key, district(P[0], P[1], lane.edge));
@@ -290,6 +296,7 @@ export default function create(ctx) {
     return p;
   }
 
+  const headingOf = (v) => { const f = v.forward; return Math.atan2(f.x, -f.z); };
   const solid = (a, x, z, heading) => {
     const s = Math.sin(heading); const c = Math.cos(heading); const l = a.wb / 2 + 2;
     return vehicles.solidAt(x, z) && vehicles.solidAt(x + s * l, z - c * l) && vehicles.solidAt(x - s * l, z + c * l);
@@ -325,7 +332,7 @@ export default function create(ctx) {
     const a = vehicle.agent;
     if (!a) return;
     vehicle.agent = null;
-    vehicle.distant = false;
+    vehicle.distant = 0;
     vehicle.ghost = false;
     vehicle.owner = null;
     if (vehicle.driver === 'dummy') vehicle.driver = null;
@@ -401,6 +408,7 @@ export default function create(ctx) {
 
   function modes(focus) {
     const { real, dynamic } = knobs();
+    const outside = real + OUT;
     let bodies = 0;
     next.length = 0;
     for (const a of sim.agents) {
@@ -412,7 +420,8 @@ export default function create(ctx) {
         if (!vehicle.alive) { a.phys = null; sim.remove(a); return; }
         if (vehicle.driver !== 'dummy' || vehicle.state.wrecked) { letGo(vehicle); return; }
         const d = hyp(a.body.x - focus.x, a.body.z - focus.z);
-        vehicle.distant = d > (vehicle.distant ? DISTANT : DISTANT + 6);
+        a.lazy = false;
+        vehicle.distant = d > (vehicle.distant > 1 ? DISTANT : DISTANT + 6) ? 2 : 1;
         if (d > 25 && ((a.wedges > 1 && a.push > 4) || (sim.walls.size && walled(a) && Math.abs(a.off - a.lat) < 0.5))) {     // he does not get free by himself: over the obstacle on rails, if nobody is close by
           a.wedges = 0; a.still = 0; a.slides = false; a.onRails = sim.time + 6;
           demote(a);
@@ -427,10 +436,12 @@ export default function create(ctx) {
         if (((d > real * 1.25 && a.near >= TOUCH && !foreign(a.body.x, a.body.z, 55)) || leaving || vehicle.frozen) && a.away === 0 && a.halt <= 0 && Math.abs(a.off - a.lat) < (a.slides ? 0.25 : 1.5) && a.reverse === -Infinity) demote(a);
         continue;
       }
+      a.lazy = a.near > outside;
+      if (a.lazy && ((round + a.id) & 3)) continue;
       sim.point(a, a.X - a.L / 2, P);
       const x = P[0]; const z = P[1];
       const away = hyp(x - focus.x, z - focus.z);
-      if ((a.onRails > sim.time || (sim.walls.size && walled(a))) && away > 22) continue;
+      if ((a.onRails > sim.time || (sim.walls.size && walled(a))) && away > 22) { a.near = 0; continue; }
       a.near = nearness(a, x, z, focus);
       if (away < real || a.near < TOUCH || foreign(x, z, 45)) next.push(a);
     }
@@ -457,6 +468,12 @@ export default function create(ctx) {
   function note(o) { obstacles.push(o); }
   const box = () => spare.pop() ?? { x: -0, y: -0, z: -0, heading: -0, vx: -0, vz: -0, hl: -0, hw: -0, person: false, agent: null, vehicle: null, still: false, key: null, since: undefined };
 
+  /** Between two looks: everybody goes on as he went. */
+  function goOn(h) {
+    for (const o of obstacles) { o.x += o.vx * h; o.z += o.vz * h; }
+  }
+
+  /** `h`: s since the last look. */
   function gather(h) {
     for (const o of obstacles) spare.push(o);
     obstacles.length = 0;
@@ -493,7 +510,7 @@ export default function create(ctx) {
     const s = ctx.game?.subject?.();
     if (s) {
       const vx = (s.x - player.x) / h; const vz = (s.z - player.z) / h;
-      if (hyp(vx, vz) < 90) { player.vx += (vx - player.vx) * 0.2; player.vz += (vz - player.vz) * 0.2; } else { player.vx = 0; player.vz = 0; }
+      if (hyp(vx, vz) < 90) { player.vx += (vx - player.vx) * SMOOTH; player.vz += (vz - player.vz) * SMOOTH; } else { player.vx = 0; player.vz = 0; }
       player.x = s.x; player.z = s.z;
       player.speed = hyp(player.vx, player.vz);
     }
@@ -522,18 +539,21 @@ export default function create(ctx) {
 
   const blocked = (x, z, r) => obstacles.some((o) => hyp(o.x - x, o.z - z) < r + o.hl) || [...reserved].some((q) => q.r && hyp(q.x - x, q.z - z) < q.r);
 
-  /** Boxes of everything that drives, stands or is parked near a place, for the scripted drivers. */
-  function boxes(x, z, r, not) {
-    const out = [];
+  /**
+   * Boxes of everything that drives, stands or is parked near a place, for the scripted drivers, into `out`: the entries of the call before are used again.
+   */
+  function boxes(x, z, r, not, out) {
+    let n = 0;
     for (const a of sim.agents) {
       const p = a.body ?? sim.pose(a, a.X, BOXPOSE);
       if (hyp(p.x - x, p.z - z) > r) continue;
       const mid = a.wb / 2 + a.over - a.L / 2;
       const s = Math.sin(p.heading); const c = Math.cos(p.heading);
-      out.push({ x: p.x + s * mid, z: p.z - c * mid, heading: p.heading, vx: s * a.v, vz: -c * a.v, hl: a.L / 2, hw: a.hw, agent: a });
+      fill(out, n++, p.x + s * mid, p.z - c * mid, p.heading, s * a.v, -c * a.v, a.L / 2, a.hw, a, false);
     }
-    parking?.boxes(x, z, r, out);
-    for (const o of obstacles) if (!o.agent && (!not || o.vehicle !== not) && hyp(o.x - x, o.z - z) < r) out.push(o);
+    if (parking) n = parking.boxes(x, z, r, out, n);
+    for (const o of obstacles) if (!o.agent && (!not || o.vehicle !== not) && hyp(o.x - x, o.z - z) < r) fill(out, n++, o.x, o.z, o.heading, o.vx, o.vz, o.hl, o.hw, null, o.person, o.vehicle);
+    out.length = n;
     return out;
   }
 
@@ -592,6 +612,10 @@ export default function create(ctx) {
   // ---- the train --------------------------------------------------------------------------
 
   function trainTick(focus) {
+    // The timetable goes by the clock, which stands still between two ticks of a frame. Far from any train its crossings can wait a moment, too.
+    if (clock === trainAt) return;
+    if (!trainNear && ++trainRests % 4) return;
+    trainAt = clock; trainNear = false;
     trains.update();
     for (const c of trains.crossings) {
       if (c.closed !== c.was) {
@@ -605,7 +629,9 @@ export default function create(ctx) {
     for (const t of trains.list) {
       for (let i = 0; i < TRAIN.cars; i++) {
         const p = trains.car(t, i, POSE);
-        if (!p.shown || hyp(p.x - focus.x, p.z - focus.z) > RAIL_BODY) continue;
+        const d = hyp(p.x - focus.x, p.z - focus.z);
+        if (d < 2 * RAIL_BODY) trainNear = true; else break;         // the other carriages are no nearer than its own length
+        if (!p.shown || d > RAIL_BODY) continue;
         const key = t.id * 8 + i;
         live.add(key);
         let body = trainBodies.get(key);
@@ -653,12 +679,12 @@ export default function create(ctx) {
 
   // ---- system -----------------------------------------------------------------------------
 
-  const headlamps = () => (ctx.env?.night ?? 0) > 0.25 || (ctx.env?.weather?.rain ?? 0) > 0.15 || (ctx.env?.weather?.fog ?? 0) > 0.4 || (ctx.env?.dusk ?? 0) > 0.75;
+  const headlamps = () => (ctx.env?.night ?? 0) > 0.25 || isMurky(ctx.env?.weather) || (ctx.env?.dusk ?? 0) > 0.75;
 
   function start(focus) {
     for (let i = sim.agents.length - 1; i >= 0; i--) sim.remove(sim.agents[i]);
     parking?.reset();
-    lanesAt.x = Infinity;
+    lanesAt.x = Infinity; trainAt = NaN; trainNear = true;
     survey(focus);
     gather(1 / 60);
     readClock(0);
@@ -668,7 +694,7 @@ export default function create(ctx) {
     started = true;
   }
 
-  const shared = { ctx, get sim() { return sim; }, get signals() { return signals; }, get vehicles() { return vehicles; }, boxes, lamps: headlamps, release: (d) => { drivers.delete(d); const v = d.vehicle; if (v.alive) { v.owner = null; if (v.driver === 'dummy') v.driver = null; if (v.mode === 'rails') v.despawn(); else parking?.leave(v); } } };
+  const shared = { ctx, get sim() { return sim; }, get signals() { return signals; }, get vehicles() { return vehicles; }, boxes, lamps: headlamps, focus: focusOf, driverOf: (v) => { for (const d of drivers) if (d.vehicle === v) return d; return null; }, release: (d) => { drivers.delete(d); const v = d.vehicle; if (v.alive) { v.owner = null; if (v.driver === 'dummy') v.driver = null; if (v.mode === 'rails') v.despawn(); else parking?.leave(v); } } };
 
   const traffic = {
     id: 'traffic',
@@ -724,21 +750,26 @@ export default function create(ctx) {
     fixedUpdate(h) {
       if (!started) return;
       const t0 = performance.now();
-      gather(h);
+      const full = sim.tick % FULL === 0;
+      if (full) gather(FULL * h); else goOn(h);
       if (sim.tick % 15 === 0) sirens();
       const focus = focusOf();
       trainTick(focus);
-      for (const a of sim.agents) if (a.phys && physics.isAlive(a.phys.vehicle.body)) measure(a, sim, h);
+      // Beyond `DISTANT` hands, feet and eyes of a driver work in every other tick.
+      const odd = sim.tick & 1;
+      for (const a of sim.agents) if (a.phys?.vehicle.alive) { const far = a.phys.vehicle.distant > 1; if (!far || ((a.id ^ odd) & 1)) measure(a, sim, far ? 2 * h : h); }
       sim.step(h);
       const lamps = headlamps();
       for (const a of sim.agents) {
-        if (a.phys && physics.isAlive(a.phys.vehicle.body)) drive(a, sim, lamps);
+        if (a.phys?.vehicle.alive) { const far = a.phys.vehicle.distant > 1; if (!far || ((a.id ^ odd) & 1)) drive(a, sim, lamps, far ? 2 * h : h); }
         if (a.horn > 0 && !a.sounded) { a.sounded = true; sim.point(a, a.X, P); events.emit('traffic:horn', { x: P[0], z: P[1], type: a.type }); } else if (a.horn <= 0) a.sounded = false;
       }
       for (const d of drivers) d.tick(h);
-      movers.length = 0;
-      for (const o of obstacles) if (o.vehicle && !o.agent && !o.still) movers.push(o);
-      parking.tick(people, movers);
+      if (full) {
+        movers.length = 0;
+        for (const o of obstacles) if (o.vehicle && !o.agent && !o.still) movers.push(o);
+        parking.tick(people, movers);
+      }
       tickMs += (performance.now() - t0 - tickMs) * 0.05;
     },
 
@@ -747,21 +778,22 @@ export default function create(ctx) {
       if (!started) return;
       const t0 = performance.now();
       const focus = focusOf();
+      round++;
       since += dt;
       if (since >= EVERY) { since = 0; populate(focus); }
       if (vehicles) modes(focus);
       parking.update(dt, focus);
       // ---- those on rails, between two ticks
       const back = (1 - (ctx.time.alpha ?? 1)) / 60;
-      const lamps = headlamps() ? 1 : 0;
+      const lamps = headlamps() ? 1 : 0; const fog = lamps && isFoggy(ctx.env?.weather) ? 1 : 0;
       const blink = (ctx.time.now * 1.4) % 1 < 0.5 ? 1 : 0;
       for (const a of sim.agents) {
-        if (!a.item) continue;
+        if (!a.item || (!batch.seen(a.item) && (round + a.id) % REST)) continue;
         const p = poseOf(a, a.X - a.v * back);
         POSE.quaternion = quat;
         batch.setPose(a.item, POSE);
         batch.setWheels(a.item, p.steer, a.spin / WHEEL(a));
-        LAMPS.head = lamps; LAMPS.brake = a.brakeLamp ? 1 : 0; LAMPS.reverse = a.reverse > -Infinity ? 1 : 0;
+        LAMPS.head = lamps; LAMPS.fog = fog; LAMPS.brake = a.brakeLamp ? 1 : 0; LAMPS.reverse = a.reverse > -Infinity ? 1 : 0;
         LAMPS.indL = (a.blinkL || a.hazard > 0) ? blink : 0; LAMPS.indR = (a.blinkR || a.hazard > 0) ? blink : 0;
         batch.setLights(a.item, LAMPS);
       }
@@ -860,19 +892,44 @@ export default function create(ctx) {
       return d;
     },
 
+    /**
+     * The driver of a vehicle is hit and lets go of the wheel: one of the traffic, one under orders, or a figure of somebody else's. His orders end, the
+     * figure sinks in its seat, the vehicle rolls out and belongs to nobody. Emits `traffic:driverDown { vehicle }`.
+     * @returns {boolean} false: nobody drives it, or the player does
+     */
+    knockOut(vehicle) {
+      if (!vehicle?.alive || !vehicle.driver || vehicle === ctx.systems.player?.vehicle) return false;
+      if (vehicle.mode === 'rails') {                    // out of everybody's reach: no body to roll out
+        if (!solid({ wb: vehicle.spec.dims.wheelbase }, vehicle.body.translation(at).x, at.z, headingOf(vehicle))) return false;
+        vehicle.setRails(false);
+      }
+      const mine = Boolean(vehicle.agent) || vehicle.owner === 'traffic.driver';
+      if (vehicle.agent) letGo(vehicle);
+      for (const d of [...drivers]) if (d.vehicle === vehicle) d.release();
+      vehicle.slump();
+      if (mine) { vehicle.owner = null; parking.leave(vehicle); }
+      events.emit('traffic:driverDown', { vehicle });
+      return true;
+    },
+
     /** Give a vehicle of the traffic away: its driver stops being one of ours and nobody removes it while it has a driver. */
     release: (vehicle) => { if (vehicle.agent) letGo(vehicle); },
 
     /**
      * Driving vehicles near a point, on rails or real, for pedestrians and the map.
-     * @returns {{ x, z, heading, speed, length, width, type, vehicle }[]} `out`, new objects
+     * @param {object[]} [out] an array of an earlier call: its entries are written over
+     * @returns {{ x, z, heading, speed, length, width, type, vehicle }[]} `out`, or a new array
      */
     carsNear(x, z, r, out = []) {
-      out.length = 0;
-      for (const a of sim?.agents ?? []) {
+      let n = 0;
+      for (const a of sim?.agents ?? NOBODY) {
         const p = a.body ?? sim.pose(a, a.X, BOXPOSE);
-        if (hyp(p.x - x, p.z - z) <= r) out.push({ x: p.x, z: p.z, heading: p.heading, speed: a.v, length: a.L, width: a.hw * 2, type: a.type, vehicle: a.phys?.vehicle ?? null });
+        if (hyp(p.x - x, p.z - z) > r) continue;
+        const o = out[n] ??= { x: -0, z: -0, heading: -0, speed: -0, length: -0, width: -0, type: '', vehicle: null };
+        o.x = p.x; o.z = p.z; o.heading = p.heading; o.speed = a.v; o.length = a.L; o.width = a.hw * 2; o.type = a.type; o.vehicle = a.phys?.vehicle ?? null;
+        n++;
       }
+      out.length = n;
       return out;
     },
 
@@ -945,11 +1002,12 @@ function finite(what, ...values) {
 
 const HIDE = { out: { collider: null, tag: null, distance: 0, point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 0 } } };
 const NONE = { x: 0, y: 0, z: 0 };
+const NOBODY = [];
 /** Pedestrians in these states sit, talk or wait: they step out of nobody's way and into nobody's. */
 const AT_REST = new Set(['stay', 'settle', 'busy', 'kerb']);
 const BOXPOSE = {};
-const LAMPS = { head: 0, brake: 0, reverse: 0, indL: 0, indR: 0, siren: 0 };
+const LAMPS = { head: 0, fog: 0, brake: 0, reverse: 0, indL: 0, indR: 0, siren: 0 };
 const WHEEL = (a) => a.spec.dims.wheelRadius;
 
 /** Stands in for the picture where there is none (Node). */
-const BLIND = () => ({ n: 0, add() { return ++this.n; }, remove() { return true; }, setPose() {}, setWheels() {}, setLights() {}, setOccupants() {}, update() {}, dispose() {} });
+const BLIND = () => ({ n: 0, add() { return ++this.n; }, remove() { return true; }, setPose() {}, setWheels() {}, setLights() {}, setOccupants() {}, seen() { return true; }, update() {}, dispose() {} });

@@ -25,6 +25,7 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 | `peds` | the people of the town | `src/ai/peds/index.js` | [systems/peds.md](systems/peds.md) |
 | `audio` | all synthesised sound: vehicles, steps, ambience, town, menus | `src/audio/index.js` | [systems/audio.md](systems/audio.md) |
 | `radio` | six stations of generated music | `src/audio/radio/index.js` | [systems/radio.md](systems/radio.md) |
+| `voice` | dialogue spoken as well as written, asked once, a voice for everyone | `src/audio/voice/index.js` | [systems/voice.md](systems/voice.md) |
 | `player` | on foot, in and out of vehicles, driving input, cameras, health, prompts, readout | `src/player/index.js` | [systems/player.md](systems/player.md) |
 | `heat` | the alert of the police, 0 to 5, seen and search, slips and fines | `src/gameplay/heat.js` | [systems/heat.md](systems/heat.md) |
 | `police` | officers, patrol cars, the pursuit and the arrest | `src/ai/police/index.js` | [systems/police.md](systems/police.md) |

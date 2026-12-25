@@ -363,14 +363,14 @@ test('a gust of missing rays: one missed ray is bridged', async () => {
   const r = await vehiclesRig({ given: flat });
   const v = r.spawn('hatch_a', { speed: 10 });
   r.run(v, 0.5, { throttle: 0.2 });
-  const { raycast } = r.physics;
+  const { wheelRay } = r.physics;
   const y = v.body.translation().y;
   let miss = 0;
   for (let i = 0; i < 20; i++) {
-    r.physics.raycast = (...a) => (i % 5 === 0 ? (miss++, null) : raycast.apply(r.physics, a));
+    r.physics.wheelRay = (...a) => (i % 5 === 0 ? (miss++, null) : wheelRay.apply(r.physics, a));
     r.run(v, H, { throttle: 0.2 });
   }
-  r.physics.raycast = raycast;
+  r.physics.wheelRay = wheelRay;
   assert.ok(miss >= 16);
   assert.ok(Math.abs(v.body.translation().y - y) < 0.004, `sank ${y - v.body.translation().y}`);
   r.end();

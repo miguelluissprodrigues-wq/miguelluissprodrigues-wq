@@ -102,7 +102,7 @@ export class Locals {
     const { town } = this; const { id } = q.who; const k = this.of(id); const l = this.here.get(id); const good = q.outcome === 'done'; k.next = this.now + (good ? REST : 0.3); k.failed = !good && q.outcome !== 'mission';
     if (l?.held) { l.held = false; if (good || q.f.do === 'drive') { this.away ??= new Map(); this.away.set(id, town.ctx.time.now + 240); town.gesture(l.actor, 'wave'); this.drop(id); } }
     if (good) {
-      const before = k.done.length; k.done.push(q.f.id); k.trust++; town.pay(q.f.pay, 'favour'); const text = `activities.who.${id}.f.${q.f.id}.thanks`; town.s.ui?.subtitle(`activities.who.${id}.name`, text, Math.max(2.6, town.ctx.t(text).length / 15)); town.sound('ui.confirm');
+      const before = k.done.length; k.done.push(q.f.id); k.trust++; town.pay(q.f.pay, 'favour'); const text = `activities.who.${id}.f.${q.f.id}.thanks`; town.s.ui?.subtitle(`activities.who.${id}.name`, text, Math.max(2.6, town.ctx.t(text).length / 15)); town.ctx.events.emit('speech', { kind: 'happening', speaker: `activities.who.${id}.name`, key: text, seconds: Math.max(2.6, town.ctx.t(text).length / 15), body: l?.actor ?? null }); town.sound('ui.confirm');
       if (before < FRIEND && k.done.length >= FRIEND) { town.tell('activities.grows', 'mission', { name: q.who.name }); town.tell('activities.gives.' + q.who.gives, 'info'); }
     } else { if (q.outcome === 'hurt') k.hurt++; else if (q.outcome !== 'mission') k.fails++; town.tell('activities.end.' + q.outcome, 'warning'); }
     town.ctx.events.emit('acquaintance:favour', { id, favour: q.f.id, outcome: q.outcome }); this.o.over(q);

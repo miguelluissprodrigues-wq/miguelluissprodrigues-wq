@@ -225,3 +225,24 @@ test('gravity and the fixed step are those of R2', async () => {
   assert.ok(Math.abs(b.linvel().y + 9.81) < 0.001);
   r.done();
 });
+
+test('the ray of a wheel finds what an ordinary ray finds: terrain, kerbs, decks, another vehicle', async () => {
+  const r = await rig({ at: [0, 160] }); await r.go(0, 160);
+  const { physics, world } = r; const random = numbers(11);
+  const box = r.box(4, world.heightAt(4, 150) + 0.4, 150, { kind: 'vehicle', hx: 1, hy: 0.4, hz: 2 }); r.tick(20);
+  const fresh = () => ({ collider: null, tag: null, distance: 0, point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 0 } });
+  const a = fresh(); const b = fresh(); const kinds = new Set(); let missed = 0;
+  for (let i = 0; i < 4000; i++) {
+    const x = i % 10 ? random(-70, 70) : random(3, 5); const z = i % 10 ? random(120, 200) : random(148, 152);
+    const o = { x, y: world.heightAt(x, z) + random(0.2, 1.4), z }; const l = [random(-0.3, 0.3), -1, random(-0.3, 0.3)]; const n = Math.hypot(...l); const d = { x: l[0] / n, y: l[1] / n, z: l[2] / n };
+    const p = physics.raycast(o, d, 1.1, physics.GROUPS.mask.wheel, { out: a }); const q = physics.wheelRay(o, d, 1.1, { out: b });
+    if (Boolean(p) !== Boolean(q)) { missed++; continue; }                       // within a hair of the reach
+    if (!p) continue;
+    kinds.add(q.tag.source ?? q.tag.kind);
+    if (Math.abs(p.distance - q.distance) > 0.012) assert.fail(`${JSON.stringify([o, d])}: ${p.distance} ${p.tag.source}, ${q.distance} ${q.tag.source}`);
+    if (p.tag === q.tag) assert.ok(q.normal.x * p.normal.x + q.normal.y * p.normal.y + q.normal.z * p.normal.z > 0.99 || Math.abs(p.distance - q.distance) < 0.012);
+  }
+  assert.ok(missed < 12, `${missed}`); assert.ok(kinds.has('terrain') && kinds.has('kerb') && kinds.has('vehicle'), [...kinds].join());
+  const e = physics.wheelRay({ x: 4, y: box.translation().y + 1, z: 150 }, { x: 0, y: -1, z: 0 }, 2, { out: a, exclude: box }); assert.equal(e.tag.source, 'terrain');
+  r.done();
+});

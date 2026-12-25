@@ -6,7 +6,6 @@
  * contain `glsl.fogPars` through `ShaderMaterial.onBeforeCompile`; nobody has to name it among his uniforms.
  */
 import { ShaderLib, ShaderMaterial, UniformsLib } from 'three';
-import { checkShared } from './sharednames.js';
 
 /**
  * Three vec4: light of the haze towards the sun, 0; direction to the sun, 1 / height in which the air thins to 1/e; share lost
@@ -70,7 +69,6 @@ export function shareHaze() {
   const base = ShaderMaterial.prototype.onBeforeCompile;
   ShaderMaterial.prototype.onBeforeCompile = function gfxHaze(shader, renderer) {
     if (!shader.uniforms.uGfxHaze && (shader.fragmentShader + shader.vertexShader).includes('uGfxHaze')) shader.uniforms.uGfxHaze = hazeUniform;
-    checkShared(shader.uniforms, this.name || shader.shaderName);
     base.call(this, shader, renderer);
   };
 }

@@ -96,6 +96,55 @@ test('data: the boat lies at its berth', { skip: !real }, async () => {
   assert.ok(Math.abs(Math.sin(props.heading[i] - berth.heading)) < 0.05);
 });
 
+/** Doorways that a model draws: tall enough for a person, their foot on the ground or a few steps up. */
+const doorways = (world, kit) => kit.doors.filter((d) => d.h > 1.9 && d.w > 0.8 && Math.abs(d.y - world.heightAt(d.x, d.z)) < 1.2);
+
+test('data: the entrance of every landmark leads to a door that is drawn', { skip: !real }, async () => {
+  const found = new Map();                           // landmark id → doors before its stated entrances
+  const drawn = new Set();
+  let gates = 0;
+  for (const key of real.tileSet) {
+    const data = await real.loadTile(...key.split('_').map(Number));
+    for (const item of itemsOf(real, data)) {
+      if (item.kind !== 'landmark') continue;
+      const { build, site } = siteOf(real, data, item);
+      const kit = new Kit(site.frame, { detail: 2 });
+      for (const _ of build(kit, site)) { /* run it through */ }
+      drawn.add(item.id);
+      if (item.id === 'cidadela_de_cascais' && site.gate) gates++;
+      if (!site.door) continue;                      // nothing stated: stands, links between houses
+      const { entrance: e, area, gate } = recordBox(site);
+      const near = Math.min(...doorways(real, kit).map((d) => Math.hypot(d.x - e.x, d.z - e.z)));
+      const old = found.get(item.id);
+      const rank = area * (gate ? 100 : 1);
+      if (!old || rank > old.rank) found.set(item.id, { rank, near });
+    }
+  }
+  assert.equal(gates, 1, 'one gate in the walls of the citadel');
+  const missing = [...found].filter(([, { near }]) => !(near < 3.3)).map(([id, { near }]) => `${id} ${near.toFixed(1)}`);
+  assert.deepEqual(missing, []);
+  const none = [...real.places.landmarks.id].filter((id) => drawn.has(id) && !found.has(id));
+  assert.deepEqual(none, ['autodromo'], 'all but the stands of the circuit state a way in');
+});
+
+for (const [name, world] of [['fixture', fixture], ['data', real]]) {
+  test(`${name}: a door is drawn at every point of a venue that is called one`, { skip: !world }, async () => {
+    for (const key of world.tileSet) {
+      const data = await world.loadTile(...key.split('_').map(Number));
+      for (const item of itemsOf(world, data)) {
+        if (item.kind !== 'venue') continue;
+        const { build, site } = siteOf(world, data, item);
+        const kit = new Kit(site.frame, { detail: 2 });
+        for (const _ of build(kit, site)) { /* run it through */ }
+        const p = venueOf(world, item.id).points.door;
+        if (!p) continue;
+        const near = Math.min(...doorways(world, kit).map((d) => Math.hypot(d.x - p.x, d.z - p.z)));
+        assert.ok(near < 3, `${item.id}: the nearest door is ${near.toFixed(1)} m from its point`);
+      }
+    }
+  });
+}
+
 test('data: the way into every landmark is in the open before its front, the same at every detail', { skip: !real }, async () => {
   let n = 0;
   for (const key of real.tileSet) {

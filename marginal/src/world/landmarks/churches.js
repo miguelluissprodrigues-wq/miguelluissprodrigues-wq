@@ -1,7 +1,7 @@
 /** Churches and chapels: whitewashed bodies, stone-edged fronts, bell towers. */
 import { C, KIND, L, look } from './looks.js';
 import { edge, frontEdge, on, outsideBy, rect, safeInset, simplify } from './shape.js';
-import { cross, door, facades, lantern, parapetRoof, quiet, storeys, tiledRoof } from './parts.js';
+import { cross, door, doubleDoor, facades, lantern, parapetRoof, quiet, storeys, tiledRoof } from './parts.js';
 import { SIGNS } from './signs.js';
 
 /** Bell tower standing inside the footprint; its front face lies at z = 0 of the present frame, x is its middle. */
@@ -53,7 +53,6 @@ export const church = ({ towers: wanted = 1, cap = 'spire', bell = false, azulej
   const ring = s.rings[0];
   const front = frontEdge(ring, 4);
   const e = edge(ring, front);
-  s.enter(e, 1.8);
   const back = ring.map((_, i) => edge(ring, i).nz > 0.97 && edge(ring, i).l > 3);
   const still = [ring.map((_, i) => i === front || back[i])];
   const floor = Math.max(s.ground.max, 0) * 0.6 + 0.1;
@@ -85,6 +84,7 @@ export const church = ({ towers: wanted = 1, cap = 'spire', bell = false, azulej
   const x1 = w / 2 - t;                               // the lone tower stands at the left hand of who looks at the front
   const cx = (x0 + x1) / 2;
   const span = x1 - x0;
+  s.enter(e, 1.8, e.l / 2 - cx);                     // x runs against the edge
   const top = H + (towers ? 0.9 : 0.5);
   const foot = Math.min(ground, 0) - 0.8;
   k.prism(wall, rect(cx, 0.25, span, 0.5), foot, top, { cap: L.trim });
@@ -189,5 +189,8 @@ export function* modernChurch(k, s) {
   k.pushFrame(d[0], Math.max(s.ground.at(d[0], d[1]), 0), d[1], Math.atan2(e.nx, -e.nz));
   k.box(L.paintWhite, 0, 3.1, 0.4, Math.min(e.l * 0.7, 9), 0.25, 2.2, { base: L.paintWhite });
   k.glow(0, 2.9, 0, { size: 2.4, strength: 1.6 });
+  k.pushFrame(0, 0, 0.72, 0);                        // in the plane of the glass front
+  doubleDoor(k, 0, 0, 2.2, 2.6, { leaf: look(KIND.WOOD, '#8a6242', { seed: 4 }), frame: L.iron, f: 0.1 });
+  k.popFrame();
   k.popFrame();
 }

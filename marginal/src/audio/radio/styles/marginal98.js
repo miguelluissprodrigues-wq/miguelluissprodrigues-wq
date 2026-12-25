@@ -1,4 +1,4 @@
-/** Hora Laranja (the id `marginal98` is older than the name) — synth-pop for the hour before sunset: arpeggios, gated drums, warm pads. */
+/** Contramaré FM (the id `marginal98` is older than the name) — synth-pop for the hour before sunset: arpeggios, gated drums, warm pads. */
 const BASS = ['r.r.r.r.r.r.o.r.', '..r...r...r.r.o.', 'r..rr.r.r..ro.r.', 'r.r.o.r.r.r.o.5.'];
 const KICK = ['9...9...9...9...', '9.....8.9.......', '9.......9.7.....', '9.....7...8.....'];
 const HAT = ['7.4.7.4.7.4.7.4.', '7354735473547354', '..7...7...7...7.'];
@@ -6,7 +6,7 @@ const FILL = ['9.8.7.8.9.8.99', '........9.98.7.9', '....9.9.8.8.7799', '.......
 const ARP = [[0, 1, 2, 3, 4, 3, 2, 1], [0, 2, 1, 3, 2, 4, 3, 5], [0, 3, 1, 4, 2, 5, 1, 4], [4, 2, 3, 1, 2, 0, 3, 1]];
 
 export default {
-  id: 'marginal98', name: 'Hora Laranja', bpm: [97, 117], keys: [9, 11, 2, 4, 6, 7], modes: ['aeolian', 'aeolian', 'ionian', 'dorian'], lift: 0.3, loose: 0.003, tail: 2.2,
+  id: 'marginal98', name: 'Contramaré FM', bpm: [97, 117], keys: [9, 11, 2, 4, 6, 7], modes: ['aeolian', 'aeolian', 'ionian', 'dorian'], lift: 0.3, loose: 0.003, tail: 2.2,
   forms: ['I8 A16 B8 A8 B8 C8 B8 E4', 'I8 A8 B8 A8 B8 C8 B16 E4', 'I4 A16 B8 A16 B8 C8 B16 E4', 'I8 A16 B16 A8 C8 B16 E8'],
   grammars: {
     aeolian: { $A: ['i bVI bIII bVII', 'i i bVI bVII', 'i bVII bVI bVIIsus4', 'i bIII bVII iv'], $B: ['bVI bVII i bIII bVI bVII i i', 'bVI bIII bVII i bVI bIII bVII bVII', 'iv bVI bIII bVII iv bVI bVII bVII'], $C: ['bVImaj7 bVImaj7 iv7 iv7 bVImaj7 bVImaj7 bVII bVII', 'iv7 iv7 i i bVI bVI bVII bVIIsus4'], $E: ['bVI bVII bVI i', 'iv bVI bVII i'] },

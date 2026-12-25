@@ -72,7 +72,7 @@ export class Actor {
   face(to) { const p = this.ped; const q = typeof to === 'number' ? null : this.spotOf(to); const promise = this.begin(); this.loop = { kind: 'face', h: q ? headingTo(q.x - p.x, q.z - p.z) : to }; this.stand(); p.aim = this.loop.h; return promise; }
 
   /** Speak: a subtitle through `ui`, with gestures. @param {string} key i18n key */
-  say(key, { seconds = 3, speaker = this.name || 'peds.passerby' } = {}) { this.sim.ui()?.subtitle?.(speaker, key, seconds); if (!this.ped.busyBody()) this.ped.gesticulate('talk', seconds); }
+  say(key, { seconds = 3, speaker = this.name || 'peds.passerby' } = {}) { this.sim.ui()?.subtitle?.(speaker, key, seconds); this.sim.ctx?.events?.emit('speech', { kind: 'happening', speaker, key, seconds, body: this.ped }); if (!this.ped.busyBody()) this.ped.gesticulate('talk', seconds); }
 
   /** Play a clip of the characters; resolves true when it has ended by itself. */
   async play(clip, opts) {

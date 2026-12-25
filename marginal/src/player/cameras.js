@@ -4,7 +4,7 @@
  * camera is found by casting a ball from the subject outwards, and near walls it begins to come in before it has to.
  */
 import { Euler, Quaternion, Vector3 } from 'three';
-import { angleTo, boxOf, clamp, lerp, share, smooth } from './util.js';
+import { angleTo, boxOf, clamp, follow, lerp, share, smooth } from './util.js';
 
 export const FOOT_VIEWS = ['near', 'wide', 'first'];
 export const VEHICLE_VIEWS = ['chase', 'close', 'bonnet', 'cinema'];
@@ -33,7 +33,8 @@ export const LENS = {
     shakeFrom: 28, shakeTo: 65, shake: 0.018,
   },
   hold: 2, back: 2.5,                      // s after a look-drag; rate of the way back
-  blend: 0.7,                              // s from one camera to another
+  blend: 0.7, travel: 9, longest: 2.1,     // s from one camera to another; m/s on a longer way; s, never more
+  over: 2.5, clear: 0.45,                  // a vehicle higher than this is gone round, not through, with so many m to spare
   inwards: 9, outwards: 2.6,               // rates of the reach
   whisker: 0.42, least: 0.55,
   cinema: { fov: 46, tele: 17, seconds: 9, ahead: 30, lose: 62, blind: 0.6 },
@@ -84,7 +85,7 @@ export class Orbit {
       this.yaw = angleTo(0, this.yaw + look.dx); this.pitch += look.dy; this.idle = 0;
     } else {
       this.idle += dt;
-      if (this.idle > LENS.hold) { const k = Math.exp(-LENS.back * dt); this.yaw *= k; this.pitch *= k; }
+      if (this.idle > LENS.hold) { const k = Math.exp(-LENS.back * smooth(LENS.hold, LENS.hold + 0.8, this.idle) * dt); this.yaw *= k; this.pitch *= k; }
     }
     this.pitch = clamp(this.pitch, low, high);
   }
@@ -99,23 +100,28 @@ export class CameraRig {
    * @param {object} o.world ctx.world @param {(origin, dir, distance: number, radius: number) => number} o.free
    *   m that a ball can go: `sight` in index.js; with a synthetic one the rig runs without physics
    * @param {(origin, dir, distance: number) => object|null} [o.thin] first post or trunk on a line: `{ distance }`
+   * @param {(origin, dir, distance: number) => number} [o.veil] m until a high vehicle hides him; the camera comes in for it, but not at once as for a wall
    * @param {() => boolean} o.tall a view higher than wide
    * @param {(x: number, z: number) => number} [o.seaAt]
    * @param {(x: number, z: number) => number} [o.roofAt] height that the camera keeps over a low car standing there; −Infinity: none
    */
-  constructor({ camera, fovFor, world, free, thin = () => null, tall = () => false, seaAt = () => 0, roofAt = () => -Infinity }) {
-    Object.assign(this, { camera, fovFor, world, free, thin, tall, seaAt, roofAt });
+  constructor({ camera, fovFor, world, free, thin = () => null, veil = null, tall = () => false, seaAt = () => 0, roofAt = () => -Infinity }) {
+    Object.assign(this, { camera, fovFor, world, free, thin, veil, tall, seaAt, roofAt });
     this.foot = 0; this.vehicle = 0;                                             // indices of the views
     /** Where the view points, for movement: heading and pitch without the look into bends. */
     this.yaw = 0; this.pitch = -0.1;
     this.fov = LENS.foot.near.fov;
     this.orbit = new Orbit(); this.reach = new Reach();
-    this.pace = 0; this.back = 0; this.bend = 0; this.slope = 0; this.follow = 0; this.aim = 0; this.sprint = 0; this.low = 0;
-    this.height = NaN; this.dodge = 0; this.trauma = 0; this.time = 0; this.over = 0; this.side = 1; this.roofed = 0;
-    this.kind = ''; this.blend = 1; this.from = { p: new Vector3(), q: new Quaternion(), fov: 60, at: new Vector3() };
+    this.pace = 0; this.back = 0; this.bend = 0; this.slope = 0; this.follow = 0; this.aim = 0; this.sprint = 0;
+    this.height = NaN; this.dodge = 0; this.trauma = 0; this.time = 0; this.over = 0;
+    this.kind = ''; this.blend = 1; this.from = { p: new Vector3(), q: new Quaternion(), q0: new Quaternion(), fov: 60, at: new Vector3() };
+    /** The last vehicle, for a way round it: place, heading, half width, nose, tail, height; `span` s of the way, `lift` m over the roof if it leads there. */
+    this.hull = { x: 0, y: 0, z: 0, s: 0, c: 1, w: 0, nose: 0, tail: 0, top: 0 }; this.round = 0; this.span = LENS.blend; this.lift = 0;
     this.shot = null; this.at = new Vector3();
     /** How far the point the camera turns about is behind him, m, and where he was; what is left of a look by thumb, and its share of this frame. */
     this.lagX = 0; this.lagZ = 0; this.wasX = NaN; this.wasZ = 0; this.owed = { dx: 0, dy: 0 }; this.part = { dx: 0, dy: 0 };
+    /** On springs, `{ x, v }`: m that the point it turns about is lower, share of the way out to the shoulder, and to which, rad/s at which the view comes round by itself. */
+    this.low = { x: 0, v: 0 }; this.beside = { x: 1, v: 0 }; this.side = { x: 1, v: 0 }; this.swing = { x: 0, v: 0 }; this.hidden = { x: 0, v: 0 };
     /** False when the figure must not be drawn: the camera is in his head. */
     this.showFigure = true;
   }
@@ -133,7 +139,7 @@ export class CameraRig {
   cut(yaw) {
     if (yaw !== undefined) { this.yaw = yaw; this.pitch = LENS.foot.near.pitch; }
     this.orbit.reset(); this.reach.reset(); this.blend = 1; this.kind = ''; this.height = NaN; this.slope = 0; this.shot = null; this.dodge = 0; this.trauma = 0;
-    this.lagX = this.lagZ = 0; this.wasX = NaN; this.owed.dx = this.owed.dy = 0;
+    this.lagX = this.lagZ = 0; this.wasX = NaN; this.owed.dx = this.owed.dy = this.swing.x = this.swing.v = 0;
   }
 
   /** A blow: 0…1. */
@@ -151,8 +157,10 @@ export class CameraRig {
     // Through his own eyes there are no arms to be seen: with a weapon up the view is that over his shoulder.
     const view = s.mode === 'vehicle' ? this.vehicleView : s.aiming && s.armed && this.footView === 'first' ? 'near' : this.footView;
     const kind = `${s.mode}.${view}`;
+    if (s.mode === 'vehicle' && Number.isFinite(s.heading)) {
+      const h = this.hull; const b = boxOf(s.spec.dims); h.x = s.x; h.y = s.y; h.z = s.z; h.s = Math.sin(s.heading); h.c = Math.cos(s.heading); h.w = b.w; h.nose = b.nose; h.tail = b.tail; h.top = s.spec.dims.height;
+    }
     if (kind !== this.kind) this._change(kind, s);
-    if (s.mode === 'vehicle') this.roofed = s.spec.dims.height;
     this.showFigure = true;
     if (s.mode === 'foot') { if (view === 'first' && !s.lying && !s.swimming) this._first(dt, s); else this._foot(dt, s, view === 'first' ? 'near' : view); }
     else if (view === 'bonnet') this._bonnet(dt, s);
@@ -173,31 +181,39 @@ export class CameraRig {
     const was = this.kind;
     this.kind = kind;
     // The roadside camera is a cut, there and back; everything else is one movement.
-    // Out of a bus too: the way from behind it to his side leads through it.
-    const through = s.mode === 'foot' && was.startsWith('vehicle') && this.roofed > 2.5;
-    if (!was || was === 'vehicle.cinema' || kind === 'vehicle.cinema' || through) { this.blend = 1; if (was) this.reach.reset(); } else {
+    if (!was || was === 'vehicle.cinema' || kind === 'vehicle.cinema') { this.blend = 1; this.round = 0; if (was) this.reach.reset(); } else {
+      // Into a bus or a van and out of it the straight way leads through it.
+      this.round = was.startsWith('vehicle') === kind.startsWith('vehicle') || this.hull.top < LENS.over ? 0 : s.mode === 'foot' ? 1 : -1;
+      if (this.round) this.reach.reset();                                        // its end is where the camera will stand, from the first frame on
       this.from.p.copy(this.camera.position); this.from.q.copy(this.camera.quaternion); this.from.fov = this.fov; this.from.at.set(s.x, s.y, s.z);
       this.blend = 0;
     }
     if (s.mode === 'vehicle') {
-      if (!was.startsWith('vehicle')) { this.follow = Number.isFinite(s.heading) ? s.heading : this.yaw; this.orbit.reset(); this.orbit.yaw = was ? angleTo(this.follow, this.yaw) : 0; this.orbit.idle = LENS.hold - 0.2; this.pace = this.back = this.bend = 0; }
+      if (!was.startsWith('vehicle')) { this.follow = Number.isFinite(s.heading) ? s.heading : this.yaw; this.orbit.reset(); this.orbit.yaw = was && !this.round ? angleTo(this.follow, this.yaw) : 0; this.orbit.idle = LENS.hold - 0.2; this.pace = this.back = this.bend = 0; }
     } else if (was.startsWith('vehicle')) {
       this.yaw = this.follow + this.orbit.yaw; this.pitch = LENS.foot.near.pitch;
     }
-    this.height = NaN;
+    this.height = NaN; this.swing.x = this.swing.v = 0;
     this.shot = null;
   }
 
   /** From the camera before to this one. */
   _mix(dt, s) {
     if (this.blend >= 1) return;
-    this.blend = Math.min(1, this.blend + dt / LENS.blend);
-    const k = smooth(0, 1, this.blend);
     const c = this.camera; const f = this.from;
     want.set(f.p.x + s.x - f.at.x, f.p.y + s.y - f.at.y, f.p.z + s.z - f.at.z);
-    c.position.lerpVectors(want, c.position, k);
+    if (this.blend === 0) { this.span = clamp(want.distanceTo(c.position) / LENS.travel, LENS.blend, LENS.longest); this.lift = 0; if (this.round) { this.lift = this._overRoof(want, c.position); f.q0.copy(f.q); } }
+    this.blend = Math.min(1, this.blend + dt / this.span);
+    let k = smooth(0, 1, this.blend); if (this.round) k = this.round > 0 ? k ** 0.65 : 1 - (1 - k) ** 0.65;   // the long leg of the way as evenly as the short one
+    if (this.round) { this._bow(want, c.position, k, dir); c.position.copy(dir); } else c.position.lerpVectors(want, c.position, k);
     q0.copy(f.q).slerp(c.quaternion, k);
     c.quaternion.copy(q0);
+    if (this.round) {                                                            // on the long way it keeps an eye on him, but not from straight above
+      if (s.mode === 'foot') pivot.set(s.x, s.y + 1.2, s.z); else pivot.set(s.seat.x, s.seat.y + 0.3, s.seat.z).applyQuaternion(s.quaternion).add(spot.set(s.x, s.y, s.z));
+      const x = pivot.x - c.position.x; const z = pivot.z - c.position.z; const l = Math.hypot(x, z);
+      TILT.set(Math.atan2(pivot.y - c.position.y, Math.max(l, 0.1)), -Math.atan2(x, -z), 0); c.quaternion.slerp(q0.setFromEuler(TILT), 3.2 * k * (1 - k) * smooth(1, 5, l));
+      f.q0.rotateTowards(c.quaternion, Math.min(4, 0.5 + 12 * this.blend) * dt); c.quaternion.copy(f.q0);   // when he starts right beside it, it turns half round: not in a flick
+    }
     this.fov = lerp(f.fov, this.fov, k);
     // The way between two good places may lead through a wall.
     pivot.set(s.x, s.y + 1.3, s.z);
@@ -205,6 +221,26 @@ export class CameraRig {
     const l = dir.length();
     if (s.mode === 'foot' && l < 0.5) this.showFigure = false;                   // still in his head
     if (l > 0.3) { dir.divideScalar(l); const free = this.free(pivot, dir, l, this._ball()); if (free < l) { c.position.copy(pivot).addScaledVector(dir, Math.max(free, 0.2)); if (free < 0.5) this.showFigure = false; } }
+  }
+
+  /** Way round the vehicle: beside it first and then along it, or the other way about. `a` to `b`, share `k`. Uses `spot`. */
+  _bow(a, b, k, out) {
+    const h = this.hull; const [on, off] = this.round > 0 ? [b, a] : [a, b];      // the end at his side of it, and the one behind it
+    const x = (on.x - h.x) * h.c + (on.z - h.z) * h.s; const z = (off.z - h.z) * h.c - (off.x - h.x) * h.s;
+    const side = (x < 0 ? -1 : 1) * Math.max(Math.abs(x), h.w + 0.8);
+    spot.set(h.x + side * h.c - z * h.s, (a.y + b.y) / 2, h.z + side * h.s + z * h.c);
+    const m = 1 - k; out.copy(a).multiplyScalar(m * m).addScaledVector(spot, 2 * m * k).addScaledVector(b, k * k);
+    out.y += 4 * k * m * this.lift; return out;
+  }
+
+  /** m by which that way has to rise in the middle, because it leads from one side of the vehicle to the other. */
+  _overRoof(a, b) {
+    const h = this.hull; const e = LENS.clear; let lift = 0;
+    for (let i = 3; i < 10; i++) {                                               // the ends are where a camera stands anyway
+      const k = i / 12; const p = this._bow(a, b, k, dir); const x = (p.x - h.x) * h.c + (p.z - h.z) * h.s; const z = (p.z - h.z) * h.c - (p.x - h.x) * h.s;
+      if (Math.abs(x) < h.w + e / 2 && z > h.nose - e && z < h.tail + e) lift = Math.max(lift, (h.y + h.top + e - p.y) / (4 * k * (1 - k)));
+    }
+    return Math.min(lift, 6);
   }
 
   /** Radius that keeps the near plane out of a wall beside the camera. */
@@ -225,7 +261,9 @@ export class CameraRig {
       for (const a of [-0.3, 0.3]) beside = Math.min(beside, this.free(p, viewDir(yaw + a, pitch, want).negate(), wanted, r * 0.8));
     }
     const open = free >= wanted ? Infinity : free;                               // the cast ends at `wanted`: that is no wall
-    const d = Math.max(this.reach.step(dt, wanted, open, beside >= wanted ? Infinity : beside), Math.min(LENS.least, free));
+    let d = Math.max(this.reach.step(dt, wanted, open, beside >= wanted ? Infinity : beside), Math.min(LENS.least, free));
+    // How much of the way a high vehicle takes, on a spring.
+    if (this.veil) d = Math.max(Math.min(d, LENS.least), d - follow(this.hidden, Math.max(0, wanted - this.veil(p, dir, wanted)), 10, dt));
     const { position } = this.camera;
     position.copy(p).addScaledVector(dir, d);
     this.over += (Math.max(0, this.roofAt(position.x, position.z) - position.y) - this.over) * share(11, dt);
@@ -277,28 +315,31 @@ export class CameraRig {
     this._look(dt, s, F.low, F.high);
     this.aim += ((s.aiming ? 1 : 0) - this.aim) * share(12, dt);
     this.sprint += ((s.sprinting ? 1 : 0) - this.sprint) * share(3.5, dt);
-    this.low += ((s.crouching ? 0.35 : s.lying || s.swimming ? 0.95 : 0) - this.low) * share(7, dt);
-    if (s.recentre > 0 && this.orbit.idle > 0.8 && !s.aiming && s.speed > 0.6) {
-      // Without a free pointer or a second thumb the view comes round by itself, the more the further to the side he goes.
-      const d = angleTo(this.yaw, s.heading);
-      const k = Math.abs(d) > 2.6 ? 0 : Math.sin(Math.min(Math.abs(d), Math.PI / 2)) * Math.sign(d);
-      this.yaw += k * share(1.7 * s.recentre * Math.min(1, s.speed / 3), dt);
-      if (this.orbit.idle > LENS.hold) this.pitch += (f.pitch - this.pitch) * share(1.2, dt);
+    const flat = s.lying || s.swimming;
+    follow(this.low, s.crouching ? 0.35 : flat ? 0.95 : 0, 9, dt); follow(this.beside, flat ? 0 : 1, 9, dt);
+    // Without a free pointer or a second thumb the view comes round by itself, the more the further to the side he goes, and not when he comes towards it.
+    let swing = 0; const { idle } = this.orbit;
+    const led = s.led && idle > 0.3;                                             // he walks round a high vehicle to its door by himself: the view goes with him, or the vehicle would be in it
+    if (led || (s.recentre > 0 && idle > 0.8 && !s.aiming && s.speed > 0.6)) {
+      const d = angleTo(this.yaw, s.heading); const off = Math.abs(d);
+      swing = Math.sin(Math.min(off, Math.PI / 2)) * Math.sign(d) * (1 - smooth(2.1, 2.9, off)) * (led ? 3 : 1.7 * s.recentre) * Math.min(1, s.speed / 3);
+      this.pitch += (f.pitch - this.pitch) * share(1.2 * smooth(LENS.hold, LENS.hold + 1, idle), dt);
     }
+    this.yaw += follow(this.swing, swing, led || (idle > 0.8 && !s.aiming) ? 6 : 16, dt) * dt;   // it begins and ends gently; a look takes over at once
     const size = s.size / 1.75; const a = this.aim;
     const y = this._steady(dt, s.y, 13);
     this._arm(dt, s, lerp(F.arm, F.armAim, a));
-    pivot.set(s.x - this.lagX, y + lerp(f.height, F.aim.height, a) * size - this.low, s.z - this.lagZ);
+    pivot.set(s.x - this.lagX, y + lerp(f.height, F.aim.height, a) * size - this.low.x, s.z - this.lagZ);
     right.set(Math.cos(this.yaw), 0, Math.sin(this.yaw));
     // To the shoulder first, as far as there is room beside him.
-    const shoulder = lerp(f.shoulder, F.aim.shoulder, a) * (s.lying || s.swimming ? 0 : 1);
+    const shoulder = lerp(f.shoulder, F.aim.shoulder, a) * this.beside.x;
     if (shoulder > 0.01) {
       // Over the other one when something stands at his right: a wall, the vehicle he has just left.
       const room = this.free(pivot, right, shoulder + 0.12, 0.2) - 0.12;
       const other = room < shoulder * 0.8 ? this.free(pivot, want.copy(right).negate(), shoulder + 0.12, 0.2) - 0.12 : 0;
-      this.side += ((other > room ? -1 : 1) - this.side) * share(7, dt);
-      const most = this.side < 0 ? other : room;
-      pivot.addScaledVector(right, clamp(this.side * shoulder, -Math.max(0, most), Math.max(0, most)));
+      const side = follow(this.side, other > room ? -1 : 1, 10, dt);
+      const most = side < 0 ? other : room;
+      pivot.addScaledVector(right, clamp(side * shoulder, -Math.max(0, most), Math.max(0, most)));
     }
     const distance = lerp(f.distance * (this.tall() ? 0.95 : 1) + F.sprint.distance * this.sprint, F.aim.distance, a);
     // Looking up from below: closer, or the camera would lie on the ground.
@@ -315,10 +356,10 @@ export class CameraRig {
   _first(dt, s) {
     this.dodge = 0; this.wasX = NaN; this.lagX = this.lagZ = 0;
     this._look(dt, s, -1.4, 1.4);
-    this.low += ((s.crouching ? 0.5 : 0) - this.low) * share(9, dt);
+    follow(this.low, s.crouching ? 0.5 : 0, 11, dt); this.swing.x = this.swing.v = 0;
     const y = this._steady(dt, s.y, 16);
     const bob = Math.min(s.speed, 6.4) / 6.4;
-    this.camera.position.set(s.x, y + LENS.foot.first.height * (s.size / 1.75) - this.low + 0.022 * bob * Math.sin(this.time * (6 + 7 * bob)), s.z);
+    this.camera.position.set(s.x, y + LENS.foot.first.height * (s.size / 1.75) - this.low.x + 0.022 * bob * Math.sin(this.time * (6 + 7 * bob)), s.z);
     this._aimAt(this.yaw, this.pitch);
     this.aim += ((s.aiming ? 1 : 0) - this.aim) * share(12, dt);
     this.fov = lerp(LENS.foot.first.fov, LENS.foot.aim.fov, this.aim);
@@ -356,7 +397,7 @@ export class CameraRig {
     // With a wall close behind, from higher up and more from above, or the picture would be full of roof.
     const pressed = 1 - Math.min(d / wanted, 1);
     const { position } = this.camera;
-    const lift = pressed > 0.05 ? Math.min(1.6 * pressed, this.free(position, Y, 1.6 * pressed, this._ball() * 0.8)) : 0;
+    const rise = 1.6 * Math.max(0, pressed - 0.05); const lift = rise > 0 ? Math.min(rise, this.free(position, Y, rise, this._ball() * 0.8)) : 0;
     position.y += lift;
     const speed = Math.abs(s.speed);
     const shake = C.shake * smooth(C.shakeFrom, C.shakeTo, speed);

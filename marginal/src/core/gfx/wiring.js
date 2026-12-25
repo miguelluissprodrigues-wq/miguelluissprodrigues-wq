@@ -63,8 +63,9 @@ export function wireKnobs(ctx, gfx, knobs) {
 
   // --- post: parts of the chain
   const part = (what) => (level) => systems.post.toggle(what, level === 0);
-  for (const [what, share, reads] of [['ao', 0.1, 25], ['bloom', 0.01, 2], ['smaa', 0.05, 11]]) {
-    add('post.' + what, { levels: words('on', 'off'), start: FROM_MEDIUM, ready: () => !!systems.post?.toggle, apply: part(what), saves: [none, { reads, calls: 2, share }] });
+  // On Medium the edges are found within the last draw, which is there all the same.
+  for (const [what, share, reads, calls] of [['ao', 0.1, 25, 2], ['bloom', 0.01, 2, 2], ['smaa', 0.05, 11, { medium: 0, high: 2, ultra: 2 }]]) {
+    add('post.' + what, { levels: words('on', 'off'), start: FROM_MEDIUM, ready: () => !!systems.post?.toggle, apply: part(what), saves: [none, { reads, calls, share }] });
   }
 
   // --- uniforms that all materials of a system share

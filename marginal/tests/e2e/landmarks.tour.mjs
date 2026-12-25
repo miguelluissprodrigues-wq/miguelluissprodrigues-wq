@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { run } from './lib/browser.mjs';
 import { loadFromDisk } from '../lib/node-world.mjs';
 import { itemsOf, recordBox, siteOf } from '../../src/world/landmarks/site.js';
+import { LIGHTS } from '../../src/world/landmarks/forts.js';
 import { Kit } from '../../src/world/landmarks/kit.js';
 import { inside, ringsOf, toWorld } from '../../src/world/landmarks/shape.js';
 
@@ -105,9 +106,17 @@ const list = [];
 for (const s of wanted) {
   const size = Math.max(s.w, s.d);
   const lamp = LIGHTHOUSES.includes(s.id);
-  const from = s.front ? await stand(s.front, Math.min(Math.max(size * 0.35, s.H * 1.4, 12), 45), 1.7) : await stand(s, Math.min(Math.max(size * 0.45, s.H * 1.15, 9), 60), 1.7);
+  const pontoon = s.id === 'venue.nigel_boat' && world.anchor(s.id);               // where one walks past the berth, nothing between
+  const [px, pz] = pontoon ? toWorld(pontoon, -9, 0.5) : [];
+  const from = pontoon ? { x: px, y: pontoon.y + 1.7, z: pz } : s.front ? await stand(s.front, Math.min(Math.max(size * 0.35, s.H * 1.4, 12), 45), 1.7) : await stand(s, Math.min(Math.max(size * 0.45, s.H * 1.15, 9), 60), 1.7);
   const near = { s: s.front || s, name: s.id.replace('venue.', 'v-') + '-near', ...from, look: Math.max(s.H * 0.5, 1.6) };
-  const far = { s, name: s.id.replace('venue.', 'v-') + '-far', ...((lamp && await stand(s, 300, 8, true)) || await stand(s, 300, 8)), look: s.H * 0.4, fov: 30 };
+  let t = s;
+  if (lamp) {                                        // the tower itself, not the house or the fort beside it
+    const i = world.places.landmarks.index.get(s.id);
+    const { foot, top } = LIGHTS[s.id];
+    t = { ...s, front: null, w: 6, d: 6, H: top - foot, frame: { ...s.frame, x: world.places.landmarks.xz[2 * i], y: foot, z: world.places.landmarks.xz[2 * i + 1] } };
+  }
+  const far = { s: t, name: s.id.replace('venue.', 'v-') + '-far', ...((lamp && await stand(t, 300, 8, true)) || await stand(t, 300, 8)), look: t.H * 0.4, fov: 30 };
   if (sets.includes('near')) list.push({ ...near, time: 16.5 });
   if (sets.includes('far')) list.push({ ...far, time: 16.5 });
   if (sets.includes('night') && (lamp || only.length)) {

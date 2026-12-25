@@ -6,8 +6,8 @@ import { caseGeometry } from './models.js';
 const NEAR = 95;
 
 export class Pickups {
-  /** @param {object} sys `{ ctx, physics, geometry(id), material, root, take(item, rounds) → boolean, owns(id) }` */
-  constructor(sys) { this.sys = sys; this.list = []; this.taken = {}; this.wait = 0; this.cases = new Map(); }
+  /** @param {object} sys `{ ctx, physics, geometry(id), material, root, take(item, rounds) → boolean, owns(id), gun() → has he any firearm, note(text) }` */
+  constructor(sys) { this.sys = sys; this.list = []; this.taken = {}; this.wait = 0; this.cases = new Map(); this.told = false; this.marked = null; }
 
   /**
    * @param {{ item: string, rounds?: number, x: number, y?: number, z: number, heading?: number, id?: string|null, seconds?: number, dropped?: boolean, from?: object }} o `item`: a weapon, or 'armour'; `seconds`: how long it lies; `dropped`: by the fallen, only so many at once; `from`: out of a hand, `{ x, y, z, q }`, from which it falls
@@ -62,13 +62,24 @@ export class Pickups {
     }
     if ((this.wait -= dt) > 0) return;
     this.wait = 1; const { ctx } = this.sys; const { vehicles } = ctx.systems;
+    const done = ctx.systems.missions && !ctx.game?.roaming ? ctx.systems.missions.done ?? [] : null;          // null: no story here
     for (const def of PICKUPS) {
       const here = this.list.find((p) => p.id === def.id); const a = this._anchor(def.anchor); if (!a) continue;
+      const early = Boolean(done && def.after && !done.includes(def.after)); const back = (ctx.time.day ?? 0) - (this.taken[def.id] ?? -99) >= def.days;
+      if (def.first) this._first(done && !early && back && !this.sys.gun() ? here ?? a : null, Boolean(here));
+      if (early) { if (here) this._remove(here); continue; }
       const near = Math.hypot(a.x - him.x, a.z - him.z) < NEAR;
       if (here) { if (!near) this._remove(here); continue; }
-      if (!near || (vehicles && !vehicles.solidAt(a.x, a.z)) || (ctx.time.day ?? 0) - (this.taken[def.id] ?? -99) < def.days) continue;
+      if (!near || (vehicles && !vehicles.solidAt(a.x, a.z)) || !back) continue;
       const spot = this.spot(a, def); if (spot) this.add({ item: def.item, id: def.id, ...spot });
     }
+  }
+
+  /** His first firearm in the story: a mark on the map, and one line when he comes by. @param {{ x: number, z: number }|null} at */
+  _first(at, lies) {
+    const { ui } = this.sys.ctx.systems; const key = at ? `${at.x.toFixed(1)},${at.z.toFixed(1)}` : null;
+    if (key !== this.marked) { this.marked = key; ui?.setMarker?.('combat.first', at ? { kind: 'activity', x: at.x, z: at.z } : null); }
+    if (at && lies && !this.told) { this.told = true; this.sys.note('combat.lies'); }
   }
 
   _anchor(id) { try { return this.sys.ctx.world.anchor(id); } catch { return null; } }

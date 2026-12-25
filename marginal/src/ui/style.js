@@ -92,6 +92,11 @@ export const CSS = `
 .swap span{opacity:0}
 .purse{display:flex;justify-content:space-between;align-items:center;margin-top:.4em;height:max(2.2em,18px);font:700 1em/1 var(--sign);text-shadow:0 0 3px rgba(0,0,0,.9),0 1px 2px #000}
 .purse b{font:700 1.8em/1 var(--sign);font-size:max(1.8em,14px);font-variant-numeric:tabular-nums}
+.purse .date,.chart .date{display:none;font:600 1.2em/1 var(--sign);font-size:max(1.2em,11px);white-space:nowrap;font-style:normal}
+[data-mode=desk] .dated .purse .date{display:block}
+[data-mode=desk] .dated .purse b{font-size:1.4em}
+[data-mode=wide] .dated .chart .date,[data-mode=tall] .dated .chart .date{display:block;position:absolute;left:.8em;right:.8em;bottom:.8em;padding:.2em 0;box-sizing:border-box;text-align:center;background:var(--cobalt);color:#fff;font-size:11px}
+[data-mode=wide] .dated .purse b,[data-mode=tall] .dated .purse b{font-size:max(1.5em,12px)}
 .purse .money{transition:color .4s;white-space:nowrap}
 [data-mode=wide] .purse.long b,[data-mode=tall] .purse.long b{font-size:max(1.3em,11px)}
 .purse .up{color:#6FE0D8;transition:none}.purse .down{color:#FF9A6C;transition:none}

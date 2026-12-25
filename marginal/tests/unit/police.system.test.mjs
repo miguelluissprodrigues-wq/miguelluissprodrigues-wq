@@ -9,7 +9,7 @@ import createPlayer from '../../src/player/index.js';
 import createHeat from '../../src/gameplay/heat.js';
 import createPolice from '../../src/ai/police/index.js';
 import { puncture } from '../../src/ai/police/block.js';
-import { grabMeter } from '../../src/ai/police/pursuit.js';
+import { arrestMeter, grabMeter } from '../../src/ai/police/pursuit.js';
 import { HEAT, POLICE, RESPONSE, TIERS } from '../../src/content/police.js';
 import { FakeInput } from '../lib/player-rig.mjs';
 import { H, trafficRig } from '../lib/traffic-rig.mjs';
@@ -69,10 +69,11 @@ test('he stops for the patrol: an officer walks to the door; the first time a wo
     await scene({ units: [['patrol', 15]] });
     let armed = true; r.ctx.systems.combat = { disarm() { armed = false; return true; } };
     const owed = r.heat.owed; const before = r.police.stats().stops; assert.equal(before, i);
+    const { say } = r.heat; const lines = []; r.heat.say = (who, key, seconds, vars) => { lines.push([key, vars?.n]); say(who, key, seconds, vars); };
     r.heat.add('speeding', { seen: true });
     let near = Infinity; let bar = 0; let order = null;
-    const over = r.step(18, () => { for (const o of r.police.officers) near = Math.min(near, o.d); bar = Math.max(bar, r.police.holding); order ??= r.police.stats().order; return r.heat.level > 0; }); delete r.ctx.systems.combat;
-    assert.ok(over, JSON.stringify(r.police.stats())); assert.ok(near < 2.6, `an officer came to ${near.toFixed(1)} m`); assert.ok(order, 'an order'); assert.equal(bar, 0); assert.equal(armed, true); assert.equal(r.told.filter(([t]) => t === 'police:arrest').length, 0);
+    const over = r.step(18, () => { for (const o of r.police.officers) near = Math.min(near, o.d); bar = Math.max(bar, r.police.holding); order ??= r.police.stats().order; return r.heat.level > 0; }); delete r.ctx.systems.combat; r.heat.say = say;
+    assert.ok(lines.some(([key, n]) => (cost ? key === 'heat.fined' && n === cost : key === 'heat.warned')), 'the sum he reads is the sum he pays'); assert.ok(over, JSON.stringify(r.police.stats())); assert.ok(near < 2.6, `an officer came to ${near.toFixed(1)} m`); assert.ok(order, 'an order'); assert.equal(bar, 0); assert.equal(armed, true); assert.equal(r.told.filter(([t]) => t === 'police:arrest').length, 0);
     assert.equal(r.heat.owed - owed, cost); assert.deepEqual(r.kinds('heat:change'), [1, 0]); assert.equal(r.told.filter(([t]) => t === 'police:order').length, 1);
   }
 });
@@ -100,7 +101,7 @@ test('on foot: he stops, the bar fills for three seconds, then the arrest; away 
 
 test('two officers hold one who runs into them, and a wall does it for one', () => {
   const G = POLICE.grab; const go = (now, s = 4) => { let m = 0; for (let t = 0; t < s && m < 1; t += H) m = grabMeter(m, now, G, H); return m; };
-  assert.equal(go({ near: 1, speed: 3.8 }), 0); assert.equal(go({ near: 2, speed: 3.8 }), 1); assert.equal(go({ near: 2, speed: 6.4 }), 0); assert.equal(go({ near: 1, speed: 0.4 }), 1); assert.equal(go({ near: 1, speed: 0, down: true }, 2.5) < 1, true, 'lying there it takes as long');
+  assert.equal(go({ near: 1, speed: 3.8 }), 0); assert.equal(go({ near: 2, speed: 3.8 }), 1); assert.equal(go({ near: 2, speed: 6.4 }), 0); assert.equal(go({ near: 1, speed: 0.4 }), 1); assert.ok(Math.abs(go({ near: 2, speed: 0, down: true }, 20) - G.lying) < 1e-9, 'nobody is taken lying down'); assert.equal(go({ near: 2, speed: 0, rising: true }, 3), 0, 'nor while he gets up');
 });
 
 test('for a thief a stop is an arrest', async () => {
@@ -123,11 +124,37 @@ test('he drives on: level 2 after a while, and they stay with him', async () => 
   assert.ok(far < 45, `${far.toFixed(0)} m behind`);
 });
 
-test('at level 2 a car that stands among them is taken; two are quicker than one', async () => {
-  const time = async (units) => { await scene({ units }); r.cmd['heat.set'](2, true); let t = 0; let at = null; r.ctx.events.once('police:arrest', () => { at = t; }); r.step(25, () => { t += H; return at === null; }); await settled(); return at; };
-  const two = await time([['patrol', 13], ['patrol', 22]]); const one = await time([['traffic', 13]]);
-  assert.ok(two > 2.5 && two < 12, `${two}`); assert.ok(one === null || one > two, `${one}`);
+test('at the wheel: boxed in by two, or with an officer at the door, six seconds; one vehicle alone nine; driving empties the bar', () => {
+  const A = POLICE.arrest; const time = (now) => { let m = 0; let t = 0; while (m < 1 && t < 30) { m = arrestMeter(m, { speed: 0, units: 0, officers: 0, seen: true, ...now }, A, H); t += H; } return t; };
+  for (const [now, seconds] of [[{ units: 2 }, A.seconds], [{ units: 1, officers: 1 }, A.seconds], [{ officers: 1 }, A.seconds], [{ units: 1 }, A.alone]]) assert.ok(Math.abs(time(now) - seconds) < 0.05, JSON.stringify(now));
+  assert.ok(A.alone > A.seconds); for (const now of [{}, { units: 2, speed: A.still + 0.1 }, { units: 2, seen: false }]) assert.equal(arrestMeter(0, { speed: 0, units: 0, officers: 0, seen: true, ...now }, A, H), 0); assert.ok(arrestMeter(0.5, { speed: 9, units: 3, officers: 0, seen: true }, A, H) < 0.5);
+});
+
+test('at level 2 a car that stands among them is taken, never sooner than the bar says', async () => {
+  for (const units of [[['patrol', 13], ['patrol', 22]], [['traffic', 13]]]) {
+    await scene({ units }); r.cmd['heat.set'](2, true); let t = 0; let at = null; let began = null; r.ctx.events.once('police:arrest', () => { at = t; }); r.step(25, () => { t += H; if (began === null && r.police.holding > 0) began = t; return at === null; }); await settled();
+    assert.ok(at !== null && at < 14, `${units.length}: ${at}`); assert.ok(at - began > POLICE.arrest.seconds - 0.1, `${at} - ${began}`);
+  }
   assert.equal(r.heat.level, 0); const a = r.world.anchor('respawn.police'); assert.ok(Math.hypot(r.player.position.x - a.x, r.player.position.z - a.z) < 3);
+});
+
+test('knocked down in their hands he is not taken before he stands, and who runs then gets away; who stays is taken', async () => {
+  for (const [n, pre] of [[1, 0], [1, 0.41], [2, 0.41], [2, 0.9]]) for (const runs of [true, false]) {
+    const { p } = await scene({ foot: true, s: 30 }); const release = r.police.suspend('test'); r.cmd['heat.set'](2, true); besides('foot', 1, 0); if (n > 1) besides('foot', -1, 0); r.told.length = 0;
+    r.step(6, () => r.police.holding < pre); r.player.knockDown({ x: Math.sin(p.heading), z: -Math.cos(p.heading) }, { speed: 2.6 }); let up = null; let bar = 0; let at = null; const what = `${n} officers, bar ${pre}, ${runs ? 'runs' : 'stays'}`;
+    r.step(9, (i) => { if (runs) head(p.heading, 1, true); if (r.heat.level < 2) r.cmd['heat.set'](2, true); if (up === null && i > 5 && r.player.state === 'foot') { up = i * H; bar = r.police.holding; } if (r.told.some(([t]) => t === 'police:arrest')) { at = i * H; return false; } return true; });
+    assert.ok(up !== null && bar <= POLICE.grab.lying + 0.02, `${what}: up ${up}, bar ${bar}`); if (runs) assert.equal(at, null, what); else assert.ok(at > up + 1, `${what}: ${up} ${at}`);
+    r.input.axes = {}; r.input.held.clear(); release(); await settled();
+  }
+});
+
+test('with a weapon in his hand he is told how to end it: from level 2, in sight, standing; not with empty hands, not for ever', async () => {
+  await scene({ foot: true }); const release = r.police.suspend('test'); const notes = []; const { notice } = r.heat; r.heat.notice = (o) => { notes.push(o?.kind ?? ''); }; const armed = Object.getOwnPropertyDescriptor(r.player, 'armed');
+  const told = (seconds) => { notes.length = 0; r.step(seconds, () => { r.player.heal(); r.cmd['heat.set'](2, true); }); return notes.filter((k) => k === 'armed').length * H; };
+  try {
+    besides('foot', 0, 14); Object.defineProperty(r.player, 'armed', { value: { id: 'pistol', clip: 12 }, configurable: true, writable: true }); r.cmd['heat.set'](2, true); r.police.officers[0].stand?.();
+    assert.ok(told(1) > 0.5); assert.ok(told(14) < POLICE.urge); assert.equal(told(1), 0, 'he has read it'); r.heat.clear('t'); r.step(0.2); r.player.armed = null; assert.equal(told(1), 0);
+  } finally { r.heat.notice = notice; if (armed) Object.defineProperty(r.player, 'armed', armed); else delete r.player.armed; release(); }
 });
 
 test('on foot: who gives up is not touched; who runs from a hand is struck, never below what leaves him standing', async () => {

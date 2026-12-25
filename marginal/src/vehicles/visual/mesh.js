@@ -37,8 +37,8 @@ export const LAMP = { none: 0, head: 1, tail: 2, brake: 3, reverse: 4, indL: 5, 
  */
 export const MOVE = { body: 0, wheel: 1, steer: 7, forkWheel: 8, helm: 9, hub: 10 };
 
-/** Tags for the parts that damage can loosen. */
-export const TAG = { none: 0, bumperF: 1, bumperR: 2, shell: 3 };
+/** Tags for the parts that damage can loosen, and for those that open (`doors.js`). */
+export const TAG = { none: 0, bumperF: 1, bumperR: 2, shell: 3, doorL: 4, doorR: 5 };
 
 const rgb = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
@@ -156,14 +156,14 @@ export class Builder {
       }
     }
     for (const c of draped) { yield* drapeChunk(c, skin, writer(out, c.part), (s) => groups[groupOf(s)], (s) => groupOf(s) === 0); yield; }
-    for (const k of this.layered ? [0, 3, 1, 2, 4] : [1, 0, 2, 3, 4]) { let n = 0; for (const i of groups[k]) { out.index.push(i); if (++n % 30000 === 0) yield; } }
+    for (const k of this.layered ? [0, 3, 1, 2, 4] : [1, 0, 2, 3, 4]) { let n = 0; for (const i of groups[k]) { out.index.push(i); if (++n % 8000 === 0) yield; } }
     yield;
     const [solid, , , pane, clear] = groups.map((g) => g.length);
     const n = out.position.length / 3;
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < n * 3; i++) {
-      if (i % 40000 === 39999) yield;
+      if (i % 15000 === 14999) yield;
       const m = out.mat[4 * ((i / 3) | 0)];
       if (m === MAT.blob) continue;
       const a = i % 3;
@@ -175,8 +175,11 @@ export class Builder {
       yield;
       packed[key] = new Type(out[key]);
     }
+    yield;
+    const index = n > 65535 ? new Uint32Array(out.index) : new Uint16Array(out.index);
+    yield;
     return {
-      ...packed, index: n > 65535 ? new Uint32Array(out.index) : new Uint16Array(out.index), glass: clear, split: this.layered ? solid + pane : out.index.length - clear, bounds: [min, max], skins: skins.length,
+      ...packed, index, glass: clear, split: this.layered ? solid + pane : out.index.length - clear, bounds: [min, max], skins: skins.length,
     };
   }
 }

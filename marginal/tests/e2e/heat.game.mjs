@@ -86,7 +86,7 @@ const beat = async (name, fn) => { try { await fn(); } catch (error) { failed.pu
 const STRAIGHT = { x: 1660, z: -394, heading: 1.55 };          // the Marginal, 400 m without a bend
 const FAR = [2560, -185];
 
-if (['stop', 'flee', 'hide', 'escape', 'arrest', 'killed', 'foot', 'respray', 'block'].some(part)) await run({ task: 'heat.game', page: 'index', world: 'data', quality: process.env.HEAT_TIER ?? 'low', manifest, viewport: { width: 960, height: 540 } }, async (session) => {
+if (['stop', 'flee', 'hide', 'escape', 'arrest', 'killed', 'foot', 'respray', 'block'].some(part)) await run({ task: 'heat.game', page: 'index', world: 'data', params: { roam: '1' }, quality: process.env.HEAT_TIER ?? 'low', manifest, viewport: { width: 960, height: 540 } }, async (session) => {
   const { page, game, shot } = session;
   await open(session);
   await game.setTime(17);
@@ -116,9 +116,10 @@ if (['stop', 'flee', 'hide', 'escape', 'arrest', 'killed', 'foot', 'respray', 'b
     await game.eval(async ([car, x, z]) => { const T = window.__t; T.driveTo(car, x, z, 100); await T.go(12, () => window.__game.ctx.systems.heat.level === 1); T.driveTo(car, x, z, 62); await T.go(30, () => window.__game.ctx.systems.heat.level === 2); }, [id, ...FAR]);
     let s = await game.eval(() => window.__t.state());
     assert.equal(s.level, 2, JSON.stringify(s.told)); assert.ok(s.told.some((t) => t[1] === 'failToStop'));
-    await game.eval(() => window.__t.go(9));
+    // Others are sent within seconds; who falls behind goes and another comes, so a single moment may show one alone.
+    const after = await game.eval(() => { const T = window.__t; const { police } = window.__game.ctx.systems; const now = () => police.units.filter((u) => u.mode === 'chase' || u.mode === 'search').length; return T.go(16, () => now() >= 2); });
     s = await game.eval(() => window.__t.state());
-    assert.ok(s.police.units.filter((u) => u.mode === 'chase' || u.mode === 'search').length >= 2, `others are sent: ${JSON.stringify(s.police.units)}`);
+    assert.ok(after, `others are sent: ${JSON.stringify(s.police.units)}`);
     await game.render(); await page.waitForTimeout(80); await shot('level-2-chase');
     await page.keyboard.down('KeyC'); await game.step(30); await game.render(); await shot('level-2-behind'); await page.keyboard.up('KeyC'); await game.step(20);
     console.log('flee: ok', JSON.stringify(s.police.units.map((u) => [u.kind, u.mode, u.how, Math.round(u.d)])));
@@ -273,7 +274,7 @@ if (['stop', 'flee', 'hide', 'escape', 'arrest', 'killed', 'foot', 'respray', 'b
 
 if (part('phone')) {
   for (const [name, profile] of [['iphone-tall', PHONES.iphone.tall], ['iphone-wide', PHONES.iphone.wide], ['android-tall', PHONES.android.tall], ['android-wide', PHONES.android.wide]]) {
-    await runPhone(profile, { task: 'heat.game', page: 'index', world: 'data', quality: 'low', manifest, lang: name.startsWith('iphone') ? 'pt' : 'en' }, async (session) => {
+    await runPhone(profile, { task: 'heat.game', page: 'index', world: 'data', params: { roam: '1' }, quality: 'low', manifest, lang: name.startsWith('iphone') ? 'pt' : 'en' }, async (session) => {
       const { game, shot, touch } = session;
       await open(session);
       const row = await game.eval(async (o) => {

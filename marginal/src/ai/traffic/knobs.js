@@ -17,14 +17,15 @@ export const KNOBS = {
 };
 
 /**
- * On a phone (docs/PHONE.md): fewer of each. A real vehicle costs a phone about as much script as ten on rails, and one beyond 55 m
- * looks the same on rails; what is lost is that it can be hit from afar, by somebody else than the player.
+ * On a phone (docs/PHONE.md): fewer of each. A real vehicle costs a phone about as much script as ten on rails, and one beyond 42 m
+ * looks the same on rails; what is lost is that it can be hit from afar, by somebody else than the player. Whoever the player may touch has a
+ * body in any case (`index.js`, `nearness`).
  */
 export const PHONE_KNOBS = {
-  low: { ...KNOBS.low, cars: 18, dynamic: 7, real: 38, parked: 30, bodies: 18, reach: 90 },
-  medium: { ...KNOBS.medium, cars: 30, dynamic: 10, radius: 270, real: 48, parked: 70, bodies: 34, reach: 130 },
-  high: { ...KNOBS.high, cars: 42, dynamic: 12, radius: 300, appear: 230, real: 55, parked: 110, bodies: 44, reach: 160 },
-  ultra: { ...KNOBS.ultra, cars: 54, dynamic: 16, radius: 340, appear: 260, real: 65, parked: 150, bodies: 60, reach: 190 },
+  low: { ...KNOBS.low, cars: 18, dynamic: 6, real: 34, parked: 30, bodies: 18, reach: 90 },
+  medium: { ...KNOBS.medium, cars: 30, dynamic: 8, radius: 270, real: 40, parked: 70, bodies: 34, reach: 130 },
+  high: { ...KNOBS.high, cars: 42, dynamic: 8, radius: 300, appear: 230, real: 42, parked: 110, bodies: 44, reach: 160 },
+  ultra: { ...KNOBS.ultra, cars: 54, dynamic: 12, radius: 340, appear: 260, real: 52, parked: 150, bodies: 60, reach: 190 },
 };
 
 /** The table this device goes by. @param {{ phone?: boolean }} config */

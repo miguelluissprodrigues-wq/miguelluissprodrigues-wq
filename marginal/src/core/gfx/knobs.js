@@ -17,6 +17,8 @@ export const ORDER = [
 /** Setting of a knob that the player has set by hand. */
 export const settingOf = (id) => 'gfx.knob.' + id;
 
+const callsOf = ({ calls = 0 }, tier) => (typeof calls === 'number' ? calls : calls[tier] || 0);
+
 export class Knobs {
   /** @param {{ config: object, debug?: object }} ctx */
   constructor(ctx) {
@@ -35,7 +37,7 @@ export class Knobs {
    * @param {string} o.label i18n key of the name on the Advanced page
    * @param {string[]} o.levels i18n key of each level, finest first
    * @param {({ reads?: number, triangles?: number, calls?: number, share: number }|null)[]} o.saves for each level what it saves
-   *   over the one before it, the first null: texture reads a pixel where it acts, triangles, draw calls, and `share`: the part of
+   *   over the one before it, the first null: texture reads a pixel where it acts, triangles, draw calls (a number, or tier → number), and `share`: the part of
    *   the time of a frame on High that this is estimated to be, from which the keeper works out how far to jump
    * @param {Record<string, number>} o.start tier → level that the tier has by itself; a tier that is not named has no such knob
    * @param {(level: number, tier: string) => void} o.apply puts a level into effect now. Any number of calls with the same
@@ -120,7 +122,7 @@ export class Knobs {
     const all = [];
     for (const def of this.list(tier)) {
       if (this.hand(def.id, tier) !== null) continue;
-      for (let level = def.start[tier] + 1; level < def.levels.length; level++) all.push({ id: `${def.id}:${level}`, knob: def.id, level, share: def.saves[level].share, calls: def.saves[level].calls || 0 });
+      for (let level = def.start[tier] + 1; level < def.levels.length; level++) all.push({ id: `${def.id}:${level}`, knob: def.id, level, share: def.saves[level].share, calls: callsOf(def.saves[level], tier) });
     }
     const place = ({ id }) => { const i = ORDER.indexOf(id); return i < 0 ? ORDER.length : i; };
     return all.sort((a, b) => place(a) - place(b));                         // a stable sort

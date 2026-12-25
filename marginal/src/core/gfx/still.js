@@ -9,6 +9,17 @@ export function calm(object) {
   if (Object.hasOwn(object, 'updateMatrix')) return object;
   const { position: p, quaternion: q, scale: s } = object;
   const was = new Float64Array(10).fill(NaN);
+  const by = new Float64Array(16).fill(NaN);
+  // On another parent the same place is another one in the world.
+  object.addEventListener('added', () => { object.matrixWorldNeedsUpdate = true; });
+  const walk = object.updateMatrixWorld;
+  object.updateMatrixWorld = function updateMatrixWorld(force) {
+    if (this.matrixAutoUpdate === false) {             // its owner writes the matrix, and need not say so
+      const e = this.matrix.elements;
+      for (let i = 0; i < 16; i++) if (by[i] !== e[i]) { by[i] = e[i]; this.matrixWorldNeedsUpdate = true; }
+    }
+    walk.call(this, force);
+  };
   object.updateMatrix = function updateMatrix() {
     if (was[0] === p.x && was[1] === p.y && was[2] === p.z && was[3] === q.x && was[4] === q.y && was[5] === q.z && was[6] === q.w
       && was[7] === s.x && was[8] === s.y && was[9] === s.z) return;

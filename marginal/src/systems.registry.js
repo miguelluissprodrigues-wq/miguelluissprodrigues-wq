@@ -3,6 +3,7 @@
  * the init and update order. Paths are relative to `src/`.
  */
 export const REGISTRY = [
+  { id: 'era', path: 'gameplay/era.js' },
   { id: 'physics', path: 'physics/index.js' },
   { id: 'debugworld', path: 'dev/debugworld.js' },
   { id: 'freedrive', path: 'dev/freedrive.js' },
@@ -33,4 +34,5 @@ export const REGISTRY = [
   { id: 'map', path: 'ui/map/index.js' },
   { id: 'phone', path: 'ui/phone/index.js' },
   { id: 'radio', path: 'audio/radio/index.js' },
+  { id: 'voice', path: 'audio/voice/index.js' },
 ];

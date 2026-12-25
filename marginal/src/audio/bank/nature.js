@@ -43,7 +43,7 @@ function* cicadas(sr, seed) {
   for (let k = 0; k < 4; k++) {
     const r = uniform(seed + k * 31); const f = 4300 + 1500 * r(); const n = mono(seconds, sr); yield* noise(n, seed + k, 1); yield* filter(n, sr, 'bandpass', f, 9, { wrap: true }); yield* filter(n, sr, 'bandpass', f, 6, { wrap: true });
     const beat = Math.round((62 + 38 * r()) * seconds) / seconds; const swell = drift(seed + 40 + k, 0.8, 0.25, 1, seconds);
-    for (let i = 0; i < n.length; i++) { const p = (i / sr * beat) % 1; n[i] *= Math.exp(-p * 3.6); if (i % 8192 === 8191) yield; }
+    for (let i = 0; i < n.length; i++) { const p = (i / sr * beat) % 1; n[i] *= Math.exp(-p * 3.6); if (i % 4096 === 4095) yield; }
     yield* envelope(n, sr, swell); add(b, n, 1);
   }
   return b;

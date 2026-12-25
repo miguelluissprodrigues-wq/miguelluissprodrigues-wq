@@ -4,7 +4,8 @@
  * is drawn nearer to the eye than it is (along the line of sight, so nothing moves in the picture): bumps that lie between those
  * places do not swallow it, and it still ends behind whatever stands two metres before it.
  *
- * It has no texture; a pixel of it costs a few exponentials. The light of many adds up as light does. The next lit vehicle ahead throws
+ * It has no texture; a pixel of it costs a few exponentials. Where the strips of several lie over each other they brighten the ground one after the
+ * other, so who drives in a bunch gives less: together they are little brighter than one (`crowd` in `add`). The next lit vehicle ahead throws
  * a shadow in it, nothing else does. The pool of real lamps lights walls, people and other
  * cars; this is what makes the road ahead readable from the chase camera, on every tier.
  */
@@ -21,6 +22,9 @@ export const INNER = 0.4;
 const ACROSS = [-1, -INNER, 0, INNER, 1];
 /** Frames for which the heights under a vehicle that is not the followed one serve. */
 const KEEP = 4;
+/** Metres along the road within which another lit vehicle counts as in the same bunch, less the farther it is; and within which a place of the frame before is one's own. */
+const BUNCH = 32;
+const MYSELF = 2.2;
 /** Numbers per vehicle: place and nose; direction, lamps' half distance, fog lamps; left and right lamp, the car ahead: metres from the nose and aside; 23 heights of the ground. */
 const PARTS = { iAt: 4, iWay: 4, iLamps: 4, iLeft: 4, iInnerL: 4, iMiddle: 4, iInnerR: 4, iRight: 4, iFoot: 3 };
 const NAMES = Object.keys(PARTS);
@@ -149,13 +153,15 @@ export class RoadLight {
     iAt.setXYZW(i, x, y, z, nose);
     iWay.setXYZW(i, fx, fz, dims.trackR ? dims.width * 0.36 : 0.05, fog);
     this._now[2 * i] = x; this._now[2 * i + 1] = z;
-    let ahead = 99; let aside = 0;
+    let ahead = 99; let aside = 0; let crowd = 0;
     for (let o = 0; o < this._others; o++) {
       const dx = this._before[2 * o] - x; const dz = this._before[2 * o + 1] - z;
       const far = dx * fx + dz * fz - nose - 2; const side = dz * fx - dx * fz;
+      if (Math.abs(dx) + Math.abs(dz) > MYSELF && Math.abs(side) < 7) crowd += far < 0 ? Math.max(0, 1 + (far + nose + 2) / BUNCH) : Math.max(0, 1 - (far + nose + 2) / BUNCH);
       if (far > -1 && far < ahead && Math.abs(side) < 3) { ahead = Math.max(far, 0.3); aside = side; }
     }
-    iLamps.setXYZW(i, left, right, ahead, aside);
+    const share = (who.lightShare = (who.lightShare ?? 1) + ((who.followed ? 1 / (1 + 0.15 * crowd) : (1 + 0.9 * crowd) ** -1.8) - (who.lightShare ?? 1)) * 0.15);
+    iLamps.setXYZW(i, left * share, right * share, ahead, aside);
     const h = this._heights(who, x, y, z, fx, fz, nose, ground);
     iFoot.setXYZ(i, h[0] - y, h[1] - y, h[2] - y);
     for (let r = 1; r < 5; r++) {

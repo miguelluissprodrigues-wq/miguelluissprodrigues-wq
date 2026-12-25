@@ -10,7 +10,7 @@ try { await access(new URL('../../data/manifest.json', import.meta.url)); } catc
 const only = process.env.COMBAT_LOOK?.split(','); const part = (n) => !only || only.includes(n); const quality = process.env.COMBAT_TIER ?? 'high'; const tag = quality === 'high' ? '' : quality + '-';
 const manifest = [...new Set([...MANIFEST, 'heat', 'police', 'combat'])];
 
-await run({ task: 'combat.look', page: 'index', world: 'data', quality, manifest, viewport: { width: 640, height: 480 } }, async ({ page, game, shot }) => {
+await run({ task: 'combat.look', page: 'index', world: 'data', params: { roam: '1' }, quality, manifest, viewport: { width: 640, height: 480 } }, async ({ page, game, shot }) => {
   await page.click('#card-menu li:first-child button'); await page.waitForSelector('#card', { state: 'hidden' }); await game.step(20); await game.settle(); await game.setTime(16);
   await game.eval(async () => {
     const g = window.__game; const { ctx } = g; const S = ctx.systems; const h = 1.55; const X = 1660; const Z0 = -394; S.police.suspend('look'); await g.teleport(X, Z0, h); await g.settle(); g.cmd['traffic.force'](0); S.traffic.clearArea(X, Z0, 300); g.cmd['player.place'](X, Z0, h); g.cmd['player.look'](h, -0.06); g.step(40); window.h = h;

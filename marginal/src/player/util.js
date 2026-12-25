@@ -6,6 +6,16 @@ export const lerp = (a, b, k) => a + (b - a) * k;
 export const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 /** Share of the way that an exponential approach of `rate` 1/s covers in `dt`: the same result at any frame rate. */
 export const share = (rate, dt) => 1 - Math.exp(-rate * dt);
+/**
+ * A value on a spring that does not swing over: it sets off gently and arrives gently, at any frame rate. Writes `o.x` and its speed `o.v`.
+ * @param {{ x: number, v: number }} o @param {number} rate 1/s: after 4 / rate it is nine tenths there
+ */
+export function follow(o, goal, rate, dt) {
+  const m = Math.exp(-rate * dt); const d = o.x - goal; const j = (o.v + rate * d) * dt;
+  o.v = (o.v - rate * j) * m; o.x = goal + (d + j) * m;
+  if (Math.abs(o.x - goal) < 1e-5 && Math.abs(o.v) < 1e-4) { o.x = goal; o.v = 0; }
+  return o.x;
+}
 /** Move `from` towards `to` by at most `step`. */
 export const toward = (from, to, step) => (Math.abs(to - from) <= step ? to : from + Math.sign(to - from) * step);
 /** Shortest signed angle from a to b. */

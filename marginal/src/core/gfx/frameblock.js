@@ -11,7 +11,7 @@
  */
 import { Vector3 } from 'three';
 import { CASCADES } from './lightchunks.js';
-import { claimNames } from './sharednames.js';
+import { checkMaterial, claimNames } from './sharednames.js';
 
 /** Lamps of the pool there is room for, of each kind. */
 export const LAMPS = 4;
@@ -126,12 +126,12 @@ export class FrameBlock {
   constructor(renderer, from) {
     this.renderer = renderer;
     this.from = from;
-    claimNames(NAMES, from.uniforms);
+    claimNames(NAMES, { ...from.uniforms, uGfxHaze: from.haze, uGfxCloud: from.cloud });
     const { size, at } = std140();
     this.at = at;
     this.data = new Float32Array(size);
     this.ints = new Int32Array(this.data.buffer);
-    /** Light with one read less (`gfxDfg` in lightchunks.js). */
+    /** Medium: light with fewer reads (`gfxFairShadow` and `gfxDfg` in lightchunks.js). */
     this.plain = false;
     /** Times the block was sent, for tests. */
     this.sent = 0;
@@ -155,10 +155,10 @@ export class FrameBlock {
     renderer.render = (scene, camera) => {
       const outerScene = this._scene;
       const outer = this._camera;
-      if (scene.isScene === true) this._scene = scene;     // full-screen passes have no light
-      this.use(camera, scene.isScene === true);
       depth++;
       try {
+        if (scene.isScene === true) this._scene = scene;   // full-screen passes have no light
+        this.use(camera, scene.isScene === true);
         render.call(renderer, scene, camera);
       } finally {
         if (--depth > 0) {                                 // drawn in the middle of another drawing, which goes on
@@ -166,6 +166,18 @@ export class FrameBlock {
           this.use(outer);
         }
       }
+    };
+    // Every draw of the game comes by here, those of passes and of small scenes beside its own, too.
+    const checked = new WeakSet();
+    const direct = renderer.renderBufferDirect;
+    renderer.renderBufferDirect = (camera, scene, geometry, material, object, group) => {
+      // A batch that nothing has been put into yet: three would make a program for a mesh without corners, on the spot, and leave it to
+      // whoever shares the material.
+      if (object.isBatchedMesh === true && geometry.attributes.position === undefined) return;
+      direct.call(renderer, camera, scene, geometry, material, object, group);
+      if (checked.has(material)) return;
+      checked.add(material);
+      checkMaterial(material, renderer.properties.get(material).uniforms);
     };
   }
 
@@ -200,7 +212,8 @@ export class FrameBlock {
     this._camera = camera;
     if (camera.parent === null && camera.matrixWorldAutoUpdate === true) camera.updateMatrixWorld();
     const { renderer } = this;
-    if (camera.reversedDepth !== true && typeof camera.updateProjectionMatrix === 'function' && renderer.state.buffers.depth.getReversed()) {   // a bare Camera, for a rendering in which nothing is seen, has no projection     // three does it at the first draw
+    // three does it at the first draw. A bare `Camera`, for a rendering in which nothing is seen, has no projection to work out.
+    if (camera.reversedDepth !== true && camera.updateProjectionMatrix && renderer.state.buffers.depth.getReversed()) {
       camera._reversedDepth = true;
       camera.updateProjectionMatrix();
     }

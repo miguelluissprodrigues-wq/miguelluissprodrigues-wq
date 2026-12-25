@@ -42,6 +42,7 @@ export class Town {
   /** A question on the card, with both of them in the picture. @param {object|null} who an Actor @returns {Promise<string>} as `Card.ask` */
   async ask(who, o) {
     if (who && this.ctx.camera && this.ctx.game.setCameraOwner) { this.shot ??= new Shot(this.ctx); const p = who.position; this.raised = false; this.shot.open(this.s.player, { get x() { return p.x; }, get y() { return p.y; }, get z() { return p.z; }, get heading() { return who.heading; } }, 'him'); this.shot.speaker('him'); }
+    const { card } = this; this.ctx.events.emit('speech', { kind: 'happening', speaker: o.name, key: o.text, vars: o.vars, body: who?.character ? who : null, card: true, talk: { get done() { return card.asked !== o; } } });
     try { return await this.card.ask(o); } finally { this.shot?.close(); }
   }
   /** The camera of a talk, after everybody has moved. The heads stand higher in the picture than in a scene of the story: the card lies under them. */
@@ -98,7 +99,7 @@ export class Town {
   sound(name, at, o = {}) { this.s.audio?.play?.(name, at ? { x: at.x, y: (at.y ?? 0) + 1.2, z: at.z, ...o } : o); }
   /** Somebody speaks; read only by who is near enough to hear it. @param {string} name key @param {string} text key */
   say(who, name, text, seconds) {
-    if (who && this.far(who.position ?? who) > NEAR) return false; const long = this.ctx.t(text).length; const s = seconds ?? Math.max(2.4, long / 15); this.s.ui?.subtitle(name, text, s); if (who?.ped && who.alive && !who.down) who.ped.gesticulate?.('talk', s); return true;
+    if (who && this.far(who.position ?? who) > NEAR) return false; const long = this.ctx.t(text).length; const s = seconds ?? Math.max(2.4, long / 15); this.s.ui?.subtitle(name, text, s); this.ctx.events.emit('speech', { kind: 'happening', speaker: name, key: text, seconds: s, body: who?.character ? who : null }); if (who?.ped && who.alive && !who.down) who.ped.gesticulate?.('talk', s); return true;
   }
   tell(text, kind = 'info', vars) { this.s.ui?.notify({ text, kind, vars }); }
   pay(sum, reason) { if (sum > 0) this.s.economy?.add(sum, reason); }

@@ -362,10 +362,10 @@ export default function create(ctx) {
         this.alpha = f.to > this.alpha ? Math.min(f.to, this.alpha + d) : Math.max(f.to, this.alpha - d);
         if (this.alpha === f.to) { this.fading = null; f.resolve(); }
       }
-      if (this.target && !this.anim.frozen) this.aim(); else if (this.hero && !this.anim.frozen) this.look();
-      const { floors } = this.anim;                            // measured close by only; elsewhere nobody keeps the last kerb under a foot
+      const { floors } = this.anim;                            // measured close by only; elsewhere nobody keeps the last kerb under a foot. Before `aim`: against the height at which he was drawn, not that of his body
       if (this.lod !== NEAR || !(this.hero || this.distance < 9)) floors[0] = floors[1] = 0;
       else if (dt > 0 && !this.anim.frozen && (this.hero || (tick + this.slot) % 8 === 0)) this.footing();
+      if (this.target && !this.anim.frozen) this.aim(); else if (this.hero && !this.anim.frozen) this.look();
       if (this.hero) { const o = this.object3D; if (o.parent === root && this.lod !== FAR && this.lod !== HIDDEN) this.anim.stand(o.position.x + this.nudge.x, o.position.z + this.nudge.z, -2 * Math.atan2(o.quaternion.y, o.quaternion.w)); else if (o.parent === root || !this.anim.feet) this.anim.stand(NaN); else this.anim.feet.lost = true; }
       const dirty = this.anim.advance(dt);
       this.wait -= dt;

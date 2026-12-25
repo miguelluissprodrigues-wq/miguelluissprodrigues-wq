@@ -33,7 +33,7 @@ export function unpack(doc) {
 export function describe(save) {
   const { core, economy, missions, save: own } = save.systems;
   const whole = (n) => (Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
-  return { t: save.t, x: core?.x, z: core?.z, money: whole(economy?.money), missions: plain(missions?.done) ? Object.keys(missions.done).length : 0, played: whole(own?.played / 60) };
+  return { t: save.t, x: core?.x, z: core?.z, money: whole(economy?.money), ...(economy?.currency === 'PTE' ? { currency: 'PTE' } : {}), missions: plain(missions?.done) ? Object.keys(missions.done).length : 0, played: whole(own?.played / 60) };
 }
 
 /** Bytes of every part, largest first. */

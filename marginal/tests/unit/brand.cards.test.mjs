@@ -94,7 +94,7 @@ const widthOf = (text, capitals) => [...text].reduce((s, ch) => s + (/[ .,“”
 
 test('the words fit the plate in both languages, on the narrowest phone too', () => {
   // [inner width of the plate, name size, line size] in px at 1280 × 720, 932 × 430 and 360 wide
-  for (const [room, name, line] of [[440 - 44, 27, 18], [46 * 5.97 - 28, 16.1, 13], [360 - 8 * 5 - 20, 16, 13]]) {
+  for (const [room, name, line] of [[440 - 44, 24, 18], [46 * 5.97 - 28, 16.1, 13], [360 - 8 * 5 - 20, 16, 13]]) {
     for (const lang of ['en', 'pt']) {
       for (const { id } of CARDS) {
         const words = TITLE_STRINGS[lang];

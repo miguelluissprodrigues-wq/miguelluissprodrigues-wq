@@ -34,8 +34,8 @@ car.despawn();                                        // at the end of the tick;
 | `specOf(typeId)` | catalogue entry with what it inherits from `base` |
 | `stats()` | `{ count, awake, rails, tickMs }` |
 
-New bodies are made visible to queries by one `physics.sync()` at the start of the next tick, for all spawns
-together. Call `physics.sync()` yourself to see them earlier.
+New bodies are seen by queries after the next step of physics (spawning costs no `physics.sync()` any more: it was 81 ms on a slow phone). Who needs them
+at once calls `physics.sync()`, which costs as much as a step.
 
 ## Vehicle
 
@@ -47,7 +47,7 @@ Fields: `id` (number, unique), `type`, `spec`, `tuning`, `mass`, `body`, `object
   faster than 1 m/s. Without a reverse gear (`reverse: 0`) the rider pushes back at up to 2.4 m/s (8.6 km/h), `gear` 0.
   Steer of exactly −1, 0 or 1 counts as keys and is rate-limited; any value between passes through (and
   so does ±1 for 0.4 s after such a value).
-  `lights`: `undefined` = head lamps at night while occupied or moving; `true`/`false`; or
+  `lights`: `undefined` = head lamps at night, in rain (> 0.15) and in fog (> 0.4) while occupied or moving; `true`/`false`; or
   `{ head?, left?, right?, hazard?, siren? }`. Brake and reverse lamps follow the pedals, indicators blink at 1.4 Hz.
 - **`state`** `{ speed (signed), rpm (0 = engine off), gear (−1, 0, 1…n), slip: [per wheel], onGround (wheels
   touching: 0…n), steerAngle (+ right), health 0…1, wrecked, inWater, upsideDown }` as in the contract, plus
@@ -109,7 +109,8 @@ Consumed: `impact` of `physics.events`; `player:enterVehicle`, `player:exitVehic
   catalogue, inertia from `tuning`. A rider of 70–75 kg is added on two wheels.
 - **Suspension**: one `physics.raycast` per wheel; spring, damper on the contact speed, anti-roll, bump stop,
   `0…3 ×` static load. A step in the ground is taken up at 1.2 m/s. One missed ray is bridged.
-  With `vehicle.distant` (set by traffic beyond 28 m) the ray is cast every other tick, and in between the plane of the last contact counts, if it was static.
+  With `vehicle.distant` 1 the ray is cast every other tick, with 2 every fourth, and in between the plane of the last contact counts, if it was static. `traffic` sets 1 on every
+  vehicle that one of its drivers drives, 2 beyond 28 m; the player's own always looks (0). Rays go through `physics.wheelRay`. A tick costs 13 µs a car near the player, 7 far off (Node).
 - **Tyres**: R10d in implicit form, with the friction curve of `tyres.js`. Grip = surface `mu`/`muWet` × class factor. Gravity
   along the contact plane is part of the implicit solution, so nothing creeps on a slope. A sliding wheel pushes against
   its slip, so a locked axle has little side force. Traction control and ABS are caps on torque.
@@ -198,3 +199,15 @@ At `init` the geometry of all models is queued with `warmVehicleVisuals` (backgr
 `tests/unit/vehicles.{dynamics,performance,entity}.test.mjs`; the rig is `tests/lib/vehicles-rig.mjs` (`vehiclesRig`,
 `provingGround(height, surface)`). `tests/e2e/vehicles.drive.mjs` (fixture), `tests/e2e/vehicles.data.mjs` (real town).
 Pictures: `tests/out/vehicles/`.
+
+## Added on 25 December
+
+- `lights.fog`: fog lamps, front and rear. Left out, they burn with the head lamps in heavy rain (`rain` > 0.45) and fog (> 0.4), for the player's car as for the traffic (`isMurky`,
+  `isFoggy` of `vehicle.js`).
+- `vehicle.slump()`: whoever drives is hit and lets go: `driver` null, the figure lies over the wheel (`vehicle.slumped`), the engine idles, the vehicle rolls out along the bend it was in and
+  stops. Whoever is seated on seat 0 next takes the place. Call `traffic.knockOut(vehicle)` for a driver of the traffic or one under orders.
+- `vehicle.setDoor(side, amount)`: front door, side −1 left, 1 right, amount 0 shut … 1 wide open (62°). Call it every frame of the movement; false without such a door (two wheels, the bus,
+  the three-wheeler). Details in `vehiclevisual.md`, "Doors".
+- **Wheels and overhangs**, decided per type for the car look: radius hatch 0.31 → 0.33, sedan and estate 0.325 → 0.345, SUV 0.36 → 0.385, coupé 0.335 → 0.35, super car 0.345 → 0.355; the
+  axles 4 cm further out at both ends (SUV 2 cm, super car not), so that nose, tail, seats and origin stay. `finalDrive` grew with the radius: speed per gear is unchanged. The city car, the
+  classic, pickup, vans and bus were right and stay. The handling, performance and catalogue tests hold with the new numbers.

@@ -4,7 +4,7 @@
  */
 import { C, KIND, L, look } from './looks.js';
 import { area, edge, frontEdge, inside, on, outlineDistance, rect, safeInset, simplify } from './shape.js';
-import { door, facades, lantern, parapetRoof, pot, quiet, railing, storeys, tiledRoof } from './parts.js';
+import { door, doubleDoor, facades, lantern, parapetRoof, pot, quiet, railing, storeys, tiledRoof } from './parts.js';
 import { SIGNS } from './signs.js';
 
 /** Turn of a frame whose −z looks out of an edge. */
@@ -38,6 +38,9 @@ function skySign(k, sign, y, h, light = 200) {
   });
 }
 
+/** A stretch of an edge from a to b metres along it, as an edge. */
+const stretch = (e, a, b) => ({ ...e, p: on(e, a), q: on(e, b), l: b - a });
+
 /** Station hall: one storey, arched openings, stone trims, a hipped tile roof, a clock gable over the entrance and the name boards. */
 export const station = (name) => function* (k, s) {
   const { H } = s;
@@ -47,23 +50,53 @@ export const station = (name) => function* (k, s) {
   const e = edge(ring, f);
   s.enter(e);
   const y0 = Math.max(Math.min(s.ground.max, H - 4), 0);
-  facades(k, ring, s.party[0], { y0, n: 1, h: Math.min(H - y0 - 0.5, 4.2), top: H, pattern: 'arched', bay: 3.3, margin: 0.8, wall, seed: s.seed });
+  // The long side towards the platforms has its name and a door too.
+  let far = -1;
+  ring.forEach((_, i) => { const d = edge(ring, i); if (i !== f && d.nz > 0.7 && !s.party[0][i] && (far < 0 || d.l > edge(ring, far).l)) far = i; });
+  /** Size of the door in the middle of an edge, or null where the ground leaves no room for one. */
+  const doorway = (i) => {
+    const d = edge(ring, i);
+    const y = levelAt(s, d, 0.6);
+    const h = Math.min(2.7, H - y - 0.55);
+    return (i === f || i === far) && d.l > 3 && h > 1.95 ? { y, w: Math.min(2.1, d.l - 1.2), h } : null;
+  };
+  /** An edge without its doorway: one stretch, or one on each side. */
+  const beside = (i) => {
+    const d = edge(ring, i);
+    const way = doorway(i);
+    return way ? [stretch(d, 0, d.l / 2 - way.w / 2 - 0.5), stretch(d, d.l / 2 + way.w / 2 + 0.5, d.l)] : [d];
+  };
+  const windows = { y0, n: 1, h: Math.min(H - y0 - 0.5, 4.2), top: H, pattern: 'arched', bay: 3.3, margin: 0.8, wall };
+  for (let i = 0; i < ring.length; i++) {
+    const d = edge(ring, i);
+    if (s.party[0][i] && i !== f) { k.wall(wall, d.p, d.q, -0.6, H); continue; }
+    beside(i).forEach((b, j) => storeys(k, b, { ...windows, seed: s.seed + i * 7 + j * 3 }));
+    const way = doorway(i);
+    if (!way) continue;
+    const half = way.w / 2 + 0.5;
+    k.wall(wall, on(d, d.l / 2 - half), on(d, d.l / 2 + half), -0.6, H);
+    const p = on(d, d.l / 2, 0.02);
+    k.pushFrame(p[0], way.y, p[1], facing(d));
+    doubleDoor(k, 0, 0, way.w, way.h);
+    k.popFrame();
+  }
   yield;
   if (k.detail) {
     quiet(k, () => {
       k.band(L.trim, ring, H - 0.35, H, 0.14);
       const dado = look(KIND.AZULEJO, '#eef0ec');
       for (let i = 0; i < ring.length; i++) {
-        const d = edge(ring, i);
-        if (d.l < 2 || s.party[0][i]) continue;
-        // A dado of tiles between the openings.
-        const n = Math.max(1, Math.round((d.l - 1.6) / 3.3));
-        const w = (d.l - 1.6) / n;
-        for (let j = 0; j <= n; j++) {
-          const at = 0.8 + j * w;
-          const a = Math.max(0, at - w / 2 + 0.95);
-          const b = Math.min(d.l, at + w / 2 - 0.95);
-          if (b - a > 0.25) k.wall(dado, on(d, a, 0.03), on(d, b, 0.03), y0 - 0.2, y0 + 1.25, [0, 0, b - a, 1.45]);
+        if (s.party[0][i]) continue;
+        for (const d of beside(i)) {                 // a dado of tiles between the openings
+          if (d.l < 0.6) continue;
+          const n = Math.round((d.l - 1.6) / 3.3);
+          const w = (d.l - 1.6) / Math.max(n, 1);
+          for (let j = 0; j <= n; j++) {
+            const at = 0.8 + j * w;
+            const a = n ? Math.max(0, at - w / 2 + 0.95) : 0;
+            const b = n ? Math.min(d.l, at + w / 2 - 0.95) : d.l;
+            if (b - a > 0.25) k.wall(dado, on(d, a, 0.03), on(d, b, 0.03), y0 - 0.2, y0 + 1.25, [0, 0, b - a, 1.45]);
+          }
         }
       }
     });
@@ -91,9 +124,6 @@ export const station = (name) => function* (k, s) {
     k.popFrame();
   }
   k.popFrame();
-  // The name again on the long side towards the platforms.
-  let far = -1;
-  ring.forEach((_, i) => { const d = edge(ring, i); if (d.nz > 0.7 && !s.party[0][i] && (far < 0 || d.l > edge(ring, far).l)) far = i; });
   if (far >= 0) {
     const d = edge(ring, far);
     const p = on(d, d.l / 2, 0.06);
@@ -170,12 +200,12 @@ export const slab = ({
       if (e.l > 5 && (balconies || bands)) {
         const slab_ = look(KIND.PAINT, balconies ? '#f4f2ec' : '#e8e6df');
         const out = balconies ? 1.15 : 0.18;
+        const [a, b] = balconies ? yield* clearRun(s, e, out + 0.25) : [0, e.l];
         const was = k.cast;
         k.cast = balconies && k.detail > 0;
-        for (let j = low; j <= n - (balconies ? 1 : 0); j++) {
+        for (let j = low; j <= n - (balconies ? 1 : 0) && b - a > 2; j++) {
           const y = y0 + j * storey;
           const t = balconies ? 0.16 : 0.34;
-          const [a, b] = [balconies ? 0.7 : 0, balconies ? e.l - 0.7 : e.l];
           const [p, q] = [on(e, a, out), on(e, b, out)];
           k.wall(slab_, p, q, y - t, y);
           k.face(slab_, [[p[0], y, p[1]], [q[0], y, q[1]], [on(e, b)[0], y, on(e, b)[1]], [on(e, a)[0], y, on(e, a)[1]]]);
@@ -245,6 +275,9 @@ export const slab = ({
   const pd = room(s, e, pw, 4);
   porch(k, pw, pd, ph);
   k.box(look(KIND.GLASS, C.glass, { a: 60 }), 0, 0, 0.02, Math.min(e.l * 0.5, 6), ph - 0.2, 0.1);
+  k.pushFrame(0, 0, -0.04, 0);
+  doubleDoor(k, 0, 0, 2.2, 2.35, { leaf: L.zinc, frame: L.iron, f: 0.09 });
+  k.popFrame();
   if (second) k.board(second, 0, ph + 0.7, -pd - 0.05, second.ratio * 0.9, 0.9, { light: 90, back: L.iron });
   if (k.detail > 1) for (const x of [-1, 1]) pot(k, x * Math.min(e.l * 0.28, 3.6), 0, -0.7, { r: 0.36, h: 0.6 });
   k.popFrame();
@@ -282,9 +315,15 @@ export function* casino(k, s) {
   // Two white slabs with deep eaves; the lower one runs over the front only.
   quiet(k, () => k.band(white, ring, deck - 0.5, deck + 0.35, 0.9));
   parapetRoof(k, [ring], deck, 0.35, { wall: white, coping: L.paintWhite });
+  yield;
   const upper = safeInset(ring, 13);
-  for (let i = 0; i < upper.length; i++) storeys(k, edge(upper, i), { foot: deck - 0.1, y0: deck, n: 1, h: H - deck, top: H, pattern: 'curtain', bay: 2.6, margin: 0.4, wall: dark, seed: i + 30 });
+  yield;
+  for (let i = 0; i < upper.length; i++) {
+    storeys(k, edge(upper, i), { foot: deck - 0.1, y0: deck, n: 1, h: H - deck, top: H, pattern: 'curtain', bay: 2.6, margin: 0.4, wall: dark, seed: i + 30 });
+    yield;
+  }
   k.band(white, upper, H, H + 0.7, 1.4);
+  yield;
   parapetRoof(k, [upper], H, 0.7, { wall: white, coping: L.paintWhite });
   yield;
   if (Math.abs(area(upper)) > 900) {
@@ -296,7 +335,10 @@ export function* casino(k, s) {
   k.pushFrame(m[0], g, m[1], facing(e));
   const w = Math.min(e.l * 0.72, 34);
   k.box(white, 0, 4.4, -3.4, w, 0.55, 7.4, { base: look(KIND.GLOW, '#ffdf9f', { a: 13 }) });
-  for (let x = -w / 2 + 1; x <= w / 2 - 0.9; x += (w - 2) / 6) k.tube(L.paintWhite, x, -0.6, -6.4, 0.16, 0.16, 5, 10, { cap: null });
+  for (let x = -w / 2 + 1; x <= w / 2 - 0.9; x += (w - 2) / 5) k.tube(L.paintWhite, x, -0.6, -6.4, 0.16, 0.16, 5, 10, { cap: null });
+  k.pushFrame(0, 0, -0.04, 0);                       // three pairs of doors with brass rails in the glass front
+  for (const x of [-3, 0, 3]) doubleDoor(k, x, 0, 2.4, 2.7, { leaf: look(KIND.PAINT, '#8a6a34'), frame: look(KIND.PAINT, '#b08a45'), f: 0.12 });
+  k.popFrame();
   k.pushFrame(0, 4.95, -6.4, 0);
   skySign(k, SIGNS.casino, 0, 2.1, 250);
   k.popFrame();
@@ -317,6 +359,21 @@ function room(s, e, w, deep) {
   let d = deep;
   while (d > 1.2 && ![-0.5, 0, 0.5].every((t) => s.free(...on(e, e.l / 2 + t * w, d + 0.4)))) d -= 0.4;
   return d;
+}
+
+/** The longest part of an edge that has nothing standing `out` metres before it: `[from, to]` along the edge, 0.7 m short of its ends. */
+function* clearRun(s, e, out) {
+  const n = Math.max(2, Math.ceil((e.l - 1.4) / 2));
+  const at = (i) => 0.7 + ((e.l - 1.4) * i) / n;
+  let [best, from] = [[0, 0], -1];
+  for (let i = 0; i <= n; i++) {
+    const ok = s.free(...on(e, at(i), out));
+    if (i % 6 === 5) yield;
+    if (ok && from < 0) from = i;
+    if (ok && at(i) - at(from) > best[1] - best[0]) best = [at(from), at(i)];
+    if (!ok) from = -1;
+  }
+  return best;
 }
 
 /** Shopping centre: big blank panels, a glazed corner entrance, plant on the roof. Its record comes in pieces joined by party walls. */
@@ -356,12 +413,17 @@ export function* shopping(k, s) {
     k.pushFrame(m[0], levelAt(s, e), m[1], facing(e));
     k.box(look(KIND.GLASS, '#8fa9b0', { a: 60 }), 0, 0, 0, 14, 7.2, 1.4);
     porch(k, 16, 4.5, 4.4);
+    k.pushFrame(0, 0, -0.72, 0);
+    for (const x of [-1.6, 1.6]) doubleDoor(k, x, 0, 2.6, 2.5, { leaf: L.zinc, frame: L.iron, f: 0.09 });
+    k.popFrame();
     k.board(SIGNS.shopping, 0, Math.min(8.2, H - 1.6), -0.72, 11, 11 / SIGNS.shopping.ratio, { light: 60 });
     k.popFrame();
   }
   if (!k.detail) return;
+  yield;
   const c = [0, 0];
   for (let i = 0; i < 26; i++) {
+    if (i % 5 === 4) yield;
     c[0] = (((i * 37 + s.seed) % 100) / 100 - 0.5) * s.w;
     c[1] = (((i * 61 + s.seed * 3) % 100) / 100 - 0.5) * s.d;
     if (!inside(ring, c[0], c[1]) || outlineDistance(ring, c[0], c[1]) < 5) continue;
@@ -408,7 +470,7 @@ export function* grandstand(k, s) {
   }
   const top = back;
   for (const { xa, xb, a0, a1, b0, b1 } of slices) {
-    k.wall(L.concrete, [xb, b0], [xa, a0], g - 1.5, front);
+    k.wall(L.concrete, [xb, b0], [xa, a0], Math.min(g - 1.5, -1), front);   // down to the lowest ground: a long stand falls 4 m
     const rows = Math.max(3, Math.round(((a1 - a0 + b1 - b0) / 2 - 1) / 0.85));
     const m = k.detail > 1 ? Math.min(12, rows) : k.detail ? 4 : 1;
     const r = rows / m;

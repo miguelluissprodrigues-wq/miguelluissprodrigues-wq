@@ -66,8 +66,8 @@ function lamps(agent, lights) {
 const HEAD = { head: true };
 const NONE = {};
 
-/** Set the pedals and the wheel for the next tick. */
-export function drive(agent, sim, lights) {
+/** Set the pedals and the wheel for the next `h` seconds. */
+export function drive(agent, sim, lights, h = 1 / 60) {
   const { vehicle } = agent.phys;
   const { v, a } = agent;
   const { spec, tuning } = vehicle;
@@ -107,8 +107,8 @@ export function drive(agent, sim, lights) {
   } else if (need > 0 && a > -0.5) {
     const first = (spec.torque * spec.gears[0] * spec.finalDrive * 0.8) / spec.dims.wheelRadius;
     const most = Math.min(first, (spec.power * 1000 * 0.62) / Math.max(v, 1.5), mass * G * 0.5);
-    const want = phys.want = clamp((phys.want ?? v) + a / 60, v - 0.6, v + 0.9);
-    phys.trim = clamp((phys.trim ?? 0) + (want - v) * 0.02, -0.15, 0.5);
+    const want = phys.want = clamp((phys.want ?? v) + a * h, v - 0.6, v + 0.9);
+    phys.trim = clamp((phys.trim ?? 0) + (want - v) * 1.2 * h, -0.15, 0.5);
     input.throttle = clamp(need / most + (want - v) * 0.35 + phys.trim, 0, 1);
     input.brake = 0;
   } else {

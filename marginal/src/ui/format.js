@@ -1,9 +1,16 @@
 /** Money, distances, clock and compass in the words of a language (GAME_DESIGN 7.1). `i18n` is `ctx.i18n`. Pure. */
 const NB = '\u00a0';
 
-/** `€1,250` in English, `1 250 €` in Portuguese. */
-export function money(i18n, value) {
+/** Whole escudos as they were written: `5 000$00`, in both languages. */
+function escudos(n) { return (n < 0 ? '\u2212' : '') + String(Math.abs(n)).replace(/\B(?=(\d{3})+$)/g, NB) + '$00'; }
+
+/**
+ * `€1,250` in English, `1 250 €` in Portuguese; escudos (`5 000$00`) in the years that had them.
+ * @param {string} [currency] `'EUR'` | `'PTE'`; default the one of the year that is played, which `era` puts there
+ */
+export function money(i18n, value, currency = i18n.currency) {
   const n = Math.round(value) || 0;
+  if (currency === 'PTE') return escudos(n);
   if (i18n.lang === 'pt') return i18n.number(n) + NB + '€';
   return n < 0 ? '\u2212€' + i18n.number(-n) : '€' + i18n.number(n);
 }

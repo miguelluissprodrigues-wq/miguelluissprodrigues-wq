@@ -54,11 +54,14 @@ if (only.join() !== 'live') await run({ task: 'player.motion', sys: 'physics,deb
       await go(0.8, [0, 1]); await strip(`aside-${hz}`, { n: 48 * k, each: 3 * k, hz, dir: [0, 1], side: 0.5 }); await go(0.8, [-1, 0]); await strip(`back-${hz}`, { n: 48 * k, each: 3 * k, hz, dir: [-1, 0] });
     }
   }
-  if (part('kerb')) { await place(-160, -240, E); await go(0.75, [1, 0]); await strip('kerb-60', { n: 45, each: 3, hz: 60, dir: [1, 0] }); await place(-60, 122, Math.PI); await go(3.5, [0, 1]); const t = await strip('stairs-60', { n: 48, each: 3, hz: 60, dir: [0, 1], side: null }); const y = t.slice(1).map((b, i) => Math.abs(b.cy - t[i].cy)); console.log('stairs: camera at most', Math.max(...y).toFixed(3), 'm up or down in a frame'); }
-  if (part('door')) {
-    await place(-160, -240, 0); await game.eval(() => { const v = window.M.ctx.systems.vehicles.spawn('hatch_a', { x: -157, z: -241, heading: 0, color: 0xC23A2B }); v.free = true; window.car = v; }); await game.step(30);
-    await game.eval(() => window.M.P.enter(window.car)); await strip('door-in', { n: 96, each: 4, hz: 60, side: -E - 0.5, dist: 4.4 }); await strip('door-in-game', { n: 1, hz: 60, side: null }); await game.step(40);
-    await game.eval(() => window.M.P.leave()); await strip('door-out', { n: 64, each: 4, hz: 60, side: -E - 0.5, dist: 4.4 }); await game.eval(() => window.car.despawn?.());
+  for (const hz of [60, 120]) {
+    const k = hz / 60;
+    if (part('kerb')) { await place(-160, -240, E); await go(0.75, [1, 0]); await strip(`kerb-${hz}`, { n: 45 * k, each: 3 * k, hz, dir: [1, 0] }); await place(-60, 122, Math.PI); await go(3.5, [0, 1]); const t = await strip(`stairs-${hz}`, { n: 48 * k, each: 3 * k, hz, dir: [0, 1], side: null }); const y = t.slice(1).map((b, i) => Math.abs(b.cy - t[i].cy)); console.log(hz, 'stairs: camera at most', Math.max(...y).toFixed(3), 'm up or down in a frame'); }
+    if (part('door')) {
+      await place(-160, -240, 0); await game.eval(() => { const v = window.M.ctx.systems.vehicles.spawn('hatch_a', { x: -157, z: -241, heading: 0, color: 0xC23A2B }); v.free = true; window.car = v; }); await game.step(30);
+      await game.eval(() => window.M.P.enter(window.car)); await strip(`door-in-${hz}`, { n: 96 * k, each: 4 * k, hz, side: -E - 0.5, dist: 4.4 }); await strip('door-in-game', { n: 1, hz: 60, side: null }); await game.step(40);
+      await game.eval(() => window.M.P.leave()); await strip(`door-out-${hz}`, { n: 64 * k, each: 4 * k, hz, side: -E - 0.5, dist: 4.4 }); await game.eval(() => window.car.despawn?.());
+    }
   }
   if (part('idle')) { await place(-160, -240, E); await go(3, [0, 0], 0); await strip('idle', { n: 480, each: 30, hz: 60, side: Math.PI - 0.4, dist: 2.6 }); }
   if (part('bail')) {

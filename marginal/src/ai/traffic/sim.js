@@ -18,7 +18,7 @@ import { hash32 } from '../../core/hash.js';
 import { boxesOverlap, hyp } from './track.js';
 import { around, backUp, behindHim, block, blockAhead, cleared, laneFree, latAt, lineInto, profile, slideSpeed, slopeAt, unblock } from './passing.js';
 
-export const THINK = 3;                // ticks between two decisions of a driver
+export const THINK = 3;                // ticks between two decisions of a driver; twice as many for one whom the owner calls `lazy`, because he is far from the player
 const TOWARDS = 35;                    // m before a stretch for one direction at a time within which somebody who drives up to it counts as in it
 const HEADWAY = 1.15;                  // s
 const STAND = 1.9;                     // m between standing vehicles
@@ -139,7 +139,7 @@ export class Sim {
       // what stands in his way
       block: null, blockX: O, blockFor: O, tryAt: O, bypass: null, plan: profile(), clear: [], blocks: [], backs: 0, reverse: -Infinity, reverseEnd: O, push: O, keep: O, wedges: 0, onRails: O,
       // his body, kept by the owner
-      phys: null, body: null, box: { x: O, y: O, z: O, s: O, c: O, hl: O, hw: O }, off: O, yaw: O, away: O, back: false, near: O,
+      phys: null, body: null, lazy: false, box: { x: O, y: O, z: O, s: O, c: O, hl: O, hw: O }, off: O, yaw: O, away: O, back: false, near: O,
     };
     this._push(agent, lane, 0);
     lane.occ.push({ agent, x0: 0 });
@@ -407,7 +407,8 @@ export class Sim {
     this.stats.seconds += h * this.agents.length;
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
-      if ((this.tick + a.id) % THINK === 0) this._think(a, h * THINK);
+      const every = a.lazy ? 2 * THINK : THINK;
+      if ((this.tick + a.id) % every === 0) this._think(a, h * every);
     }
     for (const a of this.agents) {
       if (a.reverse > -Infinity) {
@@ -420,8 +421,8 @@ export class Sim {
       }
       this.stats.distance += a.v * h;
       a.spin += (a.v * h);
-      this._aside(a);
-      this._advance(a);
+      // Who goes straight on needs no more between two decisions; whoever moves sideways, or changes lanes, does.
+      if ((this.tick + a.id) % (a.lazy ? 2 * THINK : THINK) === 0 || a.slides || a.bypass || a.ghost || a.latTo !== a.goal) { this._aside(a); this._advance(a); }
     }
   }
 

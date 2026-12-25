@@ -1,8 +1,10 @@
 /** The block of shared values: its layout and how it gets into the sources. That WebGL sees the same layout is checked by `tests/perf/gfx.frame.mjs --check`. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FIELDS, LAMPS, shareFrame, std140 } from '../../src/core/gfx/frameblock.js';
+import { FIELDS, FrameBlock, LAMPS, shareFrame, std140 } from '../../src/core/gfx/frameblock.js';
+import { ShaderMaterial, MeshStandardMaterial, OrthographicCamera, Camera, Scene } from 'three';
 import { TIER_KNOBS } from '../../src/core/config.js';
+import { checkMaterial, claimNames } from '../../src/core/gfx/sharednames.js';
 
 const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n#define SHADER_NAME x\n';
 
@@ -41,4 +43,52 @@ test('names that only look alike stay uniforms', () => {
 test('there is room for the lamps of every tier', () => {
   for (const [tier, k] of Object.entries(TIER_KNOBS)) assert.ok(k.spotLights <= LAMPS && k.pointLights <= LAMPS, tier);
   assert.equal(new Set(FIELDS.map(([n]) => n)).size, FIELDS.length);
+});
+
+test('a value of one\'s own under any shared name is told of, once a material is drawn', () => {
+  const uTime = { value: 0 }; const haze = { value: new Float32Array(12) };
+  claimNames(new Set(FIELDS.map(([n]) => n)), { uTime, uGfxHaze: haze });
+  const told = [];
+  const { error } = console;
+  console.error = (text) => told.push(text);
+  const check = (m, uniforms = m.uniforms) => { told.length = 0; checkMaterial(m, uniforms); return told.length; };
+  const fragmentShader = 'uniform float fogDensity; void main() {}';
+  try {
+    const own = (uniforms, more) => new ShaderMaterial({ uniforms, fragmentShader, ...more });
+    assert.equal(check(own({ uTime, uMine: { value: 1 } })), 0);
+    assert.equal(check(own({ uTime: { value: 0 } })), 1, 'equal by chance is not the same');
+    const wired = own({ uTime: { value: 3 } });
+    wired.onBeforeCompile = () => {};
+    assert.equal(check(wired), 1);
+    assert.equal(check(own({ fogDensity: { value: 1 } })), 1);
+    assert.equal(check(own({ fogDensity: { value: 1 } }, { fog: true })), 0, 'three writes it itself');
+    assert.equal(check(own({ fogColor: { value: 1 } })), 0, 'not in the shader');
+    assert.equal(check(new MeshStandardMaterial(), { fogDensity: { value: 1 }, uGfxHaze: { value: haze.value } }), 0, 'three\'s own copies');
+  } finally {
+    console.error = error;
+    claimNames(null, null);
+  }
+});
+
+test('a bare camera passes, and a failure leaves the scene of whoever was drawing', () => {
+  const gl = { UNIFORM_BUFFER: 1, DYNAMIC_DRAW: 2, shaderSource() {}, createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, bindBufferBase() {}, bufferSubData() {} };
+  const drawn = [];
+  const renderer = {
+    getContext: () => gl, state: { buffers: { depth: { getReversed: () => true } } }, renderBufferDirect() {},
+    render(scene, camera) { drawn.push(camera); scene.inner?.(); },
+  };
+  const block = new FrameBlock(renderer, { uniforms: {} });
+  block._fill = () => {};
+  const camera = new Camera();
+  renderer.render(new Scene(), camera);
+  assert.deepEqual(drawn, [camera]);
+  const eye = new OrthographicCamera();
+  const world = new Scene();
+  world.inner = () => {
+    block._fill = (c) => { if (c !== eye) throw new Error('no'); };
+    assert.throws(() => renderer.render(new Scene(), camera), /no/);
+  };
+  renderer.render(world, eye);
+  assert.equal(eye.reversedDepth, true);
+  assert.deepEqual([block._scene, block.camera], [world, eye]);
 });

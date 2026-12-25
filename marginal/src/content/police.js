@@ -147,13 +147,15 @@ export const POLICE = {
   lostAt: 420,                                                // m: too far behind to be of use
   // Level 1: m, m/s, s of talk; `choose`: s after the order in which nothing he does counts against him; `spared`: so many stops for a small offence end in a word, those after cost the fine
   stop: { near: 22, still: 1.2, talk: 3.2, choose: 4, spared: 1 },
-  /** The bar before every arrest, in a vehicle: below `still` m/s and boxed in for `seconds`, by one unit alone `alone`; free again it is empty after 1 / `ease` s. */
+  urge: 10,                                                   // s in one alert that the panel tells him to put the weapon away
+  /** The bar before every arrest, in a vehicle: below `still` m/s and boxed in for `seconds`, by one unit alone, as long as none of them is at his door, `alone`; free again it is empty after 1 / `ease` s. */
   arrest: { still: 1.4, unit: 10, officer: 3.4, seconds: 6, alone: 9, ease: 0.55 },
   /**
    * The same on foot: somebody within `reach` m of him, for `seconds`. Faster than `loose` m/s one of them cannot hold him; `pack` or more of them can, up to `run`. A blow at the one
-   * who holds him takes `shove` off the bar and sends that officer reeling for `reel` s.
+   * who holds him takes `shove` off the bar and sends that officer reeling for `reel` s. Nobody is taken lying down: there the bar goes at half the pace, never beyond `lying`, and
+   * stands still for `rise` s after he is on his feet again.
    */
-  grab: { reach: 1.35, seconds: 3, ease: 0.8, loose: 2.4, pack: 2, run: 4.6, shove: 0.5, reel: 1.6 },
+  grab: { reach: 1.35, seconds: 3, ease: 0.8, loose: 2.4, pack: 2, run: 4.6, shove: 0.5, reel: 1.6, lying: 0.6, rise: 0.5 },
   surrender: { still: 0.5, seconds: 2.2, calm: 1 },           // m/s, s until his hands go up, m/s below which nobody fires at one with empty hands
   baton: { reach: 1.5, every: 1.5, harm: [0, 0, 6, 9, 11, 11], leaves: 12, alone: 2.4 },                 // `alone`: s between blows of one who has nobody with him, and they do not fell
   fire: { from: 6, to: 38, every: 1.6, stance: 0.55, apart: 11 },   // m, m, s, s that he stands for a shot; m at which they stop before one with a gun in his hand

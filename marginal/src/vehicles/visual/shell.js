@@ -71,6 +71,10 @@ const round = (d, depth, p) => {
   return (1 - u ** p) ** (1 / p);
 };
 
+/** Metres by which the edge of a part that opens may move to a row of corners that is there. */
+const SNAP = 0.055;
+const snapOf = (detail) => (detail === SHELL_DETAIL.mid ? 0.09 : SNAP);
+
 export class Shell {
   /** @param {object} dims catalogue dimensions @param {object} body parameters above */
   constructor(dims, body) {
@@ -308,6 +312,14 @@ export class Shell {
       }
       out.push(s);
     }
+    // The front door is a part of its own: a row of corners that stands anywhere near its edges is moved on to them.
+    if (detail.wells && body.doors?.[0] && !body.bus) for (const e of [body.doors[0].n0, body.doors[0].n1]) {
+      if (out.some((o) => Math.abs(o.n - e) < 0.004)) continue;
+      const free = (o, j) => !o.fixed && !o.arch && !o.cav && out[j - 1]?.n < e - 0.012 && out[j + 1]?.n > e + 0.012; let best = -1;
+      out.forEach((o, j) => { if (free(o, j) && (best < 0 || Math.abs(o.n - e) < Math.abs(out[best].n - e))) best = j; });
+      if (best >= 0 && Math.abs(out[best].n - e) < 0.2) out[best].n = e;
+      else if (!out.some((o) => Math.abs(o.n - e) < snapOf(detail))) out.splice(out.findIndex((o) => o.n > e), 0, { n: e, fixed: true, cav: null, arch: 0 });     // else the edge goes to the row that is there: `snap`
+    }
     return out;
   }
 
@@ -410,6 +422,15 @@ export class Shell {
   }
 
   /**
+   * The row of corners nearest to `n` at a level: an edge that opens has to lie on one. @param {string} level @param {number} n metres from the nose
+   */
+  snap(level, n) {
+    let best = n; let least = snapOf(SHELL_DETAIL[level]);
+    for (const s of this.stations(SHELL_DETAIL[level])) { const d = Math.abs(s.n - n); if (!s.cav && !s.arch && d < least) { least = d; best = s.n; } }
+    return best;
+  }
+
+  /**
    * Build the shell into a builder; a generator that yields now and then.
    * @param {import('./mesh.js').Builder} b
    * @param {'near'|'mid'|'far'} level
@@ -442,7 +463,7 @@ export class Shell {
         if (j % 16 === 15) yield;
         const cav = Boolean(st[j].cav && st[j + 1].cav) || (st[j].n === st[j + 1].n && Boolean(st[j].cav || st[j + 1].cav));
         for (let i = 0; i + 1 < m; i++) {
-          const s = pick(rows[i], st[j].n, st[j + 1].n, (rings[j][i][1] + rings[j][i + 1][1] + rings[j + 1][i][1] + rings[j + 1][i + 1][1]) / 4, cav);
+          const s = pick(rows[i], st[j].n, st[j + 1].n, (rings[j][i][1] + rings[j][i + 1][1] + rings[j + 1][i][1] + rings[j + 1][i + 1][1]) / 4, cav, side);
           quad(ids[j][i], ids[j][i + 1], ids[j + 1][i + 1], ids[j + 1][i], s);
         }
       }

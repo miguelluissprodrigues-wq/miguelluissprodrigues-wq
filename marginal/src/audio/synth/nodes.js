@@ -20,7 +20,11 @@ export class Nodes {
   panner(value = 0) { const n = this._count(this.context.createStereoPanner()); n.pan.value = value; return n; }
   splitter(channels) { return this._count(this.context.createChannelSplitter(channels)); }
   delay(most) { return this._count(this.context.createDelay(most)); }
-  convolver(buffer) { const n = this._count(this.context.createConvolver()); n.normalize = false; n.buffer = buffer; return n; }
+  /**
+   * A convolver throws at an echo of another sample rate than the context's, as after a phone has changed its loudspeaker for a headset: the radio was once
+   * switched off for it. So here every echo is brought to the rate of the context first.
+   */
+  convolver(buffer) { const n = this._count(this.context.createConvolver()); n.normalize = false; n.buffer = atRate(buffer, this.context.sampleRate); return n; }
   compressor(o) { const n = this._count(this.context.createDynamicsCompressor()); for (const [k, v] of Object.entries(o)) n[k].value = v; return n; }
   shaper(curve) { const n = this._count(this.context.createWaveShaper()); n.curve = curve; return n; }
 
@@ -46,6 +50,18 @@ export class Nodes {
       try { n.disconnect(); } catch { /* was not connected */ }
     }
   }
+}
+
+/** The same sound at another sample rate, straight between two samples, of the same loudness as an echo. @param {AudioBuffer} buffer @returns {AudioBuffer} */
+export function atRate(buffer, sampleRate) {
+  if (!buffer || !sampleRate || buffer.sampleRate === undefined || buffer.sampleRate === sampleRate || typeof AudioBuffer !== 'function') return buffer;
+  const step = buffer.sampleRate / sampleRate; const length = Math.max(1, Math.round(buffer.length / step)); const { numberOfChannels } = buffer; const out = new AudioBuffer({ numberOfChannels, length, sampleRate });
+  for (let c = 0; c < numberOfChannels; c++) {
+    const a = buffer.getChannelData(c); const b = new Float32Array(length);
+    for (let i = 0; i < length; i++) { const x = i * step; const k = Math.floor(x); const t = x - k; b[i] = ((a[k] ?? 0) * (1 - t) + (a[k + 1] ?? 0) * t) * step; }      // fewer samples a second: each counts for more
+    out.copyToChannel(b, c);
+  }
+  return out;
 }
 
 /** Every so many changes the list of past events of a parameter is emptied: not every browser forgets them by itself. */

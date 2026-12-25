@@ -9,7 +9,7 @@ export default {
     rui: { eyes: 'Let\'s see the eyes. Clear. Whose fish is this?', tell: 'Then tell him I\'m not buying from the other one. Not yet.' },
     odete: { good: 'Look at that. Not one out of place.', wait: 'Leave the van a moment. There\'s a lady here who wants a word.' },
     fortunata: {
-      mare: 'So you\'re the Maré boy. Your grandmother kept her wedding money with me.', tins: 'Everybody knows Fortunata. I keep people\'s savings. In biscuit tins. The good ones, from Christmas.',
+      mare: 'So you\'re the Maré boy. Your grandmother kept the kiosk money with me.', tins: 'Everybody knows Fortunata. I keep people\'s savings. In biscuit tins. The good ones, from Christmas.',
       bank: 'My dear, I\'ve been lending for forty years and nobody has gone to bed hungry. Ask a bank to say that.', door: 'When the time comes for the boat, you know my window. Drink your coffee. It\'s paid for.',
     },
     graca: { phone: 'Three cooks rang. Two of them to say something nice. Here, your share.', fortunata: 'Dona Fortunata. When she asks, she already knows. Be polite to her.', nigel: 'And Nigel rang. He wants a driver. Tomorrow, at his boat.', english: 'Pickled in gin. He knows everybody\'s secrets on this coast. Count your fingers when you leave.' },
@@ -24,7 +24,7 @@ export default {
     rui: { eyes: 'Deixa ver os olhos. Limpos. De quem é este peixe?', tell: 'Então diz-lhe que ao outro não compro. Ainda não.' },
     odete: { good: 'Olha que beleza. Nem um fora do sítio.', wait: 'Larga a carrinha um bocadinho. Está aqui uma senhora que te quer dar uma palavra.' },
     fortunata: {
-      mare: 'Então tu é que és o miúdo dos Maré. A tua avó guardava comigo o dinheiro do enxoval.', tins: 'Toda a gente conhece a Fortunata. Guardo as poupanças das pessoas. Em latas de bolachas. Das boas, as do Natal.',
+      mare: 'Então tu é que és o miúdo dos Maré. A tua avó guardava comigo o dinheiro do quiosque.', tins: 'Toda a gente conhece a Fortunata. Guardo as poupanças das pessoas. Em latas de bolachas. Das boas, as do Natal.',
       bank: 'Meu querido, empresto há quarenta anos e nunca ninguém se deitou com fome. Pede a um banco que diga o mesmo.', door: 'Quando chegar a hora do barco, sabes qual é a minha janela. Bebe o café. Está pago.',
     },
     graca: { phone: 'Ligaram três cozinheiros. Dois deles para dizer bem. Toma, a tua parte.', fortunata: 'A Dona Fortunata. Quando pergunta, já sabe. Sê educado com ela.', nigel: 'E ligou o Nigel. Precisa de um condutor. Amanhã, ao pé do barco dele.', english: 'Conservado em gin. Sabe os segredos de toda a gente desta costa. Conta os dedos à saída.' },

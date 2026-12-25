@@ -1,4 +1,4 @@
-/** Inspetora Salomé Rocha in front of the station at Cascais, her badge up, a patrol car behind her. */
+/** Inspetora Teodora Rocha in front of the station at Cascais, her badge up, a patrol car behind her. */
 import { INK as I } from '../palette.js';
 import { SKIN, face, fist, head, neck, piece, sleeve, trunk } from '../people.js';
 import { box, cloud, houses, palmTree, poly, sideCar, sky, soft } from '../scenery.js';
@@ -32,7 +32,7 @@ export default function rocha(pen) {
       pen.solid('M-135-32Q-122-24-107-26Q-104 8-135 24Q-166 8-163-26Q-148-24-135-32Z', { base: I.ochre, shade: I.earth, by: [14, 0], rim: I.cream, edge: [3, 2] }), pen.c(-135, -6, 14, I.cobalt), pen.p('M-135-17l3 8 8 0-6 5 2 8-7-5-7 5 2-8-6-5 8 0Z', I.cream)),
     fist(pen, -134, 74, s, { size: 0.98, rim: I.cream }),
     face(pen, head(pen, { skin: s, rim: I.cream, jaw: 'woman', eyes: 'open', mouth: 'flat', lip: I.ember, brow: I.hair, browUp: 0, frown: 3, iris: I.pine }),
-      pen.solid(soft([[-46, -62, 1], [-52, -98], [-42, -136], [-10, -158], [26, -156], [48, -130], [53, -96], [46, -62, 1], [42, -98], [24, -120], [6, -128], [-22, -112], [-38, -92]]), { base: I.hair, shade: I.black, rim: I.earth, edge: [4, 4] }, pen.p('M4-160Q-20-146-30-106L-20-114Q-8-140 12-156Z', I.silver), pen.l('M14-150Q34-140 42-112', I.slate, 3)),
+      pen.solid(soft([[-46, -62, 1], [-52, -98], [-42, -136], [-10, -158], [26, -156], [48, -130], [53, -96], [46, -62, 1], [42, -98], [24, -120], [6, -128], [-22, -112], [-38, -92]]), { base: I.hair, shade: I.black, rim: I.earth, edge: [4, 4] }, pen.p('M4-160Q-20-146-30-106L-20-114Q-8-140 12-156Z', I.slate), pen.l('M14-150Q34-140 42-112', I.slate, 3)),
       pen.c(-46, -46, 4, I.ochre) + pen.c(46, -46, 4, I.earth)));
   const light = pen.c(984, 412, 62, I.lamp, 'opacity=".22"') + pen.c(984, 412, 34, I.cobaltLight, 'opacity=".3"') + pen.l('M944 384l-22-16M984 372v-26M1024 384l22-16', I.lamp, 6);
   return { far, middle, figure, light };

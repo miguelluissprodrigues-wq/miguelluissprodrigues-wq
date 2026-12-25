@@ -147,7 +147,7 @@ export function* renderEngine(e, rpm, { sr = 32000, seconds = 1, seed = 1, redli
   // Gas noise swells with the pressure.
   const next = uniform(seed + 31); let follow = 0; const slow = Math.exp(-1 / (0.0016 * sr));
   for (let i = Math.max(0, n - 600); i < n; i++) follow = Math.max(Math.abs(load[i]), follow * slow);
-  for (let i = 0; i < n; i++) { follow = Math.max(Math.abs(load[i]), follow * slow); gas[i] = (next() * 2 - 1) * follow; if ((i & 8191) === 8191) yield; }
+  for (let i = 0; i < n; i++) { follow = Math.max(Math.abs(load[i]), follow * slow); gas[i] = (next() * 2 - 1) * follow; if ((i & 2047) === 2047) yield; }
   const air = Float32Array.from(gas);
   yield* filter(gas, sr, 'bandpass', 2100, 0.6, { wrap: true });
   yield* filter(air, sr, 'bandpass', e.air[0], e.air[1], { wrap: true });
@@ -164,12 +164,12 @@ export function* renderEngine(e, rpm, { sr = 32000, seconds = 1, seed = 1, redli
   for (let i = 0; i < n; i++) {
     on[i] += gas[i] * breath * 1.6 + air[i] * e.air[2] + (clack ? clack[i] * quiet : 0);
     off[i] += gas[i] * breath * 1.2 + (clack ? clack[i] * quiet * 0.8 : 0);
-    if ((i & 8191) === 8191) yield;
+    if ((i & 2047) === 2047) yield;
   }
   if (e.whirr) {
     // `orders` per turn of the crank: an exact number of waves in the loop.
     const w = (2 * Math.PI * Math.round(e.whirr[0] * cycles * 2)) / n; const g = 0.3 * e.whirr[1] * (0.5 + spin);
-    for (let i = 0; i < n; i++) { const v = g * (Math.sin(w * i) + 0.4 * Math.sin(2 * w * i + 1)); on[i] += v; off[i] += v * 1.2; if ((i & 8191) === 8191) yield; }
+    for (let i = 0; i < n; i++) { const v = g * (Math.sin(w * i) + 0.4 * Math.sin(2 * w * i + 1)); on[i] += v; off[i] += v * 1.2; if ((i & 2047) === 2047) yield; }
   }
   yield* saturate(on, e.drive * 1.6); yield* saturate(off, 1.2);
   yield* filter(on, sr, 'peak', 780, 0.6, { wrap: true, db: 6 }); yield* filter(off, sr, 'peak', 620, 0.6, { wrap: true, db: 4 });

@@ -1,12 +1,13 @@
 /** From the data to what a builder gets: frames, footprints, ground, the points of a venue. No three, runs in Node. */
 import { hash32 } from '../../core/hash.js';
-import { EXTRAS, VENUE, VENUES, frontOf, landmarkBuilder } from './registry.js';
+import { EXTRAS, VENUE, VENUES, frontOf, landmarkBuilder, solidsAt } from './registry.js';
 import { edge, fitFrame, frontEdge, inside, on, ringsOf, toLocal, toWorld } from './shape.js';
 
 /** Bit masks of the building flags of a world. */
 export const flagsOf = (world) => ({ landmark: 1 << world.ids.bldFlag.landmark, venue: 1 << world.ids.bldFlag.venue });
 
 const near = { maxDist: 120 };
+const BREATH = 48;
 
 /** Bearing from a point to the nearest street (or, for the circuit, to the track). */
 function towardsStreet(world, x, z, circuit) {
@@ -36,6 +37,7 @@ export function itemsOf(world, data) {
     }
   }
   for (const x of EXTRAS) {
+    if (world.gone?.has(x.near)) continue;            // `era`: not built yet
     const at = extraPlace(world, x);
     if (!at || at.x < data.x0 || at.x >= data.x1 || at.z < data.z0 || at.z >= data.z1) continue;
     out.push({ key: x.id, q: (at.x >= (data.x0 + data.x1) / 2 ? 1 : 0) + (at.z >= (data.z0 + data.z1) / 2 ? 2 : 0), kind: 'extra', id: x.id, i: -1 });
@@ -50,15 +52,17 @@ function extraPlace(world, x) {
   return { x: world.places.landmarks.xz[2 * i] + x.offset[0], z: world.places.landmarks.xz[2 * i + 1] + x.offset[1] };
 }
 
-/** Heights of the ground under and round a ring of a frame, relative to the frame. */
-function groundOf(world, frame, ring) {
+/** Heights of the ground under and round a ring of a frame, relative to the frame. Yields every `BREATH` samples. */
+function* groundOf(world, frame, ring) {
   const at = (x, z) => {
     const p = toWorld(frame, x, z);
     return world.heightAt(p[0], p[1]) - frame.y;
   };
   let min = Infinity;
   let max = -Infinity;
+  let seen = 0;
   const see = (x, z) => {
+    seen++;
     const y = at(x, z);
     min = Math.min(min, y);
     max = Math.max(max, y);
@@ -67,44 +71,71 @@ function groundOf(world, frame, ring) {
   for (let k = 0; k < ring.length; k++) {
     const e = edge(ring, k);
     const n = Math.max(1, Math.ceil(e.l / 4));
-    for (let i = 0; i < n; i++) see(...on(e, (e.l * i) / n));
+    for (let i = 0; i < n; i++) {
+      see(...on(e, (e.l * i) / n));
+      if (seen % BREATH === 0) yield;
+    }
     x0 = Math.min(x0, e.p[0]); x1 = Math.max(x1, e.p[0]);
     z0 = Math.min(z0, e.p[1]); z1 = Math.max(z1, e.p[1]);
   }
   const step = Math.max(5, Math.sqrt(((x1 - x0) * (z1 - z0)) / 200));
-  for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) if (inside(ring, x, z)) see(x, z);
+  for (let x = x0 + step / 2; x < x1; x += step) {
+    for (let z = z0 + step / 2; z < z1; z += step) if (inside(ring, x, z)) see(x, z);
+    if (seen > BREATH) {
+      seen = 0;
+      yield;
+    }
+  }
   return { at, min, max };
 }
 
-/** Is a point outside every carriageway and in no other building of its tile? */
-function freeAt(world, bld, own, x, z) {
-  const hit = world.roads.nearestEdge(x, z, { maxDist: 20 });
-  if (hit && hit.dist < world.roads.edges.width[hit.edge] / 2 + 0.4) return false;
-  for (let i = 0; i < bld.count; i++) {
-    if (i === own) continue;
+/**
+ * Is a point outside every carriageway and in no other building of its tile? `(x, z)` in world metres, within 12 m of the `own` record; the houses
+ * near it are looked up at the first question.
+ */
+function freeAt(world, bld, own) {
+  const ringBox = (i) => {
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
     const r = bld.ringStart[i];
-    let within = false;
-    for (let v = bld.vertStart[r], w = bld.vertStart[r + 1] - 1; v < bld.vertStart[r + 1]; w = v++) {
-      const [az, bz] = [bld.xz[2 * v + 1], bld.xz[2 * w + 1]];
-      if ((az > z) !== (bz > z) && x < ((bld.xz[2 * w] - bld.xz[2 * v]) * (z - az)) / (bz - az) + bld.xz[2 * v]) within = !within;
+    for (let v = bld.vertStart[r]; v < bld.vertStart[r + 1]; v++) {
+      const [x, z] = [bld.xz[2 * v], bld.xz[2 * v + 1]];
+      if (x < box[0]) box[0] = x;
+      if (z < box[1]) box[1] = z;
+      if (x > box[2]) box[2] = x;
+      if (z > box[3]) box[3] = z;
     }
-    if (within) return false;
-  }
-  return true;
+    return box;
+  };
+  let near = null;
+  return (x, z) => {
+    if (!near) {
+      near = [];
+      const b = ringBox(own);
+      for (let i = 0; i < bld.count; i++) {
+        if (i === own) continue;
+        const c = ringBox(i);
+        if (c[0] < b[2] + 12 && c[2] > b[0] - 12 && c[1] < b[3] + 12 && c[3] > b[1] - 12) near.push(ringsOf(bld, i).rings[0]);
+      }
+    }
+    if (near.some((ring) => inside(ring, x, z))) return false;
+    const hit = world.roads.nearestEdge(x, z, { maxDist: 20 });
+    return !(hit && hit.dist < world.roads.edges.width[hit.edge] / 2 + 0.4);
+  };
 }
 
 /** The part of a site that every builder may use. */
-function common(world, frame, rings, party) {
+function* common(world, frame, rings, party) {
   const lights = [];
+  const ground = yield* groundOf(world, frame, rings[0]);
   return {
     frame, rings, party, base: frame.y, lights,
     door: null,
-    /** The way in is in the middle of this edge: a point `out` metres before it, open to who walks up. */
-    enter(e, out = 1.6) {
-      const [x, z] = on(e, e.l / 2, out);
+    /** The way in is `at` metres along this edge (default: its middle): a point `out` metres before it, open to who walks up. */
+    enter(e, out = 1.6, at = e.l / 2) {
+      const [x, z] = on(e, at, out);
       this.door = { x, z, turn: Math.atan2(e.nx, -e.nz) };
     },
-    ground: groundOf(world, frame, rings[0]),
+    ground,
     world: (x, z) => world.heightAt(x, z) - frame.y,
     landmark(id) {
       const i = world.places.landmarks.index.get(id);
@@ -118,10 +149,10 @@ function common(world, frame, rings, party) {
 }
 
 /**
- * Builder and site of an item of `itemsOf`.
- * @returns {{ build: GeneratorFunction, site: object, source: string }}
+ * Builder and site of an item of `itemsOf`, in steps for a job: the ground under a large house is a few hundred samples.
+ * @returns {Generator<void, { build: GeneratorFunction, site: object, source: string }>}
  */
-export function siteOf(world, data, item) {
+export function* siteSteps(world, data, item) {
   const { bld, props } = data;
   if (item.kind === 'extra') {
     const x = EXTRAS.find((e) => e.id === item.id);
@@ -129,7 +160,7 @@ export function siteOf(world, data, item) {
     const frame = { x: at.x, y: 0, z: at.z, heading: (x.front * Math.PI) / 180 };
     const h = x.size / 2;
     const ring = [[-h, -h], [-h, h], [h, h], [h, -h]];
-    return { build: x.build, source: 'dedicated', site: { ...common(world, frame, [ring], [[0, 0, 0, 0]]), w: x.size, d: x.size, H: 8, floors: 0, palette: '', seed: 1, tables: [] } };
+    return { build: x.build, source: 'dedicated', site: { ...(yield* common(world, frame, [ring], [[0, 0, 0, 0]])), w: x.size, d: x.size, H: 8, floors: 0, palette: '', seed: 1, tables: [] } };
   }
   if (item.kind === 'boat') {
     const { build } = VENUES[item.id] && VENUES[item.id].floats ? VENUES[item.id] : VENUES['venue.nigel_boat'];
@@ -139,19 +170,24 @@ export function siteOf(world, data, item) {
   const { rings, party } = ringsOf(bld, item.i);
   const venue = item.kind === 'venue';
   const centre = fitFrame(rings[0]);
+  const anchor = venue ? world.anchor(item.id) : null;
   let heading;
-  if (venue) heading = world.anchor(item.id).heading;
+  if (venue) heading = anchor.heading;
   else {
     const f = frontOf(item.id);
     heading = typeof f === 'number' ? f : towardsStreet(world, centre.x, centre.z, f === 'circuit');
   }
+  yield;
   const fit = fitFrame(rings[0], heading);
-  const frame = { x: fit.x, y: bld.base[item.i], z: fit.z, heading: fit.heading };
+  // A venue stands in the frame of its anchor, to the centimetre: half a degree is a quarter of a metre at the gate of a long plot.
+  const { x, z, heading: turn } = anchor || fit;
+  const frame = { x, y: bld.base[item.i], z, heading: turn };
   const local = rings.map((r) => r.map((p) => toLocal(frame, p[0], p[1])));
   const { classes } = world;
+  const open = freeAt(world, bld, item.i);
   const site = {
-    ...common(world, frame, local, party), w: fit.w, d: fit.d, H: bld.eave[item.i] - bld.base[item.i],
-    free: (x, z) => freeAt(world, bld, item.i, ...toWorld(frame, x, z)), floors: bld.floors[item.i], palette: classes.palette[bld.palette[item.i]].name,
+    ...(yield* common(world, frame, local, party)), w: fit.w, d: fit.d, H: bld.eave[item.i] - bld.base[item.i],
+    free: (x, z) => open(...toWorld(frame, x, z)), floors: bld.floors[item.i], palette: classes.palette[bld.palette[item.i]].name,
     seed: hash32(Math.round(rings[0][0][0] * 10), Math.round(rings[0][0][1] * 10)) % 251, tables: [],
   };
   if (venue) {
@@ -165,6 +201,15 @@ export function siteOf(world, data, item) {
   }
   const kind = classes.landmarkKind[world.places.landmarks.kind[bld.ref[item.i]]].name;
   return { ...landmarkBuilder(item.id, kind), site };
+}
+
+/** The same at once, for whoever is not in a hurry. */
+export function siteOf(world, data, item) {
+  const steps = siteSteps(world, data, item);
+  for (;;) {
+    const { value, done } = steps.next();
+    if (done) return value;
+  }
 }
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -198,6 +243,42 @@ export function venueOf(world, id) {
     id, position: { x: a.x, y: a.y, z: a.z }, heading: a.heading, bounds: boundsOf(corners, ground, ground + h),
     entrance: { ...(points.door || points.entrance || points.gangway || points.counter) }, points, exact: true,
   };
+}
+
+/** The solid things in the yard of a venue as boxes in the world: `{ x, y (middle), z, w, h, d, heading }`; empty where there are none. */
+export function solidsOf(world, id) {
+  const [a, boxes] = [world.anchor(id), solidsAt(id)];
+  if (!a || !boxes) return [];
+  const frame = { x: a.x, y: a.y, z: a.z, heading: a.heading };
+  return boxes((x, z) => world.heightAt(...toWorld(frame, x, z))).map(({ x, y, z, w, h, d, turn }) => {
+    const [wx, wz] = toWorld(frame, x, z);
+    return { x: wx, y: y + h / 2, z: wz, w, h, d, heading: wrap(a.heading + turn) };
+  });
+}
+
+/** Space that a berthed boat of the data takes, `[beam, length]` in metres (`BOAT` of the pipeline), and what must stay clear between two hulls. */
+const BERTHED = [3, 8.5];
+const FENDER = 0.3;
+
+/** Would an ordinary boat of the data lie across the hull of a venue's own boat? `heading` in radians. */
+export function crossesBerth(world, x, z, heading) {
+  for (const [id, row] of Object.entries(VENUES)) {
+    const a = row.floats ? world.anchor(id) : null;
+    if (!a) continue;
+    const { size, centre } = row.spec;
+    const c = toWorld(a, centre[0], -centre[1]);
+    const d = [c[0] - x, c[1] - z];
+    if (Math.hypot(...d) > (size[0] + BERTHED[1]) / 2 + 2) continue;
+    // Two rectangles are apart when they are along the side of one of them: `[heading, half width, half length]`.
+    const rects = [[a.heading, size[0] / 2 + FENDER, size[1] / 2 + FENDER], [heading, BERTHED[0] / 2, BERTHED[1] / 2]];
+    const apart = rects.some(([h]) => [h, h + Math.PI / 2].some((g) => {
+      const u = [Math.cos(g), Math.sin(g)];
+      const reach = rects.reduce((sum, [b, w, l]) => sum + w * Math.abs(u[0] * Math.cos(b) + u[1] * Math.sin(b)) + l * Math.abs(-u[0] * Math.sin(b) + u[1] * Math.cos(b)), 0);
+      return Math.abs(d[0] * u[0] + d[1] * u[1]) >= reach;
+    }));
+    if (!apart) return true;
+  }
+  return false;
 }
 
 /** Box and entrance of one landmark record in the world, after its model is built (the builder says where the door is; without one, the middle of the front). */

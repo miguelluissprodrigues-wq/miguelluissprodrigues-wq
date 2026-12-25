@@ -10,7 +10,7 @@ import { hyp } from './track.js';
 
 const EVERY = 0.35;                    // s between two looks round
 const BODY_REACH = 75;                 // m
-const HAND = 7;                        // m: somebody on foot can get in
+const HAND = 5;                        // m: somebody on foot can get in, or climb on; a second before he is there. To make one costs a phone several ms
 const CALM = 26;                       // m from everybody, after which an untouched one goes back to the batch
 const LAG = 10;                        // more than the tier draws may stay for a while, until nobody looks
 const up = new Vector3();
@@ -290,15 +290,16 @@ export class Parking {
     }
   }
 
-  /** Boxes of the parked vehicles there are within r metres, into `out`. */
-  boxes(x, z, r, out) {
+  /** Boxes of the parked vehicles there are within r metres, into `out` from entry `n` on. @returns {number} how many are in there now */
+  boxes(x, z, r, out, n) {
     for (const p of this.order) {
       if (!p.full || !(p.item || p.vehicle)) continue;
       const { slot } = p;
       if (Math.abs(slot.x - x) > r || Math.abs(slot.z - z) > r || hyp(slot.x - x, slot.z - z) > r) continue;
       const { dims } = specOf(p.type);
-      out.push({ x: slot.x, z: slot.z, heading: slot.heading, vx: 0, vz: 0, hl: dims.length / 2, hw: dims.width / 2, agent: null, person: false });
+      fill(out, n++, slot.x, slot.z, slot.heading, 0, 0, dims.length / 2, dims.width / 2, null, false);
     }
+    return n;
   }
 
   /** Empty the slots inside a circle. @returns {number} */
@@ -328,6 +329,12 @@ export class Parking {
 }
 
 const LEAN = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 0.17);
+
+/** Entry `i` of a list of boxes, made when it is not there yet. */
+export function fill(out, i, x, z, heading, vx, vz, hl, hw, agent, person, vehicle = null) {
+  const o = out[i] ??= { x: -0, z: -0, heading: -0, vx: -0, vz: -0, hl: -0, hw: -0, agent: null, person: false, vehicle: null };
+  o.x = x; o.z = z; o.heading = heading; o.vx = vx; o.vz = vz; o.hl = hl; o.hw = hw; o.agent = agent; o.person = person; o.vehicle = vehicle;
+}
 
 /** Rotation whose −Z is `a`, +X is `s`, +Y is `u`. */
 export function basis(s, u, a, out) {

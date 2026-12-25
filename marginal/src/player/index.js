@@ -46,6 +46,7 @@ const KEEP = 90;                            // m: a vehicle he has left is part 
 const at = { x: 0, y: 0, z: 0 }; const vel = { x: 0, y: 0, z: 0 }; const loc = { x: 0, y: 0, z: 0 }; const foot = { x: 0, y: 0, z: 0 }; const tmp = { x: 0, y: 0, z: 0 };
 const quat = new Quaternion(); const quat2 = { x: 0, y: 0, z: 0, w: 1 };
 const PERSON = 0.58;                        // m between the middles of two people
+const TOUCH = 0.44; const NEARING = 10;     // m, at which they touch; 1/s: m/s towards somebody for every metre that is left until then
 const LOW_ROOF = 1.75;                      // m: over a vehicle no higher than this the camera looks
 /** A number, or an error that names the method. */
 function number(method, value, what = 'amount') { if (!Number.isFinite(value)) throw new TypeError(`player.${method}: ${what} is ${value}`); }
@@ -523,20 +524,30 @@ export default function create(ctx) {
 
   /**
    * People: nobody walks through anybody. The nearer he comes, the less of his way towards them is left to him; round them it stays free, and
-   * who is walked into is not pushed. Not on his way to a door.
+   * who is walked into is not pushed. When he stands he gives way to who comes. Not on his way to a door.
    */
-  function meets() {
+  function meets(h) {
     command.meet = null; const { characters } = ctx.systems; if (!characters?.list || cabin.busy || walker.phase !== 'ground') return;
-    let bx = 0; let bz = 0; let k = 0;
+    let bx = 0; let bz = 0; let least = 1.2; let by = null;
     for (const c of characters.list) {
       const o = c.object3D; if (c === who || o.parent !== characters.root || !o.visible || c.alpha < 0.5 || c.anim?.origin !== 'ground' || c.anim.clip?.spec.lies) continue;
-      const dx = walker.x - o.position.x; const dz = walker.z - o.position.z; if (dx > PERSON || dx < -PERSON || dz > PERSON || dz < -PERSON || Math.abs(o.position.y - walker.y) > 1.2) continue;
-      const d = Math.hypot(dx, dz); if (d >= PERSON) continue;
-      const near = Math.min(1, (PERSON - d) / 0.16); if (near > k) { k = near; bx = d > 0.01 ? dx / d : 1; bz = d > 0.01 ? dz / d : 0; }
+      const dx = walker.x - o.position.x; const dz = walker.z - o.position.z; if (dx > least || dx < -least || dz > least || dz < -least || Math.abs(o.position.y - walker.y) > 1.2) continue;
+      const d = Math.hypot(dx, dz); if (d >= least) continue;
+      least = d; bx = d > 0.01 ? dx / d : 1; bz = d > 0.01 ? dz / d : 0; by = c;
     }
-    if (k > 0) { MEET.x = bx; MEET.z = bz; MEET.k = k; command.meet = MEET; }
+    if (least >= 1.2) return;
+    MEET.x = bx; MEET.z = bz; MEET.most = Math.max(0, least - TOUCH) * NEARING; MEET.back = Math.max(0, TOUCH - least); command.meet = MEET;
+    // He stands and somebody comes: he makes room, no faster than one steps aside.
+    if (!(command.push > 0.05) && walker.v < 0.3 && !down && least < PERSON - 0.08) {
+      const step = Math.min((PERSON - 0.08 - least) * 9, 1.6) * h; let ax = bx; let az = bz;
+      if (by.anim.wantSpeed > 0.2) {                                             // out of the way they go, not along it
+        const f = headingOfQuat(by.object3D.quaternion); const rx = Math.cos(f); const rz = Math.sin(f); const side = bx * rx + bz * rz < 0 ? -1.4 : 1.4;
+        ax += rx * side; az += rz * side; const l = Math.hypot(ax, az); ax /= l; az /= l;
+      }
+      command.pushX += ax * step; command.pushZ += az * step;
+    }
   }
-  const MEET = { x: 0, z: 0, k: 0 };
+  const MEET = { x: 0, z: 0, most: 0, back: 0 };
 
   function runDown(vehicle, closing, v, n, tag = null) {
     hitBy = vehicle; hitAge = 0;
@@ -589,7 +600,7 @@ export default function create(ctx) {
       if (!walker.body) return;
     }
     if (!c) { wishes(); c = command; } else { command.pushX = command.pushZ = 0; }
-    struck(h); meets();
+    struck(h); meets(h);
     if (c !== command) { if (cabin.phase !== 'walk') { c.pushX = c.pushZ = 0; } else { c.pushX = command.pushX * 0.5; c.pushZ = command.pushZ * 0.5; } }
     if (!walker.body) return;
     const { xMin, xMax, zMin, zMax } = world.bounds;
@@ -742,12 +753,15 @@ export default function create(ctx) {
     let d = hit ? hit.distance : distance;
     if (subject.mode === 'foot') {
       const aside = distance < 1;                                                // to the shoulder: there the head of the camera must not go in
-      height = aside ? 1.42 : LOW_ROOF;
-      casts.sight.filter = bulky;
-      const v = physics.raycast(origin, dir, d, VEHICLE, casts.sight);
-      if (v && v.distance > 0) d = Math.min(d, aside ? v.distance : Math.max(v.distance - 0.35, 0.05));
+      if (aside) { height = 1.42; casts.sight.filter = bulky; const v = physics.raycast(origin, dir, d, VEHICLE, casts.sight); if (v && v.distance > 0) d = Math.min(d, v.distance); }
     }
     return d;
+  }
+  /** m until a high standing vehicle is in the way. */
+  function veil(origin, dir, distance) {
+    if (subject.mode !== 'foot') return distance;
+    height = LOW_ROOF; casts.sight.filter = bulky; const v = physics.raycast(origin, dir, distance, physics.GROUPS.VEHICLE, casts.sight);
+    return v && v.distance > 0 ? Math.max(v.distance - 0.35, 0.05) : distance;
   }
   /** Top of a low standing vehicle at a point, with room for the camera; −Infinity where there is none. */
   function roofAt(x, z) {
@@ -790,6 +804,7 @@ export default function create(ctx) {
       } else { s.x = walker.x; s.y = walker.y; s.z = walker.z; }
       s.heading = who && !cabin.inside && cabin.phase !== 'pull' ? headingOfQuat(who.object3D.quaternion) : walker.heading; s.speed = walker.speed; s.lookBack = false;
       s.crouching = crouches(); s.armed = Boolean(armed); s.lying = Boolean(down); s.swimming = walker.phase === 'swim';
+      s.led = cabin.phase === 'walk' && cabin.vehicle.spec.dims.height > LOW_ROOF;
       s.sprinting = walker.speed > 5; s.size = who?.height ?? 1.75;
       s.recentre = input.device === 'touch' ? 1 : input.device === 'gamepad' ? 0.7 : input.pointerLocked ? 0 : 0.8;
     }
@@ -935,7 +950,7 @@ export default function create(ctx) {
       evicted = new Evicted({ ctx, physics, position: where, own: () => who });
       places = new Whereabouts(world, emit);
       rig = new CameraRig({
-        camera: ctx.camera, world, free, thin, roofAt, seaAt, fovFor: (d) => ctx.gfx?.fovFor?.(d) ?? d, tall: () => Boolean(ctx.gfx) && ctx.gfx.height > ctx.gfx.width,
+        camera: ctx.camera, world, free, veil, thin, roofAt, seaAt, fovFor: (d) => ctx.gfx?.fovFor?.(d) ?? d, tall: () => Boolean(ctx.gfx) && ctx.gfx.height > ctx.gfx.width,
       });
       if (saved?.views) { rig.foot = Math.max(0, FOOT_VIEWS.indexOf(saved.views.foot)); rig.vehicle = Math.max(0, VEHICLE_VIEWS.indexOf(saved.views.vehicle)); }
       input.setBase('foot');

@@ -47,7 +47,6 @@ export default function create(ctx) {
   let off = null;
   let ground = null;
   let nextId = 0;
-  let unsynced = false;
   let now = 0;
   let ms = 0;
 
@@ -166,7 +165,7 @@ export default function create(ctx) {
      *   parked?: boolean, seed?: number, dirt?: number, speed?: number, rails?: boolean }} o y defaults to the ground height;
      *   `parked`: asleep, hand brake on, until it is hit or driven; `speed` m/s forward; `rails`: starts
      *   on rails (R10f)
-     * @returns {Vehicle}
+     * @returns {Vehicle} rays find it after the next step of physics; who needs it at once calls `physics.sync()`, which costs as much as a step
      */
     spawn(typeId, o) {
       const spec = specOf(typeId);
@@ -184,7 +183,6 @@ export default function create(ctx) {
       list.push(vehicle);
       if (o.rails) vehicle.setRails(true);
       if (o.speed) vehicle.setSpeed(o.speed);
-      unsynced = true;                                  // one sync before the next tick, for all of them
       ctx.events.emit('vehicle:spawn', { vehicle });
       return vehicle;
     },
@@ -212,10 +210,6 @@ export default function create(ctx) {
 
     fixedUpdate(h) {
       const t0 = performance.now();
-      if (unsynced) {
-        unsynced = false;
-        physics.sync();
-      }
       for (const s of scripts.values()) s.tick(h);
       for (const v of list) v.tick(h);
       ms += (performance.now() - t0 - ms) * 0.05;

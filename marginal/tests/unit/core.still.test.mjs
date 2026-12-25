@@ -60,3 +60,38 @@ test('below a still root nothing is visited until something is added or it is wo
   scene.updateMatrixWorld();
   assert.deepEqual(at(house), [9, 2, 3]);
 });
+
+test('what changes its parent, and a matrix written by hand, are where three would have them', () => {
+  const run = (calmly) => {
+    const scene = new Scene();
+    if (calmly) calmScene(scene);
+    const far = new Group();
+    far.position.x = 100;
+    scene.add(far);
+    const o = new Mesh();
+    o.position.x = 1;
+    scene.add(o);
+    const child = new Mesh();
+    o.add(child);
+    scene.updateMatrixWorld();
+    const seen = [at(child)[0]];
+    far.add(o);
+    scene.updateMatrixWorld();
+    seen.push(at(child)[0]);
+    scene.add(o);
+    scene.updateMatrixWorld();
+    seen.push(at(child)[0]);
+    const hand = new Mesh();
+    hand.matrixAutoUpdate = false;
+    hand.matrix.makeTranslation(4, 0, 0);              // before it is added
+    scene.add(hand);
+    scene.updateMatrixWorld();
+    seen.push(at(hand)[0]);
+    hand.matrix.makeTranslation(9, 0, 0);
+    scene.updateMatrixWorld();
+    seen.push(at(hand)[0]);
+    return seen;
+  };
+  assert.deepEqual(run(false), [1, 101, 1, 4, 9]);
+  assert.deepEqual(run(true), run(false));
+});

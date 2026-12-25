@@ -21,8 +21,9 @@ const picture = (id) => {
 const WAVES = '<svg class="waves" viewBox="0 0 90 40" aria-hidden="true"><path d="M0 6q9-6 18 0t18 0 18 0 18 0 18 0M0 15q9-6 18 0t18 0 18 0 18 0 18 0M0 24q9-6 18 0t18 0 18 0 18 0 18 0M0 33q9-6 18 0t18 0 18 0 18 0 18 0" fill="none" stroke="#1B1B1D" stroke-width="1.6" opacity=".55"/></svg>';
 
 /** Day of the game as a postmark writes it: the story begins on 22 June. */
-export function postmark(day = 1) {
-  const d = new Date(Date.UTC(2001, 5, 21 + Math.floor(day)));
+export function postmark(day = 1, era = null) {
+  // Before today the calendar of `era` says which day it is.
+  const d = era?.written() ? new Date(Date.UTC(era.year, era.month - 1, era.day)) : new Date(Date.UTC(2001, 5, 21 + Math.floor(day)));
   return `${d.getUTCDate()}·${['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][d.getUTCMonth()]}`;
 }
 
@@ -100,7 +101,7 @@ export class Papers {
     el('div', 'mark', right).innerHTML = WAVES;
     const seal = el('div', 'seal', right);
     el('b', '', seal).textContent = o.place || '';
-    el('span', '', seal).textContent = postmark(o.day ?? time.day);
+    el('span', '', seal).textContent = postmark(o.day ?? time.day, o.day === undefined ? this.ctx.era : null);
     el('div', 'selo', right).innerHTML = stamp(CARDS.some((c) => c.id === o.picture) ? o.picture : 'quintela');
     el('strong', 'ink', right).textContent = t(o.failed ? 'ui.postal.returned' : 'ui.postal.done');
     const list = el('ul', '', right);

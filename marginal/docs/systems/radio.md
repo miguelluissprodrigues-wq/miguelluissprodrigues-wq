@@ -35,7 +35,7 @@ melody, no voice, no real name. Runs on `audio` (bus `music`); without it, or wh
 
 ## Behaviour
 
-- Heard while somebody sits in `player.vehicle` (without `player`: `freedrive.car`) that is not wrecked, in play and not paused. On foot, in a pause, in the title: silent. The first station of a new game is Hora Laranja.
+- Heard while somebody sits in `player.vehicle` (without `player`: `freedrive.car`) that is not wrecked, in play and not paused. On foot, in a pause, in the title: silent. The first station of a new game is Contramaré FM.
 - A station is joined 3 to 10 s into a piece, at a bar. It goes on while others play: whoever comes back finds the same piece further on, or another one when that is over. A pause stops this clock.
 - Twelve pieces a station, always in the same order, begun at a random one: a piece returns after eleven others. Between two pieces an ident of about 3 s, a little melody of the station's own.
 - A burst of static covers the change of station, about 0.3 s. The first time a station needs a moment while its notes are rendered (see Known limits); for the station that is set this happens while the game loads (`Transmitter.warm`, rank `LATER` of the workshop of `audio`, moved up to `NOW` when somebody listens first).
@@ -55,7 +55,7 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 
 | station | tempo | modes | played by |
 |---|---|---|---|
-| Hora Laranja | 97–117 | minor, dorian, major | saw arpeggio with echo, gated snare, synth bass, two-sided pad that gives way to the kick, saw lead, bell, electric piano |
+| Contramaré FM | 97–117 | minor, dorian, major | saw arpeggio with echo, gated snare, synth bass, two-sided pad that gives way to the kick, saw lead, bell, electric piano |
 | Fado Elétrico | 76–94 | harmonic and natural minor, middle in major | twelve-string (pairs of wires) with grace notes and repeated notes, nylon guitar, sub bass, rim, shaker, strings |
 | Baía Lounge | 62–74, two bossa bars in one | major, dorian; sevenths, ninths | nylon guitar, vibraphone, piano solo, plucked bass, brushes, cross-stick |
 | Linha Noite | 120–125 house, 127–133 techno | dorian, minor, phrygian | kick on four with a knock above it, rolling bass with overtones of its own (both for small speakers), chord stabs with echo, a riff, a resonant sixteenth line, noise that climbs |
@@ -103,7 +103,7 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 | classicadacosta 1 high | -16.1 | -16.5 | 0.63 | 5 % | 30 % | 63 % | 2 % | 107, 107.0 | 19 |
 | classicadacosta 0 low | -18.9 | -19.5 | 0.61 | 7 % | 37 % | 54 % | 2 % | 75, 149.8 | 14 |
 
-- "On a phone": the same figure over a steep high-pass at 250 Hz, a rough model of a phone's own speaker. `trim` is a compromise between the two: means of the two pieces on high are 0.9 dB apart in full (−16.0 to −16.9) and 1.8 dB on a phone (−17.3 to −19.1). 24 s from the refrain of all 72 pieces (`--all`), means: full −16.0 to −16.8; phone: Clássica da Costa −16.7, Baía Lounge −17.1, Fado Elétrico −17.7, Hora Laranja and Onda Atlântica −18.2, Linha Noite −18.9, so 2.3 dB apart there (3.5 before).
+- "On a phone": the same figure over a steep high-pass at 250 Hz, a rough model of a phone's own speaker. `trim` is a compromise between the two: means of the two pieces on high are 0.9 dB apart in full (−16.0 to −16.9) and 1.8 dB on a phone (−17.3 to −19.1). 24 s from the refrain of all 72 pieces (`--all`), means: full −16.0 to −16.8; phone: Clássica da Costa −16.7, Baía Lounge −17.1, Fado Elétrico −17.7, Contramaré FM and Onda Atlântica −18.2, Linha Noite −18.9, so 2.3 dB apart there (3.5 before).
 - Idents, LUFS: marginal98 -18.7, fadoeletrico -18.2, baialounge -18.3, linhanoite -17.3, ondaatlantica -18.9, classicadacosta -18.7.
 - Held tune notes a semitone or a minor ninth from a chord note under them: Baía Lounge 0.2 % (16 % before its chords made room for the tune), the others up to 5 %.
 - A multiple of 2 in the tempo is the eighth or, in Baía Lounge, the beat of the bossa; the search prefers a beat near 110 as listeners do.
@@ -117,7 +117,7 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 
 | station | what the analysis shows is right | most likely to sound mechanical or wrong | tune first |
 |---|---|---|---|
-| Hora Laranja | tempo exact, bass, chords and lead at similar levels, the pad gives way to the kick | the lead: every note has the same attack and vibrato, no slides; the gated snare may be harsh | `lead` attack and vibrato, `snare` level |
+| Contramaré FM | tempo exact, bass, chords and lead at similar levels, the pad gives way to the kick | the lead: every note has the same attack and vibrato, no slides; the gated snare may be harsh | `lead` attack and vibrato, `snare` level |
 | Fado Elétrico | twelve-string in tune and in front, figures and grace notes, turn to major | repeated notes and grace notes are on a strict grid, a player would push and pull; a burst of noise as pluck is thin; one take for each pitch | rubato of the tune, softer pluck |
 | Baía Lounge | syncopation of guitar and rim, sevenths and ninths led by small steps | brushes are single hisses, not a stir; the piano solo is runs of scale without phrasing; guitar chords all alike | `brush`, fewer notes in the solo |
 | Linha Noite | kick in front, long build, riff that stays | the riff may bore or grate, being chosen by a rule; the resonant line on small speakers | riff cells, `acid` `q` and level |
@@ -134,7 +134,7 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 - `audio`: `context`, `bus('music')`, event `audio:start`. Nodes are counted by an own `Nodes`, so they are not in `audio.stats()`.
 - `ui`: show `radio:track` and `radio:station` (or `current()`), offer `next`, `prev` and the stations, then `showPlate(false)`.
 - The actions are called `radioNext` and `radioPrev` in core, not `nextStation`, `prevStation`.
-- **The name of the first station.** GAME_DESIGN C7 calls it after the coast road and a number; a real local station of the same town has nearly that name and frequency, and C7 itself forbids real names. The game says **Hora Laranja**, for its hour before sunset; the id `marginal98` stays, for saves. A web search found no station, act or programme of that name. The owner has not confirmed it, and C7 still has the old one.
+- **The name of the first station** is **Contramaré FM** (GAME_DESIGN C7, `docs/STORY.md` 7.5), with no number on the dial, shown or spoken: a real local station of this town is called almost what C7 first said. The id `marginal98` stays, for saves.
 - `STATION_NAMES` in `src/content/names.js` and the table in GAME_DESIGN 5 still list the four stations of the first design; the names of C7 are in `styles/*.js`.
 
 ## Tests

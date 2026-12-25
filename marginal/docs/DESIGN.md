@@ -2067,6 +2067,7 @@ is the init and update order (4.2).
 | `map` | `src/ui/map/index.js` | 4a | the full map screen (chart style), legend, waypoint placing |
 | `phone` | `src/ui/phone/index.js` | 4b | in-game phone |
 | `radio` | `src/audio/radio/index.js` | 4b | generative music stations |
+| `voice` | `src/audio/voice/index.js` | 4b | spoken dialogue: the hosting page's speech, the browser's own, or writing only (GAME_DESIGN C13) |
 
 Ownership rules that cross systems:
 

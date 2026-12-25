@@ -18,13 +18,16 @@ import { INTERFACE } from './interface.js';
 import { NATURE } from './nature.js';
 import { ROAD } from './road.js';
 import { TOWN } from './town.js';
-import { IDLE, NOW, SOON } from '../workshop.js';
+import { BEGINNING, IDLE, NOW, SOON } from '../workshop.js';
 
 export const SOUNDS = { ...ROAD, ...TOWN, ...NATURE, ...INTERFACE };
 
-/** Made at once after the start, in this order: he begins on foot, then takes a car. What is dear and heard only in some places (a café, the shore) is not here. */
-export const FIRST = ['ui.confirm', 'ui.move', 'ui.back', 'step.hard', 'step.stone', 'door.open', 'door.close', 'starter', 'horn.car', 'gear', 'thump', 'pop', 'clatter', 'impact.light', 'impact.metal',
-  'roll.asphalt', 'wind.car', 'surf', 'hum', 'wind', 'skid.hard', 'impact.heavy', 'roll.cobble', 'ui.postcard', 'gull', 'scrape'];
+/** What nobody may miss in the first minute: his steps, the door, the starter, the horn, the tyres, the buttons of the menu. Ready before the loading screen goes. */
+export const BEGIN = ['step.hard', 'step.stone', 'door.open', 'door.close', 'starter', 'horn.car', 'roll.asphalt', 'skid.hard', 'ui.confirm', 'ui.move', 'ui.back'];
+
+/** Made after those, in this order. What is dear and heard only in some places (a café, the shore) is not here. */
+export const FIRST = [...BEGIN, 'gear', 'thump', 'pop', 'clatter', 'impact.light', 'impact.metal',
+  'wind.car', 'surf', 'hum', 'wind', 'impact.heavy', 'roll.cobble', 'ui.postcard', 'gull', 'scrape'];
 
 /**
  * Made after those, when there is time: the alarm, which has to go off at once, all other single sounds, and the dear beds of shore and cafés, which come sooner where the place
@@ -33,7 +36,7 @@ export const FIRST = ['ui.confirm', 'ui.move', 'ui.back', 'step.hard', 'step.sto
 export const NEXT = ['alarm', ...Object.keys(SOUNDS).filter((n) => !SOUNDS[n].loop && !FIRST.includes(n)), 'lap', 'murmur'];
 
 /** What is wanted from the start: `[name, rank]`. */
-export const STOCK = [...FIRST.map((n) => [n, SOON]), ...NEXT.map((n) => [n, IDLE])];
+export const STOCK = [...BEGIN.map((n) => [n, BEGINNING]), ...FIRST.slice(BEGIN.length).map((n) => [n, SOON]), ...NEXT.map((n) => [n, IDLE])];
 
 /** Channels of one take, in slices. */
 export function render(name, variant = 0) {

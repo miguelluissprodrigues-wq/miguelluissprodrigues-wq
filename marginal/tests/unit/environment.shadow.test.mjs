@@ -169,6 +169,9 @@ test('what a pixel pays for light: four comparisons a cascade, two cascades at m
   assert.equal(filter.split('texture( shadowMap').length - 1, 4);
   const choice = pars.slice(pars.indexOf('float getSunShadow('), pars.indexOf('#if NUM_POINT_LIGHT_SHADOWS > 0', pars.indexOf('float getSunShadow(')));
   assert.equal(choice.split('gfxSoftShadow(').length - 1, 1);
+  const fair = pars.slice(pars.indexOf('float gfxFairShadow('), pars.indexOf('float gfxSoftShadow('));
+  assert.equal(fair.split('texture( shadowMap').length - 1, 2, 'Medium');
+  assert.ok(choice.includes('uGfxPlain > 0.5 ? gfxFairShadow('));
   assert.ok(choice.includes('if ( rest < 1.0 ) share = 1.0;'), 'the second cascade is the last');
   assert.ok(ShaderChunk.lights_fragment_maps.includes('if ( material.roughness > 0.8 ) iblRadiance = iblIrradiance'));
   assert.deepEqual(['medium', 'high', 'ultra'].map((t) => SHADOWS[t].soft), [1, 3, 3]);

@@ -78,7 +78,8 @@ walker.body.setNextKinematicRotation(physics.headingQuat(heading));
 - `body.<terrain|static|kerb|vehicle|character|prop|sensor>` = `{ collision, solver }`, packed words
   of R6. `createBody` and `setupBody` apply them for you. `sensor` is not in R6: member SENSOR,
   filter VEHICLE | CHARACTER;
-- `mask.<wheel|ground|sight|character|all>`, packed query masks of R6.
+- `mask.<wheel|ground|sight|character|things|all>`, packed query masks of R6; `things` is `character` without the terrain. `body.walker`: groups of a kinematic character
+  (`setupBody` gives them): no pairs with terrain, kerbs and static things, which Rapier would look after in every step without ever using them. Rays and `contact:start` with vehicles and props are as before.
 
 A `mask` argument is a packed word or plain bits (`GROUPS.TERRAIN | GROUPS.STATIC`); omitted = all.
 Kinematic–kinematic and kinematic–fixed pairs are ignored by Rapier unless asked for. We ask for
@@ -91,11 +92,12 @@ They see the world as of the last `step()` or `sync()`.
 | call | result |
 |---|---|
 | `raycast(origin, dir, maxDist, mask?, opts?)` | hit or null |
+| `wheelRay(origin, dir, maxDist, { exclude?, out })` | the ground under a wheel: as `raycast` with `mask.wheel`, for a unit `dir` that points roughly down and an `out` with all its fields. The terrain comes from `world.heightAt`, only what stands on it is asked of Rapier: about a third cheaper |
 | `shapeCast(shape, pos, rot \| null, dir, maxDist, mask?, opts?)` | hit or null; `distance` = travel of the shape |
 | `groundAt(x, z, fromY = heightAt + 2.5)` | y of terrain, pavement, deck or roof below `fromY` |
 | `sync()` | makes new and moved bodies and colliders visible now, no time passes |
 | `isBuilt(tile, q)` | boolean, synchronous, no allocation: the static colliders of that quadrant of an active tile exist **and** queries see them (a step or `sync` has run since) |
-| `ensureAround(x, z, r)` | `Promise<boolean>`, resolved when colliders within r exist and `sync()` has run (always, also when nothing new was built) |
+| `ensureAround(x, z, r)` | `Promise<boolean>`, resolved when colliders within r exist and `sync()` has run (always, also when nothing new was built). It asks for the quadrants at once and needs no frame of the loop: `game.teleport` ends in test mode on every tier |
 
 - Hit: `{ collider, tag, distance, point, normal }`. `dir` may have any length; distances are metres.
   `normal` is that of the surface hit. `tag` is never null.
@@ -184,6 +186,10 @@ The bus is new after a re-initialisation; subscribe in `init`. Handlers run afte
   the next kinematic translation. Kerbs and steps to 0.35 m, slopes to 45°. `grounded` is false on
   ground steeper than 50°, so accumulated gravity slides the character down. 70 µs per call (Node):
   the player and at most 8 others.
+  The terrain is not asked of Rapier where it is flatter than 43°: its height is known, so it is put under his feet here (1 cm of air, plus what his round foot stands
+  off a slope) and the controller sees kerbs, decks, walls, vehicles and props only. A move costs 13 µs instead of 64 in Node, and nobody can stop at a seam of the ground or fall
+  through it. On steeper ground Rapier does all of it as before. Who stands goes down with the ground by up to 0.3 m, from a step only when nothing holds him. A move never goes
+  against the direction asked for (the controller backs off from a wall by its gap of 2 cm; that is dropped).
 - The capsule rides 2 cm above the ground (controller offset).
 - Other pedestrians: `body.setNextKinematicTranslation` along `world.paths`.
 - Vehicle against character: `contact:start` only, no push and no `impact`.

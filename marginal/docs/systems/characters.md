@@ -253,7 +253,7 @@ are laid on top afterwards. Mid and far figures share one
 geometry and read bones, colours, garment lengths and two wounds from a float texture with one row per person.
 
 **The player's feet and joints** (`footwork.js`, for a `hero` near or middle, while he stands in `characters.root`). The ball of a foot that is down keeps its place in the world until the clip lifts it; what it differs by then dies away on a spring while it is in the air. A
-foot that goes over the ground without being held is lifted 1 to 5 cm. Standing with a foot more than 4.5 cm or 0.4 rad off, he takes a step with it (0.26 s, one after the other). When a clip begins or ends the legs go on from where they were seen last, also into a seat. His tracks are read through four
+foot that goes over the ground without being held is lifted 1 to 5 cm, one that the clip has left more than 24 cm behind takes a step after it, and while a foot turns on its ball the heel is off the ground. Standing with a foot more than 4.5 cm or 0.4 rad off, he takes a step with it (0.26 s, one after the other). When a clip begins or ends the legs go on from where they were seen last, also into a seat. His tracks are read through four
 frames (`sampleFine`), so that joints do not change speed 30 times a second. A pose that a clip has changed after `update` is made again in `preRender`: place and pose belong to the same frame. Standing he breathes, his fingers move and every nine seconds he looks round (`_alive`).
 
 ## Events, commands, state

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { VEHICLES } from '../../src/content/vehicles.js';
 import { BOUNDS } from '../../src/vehicles/visual/bounds.js';
 import { Followed, followRange, followScore } from '../../src/vehicles/visual/followed.js';
+import { Glare } from '../../src/vehicles/visual/library.js';
 
 const REACH = 2.2;                                            // the knob of the High tier
 const chase = (id, far = 1) => (2.6 + 1.2 * VEHICLES[id].dims.length) * far;   // `framing` of the game
@@ -108,4 +109,11 @@ test('a vehicle marked as followed has it at once', () => {
   assert.equal(f.owner, near);
   for (let n = 30; n < 32; n++) { f.ask(near, 3, 3, 16, n, n / 60); f.ask(mine, -1, 9, 16, n, n / 60); }
   assert.equal(f.owner, mine);
+});
+
+test('the head lamps near the camera share what the eye takes; the driven car keeps its own', () => {
+  const g = new Glare(); const time = { frame: 0, now: 1 }; let out = [];
+  const frame = (others, driven) => { time.frame++; time.now += 1 / 60; out = []; if (driven) assert.equal(g.ask(240, true, time), 240); for (let i = 0; i < others; i++) out.push(g.ask(240, false, time)); return out.reduce((a, b) => a + b, 0); };
+  for (let i = 0; i < 300; i++) frame(4, true); assert.ok(frame(4, true) <= 101, `${out}`); const before = out[0]; const more = frame(5, true); assert.ok(Math.abs(out[0] - before) < 4, 'no lamp jumps when another comes'); assert.ok(more < 130);
+  for (let i = 0; i < 300; i++) frame(4, false); assert.ok(frame(4, false) <= 281 && out[0] > 60); for (let i = 0; i < 300; i++) frame(1, false); assert.equal(Math.round(frame(1, false)), 240, 'one alone has all of it');
 });

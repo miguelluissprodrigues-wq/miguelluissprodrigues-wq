@@ -10,6 +10,8 @@ import { edge } from './shape.js';
 
 const STRIDE = { position: 3, normal: 4, aUv: 2, aLook: 4, aTint: 4 };
 const UP = [0, 1, 0];
+const LIMIT = 32767;                                // of `aUv`, in centimetres
+const WRAP = 300;                                   // metres of outline after which u starts again at 0
 
 export class Kit {
   /** @param {{ x, y, z, heading }} frame @param {{ detail?: number }} [o] detail: 2 full, 1 near on small tiers, 0 LOD1 */
@@ -27,6 +29,8 @@ export class Kit {
     this.shadow = [];                               // indices into the same vertices
     this.cast = true;
     this.lamps = [];                                // { x, y, z, color, size, strength } world: glow sprites
+    this.doors = [];                                // { x, y, z, w, h } world: foot and size of every doorway and window with a frame, for tests
+    this.clamped = 0;                               // vertices whose u or v did not fit: 0 in a sound model
     this._set(frame);
   }
 
@@ -74,8 +78,10 @@ export class Kit {
     this.normal[4 * i] = Math.round((n[0] * c - n[2] * s) * 127);
     this.normal[4 * i + 1] = Math.round(n[1] * 127);
     this.normal[4 * i + 2] = Math.round((n[0] * s + n[2] * c) * 127);
-    this.aUv[2 * i] = Math.max(-32768, Math.min(32767, Math.round(u * 100)));
-    this.aUv[2 * i + 1] = Math.max(-32768, Math.min(32767, Math.round(v * 100)));
+    const [cu, cv] = [Math.round(u * 100), Math.round(v * 100)];
+    if (Math.abs(cu) > LIMIT || Math.abs(cv) > LIMIT) this.clamped++;
+    this.aUv[2 * i] = Math.max(-LIMIT, Math.min(LIMIT, cu));
+    this.aUv[2 * i + 1] = Math.max(-LIMIT, Math.min(LIMIT, cv));
     for (let k = 0; k < 4; k++) {
       this.aLook[4 * i + k] = look.code[k];
       this.aTint[4 * i + k] = look.color[k];
@@ -180,6 +186,7 @@ export class Kit {
         const b = top[(k + 1) % n];
         const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
         if (l < 1e-3) continue;
+        if (u + l > WRAP) u = 0;                     // starts at a corner, where nobody sees it
         this.face(look, [[p[0], y0, p[1]], [q[0], y0, q[1]], [b[0], y1, b[1]], [a[0], y1, a[1]]], [[u, y0], [u + l, y0], [u + l, y1], [u, y1]]);
         u += l;
       }
@@ -308,7 +315,7 @@ export class Kit {
       if (p[i] < box[k]) box[k] = p[i];
       if (p[i] > box[k + 3]) box[k + 3] = p[i];
     }
-    return { vertices: n, attributes, index: Uint32Array.from(this.index), shadow: Uint32Array.from(this.shadow), box, lamps: this.lamps, triangles: this.index.length / 3 };
+    return { vertices: n, clamped: this.clamped, attributes, index: Uint32Array.from(this.index), shadow: Uint32Array.from(this.shadow), box, lamps: this.lamps, triangles: this.index.length / 3 };
   }
 }
 

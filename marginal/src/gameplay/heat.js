@@ -246,10 +246,10 @@ export default function create(ctx) {
     /** Blue light behind the camera. @param {number} strength 0…1 @param {number} side −1…1 */
     glow(strength, side) { hud?.glow(strength, side); },
 
-    /** One line for the player. @param {string|null} speaker i18n key @param {string} key @param {number} [seconds] */
-    say(speaker, key, seconds = 3) {
+    /** One line for the player. @param {string|null} speaker i18n key @param {string} key @param {number} [seconds] @param {object} [vars] of the line */
+    say(speaker, key, seconds = 3, vars) {
       const { ui } = systems;
-      if (ui?.subtitle) ui.subtitle(speaker, key, seconds); else hud?.line(speaker && ctx.t(speaker), ctx.t(key), seconds);
+      if (ui?.subtitle) ui.subtitle(speaker, key, seconds, vars); else hud?.line(speaker && ctx.t(speaker), ctx.t(key, vars), seconds);
     },
 
     /**
@@ -320,7 +320,7 @@ export default function create(ctx) {
       if (!ctx.time.paused) whyFor = Math.max(0, whyFor - rdt);
       const { level, state } = machine; const { t } = ctx; let line = '';
       if (level && whyFor > 0) { if (whyKey !== why || whyLevel !== level || whyFor > 5.9) { whyKey = why; whyLevel = level; whyLine = t('heat.whyLine', { level, why: t('heat.why.' + why) }); } line = whyLine; }
-      else if (level && state === 'search' && machine.locked === null && !machine.floor) { const rate = HEAT.search[level] / (machine.hidden ? HEAT.hidden : HEAT.inside); const s = Math.max(1, Math.ceil(machine.bar * rate)); if (s !== secs || key !== level) { secs = s; key = level; ends = t(level > 2 ? 'heat.leave' : 'heat.hidden', { s }); } line = ends; } else if (level > 1 && state === 'seen') line = t('heat.seen');
+      else if (level && state === 'search' && machine.locked === null && !machine.floor) { const rate = HEAT.search[level] / (machine.hidden ? HEAT.hidden : HEAT.inside); const s = Math.max(1, Math.ceil(machine.bar * rate)); if (s !== secs || key !== level) { secs = s; key = level; ends = t(level > 2 ? 'heat.leave' : 'heat.hidden', { s }); } line = ends; } else if (level > 1 && state === 'seen') line = t(systems.player?.armed && !own() ? 'heat.drop' : 'heat.seen');
       hud.reason(line); hud.place(rdt, ctx.time.paused || ctx.game.phase === 'title' || Boolean(systems.police?.arresting) || Boolean(ctx.game.cameraOwner === 'missions'));
       if (hud.confirm && ctx.input.pressed('confirm')) hud.confirm();
       if (faded && (fading -= rdt) <= 0) { const f = faded; faded = null; f(); }

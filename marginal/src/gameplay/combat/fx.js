@@ -49,6 +49,7 @@ void main() {
     vPos = at + aWay.xyz * (position.x * 0.5 + 0.5);
   } else {
     float c = cos(turn); float k = sin(turn); mv.xy += vec2(c * position.x - k * position.y, k * position.x + c * position.y) * aAt.w; vPos = at;
+    if (vKind > 1.5) mv.xyz *= 1.0 - min(0.3, 0.35 / max(length(mv.xyz), 0.01));      // clouds a little nearer to the eye, in the same place of the picture: a body that leans into one does not hide it
   }
   gl_Position = projectionMatrix * mv;
 }`,
@@ -117,12 +118,19 @@ void main() {
     if (what === 'glass') for (let i = 0; i < 9; i++) this.bit({ x: p.x, y: p.y, z: p.z, vx: n.x * 2 + R() * 3, vy: 1 + R() * 2, vz: n.z * 2 + R() * 3, size: 0.011 + 0.012 * this._random(), life: 0.5 + 0.3 * this._random(), r: 0.75, g: 0.9, b: 0.92, a: 0.85, kind: CHIP, stretch: 0.012, fall: 9.8 });
   }
 
-  /** What a wound throws: drops that fall, and a mist. `d` the way of the hit, `energy` 0…1. */
+  /**
+   * What a wound throws: a mist out of the front, towards whoever fired, where he sees it, wider than the mark of the sight; another out of the back with the shot; and drops both ways. `d` the way of the hit,
+   * `energy` 0…1. From far off all of it is drawn larger, up to 2.6 times, or a shot across a street shows nothing on a phone.
+   */
   blood(p, d, energy = 0.4) {
-    const R = () => this._random() - 0.5; const n = Math.round(this.tier.drops * (this.sparing ?? 1) * (0.35 + 0.65 * energy)); const v0 = 1.2 + 3.6 * energy;
-    this.bit({ x: p.x, y: p.y, z: p.z, vx: d.x * 1.4, vy: 0.4, vz: d.z * 1.4, size: 0.05 + 0.05 * energy, grow: 0.55 + 0.5 * energy, life: 0.3 + 0.12 * energy, r: 0.26, g: 0.012, b: 0.014, a: 0.62, kind: PUFF, drag: 4 });
-    if (energy > 0.3) this.bit({ x: p.x - d.x * 0.1, y: p.y, z: p.z - d.z * 0.1, vx: -d.x * 0.9, vy: 0.5, vz: -d.z * 0.9, size: 0.04, grow: 0.5, life: 0.24, r: 0.3, g: 0.014, b: 0.016, a: 0.5, kind: PUFF, drag: 4 });
-    for (let i = 0; i < n; i++) { const k = v0 * (0.3 + this._random()); this.bit({ x: p.x, y: p.y, z: p.z, vx: d.x * k + R() * 1.7, vy: d.y * k + 0.9 + R() * 2.2, vz: d.z * k + R() * 1.7, size: 0.007 + 0.011 * this._random(), life: 0.35 + 0.3 * this._random(), r: 0.24, g: 0.008, b: 0.01, a: 0.95, kind: CHIP, stretch: 0.028, fall: 9.8, drag: 0.6 }); }
+    const R = () => this._random() - 0.5; const n = Math.round(this.tier.drops * (this.sparing ?? 1) * (0.45 + 0.55 * energy)); const v0 = 1.2 + 3.6 * energy;
+    const c = this.ctx.camera?.position; const far = c ? Math.min(2.6, Math.max(1, Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) / 4)) : 1;
+    const mist = (way, k, a) => this.bit({ x: p.x + d.x * way * 0.14, y: p.y, z: p.z + d.z * way * 0.14, vx: d.x * way * 1.3, vy: 0.45, vz: d.z * way * 1.3, size: (0.12 + 0.01 * energy) * k * far, grow: (1.05 - 0.05 * energy) * k * far, life: 0.36 + 0.12 * energy, r: 0.32, g: 0.011, b: 0.014, a, kind: PUFF, drag: 4 });
+    mist(1, 1, 0.55); mist(-1, 0.85, 0.75);
+    for (let i = 0; i < n; i++) {
+      const back = i % 3 === 0 ? -0.55 : 1; const k = v0 * (0.3 + this._random()) * back;
+      this.bit({ x: p.x + d.x * back * 0.1, y: p.y, z: p.z + d.z * back * 0.1, vx: d.x * k + R() * 2.8, vy: d.y * k + 0.9 + R() * 2.2, vz: d.z * k + R() * 2.8, size: (0.012 + 0.013 * this._random()) * far, life: 0.42 + 0.3 * this._random(), r: 0.3, g: 0.009, b: 0.011, a: 0.95, kind: CHIP, stretch: 0.03, fall: 9.8, drag: 0.6 });
+    }
   }
 
   /** A hole in what does not move. */

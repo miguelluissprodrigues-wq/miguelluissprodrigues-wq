@@ -49,13 +49,13 @@ const BASE_VEHICLES = {
   hatch_a: {
     class: 'hatch', service: null, base: null, wheels: 4,
     dims: {
-      length: 4.06, width: 1.76, height: 1.47, wheelbase: 2.55, trackF: 1.52, trackR: 1.51,
-      wheelRadius: 0.31, wheelWidth: 0.195, groundClearance: 0.15, overhangF: 0.82, comHeight: 0.54, comZ: -0.26,
+      length: 4.06, width: 1.76, height: 1.47, wheelbase: 2.63, trackF: 1.52, trackR: 1.51,
+      wheelRadius: 0.33, wheelWidth: 0.195, groundClearance: 0.15, overhangF: 0.78, comHeight: 0.54, comZ: -0.26,
     },
     mass: 1160,
     power: 74, torque: 160, redline: 6300,
     drive: 'fwd',
-    gears: [3.55, 1.95, 1.28, 0.96, 0.78], reverse: 3.4, finalDrive: 4.1, topSpeed: 180,
+    gears: [3.55, 1.95, 1.28, 0.96, 0.78], reverse: 3.4, finalDrive: 4.36, topSpeed: 180,
     seats: [
       { x: -0.37, y: 0.53, z: 0.12, door: 'L' }, { x: 0.37, y: 0.53, z: 0.12, door: 'R' },
       { x: -0.38, y: 0.56, z: 0.92, door: 'L' }, { x: 0, y: 0.58, z: 0.92, door: 'R' }, { x: 0.38, y: 0.56, z: 0.92, door: 'R' },
@@ -66,13 +66,13 @@ const BASE_VEHICLES = {
   sedan_a: {
     class: 'sedan', service: null, base: null, wheels: 4,
     dims: {
-      length: 4.68, width: 1.81, height: 1.45, wheelbase: 2.72, trackF: 1.56, trackR: 1.56,
-      wheelRadius: 0.325, wheelWidth: 0.215, groundClearance: 0.14, overhangF: 0.88, comHeight: 0.54, comZ: -0.22,
+      length: 4.68, width: 1.81, height: 1.45, wheelbase: 2.8, trackF: 1.56, trackR: 1.56,
+      wheelRadius: 0.345, wheelWidth: 0.215, groundClearance: 0.14, overhangF: 0.84, comHeight: 0.54, comZ: -0.22,
     },
     mass: 1480,
     power: 125, torque: 340, redline: 4800,
     drive: 'fwd',
-    gears: [3.7, 2.1, 1.4, 1.05, 0.86, 0.74], reverse: 3.5, finalDrive: 3.25, topSpeed: 215,
+    gears: [3.7, 2.1, 1.4, 1.05, 0.86, 0.74], reverse: 3.5, finalDrive: 3.45, topSpeed: 215,
     seats: [
       { x: -0.38, y: 0.5, z: 0.1, door: 'L' }, { x: 0.38, y: 0.5, z: 0.1, door: 'R' },
       { x: -0.4, y: 0.53, z: 0.94, door: 'L' }, { x: 0, y: 0.55, z: 0.94, door: 'R' }, { x: 0.4, y: 0.53, z: 0.94, door: 'R' },
@@ -83,13 +83,13 @@ const BASE_VEHICLES = {
   estate_a: {
     class: 'estate', service: null, base: null, wheels: 4,
     dims: {
-      length: 4.72, width: 1.81, height: 1.48, wheelbase: 2.72, trackF: 1.56, trackR: 1.56,
-      wheelRadius: 0.325, wheelWidth: 0.215, groundClearance: 0.14, overhangF: 0.88, comHeight: 0.56, comZ: -0.16,
+      length: 4.72, width: 1.81, height: 1.48, wheelbase: 2.8, trackF: 1.56, trackR: 1.56,
+      wheelRadius: 0.345, wheelWidth: 0.215, groundClearance: 0.14, overhangF: 0.84, comHeight: 0.56, comZ: -0.16,
     },
     mass: 1560,
     power: 125, torque: 340, redline: 4800,
     drive: 'fwd',
-    gears: [3.7, 2.1, 1.4, 1.05, 0.86, 0.75], reverse: 3.5, finalDrive: 3.3, topSpeed: 210,
+    gears: [3.7, 2.1, 1.4, 1.05, 0.86, 0.75], reverse: 3.5, finalDrive: 3.5, topSpeed: 210,
     seats: [
       { x: -0.38, y: 0.5, z: 0.1, door: 'L' }, { x: 0.38, y: 0.5, z: 0.1, door: 'R' },
       { x: -0.4, y: 0.53, z: 0.94, door: 'L' }, { x: 0, y: 0.55, z: 0.94, door: 'R' }, { x: 0.4, y: 0.53, z: 0.94, door: 'R' },
@@ -100,13 +100,13 @@ const BASE_VEHICLES = {
   suv_a: {
     class: 'suv', service: null, base: null, wheels: 4,
     dims: {
-      length: 4.52, width: 1.87, height: 1.69, wheelbase: 2.67, trackF: 1.6, trackR: 1.6,
-      wheelRadius: 0.36, wheelWidth: 0.235, groundClearance: 0.2, overhangF: 0.9, comHeight: 0.67, comZ: -0.2,
+      length: 4.52, width: 1.87, height: 1.69, wheelbase: 2.71, trackF: 1.6, trackR: 1.6,
+      wheelRadius: 0.385, wheelWidth: 0.235, groundClearance: 0.2, overhangF: 0.88, comHeight: 0.67, comZ: -0.2,
     },
     mass: 1690,
     power: 125, torque: 350, redline: 4800,
     drive: 'awd',
-    gears: [3.9, 2.25, 1.5, 1.12, 0.92, 0.79], reverse: 3.6, finalDrive: 3.7, topSpeed: 195,
+    gears: [3.9, 2.25, 1.5, 1.12, 0.92, 0.79], reverse: 3.6, finalDrive: 3.96, topSpeed: 195,
     seats: [
       { x: -0.39, y: 0.72, z: 0.06, door: 'L' }, { x: 0.39, y: 0.72, z: 0.06, door: 'R' },
       { x: -0.4, y: 0.75, z: 0.88, door: 'L' }, { x: 0, y: 0.77, z: 0.88, door: 'R' }, { x: 0.4, y: 0.75, z: 0.88, door: 'R' },
@@ -117,13 +117,13 @@ const BASE_VEHICLES = {
   coupe_a: {
     class: 'coupe', service: null, base: null, wheels: 4,
     dims: {
-      length: 4.42, width: 1.85, height: 1.31, wheelbase: 2.55, trackF: 1.58, trackR: 1.59,
-      wheelRadius: 0.335, wheelWidth: 0.25, groundClearance: 0.12, overhangF: 0.88, comHeight: 0.47, comZ: -0.06,
+      length: 4.42, width: 1.85, height: 1.31, wheelbase: 2.63, trackF: 1.58, trackR: 1.59,
+      wheelRadius: 0.35, wheelWidth: 0.25, groundClearance: 0.12, overhangF: 0.84, comHeight: 0.47, comZ: -0.06,
     },
     mass: 1430,
     power: 190, torque: 390, redline: 7000,
     drive: 'rwd',
-    gears: [3.6, 2.2, 1.55, 1.2, 0.98, 0.82], reverse: 3.4, finalDrive: 3.9, topSpeed: 250,
+    gears: [3.6, 2.2, 1.55, 1.2, 0.98, 0.82], reverse: 3.4, finalDrive: 4.07, topSpeed: 250,
     seats: [{ x: -0.38, y: 0.42, z: 0.26, door: 'L' }, { x: 0.38, y: 0.42, z: 0.26, door: 'R' }],
     spawnWeight: 1.2, value: 38000,
     colors: [BLACK, BLACK, GREY, GREY, WHITE, WHITE, SILVER, SILVER, 0xA32622, 0x1F4F8C, 0xC4632B, 0xD9AE22],
@@ -132,12 +132,12 @@ const BASE_VEHICLES = {
     class: 'super', service: null, base: null, wheels: 4,
     dims: {
       length: 4.52, width: 1.98, height: 1.14, wheelbase: 2.66, trackF: 1.66, trackR: 1.64,
-      wheelRadius: 0.345, wheelWidth: 0.3, groundClearance: 0.1, overhangF: 1.06, comHeight: 0.41, comZ: 0.2,
+      wheelRadius: 0.355, wheelWidth: 0.3, groundClearance: 0.1, overhangF: 1.06, comHeight: 0.41, comZ: 0.2,
     },
     mass: 1440,
     power: 440, torque: 640, redline: 8500,
     drive: 'awd',
-    gears: [3.4, 2.25, 1.66, 1.3, 1.07, 0.92, 0.8], reverse: 3.0, finalDrive: 3.9, topSpeed: 320,
+    gears: [3.4, 2.25, 1.66, 1.3, 1.07, 0.92, 0.8], reverse: 3.0, finalDrive: 4.01, topSpeed: 320,
     seats: [{ x: -0.37, y: 0.33, z: -0.14, door: 'L' }, { x: 0.37, y: 0.33, z: -0.14, door: 'R' }],
     spawnWeight: 0.15, value: 185000,
     colors: [GREY, GREY, BLACK, BLACK, WHITE, WHITE, SILVER, SILVER, 0xC24A18, 0x0F6F73, 0x5C1F33, 0xD6C32A],

@@ -13,7 +13,7 @@ try { await access(new URL('../../data/manifest.json', import.meta.url)); } catc
 const quality = process.env.HEAT_TIER ?? 'low'; const SECONDS = Number(process.env.HEAT_SECONDS ?? 300);
 const PLACES = [[1911, -475], [2560, -185], [1700, -700], [975, -484], [139, -45], [-49, 215], [-224, -233], [224, -131]];
 
-await run({ task: 'heat.pursuit', page: 'index', world: 'data', quality, manifest: [...new Set([...MANIFEST, 'heat', 'police'])], viewport: { width: 1280, height: 720 } }, async ({ page, game, shot }) => {
+await run({ task: 'heat.pursuit', page: 'index', world: 'data', params: { roam: '1' }, quality, manifest: [...new Set([...MANIFEST, 'heat', 'police'])], viewport: { width: 1280, height: 720 } }, async ({ page, game, shot }) => {
   await page.click('#card-menu li:first-child button');
   await page.waitForSelector('#card', { state: 'hidden' });
   await game.step(20); await game.settle(); await game.setTime(17.5);

@@ -14,7 +14,7 @@ const part = (name) => !only || only.includes(name);
 const systems = [...new Set([...MANIFEST, 'heat', 'police'])];
 const quality = process.env.HEAT_TIER ?? 'high';
 
-await run({ task: 'heat.look', page: 'index', world: 'data', quality, manifest: systems, viewport: { width: 1280, height: 720 } }, async ({ page, game, shot }) => {
+await run({ task: 'heat.look', page: 'index', world: 'data', params: { roam: '1' }, quality, manifest: systems, viewport: { width: 1280, height: 720 } }, async ({ page, game, shot }) => {
   await page.click('#card-menu li:first-child button');
   await page.waitForSelector('#card', { state: 'hidden' });
   await game.step(20); await game.settle();

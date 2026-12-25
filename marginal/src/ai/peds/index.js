@@ -272,7 +272,10 @@ export default function create(ctx) {
   const have = { walk: 0, stay: 0, total: 0 };
   function census() { have.walk = have.stay = 0; for (const p of list) if (!p.scripted && p.state !== 'down') { if (p.spot) have.stay++; else have.walk++; } have.total = have.walk + have.stay; }
   const aim = { of: null, cap: 0, scale: 0, is: null };
-  function goal() { if (aim.of !== scan.now || aim.cap !== tier.cap || aim.scale !== scale) { aim.of = scan.now; aim.cap = tier.cap; aim.scale = scale; aim.is = targets(scan.now.walk, scan.now.stay, tier.cap, scale, undefined, scan.now.fair); } return aim.is; }
+  function goal() {
+    const few = ctx.era?.number('peds.density') ?? 1; const [cap, much] = [Math.round(tier.cap * few), scale * few];      // the year that is played
+    if (aim.of !== scan.now || aim.cap !== cap || aim.scale !== much) { aim.of = scan.now; aim.cap = cap; aim.scale = much; aim.is = targets(scan.now.walk, scan.now.stay, cap, much, undefined, scan.now.fair); } return aim.is;
+  }
   /** Bring the number of people to what the place asks for. */
   function populate(first, tries) {
     const g = goal(); census(); if (rest > 0) { rest--; return; }
@@ -477,7 +480,7 @@ export default function create(ctx) {
   /** A cry: sound where there is an audio system, a subtitle when it is near. */
   function shout(p, key) {
     ctx.systems.audio?.play?.('shout', { position: p.position, pitch: p.character.person?.female ? 1.2 : 0.95 }); const c = ctx.camera.position;
-    if (ctx.time.now - lastShout < 6 || hyp(c.x - p.x, c.z - p.z) > 14) return; lastShout = ctx.time.now; sim.ui()?.subtitle?.('peds.passerby', 'peds.shout.' + key, 2.2);
+    if (ctx.time.now - lastShout < 6 || hyp(c.x - p.x, c.z - p.z) > 14) return; lastShout = ctx.time.now; sim.ui()?.subtitle?.('peds.passerby', 'peds.shout.' + key, 2.2); events.emit('speech', { kind: 'street', speaker: 'peds.passerby', key: 'peds.shout.' + key, seconds: 2.2, body: p });
   }
   function fled(p) { sim.stats.fled++; events.emit('ped:flee', { ped: p, from: p.fear }); if (random() < 0.3) shout(p, 'flee'); }
   function knocked(p, by, speed) {

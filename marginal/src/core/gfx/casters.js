@@ -37,30 +37,76 @@ const cuts = (m) => (m.alphaTest > 0 && !!(m.map || m.alphaMap)) || m.alphaToCov
 const likeness = new Map();
 const TURNED = [BackSide, FrontSide, DoubleSide];
 
+const turned = ({ side, shadowSide }) => shadowSide ?? TURNED[side];
+
+/** What three sets on a depth material before each draw (`WebGLShadowMap`): it is part of the program's key, the side, too. */
+function dress(depth, { side, shadowSide, map, alphaMap, alphaTest, alphaToCoverage, displacementMap, displacementScale, displacementBias }) {
+  depth.side = turned({ side, shadowSide });
+  if (ours.has(depth)) return bare(depth);
+  return Object.assign(depth, { map, alphaMap, alphaTest: alphaToCoverage ? 0.5 : alphaTest, displacementMap, displacementScale, displacementBias });
+}
+
+/** Nothing is cut by a shared one. */
+function bare(depth) {
+  depth.map = null;
+  depth.alphaMap = null;
+  depth.alphaTest = 0;
+  return depth;
+}
+
 /** The depth material an object will be drawn with, or one with the same program. */
 function depthOf(object, material) {
   const own = object.customDepthMaterial;
   if (own !== undefined) return own;
   if (!cuts(material)) return sharedFor(object, object.geometry);
   if (!likeness.has(material)) {
-    const { map, alphaMap, displacementMap, displacementScale, displacementBias } = material;
-    likeness.set(material, new MeshDepthMaterial({
-      map, alphaMap, displacementMap, displacementScale, displacementBias, side: material.shadowSide ?? TURNED[material.side],
-      alphaTest: material.alphaToCoverage ? 0.5 : material.alphaTest,
-    }));
+    likeness.set(material, new MeshDepthMaterial());
     material.addEventListener('dispose', () => { likeness.get(material)?.dispose(); likeness.delete(material); });
   }
   return likeness.get(material);
 }
 
-/** All casters below `root` as things that three's `compile` can walk: each with its depth material instead of its own. */
-export function castersOf(root) {
+/** Give a caster its shared depth material before its first draw, for which three would take the one it has for all kinds. */
+export function adopt(o) {
+  if (o.castShadow && o.isMesh && o.geometry && o.material && (o.onBeforeShadow === choose || o.onBeforeShadow === batched)) choose(null, o, null, null, o.geometry);
+}
+
+/** Is the depth material of this caster still without a program that is finished? @param {object} properties of the renderer */
+export function lacksDepth({ castShadow, customDepthMaterial: own, material }, properties) {
+  return castShadow && own !== undefined && [material].flat().some((m) => m && !ready(own, m, properties));
+}
+
+/** three asks for the program of a depth material at its first draw, with the side of that caster, and never again: until then every side in use must have been compiled. */
+function ready(depth, material, properties) {
+  const p = properties.get(depth);
+  return finished(p) && (p.__version !== undefined || p.gfxSides?.has(turned(material)) === true);
+}
+
+/** Has a material a program that the driver has done with? @param {object} p its properties */
+export const finished = ({ currentProgram: p }) => p !== undefined && p.isReady?.() !== false;
+
+/**
+ * All casters below `root` as things that three's `compile` can walk: each with its depth material instead of its own, as it will be drawn.
+ * @param {object} [properties] of the renderer: shared materials that have their programs are left out
+ */
+export function castersOf(root, properties = null) {
   const list = [];
   root.traverse((o) => {
     if (!o.castShadow || !o.isMesh || !o.geometry) return;
-    for (const m of [o.material].flat()) if (m) list.push(Object.create(o, { material: { value: depthOf(o, m) } }));
+    adopt(o);
+    for (const m of [o.material].flat()) {
+      const depth = m && depthOf(o, m);
+      if (!depth || (properties && ours.has(depth) && ready(depth, m, properties))) continue;
+      list.push([Object.create(o, { material: { value: depth } }), depth, m]);
+    }
   });
-  return { traverse: (fn) => list.forEach(fn), traverseVisible() {} };
+  // One material may serve casters with other sides: each is seen as three will see it.
+  const show = (fn) => list.forEach(([o, depth, m]) => {
+    dress(depth, m);
+    fn(o);
+    if (properties) (properties.get(depth).gfxSides ||= new Set()).add(depth.side);
+  });
+  return { traverse: show, traverseVisible() {} };
 }
 
 /** Called by three for every caster before it is drawn, after its material has been chosen: so it counts from the next time on. */
@@ -68,11 +114,8 @@ export function choose(renderer, object, camera, shadowCamera, geometry) {
   const own = object.customDepthMaterial;
   if (own !== undefined && !ours.has(own)) return;
   const { material } = object;
-  if (own !== undefined && seen.get(object) === material) {
-    own.map = null;                                    // three has put that of the object there; nothing is cut by it
-    own.alphaMap = null;
-    return;
-  }
+  if (own !== undefined) bare(own);                    // three has put the pictures of the object there
+  if (own !== undefined && seen.get(object) === material && kinds.get(kindOf(object, geometry)) === own) return;
   seen.set(object, material);
   if (Array.isArray(material) ? material.some(cuts) : cuts(material)) {
     if (own !== undefined) object.customDepthMaterial = undefined;
@@ -85,9 +128,12 @@ export function choose(renderer, object, camera, shadowCamera, geometry) {
 export function shareDepthMaterials() {
   if (Object3D.prototype.onBeforeShadow === choose) return;
   Object3D.prototype.onBeforeShadow = choose;
-  const cull = BatchedMesh.prototype.onBeforeShadow;
-  BatchedMesh.prototype.onBeforeShadow = function batched(...a) {
-    choose(...a);
-    cull.apply(this, a);
-  };
+  cull = BatchedMesh.prototype.onBeforeShadow;
+  BatchedMesh.prototype.onBeforeShadow = batched;
+}
+
+let cull = null;
+function batched(...a) {
+  choose(...a);
+  cull.apply(this, a);
 }

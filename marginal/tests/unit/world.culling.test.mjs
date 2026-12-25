@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BatchedMesh, BoxGeometry, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera } from 'three';
 import { cullPieces, onlyShadow } from '../../src/world/buildings/culling.js';
+import { Batch } from '../../src/world/buildings/batch.js';
+import { borrow, giveBack } from '../../src/world/buildings/writer.js';
 import { mulberry32 } from '../../src/core/hash.js';
 
 function pair(n, seed = 5) {
@@ -72,6 +74,40 @@ test('the list goes to the GPU when it changes and not otherwise', () => {
   assert.ok(!culled.any() && !culled.inView(view));
 });
 
+test('every camera keeps a list of its own: two that take turns send nothing', () => {
+  const { both: [mine, three] } = pair(60);
+  const { view, sun } = cameras();
+  for (const c of [view, sun]) drawn(mine, c);
+  const versions = [view, sun].map((c) => { drawn(mine, c); return [mine._indirectTexture, mine._indirectTexture.version]; });
+  assert.notEqual(versions[0][0], versions[1][0]);
+  for (let k = 0; k < 4; k++) for (const c of [view, sun]) drawn(mine, c);
+  for (const [texture, version] of versions) assert.equal(texture.version, version);
+  // Cameras beyond the number of lists take over the one that has waited longest, and it is right again when its own comes back.
+  for (let k = 0; k < 12; k++) {
+    const c = view.clone();
+    c.rotation.y = k;
+    c.updateMatrixWorld(true);
+    assert.deepEqual(drawn(mine, c), drawn(three, c));
+  }
+  for (const c of [view, sun]) assert.deepEqual(drawn(mine, c), drawn(three, c));
+  mine.dispose();
+});
+
+test('a camera that sees only the first indices of a piece', () => {
+  const m = new BatchedMesh(4, 24, 36, new MeshBasicMaterial());
+  m.sortObjects = false;
+  const { sun } = cameras();
+  cullPieces(m, (c) => c === sun);
+  m.addInstance(m.addGeometry(new BoxGeometry(4, 4, 4)));
+  m._geometryInfo[0].core = 12;
+  assert.deepEqual(drawn(m, sun)[2], [12]);
+  const wide = new OrthographicCamera(-60, 60, 60, -60, 0, 5000);
+  wide.position.set(0, 1000, 0);
+  wide.rotation.x = -Math.PI / 2;
+  wide.updateMatrixWorld(true);
+  assert.deepEqual(drawn(m, wide)[2], [36]);
+});
+
 test('a mesh that only casts is not in the picture', () => {
   const shadow = { _drawing: false };
   const own = new MeshBasicMaterial();
@@ -80,4 +116,55 @@ test('a mesh that only casts is not in the picture', () => {
   assert.equal(mesh.material.visible, false);
   shadow._drawing = true;
   assert.equal(mesh.material, own);
+});
+
+test('a batch holds what was put into it, also from writers that lend their memory and are used again, through reuse, compaction and growth', () => {
+  const rnd = mulberry32(9);
+  const batch = new Batch('t', new MeshBasicMaterial(), { pieces: 2, vertices: 1024, indices: 2048 });
+  const end = (steps) => { for (;;) { const r = steps.next(); if (r.done) return r.value; } };
+  const kept = new Map();
+  const memory = new Set();
+  for (let k = 0; k < 60; k++) {
+    const w = borrow('solid');
+    memory.add(w);
+    const n = 3 * (5 + Math.floor(120 * rnd()));
+    const x0 = 1000 * rnd();
+    const points = [];
+    for (let v = 0; v < n; v++) {
+      const p = [x0 + 30 * rnd(), 20 * rnd(), -500 + 30 * rnd()];
+      points.push(p);
+      w.vertex(...p, [0, 1, 0], v % 90, 0, [k, v & 255, 0, 0], [1, 2, 3, 4]);
+      if (v % 3 === 2) {
+        w.fine = v % 2 === 0;
+        w.triangle(v - 2, v - 1, v);
+      }
+    }
+    const id = end(batch.addSteps(end(w.takeSteps(true, true))));
+    giveBack(w);
+    kept.set(id, { points, k });
+    if (k % 3 === 1) {
+      const [old] = kept.keys();
+      batch.remove(old);
+      kept.delete(old);
+    }
+    const at = new Matrix4();
+    for (const [i, { points: all, k: mark }] of kept) {
+      const { start, count, vertexStart } = batch.mesh._geometryInfo[batch.mesh.getGeometryIdAt(i)];
+      const { index, attributes: { position, aLook } } = batch.mesh.geometry;
+      batch.mesh.getMatrixAt(i, at);
+      assert.equal(count, all.length);
+      const seen = new Set();
+      for (let j = start; j < start + count; j += 7) {
+        const v = index.array[j];
+        const p = all[v - vertexStart];
+        seen.add(v);
+        for (let c = 0; c < 3; c++) assert.ok(Math.abs(position.array[4 * v + c] * at.elements[0] + at.elements[12 + c] - p[c]) < 0.002);
+        assert.equal(aLook.array[4 * v], mark);
+      }
+      assert.ok(seen.size > 1);
+    }
+  }
+  assert.ok(batch.growths > 0 && batch.compactions > 0, JSON.stringify(batch.count()));
+  assert.equal(memory.size, 1);
+  batch.dispose();
 });

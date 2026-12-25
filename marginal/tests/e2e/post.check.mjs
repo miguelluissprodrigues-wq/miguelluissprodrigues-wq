@@ -88,7 +88,9 @@ function checkOcclusion(r, where) {
   for (const k of ['open', 'far', 'boxTop']) assert.ok(Math.abs(r[k] - 1) < 0.02, `${where}: ${k} is left alone`);
 }
 
-const EXPECTED = ['post.composer', 'post.ao', 'post.bloom', 'post.smaa'];
+const EXPECTED = ['post.ao', 'post.bloom'];
+/** Draws of the chain by tier. */
+const DRAWS = { medium: 5, high: 7, ultra: 7 };
 
 await run({ task: 'post.check', sys: 'physics,debugworld,post', quality: 'medium' }, async ({ game, page }) => {
   await game.eval(stage);
@@ -274,7 +276,7 @@ await run({ task: 'post.check', sys: 'physics,debugworld,post', quality: 'medium
   assert.deepEqual(fade.colours, ['243,234,214']);
   assert.deepEqual(fade.layers, []);
 
-  // Blur costs two calls and stays inside the budget.
+  // Blur costs two draws more.
   const calls = await game.eval(() => {
     const { ctx, cmd, render } = window.__game;
     render();
@@ -286,7 +288,7 @@ await run({ task: 'post.check', sys: 'physics,debugworld,post', quality: 'medium
     return { plain, blurred };
   });
   console.log('calls', JSON.stringify(calls));
-  assert.ok(calls.plain <= 25 && calls.blurred <= 25);
+  assert.deepEqual(calls, { plain: DRAWS.medium, blurred: DRAWS.medium + 2 });
 
   // Sizes: every target follows, comes back, and nothing is left over.
   const state = () => game.eval(() => {
@@ -324,11 +326,29 @@ await run({ task: 'post.check', sys: 'physics,debugworld,post', quality: 'medium
     await game.setQuality(tier);
     const s = await state();
     console.log(tier, JSON.stringify(s));
-    assert.ok(s.active && s.calls <= 25);
+    assert.ok(s.active && s.calls === DRAWS[tier], `${s.calls} draws`);
+    assert.deepEqual(s.tracked, [...EXPECTED, 'post.smaa']);
     same(s.sky, before.sky, tier);
     same(s.grey, before.grey, tier);
     checkOcclusion(await occlusion(game), tier);
   }
+  // A change of tier and a switched part make no program: all were made while the game loaded.
+  const programs = await game.eval(async () => {
+    const g = window.__game;
+    const made = () => g.ctx.renderer.info.programs.filter((p) => /^post\./.test(p.name)).length;
+    g.render();
+    const before = made();
+    const out = [];
+    for (const tier of ['medium', 'high', 'ultra', 'medium']) {
+      await g.setQuality(tier);
+      for (const part of ['ao', 'bloom', 'smaa', 'grade']) { g.cmd['post.toggle'](part, false); g.render(); g.cmd['post.toggle'](part, true); g.render(); }
+      out.push(made() - before);
+    }
+    return { before, out };
+  });
+  console.log('programs of the chain', JSON.stringify(programs));
+  assert.ok(programs.before > 0);
+  assert.deepEqual(programs.out, [0, 0, 0, 0]);
   await game.setQuality('low');
   const low = await state();
   assert.deepEqual([low.active, low.calls, low.triangles, low.size, low.tracked], [false, 0, 0, null, []]);
@@ -435,5 +455,5 @@ await run({ task: 'post.check', page: 'index', hosted: true, manifest: ['post'],
     window.__game.render();
     return { ...window.__game.cmd['post.info'](), calls: window.__game.ctx.gfx.stats().calls.post };
   });
-  assert.ok(info.active && info.calls > 0 && info.calls <= 25, JSON.stringify(info));
+  assert.ok(info.active && info.calls === DRAWS.medium, JSON.stringify(info));
 });

@@ -115,7 +115,10 @@ export function clipHalf(poly, a, b, c) {
   const out = [];
   const n = poly.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {
-    const [x0, z0, x1, z1] = [poly[2 * j], poly[2 * j + 1], poly[2 * i], poly[2 * i + 1]];
+    const x0 = poly[2 * j];
+    const z0 = poly[2 * j + 1];
+    const x1 = poly[2 * i];
+    const z1 = poly[2 * i + 1];
     const d0 = a * x0 + b * z0 - c;
     const d1 = a * x1 + b * z1 - c;
     if ((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {

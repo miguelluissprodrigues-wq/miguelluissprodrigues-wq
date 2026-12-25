@@ -1,7 +1,10 @@
 /**
  * Growing packed vertex buffers. Two layouts: walls (36 bytes) and solids (28 bytes), and bare
- * positions for shadow casters. `take()` hands over the arrays with bounds and starts afresh.
+ * positions for shadow casters. `take()` hands over the arrays with bounds and starts afresh. Writers are kept (`borrow`, `giveBack`):
+ * the buffers of a tile, grown anew for every job, were a megabyte a frame at speed.
  */
+import { IndexList } from '../data/indexlist.js';
+
 const LAYOUTS = {
   wall: [
     ['position', Float32Array, 3, false], ['normal', Int8Array, 4, true], ['aUv', Int16Array, 2, false],
@@ -22,16 +25,27 @@ const clampCm = (v) => {
 export class Writer {
   /** @param {'wall'|'solid'|'shadow'} layout */
   constructor(layout) {
+    this.name = layout;
     this.layout = LAYOUTS[layout];
     this.capacity = 4096;
     this.n = 0;
-    this.indices = [];
+    this.indices = new IndexList();
     /** Triangles from now on are small things that a distant shadow map can do without; they go to the end of the piece. */
     this.fine = false;
-    this.last = [];
+    this.last = new IndexList(1536);
+    this.packed = null;                             // memory for the packed positions
     this.data = this.layout.map(([, Type, size]) => new Type(this.capacity * size));
     this.columns = Object.fromEntries(this.layout.map(([name], k) => [name, k]));
     this._name();
+  }
+
+  /** Empty and ready for the next job. */
+  reset() {
+    this.n = 0;
+    this.fine = false;
+    this.indices.clear();
+    this.last.clear();
+    return this;
   }
 
   /** The arrays by name: `vertex` is called some hundred thousand times a tile. */
@@ -107,36 +121,50 @@ export class Writer {
     }
   }
 
-  /** `take` as a generator that yields between its parts; the writer must not be written to until it is done. */
-  * takeSteps(packed = false) {
+  /**
+   * `take` as a generator that yields between its parts; the writer must not be written to until it is done.
+   * @param {boolean} [lent] the arrays are the writer's own memory, true until something is written to it again: for a batch, which copies them at once
+   */
+  * takeSteps(packed = false, lent = false) {
     if (!this.indices.length && !this.last.length) {
       this.n = 0;
       return null;
     }
-    const attributes = {};
+    const { n, indices } = this;
+    const box = boundsOf(this.position, n);
+    yield;
+    const core = indices.length;
+    indices.append(this.last);
+    const out = { attributes: {}, index: lent ? indices.view() : indices.copy(n), core, vertices: n, box };
+    if (packed) pack(out, this, lent);
     this.layout.forEach(([name, , itemSize, normalized], k) => {
-      attributes[name] = { array: this.data[k].slice(0, this.n * itemSize), itemSize, normalized };
+      if (packed && name === 'position') return;
+      out.attributes[name] = { array: lent ? this.data[k].subarray(0, n * itemSize) : this.data[k].slice(0, n * itemSize), itemSize, normalized };
     });
-    yield;
-    const core = this.indices.length;
-    const all = this.last.length ? this.indices.concat(this.last) : this.indices;
-    const index = this.n > 65535 ? Uint32Array.from(all) : Uint16Array.from(all);
-    yield;
-    const box = boundsOf(attributes.position.array);
-    yield;
-    const out = { attributes, index, core, vertices: this.n, box };
-    if (packed) pack(out);
     this.n = 0;
-    this.indices = [];
-    this.last = [];
+    indices.clear();
+    this.last.clear();
     return out;
   }
 }
 
-function boundsOf(p) {
-  let [x0, y0, z0, x1, y1, z1] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < p.length; i += 3) {
-    const [x, y, z] = [p[i], p[i + 1], p[i + 2]];
+const spare = { wall: [], solid: [], shadow: [] };
+
+/** An empty writer with the memory of an earlier job. */
+export const borrow = (layout) => spare[layout].pop() || new Writer(layout);
+
+/** Return it when nothing reads its arrays any more. */
+export function giveBack(writer) {
+  spare[writer.name].push(writer.reset());
+}
+
+function boundsOf(p, n) {
+  let x0 = Infinity; let y0 = Infinity; let z0 = Infinity;
+  let x1 = -Infinity; let y1 = -Infinity; let z1 = -Infinity;
+  for (let i = 0; i < 3 * n; i += 3) {
+    const x = p[i];
+    const y = p[i + 1];
+    const z = p[i + 2];
     if (x < x0) x0 = x;
     if (x > x1) x1 = x;
     if (y < y0) y0 = y;
@@ -147,15 +175,18 @@ function boundsOf(p) {
   return [x0, y0, z0, x1, y1, z1];
 }
 
-function pack(piece) {
-  const { box } = piece;
-  const p = piece.attributes.position.array;
-  piece.origin = [0, 1, 2].map((k) => (box[k] + box[k + 3]) / 2);
-  piece.unit = Math.max(1 / 1024, box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 65000;
-  const array = new Int16Array((p.length / 3) * 4);
-  const [x, y, z] = piece.origin;
-  const { unit } = piece;
-  for (let i = 0, j = 0; i < p.length; i += 3, j += 4) {
+function pack(piece, writer, lent) {
+  const { box, vertices } = piece;
+  const p = writer.position;
+  const [x, y, z] = piece.origin = [0, 1, 2].map((k) => (box[k] + box[k + 3]) / 2);
+  const unit = piece.unit = Math.max(1 / 1024, box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 65000;
+  let array;
+  if (!lent) array = new Int16Array(4 * vertices);
+  else {
+    if (!writer.packed || writer.packed.length < 4 * vertices) writer.packed = new Int16Array(4 * writer.capacity);
+    array = writer.packed.subarray(0, 4 * vertices);
+  }
+  for (let i = 0, j = 0; j < 4 * vertices; i += 3, j += 4) {
     array[j] = Math.round((p[i] - x) / unit);
     array[j + 1] = Math.round((p[i + 1] - y) / unit);
     array[j + 2] = Math.round((p[i + 2] - z) / unit);

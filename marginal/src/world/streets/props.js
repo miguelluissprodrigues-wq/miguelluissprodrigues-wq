@@ -3,8 +3,8 @@
  * the camera, and one for the distance of those models that change (signals, boats, power poles); it fills them when the camera has moved, and only
  * what changes by itself while it has not. All other things in the distance are one batch: stands.js.
  */
-import { DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, Vector4 } from 'three';
-import { hash32 } from '../../core/hash.js';
+import { DynamicDrawUsage, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Matrix4, Vector4 } from 'three';
+import { hash32 } from '../data/hashes.js';
 import { standingRaise } from '../data/index.js';
 import { rectDistance } from '../stream.js';
 import { MODELS, MODEL_NAMES, modelMesh } from './models.js';
@@ -23,6 +23,7 @@ const WHITE = [1, 1, 1];
 /** Farther than this nothing is drawn with its near model, whatever the tier. */
 const MOST_NEAR = 1.6 * Math.max(...MODEL_NAMES.map((name) => MODELS[name].nearTo));
 export const STRIDE = 12;                                  // numbers per instance: x y z sin cos seed light tint r g b ref
+const LOOK = 7;                                     // numbers of `aProp` and `aHue` together: one buffer, one upload
 const OWN_SHADOW = 0.02;
 
 /** Numbers of one instance of a block. */
@@ -109,18 +110,18 @@ const clip = new Matrix4();
 /** Fills `planes` with the sides of the camera frustum in world space, normalised; near and far are left out. Returns their number. */
 export function frustum(camera) {
   const e = clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
-  const row = (r) => [e[r], e[4 + r], e[8 + r], e[12 + r]];
-  const [a, b, d] = [row(0), row(1), row(3)];
-  let n = 0;
-  for (const [r, s] of [[a, 1], [a, -1], [b, 1], [b, -1]]) {
-    const p = planes[n++].set(d[0] + s * r[0], d[1] + s * r[1], d[2] + s * r[2], d[3] + s * r[3]);
-    p.multiplyScalar(1 / Math.hypot(p.x, p.y, p.z));
+  for (let n = 0; n < 4; n++) {
+    const r = n >> 1;
+    const s = n & 1 ? -1 : 1;
+    const p = planes[n].set(e[3] + s * e[r], e[7] + s * e[4 + r], e[11] + s * e[8 + r], e[15] + s * e[12 + r]);
+    p.multiplyScalar(1 / Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z));
   }
-  return n;
+  return 4;
 }
 
 function boxOutside(b, n) {
-  const { rect: { x0, z0, x1, z1 }, y0, y1 } = b;
+  const { rect, y0, y1 } = b;
+  const { x0, z0, x1, z1 } = rect;
   for (let i = 0; i < n; i++) {
     const p = planes[i];
     if (p.x * (p.x > 0 ? x1 + 3 : x0 - 3) + p.y * (p.y > 0 ? y1 : y0) + p.z * (p.z > 0 ? z1 + 3 : z0 - 3) + p.w < 0) return true;
@@ -174,8 +175,9 @@ export class PropMeshes {
   }
 
   _instances(geometry, material, capacity) {
-    geometry.setAttribute('aProp', new InstancedBufferAttribute(new Float32Array(4 * capacity), 4).setUsage(DynamicDrawUsage));
-    geometry.setAttribute('aHue', new InstancedBufferAttribute(new Float32Array(3 * capacity), 3).setUsage(DynamicDrawUsage));
+    const look = new InstancedInterleavedBuffer(new Float32Array(LOOK * capacity), LOOK).setUsage(DynamicDrawUsage);
+    geometry.setAttribute('aProp', new InterleavedBufferAttribute(look, 4, 0));
+    geometry.setAttribute('aHue', new InterleavedBufferAttribute(look, 3, 4));
     const mesh = new InstancedMesh(geometry, material, capacity);
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     mesh.frustumCulled = false;                     // chosen one by one
@@ -253,10 +255,7 @@ export class PropMeshes {
       if (!slot.n) continue;
       // What the buffers of the GPU have already is not sent again.
       if (slot.moved) send(mesh.instanceMatrix, slot.n * 16);
-      if (slot.dyed) {
-        send(mesh.geometry.attributes.aProp, slot.n * 4);
-        send(mesh.geometry.attributes.aHue, slot.n * 3);
-      }
+      if (slot.dyed) send(mesh.geometry.attributes.aProp.data, slot.n * LOOK);
       slot.moved = slot.dyed = false;
     }
     if (this.dirty) this.update(camera, live);
@@ -346,19 +345,18 @@ export class PropMeshes {
       this.alive = true;
       this._float(a, k, m, s, c, x, z, live.water);
     }
-    const p = slot.mesh.geometry.attributes.aProp.array;
-    const h = slot.mesh.geometry.attributes.aHue.array;
-    const j = 4 * i;
+    const p = slot.mesh.geometry.attributes.aProp.data.array;
+    const j = LOOK * i;
     if (p[j] === data[o + 5] && p[j + 1] === state && p[j + 2] === data[o + 6] && p[j + 3] === data[o + 7]
-      && h[3 * i] === data[o + 8] && h[3 * i + 1] === data[o + 9] && h[3 * i + 2] === data[o + 10]) return;
+      && p[j + 4] === data[o + 8] && p[j + 5] === data[o + 9] && p[j + 6] === data[o + 10]) return;
     slot.dyed = true;
     p[j] = data[o + 5];
     p[j + 1] = state;
     p[j + 2] = data[o + 6];
     p[j + 3] = data[o + 7];
-    h[3 * i] = data[o + 8];
-    h[3 * i + 1] = data[o + 9];
-    h[3 * i + 2] = data[o + 10];
+    p[j + 4] = data[o + 8];
+    p[j + 5] = data[o + 9];
+    p[j + 6] = data[o + 10];
   }
 
   /** Ride the water: height and tilt from three points of the hull. */

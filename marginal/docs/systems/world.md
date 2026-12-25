@@ -322,4 +322,28 @@ All need a browser but `stream.virtual` and take a copy of the project with `PER
 | `tests/perf/world.cpu.mjs [--tier high]` | processor time of the main thread for the jobs of the five densest tiles, system by system |
 | `tests/perf/world.profile.mjs [--system terrain]` | the functions in which that time goes |
 | `tests/perf/world.calls.mjs [--list]` | draw calls by pass and object, buffers and textures sent, `preRender` of the world's systems, standing and turning at three places |
+| `tests/perf/world.slices.mjs [--profile] [--garbage] [--check --rounds 3]` | every slice of the jobs on a drive through town and along the A5, by processor time: the long ones, the functions in them, the garbage by function; `--check` fails when a world system has long slices |
+| `tests/perf/world.drive.mjs [--tier high]` | the real game at a quarter of the speed, driving and parked: script, garbage of the world systems, uploads, slices over 8 ms |
+| `tests/perf/world.look.mjs --out <dir> [--against <dir>]` | pictures of the world alone at the places of `phoneperf.budget`, and the share of pixels in which two versions differ |
 | `tests/perf/stream.cost.mjs` | the same jobs by the clock, with their longest slices |
+
+### The numbers of 25 December
+
+High, frozen copies of the same tree with the old and the new world files, one after the other on a busy machine.
+
+| | before | after |
+|---|---|---|
+| drive through town, every slice by processor time (`world.slices`): heap left behind by the world's jobs | 3 262 MB | 1 437 MB |
+| the same along the A5 | 2 544 MB | 1 299 MB |
+| parked, garbage of the world's hooks a frame (`world.drive`, High / Low) | not measured alone | 8 / 5 kB |
+| processor time of these jobs, town / A5 | 9.1 / 8.4 s | 5.7 / 5.6 s |
+| slices of them over 2 ms, town; longest | 37 of 28 400; 9.0 ms | 20 of 66 800 (three rounds); 3.1 ms |
+| the same along the A5 | 112 of 25 600; 34.3 ms | 27 of 69 800 (three rounds); 3.3 ms |
+| parked in town, uploads of the world systems a frame | about 2 buffers and 3 index textures | none, but now and then one when the sway of the camera takes a piece in or out (0.06 a frame) |
+| parked in town, draws of the main pass, all systems / world systems | 78 / 43 | 78 / 43 |
+| objects three walks for matrices, world systems (whole game) | 5 (330) | 1 (326) |
+
+Driving in town at a quarter of the speed the world's jobs and hooks still leave 170 to 430 kB a frame on High (550 before) and about 120 on Low (180 before): with 8 to 14 frames a second a frame holds much building work, and its share follows what waits in the queue.
+By the clock, on a machine that keeps the thread waiting a fifth of its time, single slices of 8 to 25 ms still show there; by processor time none is over 3.3 ms at normal speed.
+
+`hash32` for code under `src/world` comes from `src/world/data/hashes.js`: the same numbers as core's without a list per call. Indices are gathered in an `IndexList` (`src/world/data/indexlist.js`), a typed array that grows and is kept.

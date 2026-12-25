@@ -144,7 +144,7 @@ Maps are reserved for the largest ring at `init`; the texels of a layer in work 
 material library (`docs/systems/matlib.md`, 33.3 MB, Low 5.0) is one copy shared with `buildings`. All world systems at the square of Cascais, High at 1280 × 720:
 430 MB tracked, Low at 960 × 540: 122 MB, the library once in both.
 
-Streaming: no step costs more than 2 ms by itself. `terrain.slices` measures every step of the maps, ids, patches and decals of the two densest tiles as the best
+Streaming: no step costs more than 2 ms by itself; the longest loops (nearest classes, the cover underneath a map, clearing it) are cut into halves and strips, and the upload of the ids is a slice of its own. `terrain.slices` measures every step of the maps, ids, patches and decals of the two densest tiles as the best
 of nine runs, so that the load of the machine does not count (`Painter.each`, `Facts.each`: yield after every step). `LEVELS` in `decals.js` reserves the batches from the
 densest ring of the real town; `tests/unit/terrain.decals.test.mjs` fails when the data outgrow them.
 

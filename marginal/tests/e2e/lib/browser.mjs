@@ -35,7 +35,8 @@ const TIMEOUT = 180000;
  * @param {boolean} [o.touch] emulate a touch phone
  * @param {object} [o.context] more options of Playwright's `newContext`; phones: see `phone.mjs`
  * @param {boolean} [o.hosted] serve as the host does; `page: 'index'` inside the sandboxed frame
- * @param {Record<string, string>} [o.params] more query parameters
+ * @param {Record<string, string>} [o.params] more query parameters. `index.html` with its own manifest on the real map begins as free roam (`roam=1`): no story, nothing
+ *   saved; `{ roam: '0' }` for the game as the player has it
  * @param {string[]|null} [o.manifest] the systems `index.html` starts, instead of those of
  *   `src/systems.manifest.js` (the default, null); `[]`: none, to test core by itself
  * @param {Function|string} [o.init] runs in the page before any script
@@ -95,6 +96,7 @@ export async function launch(o) {
       if (time !== undefined) query.set('time', String(time));
       if (weather !== undefined) query.set('weather', weather);
     }
+    if (which === 'index' && world === 'data' && !manifest) query.set('roam', '1');
     for (const [k, v] of Object.entries(params)) query.set(k, v);
     const path = hosted ? '/' : which === 'harness' ? '/tests/harness/index.html' : '/index.html';
     await page.goto(`${server.origin}${path}?${query}`, { waitUntil: 'load' });

@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { VENUES } from '../../src/world/landmarks/registry.js';
 import { inside, outlineDistance, ringsOf } from '../../src/world/landmarks/shape.js';
-import { venueOf } from '../../src/world/landmarks/site.js';
+import { Kit } from '../../src/world/landmarks/kit.js';
+import { itemsOf, recordBox, siteOf, venueOf } from '../../src/world/landmarks/site.js';
 import { loadFromDisk } from '../lib/node-world.mjs';
 
 const DATA = fileURLToPath(new URL('../../data/', import.meta.url));
@@ -93,4 +94,34 @@ test('data: the boat lies at its berth', { skip: !real }, async () => {
   const i = Array.from(props.type).indexOf(real.ids.propType.venueBoat);
   assert.ok(Math.hypot(props.xz[2 * i] - berth.x, props.xz[2 * i + 1] - berth.z) < 0.3);
   assert.ok(Math.abs(Math.sin(props.heading[i] - berth.heading)) < 0.05);
+});
+
+test('data: the way into every landmark is in the open before its front, the same at every detail', { skip: !real }, async () => {
+  let n = 0;
+  for (const key of real.tileSet) {
+    const data = await real.loadTile(...key.split('_').map(Number));
+    for (const item of itemsOf(real, data)) {
+      if (item.kind !== 'landmark') continue;
+      const [first, second] = [2, 0].map((detail) => {
+        const { build, site } = siteOf(real, data, item);
+        for (const _ of build(new Kit(site.frame, { detail }), site)) { /* run it through */ }
+        return recordBox(site);
+      });
+      const label = `${item.id} ${item.key}`;
+      assert.deepEqual(first, second, label);
+      const { entrance: e, bounds: b } = first;
+      if (first.area < 100 || (item.id === 'cidadela_de_cascais' && !first.gate)) continue;         // links between houses, houses inside the walls
+      n++;
+      const own = ringsOf(data.bld, item.i).rings[0];
+      const out = outlineDistance(own, e.x, e.z);
+      assert.ok(!inside(own, e.x, e.z) && out > 0.5 && out < 4, `${label}: ${out.toFixed(1)} m before the wall`);
+      const ahead = [e.x + Math.sin(e.heading) * (out + 3), e.z - Math.cos(e.heading) * (out + 3)];
+      assert.ok(inside(own, ...ahead), label + ': its heading leads in');
+      assert.ok(Math.abs(e.y - real.heightAt(e.x, e.z)) < 0.05 && e.y < b.max.y, label + ' height');
+      if (first.gate || ['casino', 'station_cascais', 'market_cascais'].includes(item.id)) {
+        for (const t of await tilesAt(real, e.x, e.z)) for (let i = 0; i < t.bld.count; i++) assert.ok(!inside(ringsOf(t.bld, i).rings[0], e.x, e.z), label + ' is in no house');
+      }
+    }
+  }
+  assert.ok(n > 40, `${n} landmarks`);
 });

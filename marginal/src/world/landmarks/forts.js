@@ -85,6 +85,8 @@ function room(ring, x, z, w, d, clear) {
 export const fort = ({ wear = null, keep = 0.42, floors = 1, label = null, boxes = 4, windows = false } = {}) => function* (k, s) {
   const kind = wear || (s.palette === 'white' ? 'white' : 'stone');
   const { deck, inner, head, lean } = yield* curtain(k, s, { wear: kind, boxes });
+  s.enter(edge(head, frontEdge(head)), 1.8 + lean);
+  s.gate = true;
   if (k.detail) gate(k, s, head, lean, deck, { label });
   yield;
   if (windows) {
@@ -157,8 +159,9 @@ export function* citadel(k, s) {
   yield;
   tiledRoof(k, s.rings, s.H, { pitch: 0.4, over: 0.4, maxRise: 3.2, still: s.party, wall });
   yield;
-  if (!k.detail) return;
   const i = frontEdge(ring);
+  s.enter(edge(ring, i));
+  if (!k.detail) return;
   const e = edge(ring, i);
   if (e.l < 5 || s.party[0][i]) return;
   const p = on(e, e.l / 2, 0.02);

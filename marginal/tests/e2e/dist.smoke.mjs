@@ -1,7 +1,7 @@
 /**
  * The published package (`npm run dist`) as its host serves it: boot, Play, on foot to the car that waits and into it, then 300 m by
  * keyboard and 300 m by touch (steer buttons and pedal, real touches), every system present, and the same picture and counts as the plain modules.
- * Then the reference phone as most owners hold it, upright and on `high`: boot, Play, into the car and the pedal, the package alone.
+ * Then the reference phone as most owners hold it, upright and on `high`, the package alone: New game, the opening of the story, and between missions into the car and the pedal.
  * Prints SKIPPED without `data/`.
  */
 import assert from 'node:assert/strict';
@@ -134,7 +134,7 @@ async function complete(game) {
 const PROFILES = {
   desktop: { quality: 'high', viewport: { width: 1280, height: 720 } },
   phone: { quality: 'low', phone: 'pro', hold: 'wide' },   // the reference phone
-  upright: { quality: 'high', phone: 'pro', hold: 'tall', alone: true },
+  upright: { quality: 'high', phone: 'pro', hold: 'tall', alone: true, params: { roam: '0' } },      // the game as the player has it: the others are free roam
 };
 
 /** What Chromium itself logs when a sandboxed frame asks for something it may not have; the game goes on without. `run` fails on anything else. */
@@ -167,6 +167,14 @@ async function keep(name, picture) {
   await writeFile(OUT + name + '.png', picture);
 }
 
+/** New game: out of the black, into the first mission. */
+async function story({ game, page }) {
+  const now = () => game.eval(() => window.__game.ctx.systems.missions.current);
+  assert.equal((await now())?.id, 'regresso', 'New game begins the story');
+  for (let i = 0; i < 400 && (await now()).state !== 'play'; i++) { await game.step(4); await page.waitForTimeout(15); }
+  assert.equal((await now()).state, 'play'); await game.step(150);
+}
+
 /** Boot, Play, picture and counts at the spawn; then `after(session)`. */
 async function session(launcher, form, profile, after = async () => {}) {
   const { run, runPhone, PHONES } = launcher;
@@ -181,6 +189,7 @@ async function session(launcher, form, profile, after = async () => {}) {
     if (phone) await s.touch.tap(await centre(frame, button));
     else await frame.click(button);
     await frame.waitForSelector('#card', { state: 'hidden' });
+    if (options.params) await story(s);
     await game.step(30);
     await game.settle();
     await game.render();
@@ -189,6 +198,7 @@ async function session(launcher, form, profile, after = async () => {}) {
     const { calls, triangles } = await game.stats();
     await display(game, ['chart', 'zone', 'street', 'purse']);
     out = { scripts, picture, calls, triangles };
+    if (options.params) { await display(game, ['objective']); await game.cmd('missions.leave'); await game.step(240); }       // between missions a car waits
     await after(s);
     const others = s.problems.filter((p) => !REFUSALS.some((r) => p.includes(r)));
     s.problems.splice(0, Infinity, ...others);

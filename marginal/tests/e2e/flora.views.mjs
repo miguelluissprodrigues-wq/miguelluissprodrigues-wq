@@ -105,9 +105,9 @@ async function overdraw() {
     for (const o of own) {
       const was = total();
       const { material, geometry: g } = o;
-      const { iA, iB } = g.attributes;
+      const t = g.attributes.iA.data;                // iA and iB, eight numbers an instance
       const n = g.instanceCount;
-      const [a, b] = [iA.array.slice(), iB.array.slice()];
+      const all = t.array.slice();
       const few = o.name.startsWith('flora.close') || o.name.startsWith('flora.near');
       const at = few ? 1 : o.name === 'flora.grass' ? n : 25;
       const parts = few ? Math.ceil(g.index.count / 60) : 1;
@@ -115,12 +115,10 @@ async function overdraw() {
       o.visible = true;
       for (let k = 0; k < n; k += at) {
         const m = Math.min(at, n - k);
-        for (const [t, from] of [[iA, a], [iB, b]]) {
-          t.array.set(from.subarray(4 * k, 4 * (k + m)));
-          t.clearUpdateRanges();
-          t.addUpdateRange(0, 4 * m);
-          t.needsUpdate = true;
-        }
+        t.array.set(all.subarray(8 * k, 8 * (k + m)));
+        t.clearUpdateRanges();
+        t.addUpdateRange(0, 8 * m);
+        t.needsUpdate = true;
         g.instanceCount = m;
         for (let q = 0; q < parts; q++) {
           g.setDrawRange(q * third, third);
@@ -136,11 +134,9 @@ async function overdraw() {
       o.material = material;
       g.setDrawRange(0, Infinity);
       g.instanceCount = n;
-      for (const [t, from] of [[iA, a], [iB, b]]) {
-        t.array.set(from);
-        t.clearUpdateRanges();
-        t.needsUpdate = true;
-      }
+      t.array.set(all);
+      t.clearUpdateRanges();
+      t.needsUpdate = true;
     }
     for (const o of others) o.visible = true;
     own.forEach((o, i) => { o.visible = shown[i]; });

@@ -1,24 +1,24 @@
 /**
- * freedrive — free roam: what the player can have without a story yet. A car that waits for him where he begins, a vehicle of any type
- * brought to the kerb beside him, a jump to a named place, the hour and the weather, a weapon, and a few people round the place while there is no
- * `peds`. One page of the pause menu; walking, driving, cameras and the readout belong to `player`. API and numbers: docs/systems/freedrive.md.
+ * freedrive — the car that waits for him, in the story and without it, and free roam: the town as a sandbox, chosen on the title (`game.roaming`), with a
+ * page of the pause menu that brings any vehicle to the kerb, jumps to a named place, sets the hour and the weather, and gives a weapon. Nothing of it is
+ * saved. Walking, driving and cameras belong to `player`. API and numbers: docs/systems/freedrive.md.
  *
  * Exports for tests: `PLACES`, `kerbSpots`, `kerbSpot`.
- * Consumes `player:spawn` (the waiting car), `game:teleport` (people, a car at the new place), `player:enterVehicle`. Emits nothing.
- * Tier knob: `PEOPLE`.
+ * Consumes `player:spawn`, `core:play`, `player:respawn`, `mission:pass`, `mission:leave` (the waiting car), `game:teleport`, `player:enterVehicle`. Emits nothing.
  */
 import { VEHICLES } from '../content/vehicles.js';
 import { VEHICLE_NAMES } from '../content/names.js';
 import { SLOTS } from '../content/weapons.js';
 import { freeSpot, standHeight } from '../player/drive.js';
+import { Struggle } from './struggle.js';
+import { put as open } from '../gameplay/save/place.js';
 
 const FIRST = 'hatch_a'; const FIRST_COLOR = 0xB23A2A;      // a red one, to be found among the others
 const TYPES = Object.keys(VEHICLES);
 
-/** People round the starting place, at most, per tier; none as soon as `peds` exists. */
-const PEOPLE = { low: 5, medium: 8, high: 10, ultra: 12 };
-const PEOPLE_FROM = 6; const PEOPLE_TO = 24;   // m
-const MOVE_PEOPLE = 150;               // m; a teleport further than this takes them along
+const FAR = 150;                       // m; after a jump further than this the line about the car is of the past
+const EVENING = 18.5;                  // h, when a new game begins
+const LATER = 2.5;                     // s after hospital, arrest or a mission until his car is there
 const WEATHER_HOLD = 12;               // game hours that the weather of the menu lasts
 const NEAR = 15;                       // m; a car that is his or free within this is near enough
 const STREET = 30;                     // m; brought to the kerb rather than beside him within this
@@ -28,7 +28,7 @@ const FROM_JUNCTION = 9; const FROM_CROSSING = 7;    // m kept free
 const APART = 1.2;                     // m between him and the body of the car, so that he does not stand in it
 const LEAVES = { oneWay: 3.1, twoWay: 5.4 };         // m of carriageway that should be left for the others
 const KEEP = 90;                       // m: a waiting car is part of the save within this, and is forgotten beyond 3 × this
-const NOTICE = 7;                      // s that a line about the car stays
+const NOTICE = 5;                      // s that a line about the car stays
 const LEVEL = 3;                       // m: a street whose height differs from his by more is the one above or below
 const SUNK = 0.05;                     // m that his feet may be under the ground, see `lift`
 const STAND = 0.02;                    // m that his body rides above it (`OFFSET` of the walker)
@@ -49,9 +49,10 @@ const STRINGS = {
   en: {
     title: 'Free roam', place: 'Go to', vehicle: 'Have a vehicle brought', weapon: 'Have a weapon', time: 'Time of day', weather: 'Weather',
     clear: 'Clear', cloudy: 'Cloudy', overcast: 'Overcast', fog: 'Fog', rain: 'Rain',
-    waits: { ahead: 'Yours: {name}, {metres} m ahead of you', right: 'Yours: {name}, {metres} m to your right', left: 'Yours: {name}, {metres} m to your left', behind: 'Yours: {name}, {metres} m behind you' },
+    waits: { ahead: 'Yours: {name}, {metres} m ahead', right: 'Yours: {name}, {metres} m right', left: 'Yours: {name}, {metres} m left', behind: 'Yours: {name}, {metres} m behind' },
     above: '{line}, on the road above', below: '{line}, on the road below',
     noRoom: 'There is no room for it here.',
+    struggle: 'This device is struggling: lower the quality in the pause menu.', slow: 'This device is struggling: the game runs slower than it should.',
     at: {
       station: 'Cascais, the station', oldtown: 'Cascais, the old town', quay: 'The fish quay', marina: 'The marina', boca: 'Boca do Inferno', guia: 'Guia, the lighthouse',
       guincho: 'Guincho beach', malveira: 'Malveira da Serra', gardens: 'Estoril, the casino gardens', tamariz: 'Tamariz beach', monte: 'Monte Estoril, the view', saopedro: 'São Pedro, the station',
@@ -65,9 +66,10 @@ const STRINGS = {
   pt: {
     title: 'Passeio livre', place: 'Ir para', vehicle: 'Mandar vir um veículo', weapon: 'Ter uma arma', time: 'Hora do dia', weather: 'Tempo',
     clear: 'Limpo', cloudy: 'Nuvens', overcast: 'Encoberto', fog: 'Nevoeiro', rain: 'Chuva',
-    waits: { ahead: 'É teu: {name}, {metres} m à tua frente', right: 'É teu: {name}, {metres} m à tua direita', left: 'É teu: {name}, {metres} m à tua esquerda', behind: 'É teu: {name}, {metres} m atrás de ti' },
+    waits: { ahead: 'É teu: {name}, {metres} m em frente', right: 'É teu: {name}, {metres} m à direita', left: 'É teu: {name}, {metres} m à esquerda', behind: 'É teu: {name}, {metres} m atrás' },
     above: '{line}, na estrada lá em cima', below: '{line}, na estrada lá em baixo',
     noRoom: 'Aqui não há lugar para ele.',
+    struggle: 'Este aparelho está em esforço: baixa a qualidade no menu de pausa.', slow: 'Este aparelho está em esforço: o jogo corre mais devagar do que devia.',
     at: {
       station: 'Cascais, estação', oldtown: 'Cascais, centro histórico', quay: 'Cais dos pescadores', marina: 'Marina', boca: 'Boca do Inferno', guia: 'Guia, farol',
       guincho: 'Praia do Guincho', malveira: 'Malveira da Serra', gardens: 'Estoril, jardins do casino', tamariz: 'Praia do Tamariz', monte: 'Monte Estoril, miradouro', saopedro: 'São Pedro, estação',
@@ -207,16 +209,17 @@ export function kerbSpot(ctx, x, z, y, heading, dims, { ground = false, near = S
 }
 
 export default function create(ctx) {
-  const people = [];
-  const centre = { x: Infinity, z: Infinity };           // of the people
   let physics = null; let vehicles = null; let player = null;
   let gift = null;                     // the vehicle that waits for him; his own once he has sat in it
   let saved = null;                    // { gift } or { seat }: what the save said
-  let started = false;
+  let started = false; const at = { x: 0, z: 0 };        // where the last jump led
   let next = null;                     // { type, pose, color, old }: at the wheel once the old vehicle has gone
   let page = null; let line = null;
   let notice = 0;                      // s that the line stays
   let lifts = 0;                       // times that he had sunk into the ground
+  let soon = 0;                        // s until a car is there for him, see `provide`
+  const struggle = new Struggle(ctx);
+  let opening = false;                 // a sandbox is being laid out
 
   const say = (text, seconds = NOTICE) => { line?.set(text); notice = text ? seconds : 0; };
   const nameOf = (type) => `${VEHICLE_NAMES[type]} (${ctx.t('freedrive.kind.' + kindOf(type))})`;
@@ -229,7 +232,7 @@ export default function create(ctx) {
     const yaw = ctx.game.cameraOwner === 'player' ? player.aim().yaw : player.heading;
     const off = Math.atan2(Math.sin(Math.atan2(dx, -dz) - yaw), Math.cos(Math.atan2(dx, -dz) - yaw));
     const side = Math.abs(off) < 0.7 ? 'ahead' : Math.abs(off) > 2.4 ? 'behind' : off > 0 ? 'right' : 'left';
-    const line = ctx.t('freedrive.waits.' + side, { name: nameOf(vehicle.type), metres: Math.round(Math.hypot(dx, dz)) });
+    const line = ctx.t('freedrive.waits.' + side, { name: VEHICLE_NAMES[vehicle.type], metres: Math.round(Math.hypot(dx, dz)) });
     const up = v.y - p.y;
     say(Math.abs(up) > LEVEL ? ctx.t(up > 0 ? 'freedrive.above' : 'freedrive.below', { line }) : line);
   }
@@ -333,45 +336,6 @@ export default function create(ctx) {
     lifts++;
   }
 
-  // --- people, until `peds` ------------------------------------------------------------
-
-  function clearPeople() {
-    for (const c of people.splice(0)) c.dispose();
-    centre.x = centre.z = Infinity;
-  }
-
-  /** The same place gives the same people. */
-  function gather(x, z) {
-    clearPeople();
-    centre.x = x; centre.z = z;
-    if (!ctx.systems.characters || ctx.systems.peds) return;
-    const most = PEOPLE[ctx.config.quality] ?? PEOPLE.high;
-    for (let i = 0; i < 90 && people.length < most; i++) tryPerson(x, z, i);
-  }
-
-  function tryPerson(x, z, i) {
-    const { world, rng } = ctx;
-    const { surface } = world.ids;
-    const a = rng.value('freedrive.person.a', i) * 2 * Math.PI;
-    const r = PEOPLE_FROM + (PEOPLE_TO - PEOPLE_FROM) * Math.sqrt(rng.value('freedrive.person.r', i));
-    const px = x + Math.sin(a) * r; const pz = z - Math.cos(a) * r;
-    const id = world.surfaceAt(px, pz);
-    if (id !== surface.pavement && id !== surface.plaza && id !== surface.sand && id !== surface.lawn) return;
-    const y = physics.groundAt(px, pz);
-    if (y < 0.4 || Math.abs(y - world.heightAt(px, pz)) > 0.4) return;
-    if (people.some((c) => Math.hypot(c.object3D.position.x - px, c.object3D.position.z - pz) < 1.1)) return;
-    // Room for a body: nothing solid within 0.35 m, up to the head.
-    const { GROUPS, RAPIER } = physics;
-    if (physics.shapeCast(new RAPIER.Ball(0.35), { x: px, y: y + 2.4, z: pz }, null, { x: 0, y: -1, z: 0 }, 1.9, GROUPS.STATIC | GROUPS.VEHICLE)) return;
-    const u = rng.value('freedrive.person.who', i);
-    const { characters } = ctx.systems;
-    const who = characters.create({ seed: 100 + i, preset: characters.pickPreset(id === surface.sand ? 'beach' : 'street', u) });
-    who.object3D.position.set(px, y, pz);
-    who.object3D.rotation.y = -(rng.value('freedrive.person.h', i) * 2 * Math.PI);
-    if (u > 0.75) who.play(u > 0.88 ? 'phone' : 'talk');
-    people.push(who);
-  }
-
   // --- the system ------------------------------------------------------------------------
 
   /** After `player` has put him down. */
@@ -387,13 +351,44 @@ export default function create(ctx) {
       board(s.seat.type, { x: p.x, y: p.y, z: p.z, heading: player.heading }, s.seat);
     } else if (!player.vehicle && s?.gift && Math.hypot(s.gift.x - p.x, s.gift.z - p.z) < KEEP && vehicles.solidAt(s.gift.x, s.gift.z) && !vehicles.nearest(s.gift.x, s.gift.z, 2.5)) {
       put(s.gift.type, { x: s.gift.x, y: standHeight(physics, ctx.world, s.gift.x, s.gift.z, s.gift.y), z: s.gift.z, heading: s.gift.heading }, s.gift);
-    } else provide({ near: NEAR });
-    gather(p.x, p.z);
+    } else if (ctx.game.phase === 'play' || !storied()) provide({ near: NEAR });
   }
 
-  /** A weapon into his hand, with rounds for it. */
+  /** Is there a story, which sends him on foot first? Then his car waits until he is between missions. */
+  const storied = () => Boolean(ctx.systems.missions) && !ctx.game.roaming;
+
+  /** The game is played: the page belongs to free roam; without a mission under way a car is there. */
+  function begin() {
+    if (ctx.game.roaming) page ??= ctx.game.shell.page('freedrive', { title: 'freedrive.title', rows }); else { page?.remove(); page = null; }
+    soon = started ? 0.01 : 0;
+  }
+
+  /**
+   * Free roam, from the title: the town of a new game, whatever has been played before. The save stays as it is.
+   * @returns {Promise<boolean>} false when it is being laid out already
+   */
+  async function roam() {
+    if (opening) return false;
+    opening = true;
+    const release = ctx.game.pause('loading');
+    try { ctx.game.roaming = true; await open(ctx, null); ctx.systems.environment?.setTime(EVENING); ctx.systems.environment?.setWeather('clear', { instant: true }); arsenal(); } finally { release(); opening = false; }
+    return true;
+  }
+
+  /** Free roam from the title: every firearm, loaded, put away; and again after an arrest has taken them. */
+  let armoury = false;
+  function arsenal(back = false) {
+    const { combat } = ctx.systems;
+    armoury = Boolean(combat?.arsenal);
+    if (!armoury || (back && combat.carries(player))) return;
+    combat.arsenal();
+    if (back) ctx.events.emit('ui:notify', { text: 'combat.kitBack', kind: 'info' });
+  }
+
+  /** A weapon into his hand, with rounds for it; `'all'`: the whole set, put away. */
   function arm(id) {
     const { combat } = ctx.systems;
+    if (id === 'all') { combat.arsenal(); return; }
     if (combat.give(player, id)) combat.select(player, id);
   }
 
@@ -416,7 +411,7 @@ export default function create(ctx) {
       },
       ...(ctx.systems.combat ? [{
         type: 'list', key: 'freedrive.weapon', close: true, get: () => null,
-        options: () => SLOTS.filter((id) => id !== 'fists').map((id) => ({ value: id, key: 'combat.name.' + id })),
+        options: () => [{ value: 'all', key: 'combat.kit' }, ...SLOTS.filter((id) => id !== 'fists').map((id) => ({ value: id, key: 'combat.name.' + id }))],
         set: arm,
       }] : []),
       ...(environment ? [
@@ -444,13 +439,16 @@ export default function create(ctx) {
     get car() { return next ? null : player?.vehicle ?? null; },
     /** The vehicle that waits for him, or null. */
     get waiting() { return gift?.alive ? gift : null; },
-    bring, drive, goTo,
+    bring, drive, goTo, roam,
 
     init() {
       ctx.i18n.register('freedrive', STRINGS);
-      page = ctx.game.shell.page('freedrive', { title: 'freedrive.title', rows });
+      if (ctx.game.phase === 'play' && ctx.game.roaming) begin();         // built again in play
       ctx.events.on('player:spawn', start);                // it follows `game:ready`; `player` comes later in the registry
-      ctx.events.on('game:teleport', ({ x, z }) => { if (!started || Math.hypot(x - centre.x, z - centre.z) <= MOVE_PEOPLE) return; say(''); gather(x, z); });
+      ctx.events.on('game:teleport', ({ x, z }) => { if (started && Math.hypot(x - at.x, z - at.z) > FAR) say(''); at.x = x; at.z = z; });
+      ctx.events.on('core:play', () => queueMicrotask(begin));              // after `missions`, which may begin one
+      for (const type of ['player:respawn', 'mission:pass', 'mission:leave']) ctx.events.on(type, () => { soon = LATER; });
+      ctx.events.on('player:respawn', () => { if (armoury && started && ctx.game.roaming && !opening) queueMicrotask(() => arsenal(true)); });
       ctx.events.on('player:enterVehicle', ({ vehicle }) => { say(''); if (vehicle === gift) gift = null; });
       ctx.events.on('i18n:change', () => say(''));
       // With all pages in it the menu is longer than a phone held wide. Core sets it back to the top before it is on display, which
@@ -462,13 +460,15 @@ export default function create(ctx) {
       debug.register('freedrive.goTo', (id) => goTo(id));
       debug.register('freedrive.vehicle', (type) => drive(type));
       debug.register('freedrive.reset', () => (player.vehicle ? player.reset() : drive()));
-      debug.register('freedrive.scene', () => ({ waiting: gift?.alive ? gift.type : null, people: people.length, lifts }));
+      debug.register('freedrive.scene', () => ({ waiting: gift?.alive ? gift.type : null, lifts }));
+      debug.register('freedrive.roam', () => roam());
     },
 
     fixedUpdate() { if (started) lift(); },
 
     /** The new vehicle once the old one has gone, and the end of a waiting car that nobody wants. */
-    update() {
+    update(dt) {
+      if (soon > 0 && (soon -= dt) <= 0) { if (ctx.systems.missions?.current) soon = 0; else if (player.locked || player.state !== 'foot' || (ctx.input && ctx.input.context !== 'foot')) soon = 1; else provide({ near: NEAR }); }
       if (next && !next.old.alive) {
         const n = next;
         next = null;
@@ -483,6 +483,7 @@ export default function create(ctx) {
     },
 
     frame(rdt) {
+      struggle.frame(rdt);
       if (notice > 0 && !ctx.time.paused && (notice -= rdt) <= 0) line.set('');
     },
 
@@ -505,7 +506,6 @@ export default function create(ctx) {
     dispose() {
       page?.remove();
       line?.remove();
-      clearPeople();
       if (gift?.alive) gift.despawn();
       gift = next = null;
       started = false;

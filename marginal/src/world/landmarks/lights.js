@@ -28,8 +28,8 @@ export class Shine {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = ctx.gfx.layers.FX;
     this.mesh.visible = false;
-    this.turning = [];                               // { slot, lamp, k } rows whose heading moves
-    this.dirty = true;
+    this.lighthouses = [];
+    this.lights = [];                               // places that ask for a real light
   }
 
   _put(i, x, y, z, size, color, strength, day, dir) {
@@ -41,15 +41,11 @@ export class Shine {
   /** New contents. @param {{ x, y, z, color, reach, beams, period }[]} lighthouses @param {object[]} lamps from `Kit.glow` */
   set(lighthouses, lamps) {
     let i = 0;
-    this.turning = [];
-    for (const l of lighthouses) {
-      this.turning.push({ slot: i, lamp: l, k: 0 });
-      this._put(i++, l.x, l.y, l.z, 3.2, l.color, 6, 0, [0, 2, l.beams, 0]);
-      for (let k = 0; k < l.beams; k++) {
-        this.turning.push({ slot: i, lamp: l, k });
-        this._put(i++, l.x, l.y, l.z, l.reach, l.color, 0.42, 0, [0, 1, l.beams, 0.011]);
-      }
-    }
+    this.lighthouses = lighthouses;
+    lighthouses.forEach((l, n) => {                  // `day` of these is −1 − the number of the lighthouse
+      this._put(i++, l.x, l.y, l.z, 3.2, l.color, 6, -1 - n, [0, 2, l.beams, 0]);
+      for (let k = 0; k < l.beams; k++) this._put(i++, l.x, l.y, l.z, l.reach, l.color, 0.42, -1 - n, [(k * TURN) / l.beams, 1, l.beams, 0.011]);
+    });
     for (const p of lamps) {
       if (i >= this.room) break;
       this._put(i++, p.x, p.y, p.z, p.size, p.color, p.strength, p.day, [0, 0, 1, 0]);
@@ -70,9 +66,8 @@ export class Shine {
     this.mesh.visible = env.night > 0.03 && this.mesh.geometry.instanceCount > 0;
     if (!this.mesh.visible) return;
     this.material.uniforms.uHaze.value = Math.min(1, 0.12 + (env.weather.fog || 0) * 0.8 + (env.weather.rain || 0) * 0.3);
-    if (!this.turning.length) return;
-    for (const { slot, lamp, k } of this.turning) this.dir.array[4 * slot] = this.heading(lamp, time.now) + (k * TURN) / lamp.beams;
-    this.dir.needsUpdate = true;
+    const { value } = this.material.uniforms.uTurn;
+    for (let n = 0; n < this.lighthouses.length; n++) value.setComponent(n, this.heading(this.lighthouses[n], time.now));
   }
 
   dispose() {

@@ -170,16 +170,9 @@ export class PictureField {
         const one = this.who[e];
         const { a, b, cells: { start } } = one.block;
         const c = this.cell[e];
-        const from = 4 * start[c];
-        const room = 4 * Math.min(start[c + 1] - start[c], pool.capacity - pool.n);
-        dropped += start[c + 1] - start[c] - room / 4;
-        const o = 4 * pool.n;
-        const { mode } = one;
-        for (let i = 0; i < room; i += 4) {
-          pool.a[o + i] = a[from + i]; pool.a[o + i + 1] = a[from + i + 1]; pool.a[o + i + 2] = a[from + i + 2]; pool.a[o + i + 3] = a[from + i + 3];
-          pool.b[o + i] = b[from + i]; pool.b[o + i + 1] = b[from + i + 1]; pool.b[o + i + 2] = b[from + i + 2]; pool.b[o + i + 3] = mode;
-        }
-        pool.n += room / 4;
+        const room = Math.min(start[c + 1] - start[c], pool.capacity - pool.n);
+        dropped += start[c + 1] - start[c] - room;
+        pool.copy(a, b, start[c], room, one.mode);
       }
     }
     pool.end();

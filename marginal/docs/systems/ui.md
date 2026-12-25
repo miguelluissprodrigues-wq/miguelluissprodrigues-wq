@@ -78,7 +78,7 @@ North up over the whole canvas; `halfX`, `halfZ` metres from the centre to the e
 Credits, Quit to title. **Every page registered with `ctx.game.shell.page` keeps working**: `player` and `freedrive` are entries, `radio` is replaced by Music, all others stand in Settings; one with `under` has no entry and is reached by a `link` row (`page`: its id). The map page is a chart of the surroundings until a system `map` exists; then the entry calls `map.open()` and the key `map` is left to it.
 
 - Settings: picture (core's rows for the aim and the counter where `shell.rows()` has them, quality, core's page "Advanced", battery saver, full screen where it exists, readout), sound, controls (touch scheme, steering, size, left hand; with keys "Steering help", setting `drive.assist`, which `player` reads; camera sensitivity, invert; list of keys), language, tile map, traffic, device report. At once and saved by `ctx.config`.
-- The list of keys is made from `bindings.js` for keyboard, gamepad and touch; `ui.words.test.mjs` fails when a bound action is missing from `LISTED`.
+- The list of keys is made from `bindings.js` for keyboard, gamepad and touch; `attack aim weaponNext` at the wheel stand there only with `combat`, by the names they have there; `ui.words.test.mjs` fails when a bound action is missing from `LISTED`.
 - Low views (under 460 px) put the entries in two columns. `focus.js` knows the ways; the test walks them all.
 - `Screens` outlives the system: after a change of tier across Low or a lost context the open page, its pause and its input context go on with the new systems.
 - Quit: saves, `game.phase = 'title'`, poster and pictures again; the systems rest under a `'menu'` pause. Continue goes on at once.
@@ -107,8 +107,13 @@ to 0.07 on average, 95 % under 0.1, one frame of 12 (budget 0.8). Not in it: the
 ## Needs from others
 
 - core: a public `shell.pages()` (read here from `shell._pages`), `shell._lines`, `_restoring`, `_continue`; CSS variables for the second row of small touch buttons; rectangles of moved buttons in `touch.js` (a tap in a gap can still hit where pause and map stood).
-- `player`: a setting for its `SteerAssist` (always on for the keyboard), read from `ctx.config`, proposed `drive.assist`, default true. **The steering assist asked for among the settings is missing** until then: there is no row for it, since it would do nothing.
 - `heat`, `police`, `combat`, `missions`, `nav`, `economy`: call the setters above. `map`: `open()`.
+
+## Since the first full build (25 December)
+
+- **The title** (`menu/screens.js`): *New game* (or *Continue*, *New game*, *Load your save*), *Free roam*, settings, credits, language. `_begins`, `_story`, `_roam`: which of story and free roam (`game.roaming`, `docs/systems/freedrive.md`) is in the game. While `save.asking` the menu takes no keys.
+- The tile map is painted once behind the title. `core:play` takes away all notes: what waited there is of the game before.
+- A long name of a district takes two lines upright; on its side and on a desktop its letters stand closer (down to 0.68), never cut before that.
 
 ## Known limits
 

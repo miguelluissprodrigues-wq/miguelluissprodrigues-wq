@@ -41,7 +41,7 @@ Alone: `tests/harness/index.html?sys=physics,debugworld,vehicles,characters,play
 | `setArmed(weapon \| null)`, `armed`, `aiming` | see "For combat" |
 | `aim(out?)` → `{ origin, dir, yaw, pitch }` | from the camera, for shots; written into `out` when it is given: whoever asks every frame passes the same object |
 | `leanOut(on)` | `combat`: he holds a weapon out of the window; on Low he is drawn while it is so |
-| `crouching` | he goes bent low (`crouch` held on foot) |
+| `crouching` | he goes bent low: on foot, on the ground and in control of himself; false at the wheel, on the way in or out, in the air, lying and in scenes. Also true, with `crouch` let go, while there is no room to stand up |
 | `view({ foot?, vehicle? })` → `{ foot, vehicle }` | `'near' 'wide' 'first'`; `'chase' 'close' 'bonnet' 'cinema'` |
 | `shake(0…1)` | a blow to the camera |
 
@@ -88,6 +88,7 @@ Consumed: `game:ready`, `game:teleport`, `vehicle:impact`, `vehicle:despawn` (hi
 | | |
 |---|---|
 | walk / run / sprint / crouch | 1.5 / 3.8 / 6.4 / 1.1 m/s, exact to 2 %. Stick: walk up to 0.55, run from 0.9; keys run; touch sprints at the brim |
+| crouched | his body is 78 % as high, feet in place (`Walker.low`): he goes under a beam at 1.45 m. It is held by key and pad, on and off by the touch button. He stands up by himself as soon as there is room over him; until then no jump and no more than 1.1 m/s |
 | standing → running | 0.3 s; stops within 0.5 m |
 | turn about | under 0.45 s to within 11°; he goes where he faces, sideways slip under 1.4 m/s while turning |
 | jump | 0.66 m high, 0.6 s in the air, 3 to 4.6 m at a sprint; leaves the ground 0.085 s after the button; asked for 0.13 s too early or 0.1 s too late it still counts |
@@ -128,7 +129,7 @@ of that lift what the ground there really rises: walked in twelve directions fro
 `cameraNext` cycles; both choices are saved. All are cast free with a ball a little larger than the near plane, stay 0.35 m above ground and sea, ease in when the casts 17° to each side are blocked, are in front of a wall at once and go out slowly.
 On foot a standing vehicle higher than 1.75 m brings the camera closer, with his back against it into his head (he is not drawn then); over lower ones it rises. With something at his right it looks over his left shoulder. From one to another 0.55 s, except to and from the roadside and out of a bus or minibus. Angles pass through `gfx.fovFor`.
 
-- **On foot**: 3.1 m or 5.2 m behind, over the right shoulder; aiming 1.55 m. While the pointer is not locked (touch, pad, drag mode) the view comes round behind him as he goes.
+- **On foot**: 3.1 m or 5.2 m behind, over the right shoulder; aiming 1.55 m. **First person** shows no arms and no weapon; while he aims with something in his hands (`setArmed`) the view goes over the shoulder and comes back afterwards, the choice stays. While the pointer is not locked (touch, pad, drag mode) the view comes round behind him as he goes.
 - **Chase**: 2.6 m + 1.2 × length; from 6 to 40 m/s up to 24 % further and 8° wider; looks into the bend and along a slide, takes up half the slope, shows the ground when reversing, swings back 2 s after a look-drag. `lookBack` turns it.
   Below 7 m/s it steps up to 18° aside for posts and trunks; faster, they pass. On foot he gets the same at any speed, but not while he aims; walking goes by `rig.yaw` as before, `aim()` along the picture.
 - **Bonnet** (at the front of vans and buses, at the eyes of a rider), **roadside** (new place every 9 s, or when the vehicle has passed or is hidden).

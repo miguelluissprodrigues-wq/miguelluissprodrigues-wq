@@ -33,6 +33,10 @@ for (const [name, phone] of [['tall', PHONES.iphone.tall], ['wide', PHONES.iphon
     const runs = (await state(game)).speed;
     assert.ok(walks > 0.8 && walks < 2.5 && runs > 5, `walks ${walks}, runs ${runs}`);
     await stick.up(); await game.step(20);
+    // Crouch by its button and stand up again; the name says what it will do.
+    const crouch = () => game.eval(() => [window.__game.ctx.systems.player.crouching, document.querySelector('[data-touch=crouch]').getAttribute('aria-label')]);
+    assert.deepEqual(await crouch(), [false, 'Crouch']); await touch.tap('[data-touch=crouch]'); await game.step(30); assert.deepEqual(await crouch(), [true, 'Stand up']); await game.render(); await shot(`phone-${name}-crouch`);
+    await touch.tap('[data-touch=crouch]'); await game.step(20); assert.deepEqual(await crouch(), [false, 'Crouch']);
     let s = await state(game);
     assert.ok(s.prompt, 'the car is offered: ' + JSON.stringify(s));
     await game.render(); await shot(`phone-${name}-foot`);

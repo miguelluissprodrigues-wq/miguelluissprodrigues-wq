@@ -46,8 +46,23 @@ export const survey = (game) => game.eval(() => {
   return { bad, touch: parts.filter((e) => e.dataset.touch || e.dataset.arm).map((e) => e.dataset.touch || e.dataset.arm).sort(), hud: parts.filter((e) => e.dataset.hud).map((e) => e.dataset.hud).sort(), heat: window.__game.cmd['ui.state']().heat?.level ?? 0 };
 });
 
+/**
+ * Keys and buttons of the mouse as events made in the page. The browser itself waits for a picture of the page before it delivers one, and on a busy machine without a GPU that takes ten seconds
+ * and more with the game under the display: a drive of a hundred keys never ends. What the game does with them is the same. @param {object} s session
+ */
+export async function light(s) {
+  if (s.light) return s;
+  s.light = true;
+  const { keyboard } = s.page; const send = (type, code) => s.game.eval(([t, c]) => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(t, { code: c, key: c.replace(/^Key/, '').toLowerCase(), bubbles: true, cancelable: true })); }, [type, code]);
+  keyboard.down = (code) => send('keydown', code); keyboard.up = (code) => send('keyup', code); keyboard.press = async (code) => { await send('keydown', code); await send('keyup', code); };
+  const { mouse } = s.page; const click = (type, o) => s.game.eval(([t, right]) => { document.getElementById('game').dispatchEvent(new MouseEvent(t, { button: right ? 2 : 0, buttons: t === 'mousedown' ? (right ? 2 : 1) : 0, clientX: innerWidth / 2, clientY: innerHeight / 2, bubbles: true, cancelable: true })); }, [type, o?.button === 'right']);
+  mouse.down = (o) => click('mousedown', o); mouse.up = (o) => click('mouseup', o);
+  return s;
+}
+
 /** From the title into the game, by click or thumb, with `window.__t`. */
-export async function begin({ page, game, touch }) {
+export async function begin(s) {
+  await light(s); const { page, game, touch } = s;
   if (touch) await touch.tap(PLAY); else await page.click(PLAY);
   await page.waitForSelector('#card', { state: 'hidden' });
   await game.step(20); await game.settle(); await game.eval(stage);
@@ -58,7 +73,7 @@ export function beats() {
   const failed = [];
   return {
     failed,
-    async beat(name, fn) { const t = Date.now(); try { await fn(); console.log(`${name}: ok (${Math.round((Date.now() - t) / 1000)} s)`); } catch (error) { failed.push(name); console.log(`${name}: FAILED`, String(error.stack ?? error).slice(0, 1200)); } },
+    async beat(name, fn) { const t = Date.now(); try { await fn(); console.log(`${name}: ok (${Math.round((Date.now() - t) / 1000)} s)`); } catch (error) { failed.push(name); console.log(`${name}: FAILED`, String(error.stack ?? error).slice(0, 5000)); } },
     end() { assert.deepEqual(failed, [], 'parts that failed'); },
   };
 }
@@ -86,7 +101,7 @@ function stage() {
     was.clear();
     for (let i = 0; i < seconds * 60; i += every) {
       each?.(); g.step(every);
-      for (const u of S.police.units) { const l = was.get(u); const d = l ? Math.hypot(u.x - l[0], u.z - l[1]) : 0; if (d > every * 1.08) T.jumps.push([u.kind, +d.toFixed(1), u.mode]); was.set(u, [u.x, u.z]); }
+      for (const u of S.police.units) { const l = was.get(u); const d = l ? Math.hypot(u.x - l[0], u.z - l[1]) : 0; if (d > every * 1.08) T.jumps.push([u.kind, +d.toFixed(1), u.mode, u.how, l[2], u.vehicle.mode, Math.round(u.d), ...[l[0], l[1], u.x, u.z].map(Math.round)]); was.set(u, [u.x, u.z, u.vehicle.mode]); }
       if (i % (every * 8) === 0) await g.settle();
       if (until()) return true;
     }

@@ -5,7 +5,10 @@ import { Animator } from '../../src/characters/animator.js';
 import { GRIP, LOADING } from '../../src/characters/hold.js';
 import { makePerson } from '../../src/characters/person.js';
 import { ANKLE, B, buildSkeleton, mul, rotate } from '../../src/characters/skeleton.js';
+import { VEHICLES } from '../../src/content/vehicles.js';
+import { windowOf } from '../../src/gameplay/combat/cars.js';
 import { gripOf } from '../../src/gameplay/combat/models.js';
+import { designOf } from '../../src/vehicles/visual/designs.js';
 
 const H = 1 / 60; const LONG = ['smg', 'shotgun', 'rifle']; const GUNS = ['pistol', 'revolver', ...LONG];
 function person(height = 1.75, preset = 'casual', seed = 3) { const p = makePerson({ preset, seed }); p.shape.height = height; return new Animator(buildSkeleton(p.shape), p); }
@@ -68,6 +71,47 @@ test('at the wheel: one hand out of the window, the other on the rim; both come 
     assert.ok(dist(palm(a, other), rim) < 0.12, 'the other one steers');
     a.hold.up = 0; run(a, 0.2); a.hold.side = 1; a.hold.loaded = 0.5; run(a, 0.5); for (const s of ['L', 'R']) assert.ok(Math.abs(palm(a, s)[0]) < 0.4 && palm(a, s)[2] < 0, 'inside');
   }
+});
+
+/** A driver of a vehicle of the catalogue with a pistol at his left window, or at the one across. */
+function atWheel(id, spec, height = 1.75, side = 0) {
+  const seat = spec.seats[0]; const w = windowOf(id, spec.dims, seat); const pane = spec.dims.width * 0.46 + (side ? -seat.x : seat.x);
+  const a = person(height); a.play('drive', { fade: 0 }); a.setHold(gripOf('pistol', true)); Object.assign(a.hold, { side, pane, sill: w.sill, front: w.front, rear: w.rear }); return { a, w, pane, seat };
+}
+const CLOSED = Object.entries(VEHICLES).filter(([, spec]) => spec.wheels > 3 && spec.seats[0].x < 0);
+
+test('out of the window the arm lies over the door and goes through the window beside the driver, not through a pillar, the rear window or the panel, in every car and direction', () => {
+  assert.ok(CLOSED.length > 12); let bodies = 0;
+  for (const [id, spec] of CLOSED) for (const height of [1.6, 1.79, 1.9]) {
+    // The opening itself, from the design: m from the nose, which is half the wheelbase and the overhang before the middle between the axles.
+    const { a, w, pane, seat } = atWheel(id, spec, height); const opening = designOf(id)?.windows?.[0]; const n = (z) => seat.z + z + spec.dims.wheelbase / 2 + spec.dims.overhangF; if (opening) bodies++;
+    assert.ok(w.sill > -0.4 && w.sill < 0.6, `${id}: ${w.sill}`);
+    for (const d of [[0, 0, -1], [-0.3, 0, -1], [-0.7, 0, -0.7], [-1, 0, -0.35], [-1, -0.1, -0.4], [-1, 0.1, 0], [-1, 0, 0], [-1, 0, 0.3], [-0.85, 0, 0.5]]) {
+      raise(a, d); run(a, 0.6); const what = `${id}, ${height} m, ${d}`; let met = 0;
+      assert.ok(palm(a, 'L')[0] < -(pane + 0.05), what + ': the hand is out'); assert.ok(angle(weapon(a, a.hold.what, 'L').way, d) < 0.03, what);
+      for (const [from, to] of [['armL', 'foreL'], ['foreL', 'handL']]) {
+        const p = B[from] * 3; const q = B[to] * 3; const t = (-pane - a.P[p]) / (a.P[q] - a.P[p]); if (!(t > 0 && t < 1)) continue; met++;
+        const y = a.P[p + 1] + t * (a.P[q + 1] - a.P[p + 1]); const at = n(a.P[p + 2] + t * (a.P[q + 2] - a.P[p + 2]));
+        assert.ok(y > w.sill + 0.02, `${what}: ${(100 * (y - w.sill)).toFixed(1)} cm over the sill`);
+        if (opening) assert.ok(at > opening[0] + 0.05 && at < opening[1] - 0.05, `${what}: crosses the pane ${at.toFixed(2)} m from the nose, the window is from ${opening[0]} to ${opening[1]}`);
+      }
+      assert.equal(met, 1, what + ': out through the pane once'); assert.ok(palm(a, 'L')[1] < Math.max(w.sill, 0.42) + 0.3, what);
+    }
+  }
+  assert.ok(bodies > 30);
+});
+
+test('the arm goes from one direction to the next without a jump, also where a pillar stops it', () => {
+  for (const id of ['sedan_a', 'van_a', 'coupe_a']) {
+    const { a } = atWheel(id, VEHICLES[id]); const joints = () => ['foreL', 'handL'].map((b) => [0, 1, 2].map((j) => a.P[B[b] * 3 + j])); raise(a); run(a, 0.6); let last = joints(); let most = 0;
+    for (let t = 0; t <= 2.6; t += 0.01) { raise(a, [-Math.sin(t), 0, -Math.cos(t)]); a.advance(H); a.evaluate(); const now = joints(); now.forEach((p, i) => { most = Math.max(most, dist(p, last[i])); }); last = now; }
+    assert.ok(most < 0.025, `${id}: ${(100 * most).toFixed(1)} cm for a hundredth of a radian`);
+  }
+});
+
+test('to the window across he leans over, and the weapon comes nearer to it by more than a hand', () => {
+  const { a, pane } = atWheel('sedan_a', VEHICLES.sedan_a, 1.79, 1); assert.ok(a.hold.across); raise(a, [1, 0, 0]); run(a, 0.6); const reach = palm(a, 'R')[0]; assert.ok(angle(weapon(a, a.hold.what, 'R').way, [1, 0, 0]) < 0.03);
+  a.hold.pane = 0; run(a, 0.3); assert.ok(reach - palm(a, 'R')[0] > 0.1, `${(reach - palm(a, 'R')[0]).toFixed(2)} m`); assert.ok(reach < pane - 0.1, 'and stays inside');
 });
 
 test('other business takes the hands: a fall, a swim, hands up; a hanging arm hangs, a lost one is left alone', () => {

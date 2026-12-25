@@ -4,8 +4,9 @@
  * of the traffic, up behind somebody who waits at a lamp, his driver out, away in his car; pause and resume. In every beat: he stands on the
  * ground or sits in the seat, the camera is not in a wall and sees him, no control overlaps another, no console error.
  *   GAME_PLAY_FROM=second   begins with the second half
- *   GAME_PLAY=desktop,iphone-tall,iphone-wide,android-tall,android-wide,pro-tall,places,every,sound   some parts only
+ *   GAME_PLAY=desktop,iphone-tall,iphone-wide,android-tall,android-wide,pro-tall,places,every,sound,story   some parts only
  * `pro-tall`: the opening and the menu on the reference phone, on High as there. `places`: by the menu to the places on the rocks and slopes; a car comes, he walks away over the ground.
+ * `story`: New game instead: on foot without a car, the objective; he gives the job up, and a car of his is there, which he takes.
  * `every`: in and out of a motorcycle, a three-wheeler, a van and a bus, brought by the page "Free roam". `sound`: what is heard on the way.
  * Pictures: tests/out/game/play-<part>-<beat>.png. SKIPPED without `data/`.
  */
@@ -13,7 +14,7 @@ import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { run } from './lib/browser.mjs';
 import { PHONES, runPhone } from './lib/phone.mjs';
-import { PLAY, survey } from './game.tools.mjs';
+import { PLAY, light, survey } from './game.tools.mjs';
 
 try { await access(new URL('../../data/manifest.json', import.meta.url)); } catch { console.log('SKIPPED: no data/manifest.json'); process.exit(0); }
 const only = process.env.GAME_PLAY?.split(',');
@@ -26,7 +27,7 @@ function eyes() {
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const E = window.__eyes = { impacts: [], crimes: [], alerts: [], looks: 0, hidden: 0, inside: 0, worst: [] };
   ctx.events.on('vehicle:impact', ({ vehicle, impulse, other }) => { if (vehicle === S().player.vehicle) E.impacts.push({ dv: +(impulse / vehicle.mass).toFixed(1), kind: other.kind, who: other.entity?.type ?? other.source }); });
-  ctx.events.on('crime', (e) => E.crimes.push(e.kind));
+  ctx.events.on('crime', (e) => E.crimes.push(e.kind)); ctx.events.on('heat:crime', (e) => E.alerts.push(e.kind));
   ctx.events.on('heat:change', (e) => E.alerts.push([e.level, e.reason]));
 
   /** The camera: is it in something solid, is something solid between it and him? Posts and trunks do not count; the player's own system lets them pass at speed. */
@@ -113,16 +114,18 @@ function eyes() {
     }
     const nose = v.spec.dims.length / 2; let ahead = null;
     const others = [...traffic.carsNear(p.x, p.z, 60).map((c) => ({ x: c.x, z: c.z, speed: c.speed * Math.cos(c.heading - h), length: c.length, width: c.width, v: c.vehicle })),
-      ...vehicles.list.filter((o) => o !== v && !o.agent && o.body && Math.hypot(o.body.translation().x - p.x, o.body.translation().z - p.z) < 40).map((o) => ({ x: o.body.translation().x, z: o.body.translation().z, speed: 0, length: o.spec.dims.length, width: o.spec.dims.width, v: o }))];
+      ...vehicles.list.filter((o) => o !== v && !o.agent && o.body && Math.hypot(o.body.translation().x - p.x, o.body.translation().z - p.z) < 40).map((o) => ({ x: o.body.translation().x, z: o.body.translation().z, speed: 0, length: o.spec.dims.length, width: o.spec.dims.width, v: o })),
+      // People on the street and about to step onto it.
+      ...(S().peds?.list ?? []).filter((o) => o.alive && Math.hypot(o.x - p.x, o.z - p.z) < 40).map((o) => ({ x: o.x + Math.sin(o.h) * o.speed, z: o.z - Math.cos(o.h) * o.speed, speed: 0, length: 0.8, width: 1.5, v: null, person: true }))];
     // Past what nobody drives, on its left, as the others do.
     const { shift } = W; W.shift = 0;
-    const standing = others.some((o) => { if (o.speed > 0.5 || o.v?.agent) return false; const [s, beside] = project(o.x, o.z, W.s - 6, W.s + 28); return beside < 1.05 + o.width / 2 && s > W.s - 5; });
+    const standing = others.some((o) => { if (o.speed > 0.5 || o.v?.agent || o.person) return false; const [s, beside] = project(o.x, o.z, W.s - 6, W.s + 28); return beside < 1.05 + o.width / 2 && s > W.s - 5; });
     W.shift = shift + Math.min(Math.max((standing ? -3.1 : 0) - shift, -0.13), 0.13) * Math.min(speed / 3, 1);
     for (const o of others) {
       const [s, beside] = project(o.x, o.z, W.s + 1, W.s + 45);
       if (beside > 1.05 + o.width / 2 || s < W.s + 1.5) continue;
       const gap = s - W.s - nose - o.length / 2;
-      if (!ahead || gap < ahead.gap) ahead = { gap, speed: o.speed, id: o.v?.id ?? null, driven: Boolean(o.v?.agent) };
+      if (!ahead || gap < ahead.gap) ahead = { gap, speed: o.speed, id: o.v?.id ?? null, driven: Boolean(o.v?.agent || o.person) };
     }
     if (ahead) safe = Math.min(safe, Math.sqrt(Math.max(Math.max(ahead.speed, 0) ** 2 + 6 * (ahead.gap - 2.6), 0)));
     const { roads } = world; const e = roads.nearestEdge(p.x, p.z, { heading: h, maxDist: 10, y: p.y }); let lamp = null;
@@ -173,6 +176,7 @@ class Play {
   him() { return this.game.eval(() => window.__eyes.him()); }
 
   async open() {
+    await light(this);
     const { page, game } = this;
     await this.hands.tap(PLAY);
     await page.waitForSelector('#card', { state: 'hidden' });
@@ -207,7 +211,10 @@ class Play {
     } else if (!this.phone) assert.deepEqual(l.touch, []);
     // The display: map, plates, clock and money always, the cluster at the wheel; in the menu nothing of it.
     if (s.context === 'menu') assert.ok(!l.hud.length, `${what}: the display stands beside the menu: ${l.hud}`); else {
-      for (const id of ['chart', 'zone', 'street', 'purse', ...(s.state === 'vehicle' ? ['cluster'] : [])]) assert.ok(l.hud.includes(id), `${what}: ${id} is on the display: ${l.hud}`);
+      // A street sign only where a street with a name is within thirty metres.
+      const street = await game.eval(() => { const { ctx } = window.__game; const p = ctx.systems.player.position; return ctx.world.streetAt(p.x, p.z); });
+      if (!street) assert.ok(!l.hud.includes('street') || s.speed > 1, `${what}: a street sign without a street: ${l.hud}`);
+      for (const id of ['chart', 'zone', ...(street ? ['street'] : []), 'purse', ...(s.state === 'vehicle' ? ['cluster'] : [])]) assert.ok(l.hud.includes(id), `${what}: ${id} is on the display: ${l.hud}`);
       if (s.state === 'foot') assert.ok(!l.hud.includes('cluster'), `${what}: no cluster on foot`);
     }
     return s;
@@ -299,7 +306,7 @@ async function opening(p) {
   const way = await game.eval(() => window.__eyes.route({ x: 1866, z: -330 }));
   assert.ok(way > 1000);
   const d = await p.drive(50, { metres: 320, seconds: 150 });
-  console.log(`${p.name}: on foot ${metres.toFixed(0)} m, in after ${took.toFixed(1)} s, drive ${JSON.stringify(d)}, hits ${JSON.stringify(await game.eval(() => window.__eyes.impacts))}`);
+  console.log(`${p.name}: on foot ${metres.toFixed(0)} m, in after ${took.toFixed(1)} s, drive ${JSON.stringify(d)}, hits ${JSON.stringify(await game.eval(() => window.__eyes.impacts))}, crimes ${JSON.stringify(await game.eval(() => [window.__eyes.crimes, window.__eyes.alerts]))}`);
   assert.ok(d.s >= 300, `${d.s} m driven`); assert.deepEqual(await game.eval(() => window.__eyes.alerts), [], 'nobody is after one who has just driven off');
   await p.beat('drive', { state: 'vehicle' });
 }
@@ -437,7 +444,7 @@ for (const [name, [quality, phone]] of Object.entries(parts)) {
       if (process.env.GAME_PLAY_FROM === 'second') { await atTheWheel(p); } else await opening(p);
       if (name !== 'pro-tall') await second(p);
       await ending(p);
-    } catch (error) { await p.game.render(); await p.shot(`play-${name}-failed`); throw error; }
+    } catch (error) { console.log(`${name}: `, JSON.stringify(await p.game.eval(() => [window.__eyes?.impacts, window.__eyes?.crimes, window.__eyes?.alerts]))); await p.game.render(); await p.shot(`play-${name}-failed`); throw error; }
   };
   // One that fails does not keep the others from being tried.
   try {
@@ -453,9 +460,9 @@ if (!only || only.includes('places')) await run({ ...common, quality: 'low', vie
   for (const id of ['meet.view_parede', 'meet.boca', 'meet.malveira_layby', 'meet.view_marina']) {
     await menu(p, 'place', id);
     const s = await p.beat(id.split('.')[1], { state: 'foot' });
-    const car = await game.eval(() => { const { waiting } = window.__game.ctx.systems.freedrive; const text = [...document.querySelectorAll('#shell .lines div')].map((e) => e.textContent).filter(Boolean); return { type: waiting?.type ?? null, text }; });
+    const car = await game.eval(() => { const { waiting } = window.__game.ctx.systems.freedrive; const text = [...document.querySelectorAll('#shell .lines div, #hud .note')].map((e) => e.textContent).filter(Boolean); return { type: waiting?.type ?? null, text }; });
     assert.equal(car.type, 'hatch_a', `${id}: ${JSON.stringify(car)}`);
-    assert.ok(car.text.some((t) => t.startsWith('Yours: ')), `${id}: he is told of it: ${JSON.stringify(car.text)}`);
+    assert.ok(car.text.some((t) => t.includes('Yours: ')), `${id}: he is told of it: ${JSON.stringify(car.text)}`);
     let worst = 0;
     for (let k = 0; k < 6; k++) {
       await game.eval(([x, y, z, h]) => { window.__game.cmd['player.place'](x, z, h, y); window.__game.cmd['player.look'](h, -0.12); }, [s.x, s.y, s.z, (k * Math.PI) / 3]);
@@ -470,6 +477,17 @@ if (!only || only.includes('places')) await run({ ...common, quality: 'low', vie
     console.log(`${id}: at most ${worst.toFixed(2)} m under the ground; ${car.text.join(' | ')}`);
     assert.ok(worst < 0.12, `${id}: ${worst} m under the ground`);
   }
+});
+
+/** The game as the player has it: the story sends him on foot; between missions a car waits for him. */
+if (!only || only.includes('story')) await runPhone(PHONES.iphone.wide, { ...common, quality: 'low', params: { roam: '0' } }, async (session) => {
+  const p = new Play(session, 'story', PHONES.iphone.wide); const { game } = p;
+  await p.open(); for (let i = 0; i < 200 && await game.eval(() => window.__game.ctx.systems.missions.current?.state !== 'play'); i++) { await game.step(4); await p.page.waitForTimeout(10); await game.settle(); }
+  await game.step(200); await p.beat('start', { state: 'foot' }); const l = await survey(game); assert.ok(l.hud.includes('objective'), 'he is told what to do: ' + l.hud);
+  assert.equal(await game.eval(() => window.__game.ctx.systems.freedrive.waiting), null, 'no car for one who is to walk');
+  await game.cmd('missions.leave'); await game.step(240); const v = await game.eval(() => { const g = window.__game.ctx.systems.freedrive.waiting; return g && { d: window.__eyes.door(g) }; }); assert.ok(v, 'now one waits');
+  await p.walkTo(v.d.x, v.d.z, { close: 0.7 }); await p.getIn(); await p.beat('seat', { state: 'vehicle' }); await ending(p);
+  console.log('story: done');
 });
 
 /** In and out of what is no car, each brought by the menu. */

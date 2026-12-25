@@ -18,7 +18,9 @@ const DEMO = [{
     { id: 'home', do: 'halt', vehicle: 'van', seconds: 1, checkpoint: { in: 'van', vehicles: { van: 'car' } }, begin: { crates: { do: 'care', vehicle: 'van', kind: 'cargo', label: 'missions.meter.cargo', fail: 'missions.fail.cargo' } } },
   ],
   bonus: [{ clause: 'crates', least: 0.9, money: 25, text: 'missions.bonus.whole' }],
-}, { id: 'carga', number: 2, chapter: 1, after: ['regresso'], pay: 10, start: { at: 'far' }, vehicles: {}, steps: [{ id: 'morning', do: 'wait', seconds: 0.5, checkpoint: { at: 'far' } }] }];
+}, { id: 'carga', number: 2, chapter: 1, after: ['regresso'], pay: 10, police: 'calm', start: { at: 'far' }, vehicles: {}, steps: [{ id: 'morning', do: 'wait', seconds: 0.5, checkpoint: { at: 'far' } }] }];
+
+const SAVED = async () => { const a = await rig(); await a.play(); void a.missions.start('regresso', { step: 'home' }); await a.go(8, () => a.missions.current?.state === 'play'); const kept = a.saves.at(-1); a.end(); return kept; };
 
 async function rig(save) {
   const ground = Object.create(await provingGround()); ground.anchor = (id) => (PLACES[id] ? { id, y: 0, heading: 0, ...PLACES[id] } : null);
@@ -51,6 +53,12 @@ test('fails: the card, then again from the checkpoint; or leave, and it waits as
   r.cards.at(-1).ok('retry'); assert.ok(await r.go(8, () => r.missions.current?.state === 'play')); assert.equal(r.missions.current.step, 'home'); r.cmd['missions.fail'](); r.cards.at(-1).ok('leave'); await r.go(0.5); assert.equal(r.missions.current, null); assert.equal(r.police.held, 0); assert.deepEqual(r.missions.waiting, ['regresso']); assert.equal(r.economy.money, 0); assert.ok(r.ui.markers.get('mission.regresso')); r.end();
 });
 
+test('calm: no patrols while nothing is wrong, all of them at an alert, and none are held back afterwards', async () => {
+  const r = await rig(); await r.play(); r.cmd['missions.leave'](); await r.go(0.3); assert.equal(r.police.held, 0); r.cmd['missions.pass']('regresso');
+  void r.missions.start('carga'); assert.equal(r.police.held, 1); r.heat.level = 1; await r.go(0.3); assert.equal(r.police.held, 0, 'they come'); r.heat.level = 0; await r.go(0.3); assert.equal(r.police.held, 1);
+  assert.ok(await r.go(8, () => !r.missions.current)); await r.go(0.3); assert.equal(r.police.held, 0); r.end();
+});
+
 test('in hospital the card waits until he is out of it', async () => { const r = await rig(); await r.play(); r.ctx.events.emit('player:down', {}); await r.go(0.3); assert.equal(r.missions.current.state, 'failed'); assert.equal(r.cards.length, 0); r.ctx.events.emit('player:respawn', {}); await r.go(0.2); assert.equal(r.cards.length, 1); r.end(); });
 
 test('a save under way goes on at the last checkpoint, in the vehicle; unknown versions are refused', async () => {
@@ -61,4 +69,40 @@ test('a save under way goes on at the last checkpoint, in the vehicle; unknown v
 test('wallet: adds, spends only what is there unless forced, tells everybody, is saved', () => {
   const told = []; const ctx = { events: { emit: (t, e) => told.push([t, e]) } }; const w = createEconomy(ctx); assert.equal(w.add(120, 'mission'), 120); assert.equal(w.can(121), false); assert.equal(w.spend(200, 'car'), false); assert.equal(w.money, 120); assert.equal(w.spend(20, 'paint'), true); assert.equal(w.spend(500, { reason: 'fine', force: true }), false); assert.equal(w.money, 0);
   assert.deepEqual(told.map(([, e]) => [e.money, e.delta, e.reason]), [[120, 120, 'mission'], [100, -20, 'paint'], [0, -100, 'fine']]); assert.throws(() => w.add(NaN), RangeError); assert.throws(() => w.spend(-1), RangeError); w.add(33); const v = createEconomy(ctx); v.deserialize(w.serialize()); assert.equal(v.money, 33); assert.throws(() => v.deserialize({ v: 2 }));
+});
+
+test('a place that does not load at once is tried again, behind the black', async () => {
+  const r = await rig(); const real = r.ctx.world.loadTile; let refused = 0; const { warn } = console; console.warn = () => {};
+  try { r.ctx.world.loadTile = (...a) => (refused++ < 2 ? Promise.reject(new Error('no network')) : real?.call(r.ctx.world, ...a) ?? Promise.resolve()); await r.play(); await r.go(6, () => r.missions.current?.state === 'play'); } finally { console.warn = warn; r.ctx.world.loadTile = real; }
+  assert.equal(refused >= 3, true, String(refused)); assert.equal(r.missions.current.step, 'walk'); assert.equal(r.missions.current.state, 'play'); r.end();
+});
+
+test('a save written while a continued mission is still loading keeps the checkpoint', async () => {
+  const kept = await SAVED(); const r = await rig(kept); assert.deepEqual(r.missions.serialize().now, kept.m.now, 'behind the title'); r.ctx.game.phase = 'play'; r.ctx.events.emit('core:play', {});
+  assert.equal(r.missions.current.state, 'wait'); assert.deepEqual(r.missions.serialize().now, kept.m.now); await r.go(0.2); assert.deepEqual(r.missions.serialize().now, kept.m.now); assert.ok(await r.go(6, () => r.missions.current?.state === 'play')); assert.equal(r.missions.current.step, 'home'); r.end();
+});
+
+test('the place of a checkpoint cannot be loaded: the checkpoint is kept and he is asked; again when the net is back, or given up', async () => {
+  const kept = await SAVED(); const { warn } = console; console.warn = () => {};
+  try {
+    const r = await rig(kept); const real = r.ctx.world.loadTile; const off = () => Promise.reject(new Error('no network')); r.ctx.world.loadTile = off; r.ctx.game.phase = 'play'; r.ctx.events.emit('core:play', {});
+    assert.ok(await r.go(15, () => r.cards.length === 1)); assert.equal(r.missions.current, null); assert.equal(r.cards[0].o.reason, 'missions.fail.place'); assert.equal(r.cards[0].o.failed, true); assert.deepEqual(r.missions.serialize().now, kept.m.now); await r.go(1); assert.equal(r.cards.length, 1); assert.equal(r.police.held, 0);
+    r.cards[0].ok('retry'); assert.ok(await r.go(15, () => r.cards.length === 2)); assert.deepEqual(r.missions.serialize().now, kept.m.now);
+    r.ctx.world.loadTile = real; r.cards[1].ok('retry'); assert.ok(await r.go(6, () => r.missions.current?.state === 'play')); assert.equal(r.missions.current.step, 'home');
+    // The same when he goes back to the checkpoint in the middle of a game.
+    r.ctx.world.loadTile = off; void r.missions.retry(); assert.ok(await r.go(15, () => r.cards.length === 3)); assert.equal(r.missions.serialize().now.step, 'home'); r.cards[2].ok('leave'); await r.go(0.5); assert.equal(r.missions.serialize().now, undefined); assert.deepEqual(r.missions.waiting, ['regresso']); assert.ok(r.ui.markers.get('mission.regresso')); r.ctx.world.loadTile = real;
+    assert.equal(r.errors.splice(0).filter((e) => e.includes('no network')).length, 3, 'each reported once'); r.end();
+  } finally { console.warn = warn; }
+});
+
+test('the card of a success tells the time, always, and what was asked beside it, met or missed', async () => {
+  const r = await rig(); await r.play(); void r.missions.start('regresso', { step: 'home' }); await r.go(8, () => !r.missions.current); const { o } = r.cards.at(-1); assert.deepEqual(o.lines, ['missions.card.both', 'missions.unlock.safehouse']); assert.match(o.vars.time, /^\d+:\d\d$/); assert.equal(o.vars.bonus, 'missions.card.met'); assert.equal(o.money, 125);
+  void r.missions.start('regresso', { step: 'home' }); await r.go(8, () => r.missions.current?.state === 'play'); r.ctx.events.emit('vehicle:impact', { vehicle: r.player.vehicle, impulse: r.player.vehicle.mass * 40, other: { kind: 'static' } }); await r.go(8, () => !r.missions.current); const two = r.cards.at(-1).o; assert.deepEqual(two.lines, ['missions.time', 'missions.card.bonus'], 'nothing new to open'); assert.equal(two.vars.bonus, 'missions.card.missed'); assert.equal(two.money, 50); r.end();
+});
+
+test('another save in the same page: nothing of the old game stays', async () => {
+  const r = await rig(); await r.play(); r.missions.leave(); r.cmd['missions.pass']('regresso'); await r.go(0.5); assert.ok(r.ui.markers.get('home')); assert.ok(r.ui.markers.get('mission.carga'));
+  r.missions.deserialize({ v: 1, done: {} }); await r.go(1); assert.deepEqual(r.missions.waiting, ['regresso']); assert.deepEqual(r.cmd['missions.offers']().map((q) => q.id), ['regresso']); assert.equal(r.ui.markers.get('home'), null); assert.equal(r.ui.markers.get('mission.carga'), null); assert.deepEqual(r.missions.unlocked, []);
+  // Also in the middle of a mission.
+  void r.missions.start('regresso'); await r.go(6, () => r.missions.current?.state === 'play'); r.missions.deserialize({ v: 1, done: { regresso: {} } }); assert.equal(r.missions.current, null); assert.equal(r.police.held, 0); await r.go(0.5); assert.ok(r.ui.markers.get('home')); assert.deepEqual(r.cmd['missions.offers']().map((q) => q.id), ['carga']); r.end();
 });

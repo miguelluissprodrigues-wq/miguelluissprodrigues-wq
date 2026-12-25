@@ -31,6 +31,12 @@ function beginning(world) {
 /** A vehicle of a save, or null when it cannot be one. */
 const known = (o) => (o && Object.hasOwn(VEHICLES, o.type) ? { type: o.type, color: Number.isInteger(o.color) ? o.color : undefined, plate: o.plate, seed: o.seed } : null);
 
+/** After a new game: does `missions` still show the store on the quay, which it says is not his? It opens the store once in a page and does not close it (docs/systems/save.md, "Needs from others"). */
+export function leftover({ systems }) {
+  const { missions, ui } = systems;
+  return Boolean(missions && !missions.unlocked.includes('safehouse') && ui?.markers?.().some((m) => m.kind === 'home'));
+}
+
 /**
  * @param {object} ctx
  * @param {object|null} save null: a new game

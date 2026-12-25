@@ -19,7 +19,7 @@ export const CAST = {
     outfit: { top: { kind: 'shirt', color: 0xEDE9E0, sleeve: 1, tuck: true }, over: { kind: 'blazer', color: 0x5A5148 }, bottom: { kind: 'trousers', color: 0x5A5148, cut: 'regular' }, shoes: { kind: 'shoe', color: 0x2A1E16 }, glasses: { kind: 'clear', color: 0x2A2A2A }, items: ['tie', 'pocket', 'briefcase'] },
   },
   xana: { name: 'Xana', preset: 'waiter', seed: 5 },
-  rui: { name: 'Chef Rui', preset: 'waiter', seed: 8 },
-  odete: { name: 'Odete', preset: 'waiter', seed: 23 },
+  rui: { name: 'Chef Rui', preset: 'waiter', seed: 23 },
+  odete: { name: 'Odete', preset: 'waiter', seed: 3 },
   guard: { name: 'Guarda', preset: 'guard', seed: 3 },
 };

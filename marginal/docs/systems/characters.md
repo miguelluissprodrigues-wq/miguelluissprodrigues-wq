@@ -95,7 +95,7 @@ For `swim` and `tread` raise the object to hip height near the surface.
 const { grip } = ctx.systems.characters; const gun = new Group(); gun.add(model);        // palm of the right hand at the origin, barrel −Z, up +Y
 gun.quaternion.fromArray(grip[what.long ? 'long' : 'short']); who.attach(gun, 'handR');  // once; it never has to be turned again
 who.setHold(what);                                              // null when it is put away
-who.aimAt(up, x, y, z, kick, side, pane);                       // each frame while it is up, or on its way
+who.aimAt(up, x, y, z, kick, side, pane, sill, front, rear);     // each frame while it is up, or on its way
 who.loadAt(1 - left / reloadTime);                              // each frame while he loads, else −1
 ```
 
@@ -106,7 +106,7 @@ who.loadAt(1 - left / reloadTime);                              // each frame wh
 - Lowered: across the body, muzzle down, while he stands and walks; muzzle up at a run and in the crouch.
 - `loadAt(0…1)` drives the left hand: `magazine` (old one out, belt, new one in, bolt), `cylinder` (muzzle up, belt, muzzle down, in), `shells` (belt, in; one turn from 0 to 1 for each shell). He looks down at it. `CARRIED` in `hold.js` says when the
   hand has the old and the new rounds; a model of them goes on `'handL'`, turned by `grip.rounds`: a magazine then slides into its well.
-- **At the wheel** (clip `drive`): `side` `'L'` or `'R'` is the arm that goes out, the weapon attached to that hand; `pane` m from the seat to the window on that side (0: none in the way, the arm goes along the line). The other hand stays on the rim. To load, both hands
+- **At the wheel** (clip `drive`): `side` `'L'` or `'R'` is the arm that goes out, the weapon attached to that hand; `pane` m from the seat to the window on that side (0: none in the way, the arm goes along the line); `sill` m from his hips up to its lower edge (default 0.44): the arm lies over the door, not through it; `front`, `rear` where the window begins and ends, m behind his hips (negative: before them; default: no limits): the arm crosses the pane at least 5 cm inside them, for which he bends forward where the window begins before his shoulder (vans, minibus). `pane` over 0.75 m is out of reach: he leans over to it by half a radian and the arm stays inside. The other hand stays on the rim. To load, both hands
   come before the chest: first `up` to 0, then the weapon to `'handR'`.
 - Clips in which the weapon stays in the hands have `hold: true` in `clips.js` (gaits, `idle turn jump fall land aim shoot hit buckle crouch sneak flee drive`); in all others, and under an upper-body clip without it, the arms belong to the clip.
 - An arm that hangs hangs; the hand of a lost arm is left alone. `combat` lets the weapon fall when the hand that has the grip goes (`handGone` of `injury.js`).
@@ -170,8 +170,8 @@ stands beside its owner and the stick is not shown. An upper-body clip frees the
 | | low | medium | high | ultra |
 |---|---|---|---|---|
 | near: skinned mesh of its own, one draw call each: to, at most | 11 m, 2 | 18 m, 14 | 26 m, 24 | 40 m, 40 |
-| triangles of a near mesh, mean (most) | 1.9 k (2.6 k) | 4.2 k (5.0 k) | same | same |
-| the player | 1.9 k | 11.8 k | same | same |
+| triangles of a near mesh, mean (most) | 2.3 k (2.8 k) | 4.2 k (5.0 k) | same | same |
+| the player, in the outfit with the most | 2.2 k | 13.9 k | same | same |
 | mid: at most 1 200 triangles, all in one instanced call: to, at most | 26 m, 5 | 55 m, 40 | 75 m, 60 | 110 m, 100 |
 | far: 218 triangles, one call: to, at most | 90 m, 38 | 160 m, 200 | 220 m, 300 | 300 m, 400 |
 | shadows to | none | 40 m | 60 m | 60 m |
@@ -182,7 +182,7 @@ The table is `TIERS` in `src/characters/index.js`. The nearest win; whoever is o
 is drawn beyond the far distance (people dissolve over the last 12 %). LOD is chosen in `preRender`, for the camera of the
 frame. Whoever does not cast his own mesh casts the middle figure to 14 m and the far one beyond. The far figure is a body of 218 triangles that moves, not a flat picture: two hundred
 of them are one call and 44 k triangles.
-The means are over all presets; nobody passes 5 000 (150 seeds of every preset). The brief asked for a flat picture far away: this body costs less than a picture would save, needs no texture and keeps walking; the
+The means are over all presets; the most is 4 974 (150 seeds of every preset). The player stays under 14 000 in every outfit of `OUTFITS`, which a unit test holds; under an apron his hair has fewer locks for it. The brief asked for a flat picture far away: this body costs less than a picture would save, needs no texture and keeps walking; the
 owner of the brief has to accept it. Who dissolves at the middle or far level is drawn by a second instanced call with the screen door (`characters.mid.fading`, `characters.far.fading`): one call more while somebody stands in
 the last 12 % of the far distance, one more while somebody at the middle level fades. All others are opaque without `discard`.
 
@@ -190,13 +190,13 @@ What people add to a frame:
 
 | | calls main + shadow | triangles main + shadow | GPU memory |
 |---|---|---|---|
-| 60 walking at 6 to 45 m, high (`characters.scene cost`) | 25 + 4 | 137 k + 69 k | 3.2 MB |
+| 60 walking at 6 to 45 m, high (`characters.scene cost`) | 25 + 4 | 138 k + 69 k | 3.2 MB |
 | the same, medium | 16 + 4 | 104 k + 63 k | 1.9 MB |
-| the same, low (45 of them drawn) | 4 | 18.0 k | 0.1 MB |
-| 80 at 9, 32 and 95 m, high (`characters.crowd`) | 26 + 4 (was 26 + 16) | 137 k + 76 k (was 148 k + 119 k) | 3.2 MB (was 4.8) |
-| 20 and the player on the forecourt of the station, high, whole frame | 64 + 17 | 841 k + 136 k (was 845 k + 179 k) | 449 MB in all (was 451) |
+| the same, low (45 of them drawn) | 4 | 18.4 k | 0.1 MB |
+| 80 at 9, 32 and 95 m, high (`characters.crowd`) | 26 + 4 (was 26 + 16) | 138 k + 76 k (was 148 k + 119 k) | 3.2 MB (was 4.8) |
+| 20 and the player on the forecourt of the station, high, whole frame | 64 + 17 | 844 k + 141 k (was 845 k + 179 k) | 441 MB in all (was 451) |
 
-Besides, once: the detail texture, 12 layers of 256² with mips, 4.2 MB (not on Low). A vertex takes 40 bytes (it was 72).
+Besides, once: the detail texture, 13 layers of 256² with mips, 4.5 MB (not on Low). A vertex takes 40 bytes (it was 72).
 
 **Texture reads of a pixel**, the light of `environment.md` at its worst (a border of two shadow cascades, mirror image) included:
 
@@ -204,31 +204,47 @@ Besides, once: the detail texture, 12 layers of 256² with mips, 4.2 MB (not on 
 |---|---|---|---|
 | light and shadow | 11 | 8 | 0 |
 | cloth, leather: folds + weave | 1 + 1 | 1 + 0 | 0 |
-| skin of the face / other skin, hair | 1 / 1 | 1 / 0 | 0 |
+| face: its colours + its relief / other skin, hair | 1 + 1 / 1 | 1 + 0 / 0 | 0 |
+| the eye, the edge where hair thins out | 0 | 0 | 0 |
 | **unhurt, worst** (before G8: 11 / 8 / 0, no relief) | 13 | 9 (was 10) | 0 |
 | wounds, on any pixel of a wounded person | 4 | 2 (was 4) | 2 |
 | **wounded, worst**, limit 22 / 13 / 8 | **17** | **11** (was 14) | **2** |
 | middle and far figures: light only | 11 | 8 | 0 |
 
-Of its own Medium pays half of what High pays (1 against 2, 3 against 6 when wounded); with the light 69 % and 65 %, above the 60 % asked for, because the light alone is 73 %. The weave is not read where a pixel covers
-more than a twentieth of its pattern. The cap over a cut reads nothing. Samplers of its own: 2 (detail, and the bone texture for the wounds). Overdraw: a near mesh is one closed skin with hidden cloth left out, opaque and
+Of its own Medium pays half of what High pays (1 against 2, 3 against 6 when wounded); with the light 69 % and 65 %, above the 60 % asked for, because the light alone is 73 %. Medium cannot come to 60 % from here: with nothing of its own at all it would still stand at 8 of 13, 62 %; the last step
+has to come out of the light (`environment.md`). The weave is not read where a pixel covers more than a twentieth of its pattern, and is read 0.85 of a mip level coarser than its size asks, or threads two pixels wide shimmer. The cap over a cut reads nothing. Samplers of its own: 2 (detail, and the bone texture for the wounds). Overdraw: a near mesh is one closed skin with hidden cloth left out, opaque and
 tested by depth; no layer is blended. No overdraw picture has been made. A solid near mesh has no `discard`; whoever dissolves gets the second material `characters.near.fading`.
 
-**Knobs** (pace keeper): `characters.near` (full, 60 %, 36 % of the near distance and number; about 45 k + 20 k triangles and 10 + 5 calls), `characters.fine` (the weave: 1 read a pixel; off on Medium from the start, the player may turn it on). Not on Low, which has
+**Knobs** (pace keeper): `characters.near` (full, 60 %, 36 % of the near distance and number; about 45 k + 20 k triangles and 10 + 5 calls), `characters.fine` (the weave, and pores, lines and brow hairs of the face: 1 read a pixel; off on Medium from the start, the player may turn it on). Not on Low, which has
 nothing left to shed. Their places are in `ORDER` of `src/core/gfx/knobs.js`: `fine:1` after `flora.near:1`, `near:1` before `traffic.cars:1`, `near:2` among the last.
 
 **Firearms and the crouch, per tier.** No draw call, triangle, texture read or byte of GPU memory on any tier: they only move bones. Processor, one pose in Node on a busy machine, best of 30: 4.9 µs with free hands, 5.9 with a rifle carried, 6.4 aimed, 6.2 loaded, 4.2
 crouched; about 0.7 kB more short-lived garbage a pose (numbers that the engine boxes, no objects). At most what is posed counts: on Low two near people at 30 to 60 poses a second and five at the middle level, that is under 0.02 ms a frame with everybody armed; on Medium
 14 and 40: under 0.1 ms; High 24 and 60, Ultra 40 and 100: under 0.2 ms. The weapon itself is one call of `combat`, and one more for the rounds in the left hand during a reload.
 
-**Processor.** A pose costs about 4.4 µs, the bones that round the joints 1.1 more for a near person (Node, busy machine). A near mesh takes 5 to 8 ms in some 25 pieces of at most 1.2 ms, the
-player's 15 ms in 55 of at most 1 ms (Node, best of 40); he is ordered first and is ready when the loading screen goes. The detail texture takes about 360 ms in 200 pieces, during loading.
+**Processor.** A pose costs about 4.4 µs, the bones that round the joints 1.1 more for a near person (Node, busy machine). A near mesh takes 5 to 7 ms in some 25 pieces of at most 1.3 ms, the
+player's 18 ms in 63 of at most 0.9 ms (Node, best of 40); he is ordered first and is ready when the loading screen goes. The detail texture takes about 460 ms in 540 pieces of at most 1.8 ms, during loading (before: 230 ms in 200, up to 4.4).
 In the running game a job makes the mesh (`characters.near`, `personSteps`), in manual mode one is made a frame and those within 7 m at once; until then the person is drawn at the mid level. If a mesh cannot be made, the error is
 logged once and that person stays at the mid level. 40 meshes of people who are gone are
 kept for the next one with the same preset, seed and outfit: **reuse seeds** in a population. The ground under the feet: two `physics.groundAt` a tick for the player, two every eighth tick for others within 9 m; beyond that the feet go back to level.
 
+**Close up** (`head.js`, `limbs.js`, `materials.js`; all of it at the near level only, nothing further out has changed).
+- *Face.* One grid whose rows bend along lips, lids and the crease above them (`Lines`), so that mouth and eyes are openings in the skin. `HeadShape.relief` shapes brow, nose with wings, lips, chin, cheeks; the measures are those of
+  `person.face`. The layers `face` (brow, blush, lightness, ground of a beard) and `relief` (pores, brow hairs, lines of the lips, lines of age, scaled by `mat.y`) use the coordinates of a reference face, the same for everybody.
+- *Eyes.* Balls behind the lids. The opening is wider than the ball (15 mm to either side of its middle, the ball has 12): its last row runs on behind the edges of the lids to both corners, where the shader turns the white to the pink of the corner, so that nothing can be seen
+  through from any side. The shader draws white, iris, pupil (wider at night) and glint, moved by how far the bone `eyes` has shifted in the head. The upper lid is dark with lashes, the edge of the lower one wet.
+- *Skin in the light.* A face stands upright or looks down, so at noon it got less light than the neck and the chest under it. `RE_IndirectDiffuse_Ch` gives skin that does not look up as much as 2.7 times the light of the surroundings, for what ground and chest throw back; it needs no texture read. The neck and the skin before it are darker
+  the nearer they are to the jaw (`chin` in `torso`). Low has only the second. The corners of the mouth have a column of vertices of their own (`gape`), where line, lips and dent end.
+- *Hair.* 20 styles (`HAIR_STYLES`). `styleOf(person)` may turn a word of a preset into a relative of it by the seed; the cast keeps its own. At the hairline the shader thins the cap out to strands on skin, without `discard`. Locks reach down
+  into the cap at both edges, so that no sky shows under them, and their tips dive into the skin; those that hang free end 4 mm wide, because a tip under a pixel flickers. On Low long hair has a coarse inside and a thickness at its two edges. Beards and moustaches are shapes that thin out the same way.
+- *Hands.* Palm with the balls of the thumb and the little finger, fingers that begin inside the hand, a thumb of its own bone. The first ring of the hand is the last one of the forearm (`b.wrists`), in one smooth surface; relief runs round both without a seam (`SKIN_LIMB`: rings end with their first place once more). Nails: three facets
+  across on the player, three triangles on near people, whose fingers have six sides. None on Low.
+- *Collars.* `collarOf`: a fold round the neck, a leaf that falls over it 12 mm off the cloth to two points in front (`open`, `point`, `splay` by the kind of top), and a strip of the shirt below its edge that goes from dark to as it is, the shadow of the leaf. A tie takes its steps from the rows of the shirt (`torso` returns `heights`).
+- *Cloth.* The sleeve starts above the joint of the shoulder, which rounds it; in the armpit there is no fold any more. In the middle of a knee a band of skin follows the half turn alone (`JOINT` in `body.js`), with two rings on it for near people: seen from the side a knee in a crouch nowhere turns by more than 60 degrees at one place.
+- *Officers.* What is worn under a vest is mixed with light grey until it is 4.6 times as light as the vest (`outfit.js`); the panel POL is 28 × 15 cm, letters 12 cm high, front and back. In the phone's picture it is about 28 pixels wide at 10 m and reads clearly; at 20 m it is 14 and shows as a lettered white panel, no more.
+
 How it works: `person.js` draws the description. `mesh/dress.js` composes it: `body.js` (trunk, sleeves, trouser legs as one connected surface in which clothes are intervals with an offset; what a coat or a shirt covers is
-left out; `shell` for what hangs; trousers go on 4 cm under the lower edge of whatever hangs over them; where a garment has no sleeve the shoulder below it is drawn from the foot of its armhole; collar, placket and tie follow the neckline and end where a coat closes), `head.js`, `hats.js`, `limbs.js`. `mesh/detail.js` draws the array texture: folds, painted face, and the relief of ten materials. `clips.js` holds the clips as control channels, `rig.js` solves (IK
+left out; `shell` for what hangs; trousers go on 4 cm under the lower edge of whatever hangs over them; where a garment has no sleeve the shoulder below it is drawn from the foot of its armhole; collar, placket and tie follow the neckline and end where a coat closes), `head.js`, `hats.js`, `limbs.js`. `mesh/detail.js` draws the array texture: folds, painted face, relief of the face, and the relief of ten materials. `clips.js` holds the clips as control channels, `rig.js` solves (IK
 for feet and hands) and bakes them at first use, about 5 ms each; `animator.js` blends, `rest.js` keeps
 lying people out of the ground, `injury.js` keeps wounds and lost limbs. Behind the 27 bones of the clips stand 12 helpers that no clip knows (`Animator.helpers`): half turns over shoulder, elbow, hip and knee, so that joints keep their
 volume, the outer finger joints and the thumb, which follow the fist. A fade blends the poses and the turn of the whole body; look, blink, trolley and ground contact
@@ -255,9 +271,10 @@ Consumes `quality:change`; reads the setting `combat.gore`. Emits none, saves no
 - Feet: the standing foot moves at most 6 % of the speed + 3 cm/s (median over a stance, heights 1.50 to 1.95 m, 0.8 to
   6 m/s). In locomotion the feet of the player, and now and then of others within 9 m, stand on what is under them, up to 24 cm above or below the origin
   (`physics.groundAt`); the soles stay level on a slope.
-- Everybody has the same skull under different measures; brows, stubble and blush are painted, wrinkles are missing: the old have grey hair, a stoop and hollow cheeks, not old skin.
-- The armhole shows as a fold with an edge in front of the armpit, most on a plain T-shirt from closer than 1.5 m.
-- Hair is a cap with locks that taper: no single hairs, and it does not swing. Under a metre and a half a face is a doll's.
+- Everybody has the same skull under different measures; brows, stubble, blush and wrinkles are painted and in the relief, not in the shape. Faces show one expression, apart from blinking, talking and the look.
+- Hair is a cap with locks that taper: single strands only at the hairline, and it does not swing. Under a metre the cap reads as a moulded shell, curls and long hair most.
+- Under a metre skin is still smooth plastic in grazing light; the back of a near person's hand is one smooth form without knuckles. The player's are finer.
+- A shoulder of a near person is four straight lines against the sky.
 - Folds are drawn, not simulated: they do not change as a joint bends.
 - Skirts follow the thighs; there is no cloth simulation. Under somebody who lies on the front or gets up from it, skirt
   and apron go up to 10 cm into the ground, as if pressed flat; so does a rucksack under a person on the back. A hand can touch a wide coat or an apron.
@@ -269,9 +286,10 @@ Consumes `quality:change`; reads the setting `combat.gore`. Emits none, saves no
 
 ## Tests
 
-`tests/unit/characters.{animation,people,injury,hold,system}.test.mjs` (`people` sends rays through the trunk of everybody and holds the limits of triangles; `system`: the whole system without a browser); `node tests/e2e/run.mjs characters`:
+`tests/unit/characters.{animation,people,injury,hold,system}.test.mjs` (`people` sends rays through the trunk of everybody and through the eyes, the latter at every detail from three sides, measures the outline of a bent knee, and holds the limits of triangles, the player's in every outfit; `system`: the whole system without a browser); `node tests/e2e/run.mjs characters`:
 `look` (parts `sheets people harm seat`: line-ups, cast, officers, clip sheets, gait strips, wounds), `crowd` (budgets, life cycle, tier changes),
 `pool` (growing population, many ticks between drawings, broken mesh), `data` (real world), `scene` (parts `player crowd car cost`: the player from the chase
 camera, twenty people on the forecourt, cost of sixty; with `CHARACTERS_BEFORE` the same pictures from an older source),
+`close` (faces, hair, hands at 0.8, 1.5 and 3 m, by hour and tier; its head says how to choose; `contact-*.png` are before over after),
 `hold` (firearms and the crouch in rows and from two metres; parts `carry aim load crouch seat close`).
 Pictures: `tests/out/characters/`.

@@ -5,7 +5,8 @@
  * `{ rings, party, w, d, H, base, floors, palette, seed, ground: { at(x, z), min, max }, tables, furnish, landmark(id), light(x, y, z, o), world(x, z) }`
  * — rings local to a frame whose front (−z) is the side the building looks to, `H` the height of the record's eave over its
  * base (y = 0), `ground.at` the terrain below a local point, `world` the same for world coordinates, `landmark(id)` the local
- * place of another landmark, `light` asks for a real lamp there, `furnish` = false when another system draws the tables.
+ * place of another landmark, `light` asks for a real lamp there, `furnish` = false when another system draws the tables,
+ * `free(x, z)` = in no carriageway and no other building, `enter(edge, out)` says where the way in is (`gate` = true: of several houses the one people come to).
  */
 import * as churches from './churches.js';
 import * as civic from './civic.js';

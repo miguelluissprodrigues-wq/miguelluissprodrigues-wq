@@ -155,7 +155,11 @@ export function arrestMeter(meter, { speed, units, officers, seen }, tune, h) {
   return Math.min(1, meter + h / (officers > 0 || units > 1 ? tune.seconds : tune.alone));
 }
 
-/** On foot: an officer's hand on his shoulder. */
-export function grabMeter(meter, { near, speed }, tune, h) {
-  return near && speed < tune.loose ? Math.min(1, meter + h / tune.seconds) : Math.max(0, meter - h * 1.5);
+/**
+ * On foot, the same bar: held, cornered or lying there. One of them cannot hold somebody who runs; two can.
+ * @param {number} meter 0…1 @param {{ near: number, speed: number, down?: boolean }} now officers within reach, m/s of the player, whether he lies on the ground @param {object} tune `POLICE.grab`
+ */
+export function grabMeter(meter, { near, speed, down = false }, tune, h) {
+  const held = near > 0 && (down || speed < (near >= tune.pack ? tune.run : tune.loose));
+  return held ? Math.min(1, meter + h / tune.seconds) : Math.max(0, meter - h * tune.ease);
 }

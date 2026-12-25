@@ -140,7 +140,10 @@ export class Screens {
     const card = document.getElementById('card');
     if (this._title || !card) return;
     this._popTitle ||= input.push('menu');
-    const saved = Boolean(game.loadSave()) || this._away || Boolean(window.claude?.hot?.data?.systems);
+    const saved = Boolean(game.loadSave()) || (this._away && !game.roaming) || Boolean(window.claude?.hot?.data?.systems);
+    const { save, freedrive, missions } = ctx.systems;
+    // The small world of the tests has no places for the story.
+    const story = Boolean(missions?.log?.().some((m) => m.state !== 'later')) && !(game.roaming && !this._away);       // `?roam=1`: free roam from the start
     const started = !saved && Boolean(storage.get(FRESH));
     storage.remove(FRESH);
     const narrow = () => {
@@ -148,8 +151,10 @@ export class Screens {
       return h < LOW_VIEW ? { columns: 5, flow: 'row' } : w < h ? { columns: 2, flow: 'row' } : { columns: 1 };
     };
     this._title = new Entries(document.getElementById('card-menu'), this, [
-      { id: saved ? 'continue' : 'play', key: saved ? 'core.shell.continue' : 'core.shell.play', run: () => this.play() },
+      { id: saved ? 'continue' : 'play', key: saved ? 'core.shell.continue' : story ? 'core.title.newGame' : 'core.shell.play', run: () => this._begins(saved) },
       ...(saved ? [{ id: 'newGame', key: 'core.title.newGame', run: () => this._openSheet('newGame') }] : []),
+      ...(save?.slots[1] ? [{ id: 'load', key: 'save.load', run: () => { void this._story(() => save.load('1')); } }] : []),
+      ...(story && freedrive?.roam ? [{ id: 'roam', key: 'freedrive.title', run: () => this._roam() }] : []),
       { id: 'settings', key: 'core.title.settings', run: () => this._titleSettings() },
       { id: 'credits', key: 'core.title.credits', run: () => this._openSheet('credits') },
       { id: 'language', key: 'core.shell.language', run: () => this.language(ctx.i18n.lang === 'pt' ? 'en' : 'pt') },
@@ -160,6 +165,34 @@ export class Screens {
     const status = document.getElementById('card-status');
     status.style.whiteSpace = 'normal';
     status.textContent = this._status ? this.t(this._status) : '';
+  }
+
+  /** The first entry. After free roam the story is not in the game any more: from its save, or from the beginning. */
+  _begins(saved) {
+    const { save } = this.ctx.systems;
+    if (!this.ctx.game.roaming || !this._away || !save) { this.play(); return; }
+    void this._story(() => (saved ? save.load('auto') : save.newGame()));
+  }
+
+  /** Out of free roam: `open` puts the story into the game and plays it. */
+  async _story(open) {
+    const { game } = this.ctx; const { roaming } = game;
+    if (this._opens) return;
+    this._opens = true;
+    game.roaming = false;
+    try { if (!await open()) game.roaming = roaming; } finally { this._opens = false; }
+  }
+
+  /** The town as a sandbox; when he comes from it, on where he was. */
+  async _roam() {
+    const { game, systems } = this.ctx;
+    if (!(game.roaming && this._away)) {
+      if (this._opens) return;
+      this._opens = true;
+      const release = this.busy('core.menu.working');
+      try { if (!await systems.freedrive.roam()) return; } finally { this._opens = false; release(); }
+    }
+    this.play();
   }
 
   play() {
@@ -188,6 +221,8 @@ export class Screens {
 
   /** Every system starts from nothing only at boot: forget the save and load the page again. */
   _newGame() {
+    const { save } = this.ctx.systems;
+    if (save) { this._closeSheet(); void this._story(() => save.newGame()); return; }
     this.ctx.storage.remove('save.auto');
     this.ctx.storage.set(FRESH, true);
     window.location.reload();
@@ -421,6 +456,7 @@ export class Screens {
 
   /** Give the open screen its actions. */
   drive(acts) {
+    if (this.ctx.systems.save?.asking) return;       // its question stands over the title
     if (this._popResume) {
       if (acts('confirm') || acts('back') || acts('pause')) this.resumeInterrupted();
     } else if (this._release) {

@@ -45,6 +45,7 @@ test('he saves himself only at the store on the quay', () => {
   assert.equal(refused({ ...PLAY, heat: 1 }, 4), 'heat');
   assert.equal(refused({ ...PLAY, mission: true }, 4), 'mission');
   assert.equal(refused({ ...PLAY, busy: true }, 4), 'busy');
+  assert.equal(refused({ ...PLAY, roaming: true }, 4), 'roam');
 });
 
 test('local and cloud: the newest stamp wins, what another device has written since is asked about', () => {

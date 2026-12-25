@@ -148,7 +148,10 @@ test('one who is no guard of theirs is left alone until he strikes; eight at mos
 
 test('from the wheel to the side and ahead, never behind; a gunman in another car does the same', async () => {
   const { p, release } = await scene(); const car = r.vehicles.spawn('sedan_a', p); player.enter(car, { now: true }); step(0.3); input.device = 'touch'; combat.give(player, 'rifle'); combat.select(player, 'rifle'); combat.give(player, 'smg', 90);
-  const side = dummy(p, 2, 12); const behind = dummy(p, -9, 1); hold('attack'); step(1.5); hold('attack', false); step(1.5); assert.ok(side.hits > 5, `${side.hits}`); assert.equal(behind.hits, 0); assert.equal(ui.weapon.id, 'smg'); assert.equal(combat.fire(player, { x: -Math.sin(p.heading), y: 0, z: Math.cos(p.heading) }), null);
+  const side = dummy(p, 2, 12); const behind = dummy(p, -9, 1); hold('attack'); step(1.5); hold('attack', false); step(1.5); assert.ok(side.hits > 5, `${side.hits}`); assert.equal(behind.hits, 0); assert.equal(ui.weapon.id, 'smg');
+  combat.give(player, 'pistol', 30); combat.select(player, 'pistol'); tap('weaponNext'); step(H); assert.equal(ui.weapon.id, 'smg', 'the next one at the wheel'); tap('weaponNext'); step(H); assert.equal(ui.weapon.id, 'pistol'); combat.disarm(player, { id: 'pistol' }); step(1.5);
+  told.length = 0; hold('aim'); step(1); assert.equal(heard('combat:shot').length, 0, 'out of the window, and not fired'); hold('aim', false); step(1.5);
+  player.lock('scene'); hold('attack'); step(0.6); assert.equal(heard('combat:shot').length, 0, 'not in a scene'); hold('attack', false); player.unlock('scene'); step(0.1); assert.equal(combat.fire(player, { x: -Math.sin(p.heading), y: 0, z: Math.cos(p.heading) }), null);
   const other = r.vehicles.spawn('hatch_a', { ...ahead(p, 2, -9), heading: p.heading }); r.physics.sync(); step(0.2); told.length = 0; combat.gunner(other, { weapon: 'smg' }); step(6, () => { if (player.health < 50) player.heal(100); });
   assert.ok(heard('combat:shot').filter((s) => s.by === other).length > 8); assert.ok(heard('combat:hit').some((h) => h.target === car)); release();
 });

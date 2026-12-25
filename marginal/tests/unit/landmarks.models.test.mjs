@@ -123,7 +123,7 @@ function invented(ring, H = 9) {
   const g = local.map((p) => at(...p));
   return {
     frame, rings: [local], party: [local.map(() => 0)], w: fit.w, d: fit.d, H, base: 30, floors: 2, palette: 'white', seed: 7, tables: [],
-    ground: { at, min: Math.min(...g), max: Math.max(...g) }, world: () => 0, landmark: () => null, light() {}, lights: [],
+    ground: { at, min: Math.min(...g), max: Math.max(...g) }, world: () => 0, landmark: () => null, light() {}, lights: [], enter() {}, free: () => true,
   };
 }
 

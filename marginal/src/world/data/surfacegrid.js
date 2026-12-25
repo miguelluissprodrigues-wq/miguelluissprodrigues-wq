@@ -18,13 +18,13 @@ export function* surfaceGridJob(tile, world) {
   const grid = new Uint8Array(n * n);
   for (let j = 0, p = 0; j < n; j++) {
     for (let i = 0; i < n; i++, p++) grid[p] = world.coverAt(tile.x0 + i + 0.5, tile.z0 + j + 0.5);
-    if ((j & 127) === 127) yield;
+    if ((j & 31) === 31) yield;
   }
   const s = tile.surf;
   let work = 0;
   for (let k = 0; k < s.count; k++) {
     work += paintPolygon(grid, n, s, k, tile.x0, tile.z0);
-    if (work > 200000) {
+    if (work > 100000) {
       work = 0;
       yield;
     }

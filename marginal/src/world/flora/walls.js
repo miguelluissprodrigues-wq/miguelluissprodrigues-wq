@@ -2,7 +2,7 @@
  * What the dressing of walls and hedges has to know about the barriers `streets` draws (three-free): where the gates of
  * a garden wall are, and where the pieces of a hedge lie.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { follow, gatesOf } from '../streets/barriers.js';
 import { HEDGE_PIECE } from './treegen.js';
 

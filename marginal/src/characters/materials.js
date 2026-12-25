@@ -110,7 +110,7 @@ float chPattern(float id, vec2 uv) {
 vec3 chEye(vec3 white, vec3 iris, vec2 p, vec2 g) {
   vec2 q = p - g; float r = length(q); float px = max(1e-4, length(fwidth(p)) * 0.7); float a = atan(q.y, q.x);
   float fibre = 0.5 + 0.5 * sin(a * 23.0 + 3.0 * sin(a * 7.0)) * sin(a * 41.0); float wide = mix(0.0021, 0.003, uChNight);
-  vec3 c = mix(white, vec3(0.42, 0.17, 0.13), smoothstep(0.006, 0.0135, abs(p.x)) * 0.5);
+  vec3 c = mix(white, vec3(0.42, 0.17, 0.13), smoothstep(0.006, 0.0135, abs(p.x)) * 0.6) * mix(1.0, 0.5, smoothstep(0.0095, 0.0155, abs(p.x)));
   vec3 i = (iris * (0.7 + 0.9 * fibre) + 0.008) * (1.0 + 0.9 * smoothstep(0.0015, -0.005, q.y)) * mix(0.25, 1.0, smoothstep(0.0059, 0.0045, r));
   c = mix(c, mix(vec3(0.003), i, smoothstep(wide - px, wide + px, r)), 1.0 - smoothstep(0.0059 - px, 0.0059 + px, r));
   c *= mix(0.34, 1.0, smoothstep(0.007, 0.0008, p.y));
@@ -138,6 +138,13 @@ void RE_Direct_Ch(const in IncidentLight directLight, const in vec3 geometryPosi
 }
 #undef RE_Direct
 #define RE_Direct RE_Direct_Ch
+// Faces stand upright or look down, and so does what darkens them at noon: the light that the ground and his own chest throw back up reaches them, a neck and a chest that look up it does not.
+void RE_IndirectDiffuse_Ch(const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
+  float up = dot(geometryNormal, viewMatrix[1].xyz);
+  RE_IndirectDiffuse_Physical(chSkin > 0.5 ? irradiance * (1.0 + 1.7 * smoothstep(0.6, -0.4, up)) : irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+}
+#undef RE_IndirectDiffuse
+#define RE_IndirectDiffuse RE_IndirectDiffuse_Ch
 #endif`,
     fragmentColor: `
 ${fading ? DITHER : ''}
@@ -169,7 +176,8 @@ ${fading ? DITHER : ''}
     } else if (chLayer > 1.5 && chLayer < 11.5 && uChFine > 0.5) {
       int i = int(chLayer); float k = 1.0 / chPeriod[i]; float px = max(dot(chDx, chDx), dot(chDy, chDy)) * k * k;
       if (px < 0.0025) {                                       // coarser than a twentieth of the picture: nothing left to see
-        vec4 d = textureGrad(uChDetail, vec3(vChUv * k, chLayer), chDx * k, chDy * k); float on = 1.0 - smoothstep(0.0006, 0.0025, px);
+        float g = chHair + chSkin > 0.5 ? k : k * 1.8;              // threads a few pixels wide would shimmer: a coarser level of them
+        vec4 d = textureGrad(uChDetail, vec3(vChUv * k, chLayer), chDx * g, chDy * g); float on = 1.0 - smoothstep(0.0006, 0.0025, px);
         chSlope = (d.rg * 2.0 - 1.0) * on; diffuseColor.rgb *= 1.0 + (d.b * 2.0 - 1.0) * 0.9 * on; chRough += (d.a - 0.5) * 0.6 * on;
       }
     }
@@ -194,8 +202,8 @@ ${fading ? DITHER : ''}
       roughnessFactor = mix(roughnessFactor, mix(0.18, 0.7, dry), cover);
     #endif
   }
-  if (vChCut > 0.2) {                                          // the closed end of a limb that is off
-    float raw = smoothstep(0.24, 0.42, vChCut); diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.07, 0.007, 0.008), vec3(0.2, 0.016, 0.014), smoothstep(0.5, 0.95, vChCut)), raw); chSlope *= 1.0 - raw;
+  if (vChCut > 0.04) {                                          // the closed end of a limb that is off
+    float raw = smoothstep(0.04, 0.2, vChCut); diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.17, 0.008, 0.009), vec3(0.22, 0.016, 0.014), smoothstep(0.5, 0.95, vChCut)), raw); chSlope *= 1.0 - raw;
     #ifdef STANDARD
       roughnessFactor = mix(roughnessFactor, 0.4, raw); chSkin *= 1.0 - raw; chHair *= 1.0 - raw;
     #endif

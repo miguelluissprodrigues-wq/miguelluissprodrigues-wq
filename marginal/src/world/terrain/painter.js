@@ -73,6 +73,18 @@ const region = new Box2(new Vector2(), new Vector2());
 const place = new Vector3();
 const spot = [0, 0, 0];
 
+/** Texels x0…x1 − 1 of a row between the nodes a and b in the north, c and d in the south. */
+function mixRow(out, row, x0, x1, a, b, c, d, fv, k, from, g) {
+  for (let x = x0; x < x1; x++) {
+    const u = ((x + 0.5) / k + from) / g;
+    let mixed = 0;
+    for (let s = 0; s < 32; s += 8) {
+      mixed |= Math.round((((a >>> s) & 255) * (1 - u) + ((b >>> s) & 255) * u) * (1 - fv) + (((c >>> s) & 255) * (1 - u) + ((d >>> s) & 255) * u) * fv) << s;
+    }
+    out[row + x] = mixed;
+  }
+}
+
 /**
  * Paints coverage layers. Jobs of different priority may be half done at the same time, so each takes
  * a sheet of its own from a small stock.
@@ -154,8 +166,8 @@ export class Painter {
     const resume = () => { begun = t = performance.now(); };
     try {
       store.prepare();
-      this._ground(out, size, wx, wz, k);
-      if (pause('paint')) {
+      for (const step = this._ground(out, size, wx, wz, k); !step.next().done;) {
+        if (!pause('paint', 0.6)) continue;
         yield;
         resume();
       }
@@ -179,7 +191,7 @@ export class Painter {
         const near = roads ? roads.edgesNear(wx + extent / 2, wz + extent / 2, extent * 0.71).slice() : [];
         for (let i = 0; i < near.length; i++) {
           this._tracks(roads, near[i], WEAR.half, wx, wz, k, size);
-          if (i % 24 !== 23 && i !== near.length - 1) continue;
+          if (i % 12 !== 11 && i !== near.length - 1) continue;
           this.raster.shade(out, WEAR.factor, this.full);
           if (pause('paint')) {
             yield;
@@ -226,15 +238,7 @@ export class Painter {
     for (let r = s.ringStart[p]; r < s.ringStart[p + 1]; r++) {
       const from = s.vertStart[r];
       const end = s.vertStart[r + 1];
-      let ax = (xz[2 * end - 2] - wx) * k;
-      let az = (xz[2 * end - 1] - wz) * k;
-      for (let v = from; v < end; v++) {
-        const bx = (xz[2 * v] - wx) * k;
-        const bz = (xz[2 * v + 1] - wz) * k;
-        raster.line(ax, az, bx, bz);
-        ax = bx;
-        az = bz;
-      }
+      raster.ring(xz, from, end, wx, wz, k);
       corners += end - from;
     }
     return corners;
@@ -242,9 +246,9 @@ export class Painter {
 
   /**
    * Coarse cover underneath: every node owns the square of `gridStep` metres centred on it, mixed between the nodes. In the real world it is
-   * natural ground, all zero, nearly everywhere.
+   * natural ground, all zero, nearly everywhere. Generator.
    */
-  _ground(out, size, wx, wz, k) {
+  * _ground(out, size, wx, wz, k) {
     const { world } = this.ctx;
     const g = world.gridStep;
     const { xMin, zMin } = world.bounds;
@@ -260,16 +264,23 @@ export class Painter {
         if (cover[p]) any = true;
       }
     }
-    out.fill(0);
+    const part = (size * size) >> 2;
+    for (let q = 0; q < 4; q++) {
+      out.fill(0, q * part, (q + 1) * part);
+      yield;
+    }
     if (!any) return;
-    const at = (texel_, from, w) => ((texel_ + 0.5) / k + w - from) / g;
     for (let row = 0; row < size; row++) {
-      const v = Math.min(n - 1.001, Math.max(0, at(row, zMin + j0 * g, wz)));
+      if ((row & 31) === 31) yield;
+      const v = Math.min(n - 1.001, Math.max(0, ((row + 0.5) / k + wz - (zMin + j0 * g)) / g));
       const j = Math.floor(v);
       const fv = v - j;
       for (let i = 0; i < n - 1; i++) {
         const q = i + j * n;
-        const [a, b, c, d] = [cover[q], cover[q + 1], cover[q + n], cover[q + n + 1]];
+        const a = cover[q];
+        const b = cover[q + 1];
+        const c = cover[q + n];
+        const d = cover[q + n + 1];
         if (!a && !b && !c && !d) continue;
         // Texels whose centre lies between node i and node i + 1.
         const x0 = Math.max(0, Math.ceil((xMin + (i0 + i) * g - wx) * k - 0.5));
@@ -278,15 +289,7 @@ export class Painter {
           if (x1 > x0) out.fill(a, row * size + x0, row * size + x1);
           continue;
         }
-        for (let x = x0; x < x1; x++) {
-          const u = at(x, xMin + (i0 + i) * g, wx);
-          let mixed = 0;
-          for (let s = 0; s < 32; s += 8) {
-            const byte = (t) => (t >>> s) & 255;
-            mixed |= Math.round((byte(a) * (1 - u) + byte(b) * u) * (1 - fv) + (byte(c) * (1 - u) + byte(d) * u) * fv) << s;
-          }
-          out[row * size + x] = mixed;
-        }
+        mixRow(out, row * size, x0, x1, a, b, c, d, fv, k, wx - (xMin + (i0 + i) * g), g);
       }
     }
   }

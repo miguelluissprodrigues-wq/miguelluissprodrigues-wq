@@ -2,7 +2,7 @@
  * The small things people add to buildings: doors of sheds, paving around houses, hanging signs, machines, aerials and washing.
  * Writes "solid" vertices; things with holes go to the `bars` writer.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { box, frameAt, rgba, sheet, solidPoly } from './details.js';
 import { hasBalcony, insideRings, storeyFloor } from './footprint.js';
 import { openingAt, OPENING } from './openings.js';

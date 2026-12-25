@@ -88,7 +88,10 @@ test('the glyph table: every listed action has a key and, where one is bound, a 
   assert.deepEqual(glyphsOf(t, 'enterExit', 'gamepad', 'foot'), ['Y']);
   assert.deepEqual(glyphsOf(t, 'attack', 'gamepad', 'foot'), ['RT']);
   assert.deepEqual(glyphsOf(t, 'handbrake', 'kbm', 'vehicle'), ['Space']);
-  assert.deepEqual(glyphsOf(t, 'weaponNext', 'gamepad', 'vehicle'), [], 'not bound there');
+  assert.deepEqual(['kbm', 'gamepad', 'touch'].map((d) => glyphsOf(t, 'attack', d, 'vehicle')), [['Left click'], ['B'], ['Weapon button']]);
+  assert.deepEqual(['kbm', 'gamepad', 'touch'].map((d) => glyphsOf(t, 'weaponNext', d, 'vehicle')), [['X'], ['\u2192'], ['Small weapon button']]);
+  assert.deepEqual(['kbm', 'gamepad', 'touch'].map((d) => glyphsOf(t, 'aim', d, 'vehicle')), [['Right click'], [], []], 'the pad has no button left, and the button for firing raises the weapon');
+  assert.deepEqual(['kbm', 'gamepad', 'touch'].map((d) => glyphsOf(t, 'crouch', d, 'foot')), [['C'], ['R3'], ['Crouch']]);
   const skip = new Set(['debugToggle', 'phone', 'moveX']);
   for (const context of ['foot', 'vehicle']) for (const table of [KEYS, PAD]) {
     for (const bound of Object.keys(table[context])) {

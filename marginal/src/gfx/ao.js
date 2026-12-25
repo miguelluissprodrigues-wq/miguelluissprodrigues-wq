@@ -1,5 +1,5 @@
 /**
- * Ambient occlusion from the depth buffer alone: `GTAOPass` with shaders of our own.
+ * Ambient occlusion from the depth buffer alone, after three's `GTAOPass`, with shaders of our own.
  *
  * What the stock pass of three 0.187 does wrong for this game, and what is done here instead
  * (longer in docs/systems/post.md):
@@ -17,15 +17,8 @@
  *    is recognised, and gets an even shade instead;
  *  - it knows neither fog nor distance nor bright light sources.
  */
-import { HalfFloatType, Matrix4, NearestFilter, NoBlending, RGFormat, ShaderMaterial, Vector2, WebGLRenderTarget } from 'three';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-
-export const quadVertex = /* glsl */`
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}`;
+import { HalfFloatType, NearestFilter, RGFormat, Vector2, WebGLRenderTarget } from 'three';
+import { passMaterial } from './quad.js';
 
 /** `inverseDistance` is linear in the depth buffer, reversed or not, and linear across a plane on the screen. */
 const depthPars = /* glsl */`
@@ -153,7 +146,7 @@ ${depthPars}
 uniform sampler2D tDiffuse;
 uniform vec2 fade;
 uniform float power;
-uniform float fogDensity;
+uniform float fogDensity;                 // of the frame: core/gfx/frameblock.js
 
 float slope(ivec2 p, ivec2 d, float c) {
   float a = c - inverseDistance(p - d);
@@ -187,55 +180,40 @@ void main() {
   gl_FragColor = vec4(ao, own.g, 0.0, 1.0);
 }`;
 
-const applyFragment = /* glsl */`
+/**
+ * Occlusion of the pixel `p`, from the four nearest samples of the half image weighted by depth. Expects `depthPars`, `tOcclusion`
+ * and `aoReach`, the distance at which it ends.
+ */
+export const occlusionAt = /* glsl */`
 ${depthPars}
-uniform sampler2D tDiffuse;
 uniform sampler2D tOcclusion;
-uniform vec2 fade;
-uniform float exposure;
-uniform bool show;
-
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 color = min(texelFetch(tDiffuse, p, 0).rgb, 60000.0);         // infinity would come out black
+uniform float aoReach;
+float occlusionAt(ivec2 p) {
   float inverse = inverseDistance(p);
-  float ao = 1.0;
-  if (inverse * fade.y > 1.0) {
-    ivec2 last = textureSize(tOcclusion, 0) - 1;
-    ivec2 base = p / 2;
-    vec2 f = vec2(p - base * 2) * 0.5;
-    float sum = 0.0;
-    float total = 0.0;
-    for (int i = 0; i < 4; i++) {
-      ivec2 o = ivec2(i & 1, i >> 1);
-      vec2 s = texelFetch(tOcclusion, min(base + o, last), 0).rg;
-      vec2 part = mix(1.0 - f, f, vec2(o));
-      float w = part.x * part.y / (0.01 + abs(s.g * inverse - 1.0));
-      sum += s.r * w;
-      total += w;
-    }
-    ao = sum / max(total, 1e-6);
+  if (inverse * aoReach <= 1.0) return 1.0;
+  ivec2 last = textureSize(tOcclusion, 0) - 1;
+  ivec2 base = p / 2;
+  vec2 f = vec2(p - base * 2) * 0.5;
+  float sum = 0.0;
+  float total = 0.0;
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1);
+    vec2 s = texelFetch(tOcclusion, min(base + o, last), 0).rg;
+    vec2 part = mix(1.0 - f, f, vec2(o));
+    float w = part.x * part.y / (0.01 + abs(s.g * inverse - 1.0));
+    sum += s.r * w;
+    total += w;
   }
-  if (show) {
-    gl_FragColor = vec4(vec3(ao * 0.6), 1.0);
-    return;
-  }
-  // Lamps, the sun on water and other sources make their own light: nothing takes it away.
-  float light = max(color.r, max(color.g, color.b)) * exposure;
-  gl_FragColor = vec4(color * mix(ao, 1.0, smoothstep(1.0, 3.0, light)), 1.0);
+  return sum / max(total, 1e-6);
 }`;
 
-/** Ambient occlusion at half resolution, drawn in three calls. */
-export class AmbientOcclusionPass extends GTAOPass {
+/** Ambient occlusion at half resolution, two draws; `resolve.js` lays it over the picture with `occlusionAt`. */
+export class Occlusion {
   /**
-   * @param {object} camera the camera the depth was drawn with
-   * @param {object} depthTexture `ctx.gfx.sceneRT.depthTexture`
-   * @param {{ value: number }} fogDensity shared uniform
+   * @param {{ value: object }} depth uniform with the depth picture of the scene
+   * @param {{ value: object }} inverse uniform with the inverse projection of the camera that drew it
    */
-  constructor(camera, depthTexture, fogDensity) {
-    super(null, camera, 1, 1, { depthTexture });
-    // Replace what the stock constructor made; nothing of it has reached the GPU yet.
-    for (const o of [this.gtaoRenderTarget, this.pdRenderTarget, this.gtaoMaterial, this.pdMaterial, this.copyMaterial, this.blendMaterial]) o.dispose();
+  constructor(depth, inverse) {
     const target = (name) => {
       const rt = new WebGLRenderTarget(1, 1, {
         type: HalfFloatType, format: RGFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false,
@@ -243,72 +221,68 @@ export class AmbientOcclusionPass extends GTAOPass {
       rt.texture.name = 'post.' + name;
       return rt;
     };
-    this.gtaoRenderTarget = target('ao');
-    this.pdRenderTarget = target('aoSmooth');
-
-    const inverse = { value: new Matrix4() };
-    const fade = { value: new Vector2(100, 200) };
-    const depth = { value: depthTexture };
-    const material = (name, fragmentShader, uniforms, defines = {}) => new ShaderMaterial({
-      name, defines, fragmentShader, vertexShader: quadVertex,
-      // `tNormal` and `resolution` only because the stock setGBuffer writes them.
-      uniforms: { tDepth: depth, tNormal: { value: null }, cameraProjectionMatrixInverse: inverse, fade, ...uniforms },
-      blending: NoBlending, depthTest: false, depthWrite: false,
-    });
-    this.gtaoMaterial = material('post.ao', occlusionFragment, {
-      radius: { value: 1 }, growth: { value: 0 }, maxRadius: { value: 3 },
-    }, { DIRECTIONS: 2, STEPS: 4 });
-    this.pdMaterial = material('post.aoSmooth', denoiseFragment, {
-      tDiffuse: { value: this.gtaoRenderTarget.texture }, power: { value: 1 }, fogDensity,
-    });
-    this.blendMaterial = material('post.aoApply', applyFragment, {
-      tDiffuse: { value: null }, tOcclusion: { value: this.pdRenderTarget.texture }, exposure: { value: 1 }, show: { value: false },
-    });
-    this._inverse = inverse.value;
-    this._fade = fade.value;
+    this.raw = target('ao');
+    this.target = target('aoSmooth');
+    this.width = 1;
+    this.height = 1;
+    this._shared = {
+      tDepth: depth, cameraProjectionMatrixInverse: inverse, fade: { value: new Vector2(100, 200) },
+      radius: { value: 1 }, growth: { value: 0 }, maxRadius: { value: 3 }, power: { value: 1 },
+    };
+    this._smooth = passMaterial('post.aoSmooth', denoiseFragment, { ...this._shared, tDiffuse: { value: this.raw.texture } });
+    this._rays = new Map();                          // directions and steps → material: a change of tier compiles nothing
   }
 
-  /** Show the occlusion instead of the picture. */
-  set show(on) {
-    this.blendMaterial.uniforms.show.value = on;
+  /** What the smoothed picture is read from. */
+  get texture() {
+    return this.target.texture;
+  }
+
+  /** Metres at which the effect has ended. */
+  get reach() {
+    return this._shared.fade.value.y;
+  }
+
+  _ray({ directions, steps }) {
+    const key = directions + '.' + steps;
+    if (!this._rays.has(key)) this._rays.set(key, passMaterial('post.ao', occlusionFragment, this._shared, { DIRECTIONS: directions, STEPS: steps }));
+    return this._rays.get(key);
+  }
+
+  /** Every material the given rows of the tier table need. @returns {[object, object][]} material, target */
+  materials(rows) {
+    return [...rows.map((row) => [this._ray(row), this.raw]), [this._smooth, this.target]];
   }
 
   /** Apply a row of the tier table. */
-  configure({ radius, growth, maxRadius, power, directions, steps, fade }) {
-    const { uniforms, defines } = this.gtaoMaterial;
-    uniforms.radius.value = radius;
-    uniforms.growth.value = growth;
-    uniforms.maxRadius.value = maxRadius;
-    this.pdMaterial.uniforms.power.value = power;
-    this._fade.fromArray(fade);
-    if (defines.DIRECTIONS !== directions || defines.STEPS !== steps) {
-      defines.DIRECTIONS = directions;
-      defines.STEPS = steps;
-      this.gtaoMaterial.needsUpdate = true;
-    }
+  configure(row) {
+    const u = this._shared;
+    u.radius.value = row.radius;
+    u.growth.value = row.growth;
+    u.maxRadius.value = row.maxRadius;
+    u.power.value = row.power;
+    u.fade.value.fromArray(row.fade);
+    this._now = this._ray(row);
   }
 
   /** @param {number} width picture size in pixels; the occlusion image has half of it */
   setSize(width, height) {
     this.width = Math.ceil(width / 2);
     this.height = Math.ceil(height / 2);
-    this.gtaoRenderTarget.setSize(this.width, this.height);
-    this.pdRenderTarget.setSize(this.width, this.height);
+    this.raw.setSize(this.width, this.height);
+    this.target.setSize(this.width, this.height);
   }
 
-  render(renderer, writeBuffer, readBuffer) {
-    this._inverse.copy(this.camera.projectionMatrixInverse);
-    this._renderPass(renderer, this.gtaoMaterial, this.gtaoRenderTarget);
-    this._renderPass(renderer, this.pdMaterial, this.pdRenderTarget);
-    const { uniforms } = this.blendMaterial;
-    uniforms.tDiffuse.value = readBuffer.texture;
-    uniforms.exposure.value = renderer.toneMappingExposure;
-    this._renderPass(renderer, this.blendMaterial, this.renderToScreen ? null : writeBuffer);
+  /** @param {(material: object, target: object) => void} pass draws a material over a target */
+  render(pass) {
+    pass(this._now, this.raw);
+    pass(this._smooth, this.target);
   }
 
   dispose() {
-    super.dispose();
-    this.gtaoMaterial.dispose();                    // the stock pass forgets these two
-    this.blendMaterial.dispose();
+    this.raw.dispose();
+    this.target.dispose();
+    this._smooth.dispose();
+    for (const m of this._rays.values()) m.dispose();
   }
 }

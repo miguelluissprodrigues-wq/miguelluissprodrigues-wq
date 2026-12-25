@@ -161,8 +161,11 @@ export class StaticColliders {
         if (rectDistance(x, z, rect.x0, rect.z0, rect.x1, rect.z1) > r) continue;
         const quad = this.quads.get(key + '.' + q);
         const d = rectDistance(focus.x, focus.z, rect.x0, rect.z0, rect.x1, rect.z1);
-        if (quad ? !quad.built && (quad.wanted || d <= this.reach) : d <= near) return 'pending';
-        if (!quad || !quad.built) state = 'partial';
+        if (quad ? !quad.built && (quad.wanted || d <= this.reach) : d <= near) {
+          // After a short jump a quadrant is in reach that was not before. `look` asks for it, but not while no frame runs.
+          if (quad && !quad.wanted) this._consider(quad);
+          state = 'pending';
+        } else if (state === 'complete' && (!quad || !quad.built)) state = 'partial';
       }
     }
     return state;

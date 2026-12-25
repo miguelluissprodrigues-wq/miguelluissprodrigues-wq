@@ -96,7 +96,7 @@ within 45 m of each other are one incident until 30 s after the first: one call.
 - **Crossing**: with a signal on green only (`flash` counts as red); at a zebra when every driver can still stop at 2.5 m/s²; elsewhere in a gap, after 12 s of waiting in a smaller one, never before a vehicle that would be there first. Patience starts anew at every kerb. Vehicles on rails are asked for with `traffic.carsNear`, five times a second. Whoever flees does not wait for signals.
 - **Staying**: benches, terrace tables with a waiter, bus stops, shop windows, viewpoints, towels (who lies there goes to the water now and then), the shallows, talk in twos and threes, a look at the phone, fishing.
 - **Reactions**: who would walk into the way of a vehicle stands and lets it pass; who is in its way jumps out of it once it cannot stop any more (12 % do not see the player's coming), never off the pavement into the street, and on the
-  pavement only when a vehicle really comes up; a slow flank (under 6 m/s), or a driver of the traffic creeping round a corner (under 3 m/s), pushes aside and does not knock down; a look and a word when bumped into; flight, cowering, hands up; down above 2 m/s; up again after 2.5 to 5.5 s and away with a limp.
+  pavement only when a vehicle really comes up; a slow flank (under 6 m/s), or anybody who creeps up to them (under 3 m/s), pushes aside and does not knock down; a look and a word when bumped into; flight, cowering, hands up; down above 3 m/s; up again after 2.5 to 5.5 s and away with a limp.
 - **The dead** (`stays`) lie 75 s, or until nobody sees them after the first 15 s; the oldest goes when there are more than `dead`.
 
 ## Tiers (`tiers.js`)

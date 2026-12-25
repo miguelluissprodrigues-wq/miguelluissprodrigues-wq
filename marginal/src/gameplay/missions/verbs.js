@@ -8,6 +8,7 @@
 const clamp01 = (v) => Math.min(Math.max(v, 0), 1);
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const STILL = 1.2;                       // m/s: a vehicle below this stands
+const A = {}; const B = {};              // where a vehicle is, for a moment
 const STRAYED = 220;                     // m from the vehicle he needs: the job is lost
 
 /** He needs a certain vehicle and is not in it: where to go, and when it is too late. @returns {object|null} the vehicle that he sits in */
@@ -16,7 +17,7 @@ function needs(o, run, state) {
   const me = run.stage.me();
   if (v && me.vehicle === v) { state.out = false; return v; }
   state.out = true;
-  const p = run.stage.whereis(o.vehicle);
+  const p = run.stage.whereis(o.vehicle, A);
   if (p && dist(me, p) > STRAYED) run.fail('missions.fail.strayed');
   return null;
 }
@@ -91,7 +92,7 @@ export const VERBS = {
       const near = () => { const a = run.stage.actor(o.with); const me = run.stage.me(); return a && !me.vehicle && !me.busy && dist(me, a) < r; };
       return {
         tick() { if (!scene) { if (near()) scene = run.scene(o.lines, o.with); return false; } return scene.done; },
-        target: () => (scene ? null : { ...run.stage.actor(o.with), r: 1.4, foot: !run.stage.me().vehicle }),
+        target: () => { if (scene) return null; const { x, y, z } = run.stage.actor(o.with); return { x, y, z, r: 1.4, foot: !run.stage.me().vehicle }; },
         hud: () => (!scene && run.stage.me().vehicle && dist(run.stage.me(), run.stage.actor(o.with)) < 30 ? { text: 'missions.do.out' } : null),
         skip() { scene?.stop(); }, end() { scene?.stop(); },
       };
@@ -114,7 +115,7 @@ export const VERBS = {
         tick() {
           const v = stage.vehicle(o.vehicle); const me = stage.me();
           if (carrying && me.vehicle) { carrying = false; stage.carry(false); if (!o.unload) pile.set(o.count - done); }
-          if (v && dist(stage.whereis(o.vehicle), pile.at) > 60) run.fail('missions.fail.strayed');
+          if (v && dist(stage.whereis(o.vehicle, A), pile.at) > 60) run.fail('missions.fail.strayed');
           return done >= o.count;
         },
         target: () => { const p = (o.unload ? !carrying : carrying) ? van() : pile.at; return { ...p, r: 1.2, foot: true, over: true }; },
@@ -133,7 +134,7 @@ export const VERBS = {
       return {
         tick(h) {
           const v = needs(o, run, s); if (!v) return false;
-          const there = dist(stage.whereis(o.vehicle), at) < r;
+          const there = dist(stage.whereis(o.vehicle, A), at) < r;
           if (!there || Math.abs(v.state.speed) > STILL) { t = wait = 0; if (sent && !there) { sent = false; stage.send(o.with, null); } return false; }
           if (!sent) { sent = true; stage.send(o.with, stage.back(o.vehicle)); }
           if (!said) { said = true; if (o.lines) run.say(o.lines); }
@@ -166,7 +167,7 @@ export const VERBS = {
     create(o, run) {
       const { stage } = run; const far = o.far ?? 150; const need = o.seconds ?? 6; let free = 0; let held = 0; let t = 0; const s = {};
       let left = o.from ? [...o.from] : [];
-      const near = () => { const me = stage.me(); let d = Infinity; for (const k of left) { const p = stage.whereis(k); if (p) d = Math.min(d, dist(me, p)); } return d; };
+      const near = () => { const me = stage.me(); let d = Infinity; for (let i = 0; i < left.length; i++) { const p = stage.whereis(left[i], A); if (p) d = Math.min(d, dist(me, p)); } return d; };
       let gap = 0;
       return {
         tick(h) {
@@ -174,7 +175,10 @@ export const VERBS = {
           if (o.heat) return t > 1 && stage.heat() === 0;
           if (o.vehicle) needs(o, run, s);
           const me = stage.me();
-          left = left.filter((k) => { const v = stage.vehicle(k); if (!v) return true; if (!v.alive || v.state.wrecked) return false; if (dist(me, stage.whereis(k)) > far * 1.8) { stage.dismiss(k); return false; } return true; });
+          for (let i = left.length - 1; i >= 0; i--) {
+            const v = stage.vehicle(left[i]); if (!v) continue;
+            if (!v.alive || v.state.wrecked) left.splice(i, 1); else if (dist(me, stage.whereis(left[i], A)) > far * 1.8) { stage.dismiss(left[i]); left.splice(i, 1); }
+          }
           // They tire: after a while they are a little slower every second.
           if (left.length) stage.chase(left, me.vehicle ?? me, Math.max(0.6, 1 - Math.max(0, t - (o.easier ?? 75)) / 240));
           gap = near();
@@ -202,7 +206,7 @@ export const VERBS = {
           const v = stage.vehicle(o.target); if (!v) return false; if (!v.alive) { run.fail(o.tooFar ?? 'missions.fail.lost'); return false; }
           if (!going) { going = true; stage.drive(o.target, stops[i], { speed: o.speed ?? 45 }); }
           if (stage.arrived(o.target)) { i++; going = false; if (i >= stops.length) return true; }
-          const d = dist(stage.me(), stage.whereis(o.target));
+          const d = dist(stage.me(), stage.whereis(o.target, B));
           seen = d < near ? seen + h : Math.max(0, seen - h * 0.5); lost = d > far ? lost + h : Math.max(0, lost - h);
           if (seen > grace) run.fail(o.tooNear ?? 'missions.fail.noticed'); else if (lost > grace * 1.6) run.fail(o.tooFar ?? 'missions.fail.lost');
           return false;
@@ -226,7 +230,7 @@ export const VERBS = {
           if (o.vehicle) needs(o, run, s);
           for (const c of them) {
             const v = stage.vehicle(c.k); if (!v) continue; if (!v.alive || v.state.wrecked) { c.gone = true; continue; } if (c.done) continue;
-            c.g.pass(stage.whereis(c.k)); const at = c.g.lap * points.length + c.g.next;
+            c.g.pass(stage.whereis(c.k, B)); const at = c.g.lap * points.length + c.g.next;
             if (c.g.done) { c.done = true; home++; } else if (at !== c.going || stage.arrived(c.k)) { c.going = at; stage.drive(c.k, points[c.g.next], { speed: c.speed, lawful: false }); }
           }
           if (home >= (o.place ?? 1)) { run.fail('missions.fail.beaten'); return false; }
@@ -275,8 +279,8 @@ export const VERBS = {
           const v = stage.vehicle(o.target); if (!v) return false;
           if (!v.alive || share() <= 0) { stage.halt(o.target); return true; }
           if (!going) { going = true; stage.drive(o.target, to, { speed: o.speed ?? 85, lawful: false }); }
-          if (stage.arrived(o.target) || dist(stage.whereis(o.target), to) < 12) { run.fail(o.fail ?? 'missions.fail.away'); return false; }
-          lost = dist(stage.me(), stage.whereis(o.target)) > (o.far ?? 260) ? lost + h : 0;
+          if (stage.arrived(o.target) || dist(stage.whereis(o.target, B), to) < 12) { run.fail(o.fail ?? 'missions.fail.away'); return false; }
+          lost = dist(stage.me(), stage.whereis(o.target, B)) > (o.far ?? 260) ? lost + h : 0;
           if (lost > 5) run.fail('missions.fail.lost');
           return false;
         },

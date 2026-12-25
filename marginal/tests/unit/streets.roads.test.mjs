@@ -18,7 +18,7 @@ test('a ribbon follows its road on the ground, as wide as the road, and lies in 
     const [x0, z0] = [world.bounds.xMin + ix * world.tileSize + (q & 1) * half, world.bounds.zMin + iz * world.tileSize + (q >> 1) * half];
     const [position, , road, lane] = w.data;
     for (let k = 0; k < w.indices.length; k += 6) {
-      const v = w.indices[k];
+      const v = w.indices.view()[k];
       const at = (i) => [0, 1, 2].map((c) => position[3 * (v + i) + c]);
       const [a, b, c, d] = [at(0), at(1), at(2), at(3)];
       const [mx, mz] = [(a[0] + b[0] + c[0] + d[0]) / 4, (a[2] + b[2] + c[2] + d[2]) / 4];

@@ -5,5 +5,5 @@
  */
 export const MANIFEST = [
   'physics', 'freedrive', 'environment', 'post', 'terrain', 'ocean', 'buildings', 'flora', 'vehicles', 'characters', 'streets', 'player', 'traffic', 'peds', 'audio',
-  'ui', 'heat', 'police', 'combat', 'radio',
+  'ui', 'landmarks', 'heat', 'police', 'combat', 'missions', 'economy', 'save', 'radio',
 ];

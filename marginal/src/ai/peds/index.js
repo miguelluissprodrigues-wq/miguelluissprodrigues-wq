@@ -187,7 +187,7 @@ export default function create(ctx) {
     const f = things.forward(c); const cos = (dx * f.x + dy * f.y + dz * f.z) / l; const half = Math.atan(Math.tan((c.fov || 60) * Math.PI / 360) * hyp(1, c.aspect || 1.78));
     if (cos < Math.cos(Math.min(3, half + 0.08 + 2 / l))) return false;
     const { physics } = sim; const { o, d, opts } = eye; o.x = c.position.x; o.y = c.position.y; o.z = c.position.z;
-    for (const up of [1.7, 0.7]) { d.x = dx; d.y = y + up - o.y; d.z = dz; if (!physics.raycast(o, d, l - 0.5, physics.GROUPS.TERRAIN | physics.GROUPS.STATIC, opts)) return true; }
+    for (const up of [1.7, 1.15, 0.6]) { d.x = dx; d.y = y + up - o.y; d.z = dz; if (!physics.raycast(o, d, l - 0.5, physics.GROUPS.TERRAIN | physics.GROUPS.STATIC, opts)) return true; }
     return false;
   }
   /** May somebody appear there? 0 no, 1 at once, 2 dissolving. `first`: 0 in play, 1 behind the loading screen, 2 the town fills up late. */
@@ -405,6 +405,34 @@ export default function create(ctx) {
       }
     }
   }
+  /** The horn of the player's vehicle: who stands or walks before it on the street gets out of its way, the others look round. Three times a second while it sounds. */
+  function horn() {
+    const car = ctx.systems.player?.vehicle; if (!car?.input?.horn || sim.count % 20) return;
+    let v = null; for (const o of sim.vehicles) if (o.vehicle === car) { v = o; break; } if (!v) return;
+    sim.near.query(v.x + v.fx * 9, v.z + v.fz * 9, 17, HERE, 48);
+    for (const p of HERE) {
+      if (p.state === 'ride' || p.scripted || p.fear || p.busyBody() || Math.abs(p.y - v.y) > 2.2) continue;
+      const rx = p.x - v.x; const rz = p.z - v.z; const gap = rx * v.fx + rz * v.fz - v.half; const lat = rz * v.fx - rx * v.fz; const need = v.wide + 0.9;
+      if (gap > 0 && gap < 15 && Math.abs(lat) < need && onStreet(p.x, p.z) && !p.seated && !p.lying && p.state !== 'dodge') {
+        const way = wayOut(p, v, lat, need, false); if (way && p.dodge(-v.fz * way, v.fx * way, Math.min(1.1, 0.25 + (need - lat * way) / 2.4))) { p.glance(v.x, v.y + 1, v.z, 2.5); if (random() < 0.4) shout(p, 'car'); continue; }
+      }
+      if (!(p.lookFor > 0) && random() < 0.6) p.glance(v.x, v.y + 1, v.z, 1.5 + random());
+    }
+  }
+
+  /** Who comes past somebody lying there looks, and some do not stay to look. Once a second. */
+  function bodiesSeen() {
+    if (sim.count % 60) return;
+    for (const b of list) {
+      if (b.state !== 'down') continue;
+      sim.near.query(b.x, b.z, 8, HERE, 24);
+      for (const p of HERE) {
+        if (p === b || p.scripted || p.fear || p.state === 'ride' || p.busyBody() || p.shockedBy === b.id) continue;
+        p.shockedBy = b.id; if (random() < 0.35) p.startFlee({ x: b.x, z: b.z }, 5); else p.glance(b.x, b.y + 0.3, b.z, 4 + 3 * random());
+      }
+    }
+  }
+
   /** Does somebody `lat` metres beside the way who moves `u` m/s to the right come nearer than `r` to its middle between the times t1 and t2? */
   function meets(lat, u, t1, t2, r) { const a = lat + u * t1; const b = lat + u * t2; return (a < r && a > -r) || (b < r && b > -r) || a * b < 0; }
   /** How far to the right of a straight line a vehicle is after `f` metres when it goes on turning; not more than a quarter turn. */
@@ -419,13 +447,13 @@ export default function create(ctx) {
     return best;
   }
   function onStreet(x, z) { const s = world.surfaceAt(x, z); const { asphalt, parking, track, cobble } = world.ids.surface; return s === asphalt || s === parking || s === track || s === cobble; }
-  /** The shell is upon him. Its nose knocks him down; the flank of one that goes by slowly only pushes him aside, and so does a driver of the traffic who creeps round a corner. */
+  /** The shell is upon him. Its nose knocks him down; the flank of one that goes by slowly only pushes him aside, and so does whoever creeps up to him: a bumper at a walker's pace is no crime. */
   function touched(p, v, speed) {
     if (speed < HIT) return; if (v.vehicle.agent && sim.count - v.since < 45) { p.immune = 1; return; }      // the traffic has put it down where he stands, out of sight
     const s = v.speed < 0 ? -1 : 1; const rx = p.x - v.x; const rz = p.z - v.z; const f = (rx * v.fx + rz * v.fz) * s; const side = rz * v.fx - rx * v.fz;
-    if (speed > BRUSH || (f > v.half - 0.7 && !(v.vehicle.agent && speed < DRIVE_BY))) { struck(p, v, speed); return; }
+    if (speed > BRUSH || (f > v.half - 0.7 && speed >= DRIVE_BY)) { struck(p, v, speed); return; }
     if (p.seated || p.lying || p.state === 'settle' || p.state === 'rise') return; const k = side < 0 ? -1 : 1; const l = v.wide + 0.25 - Math.abs(side); if (!(l > 0)) return;
-    const x = p.x - v.fz * k * l; const z = p.z + v.fx * k * l; if (Number.isNaN(p.deckY) && !sim.walls.free(p.x, p.z, x, z)) { if (!v.vehicle.agent || speed > DRIVE_BY) struck(p, v, speed); return; }
+    const x = p.x - v.fz * k * l; const z = p.z + v.fx * k * l; if (Number.isNaN(p.deckY) && !sim.walls.free(p.x, p.z, x, z)) { if (speed > DRIVE_BY) struck(p, v, speed); return; }
     const q = Math.min(1, 0.06 / l); p.x += (x - p.x) * q; p.z += (z - p.z) * q; p.hold = 0.25; if (p.bumped <= 0 && !p.fear) { p.bumped = 4; p.glance(v.x, v.y + 1, v.z, 2); shout(p, 'car'); }
   }
   function struck(p, v, speed) {
@@ -556,7 +584,7 @@ export default function create(ctx) {
         if (!p.group || p.state === 'ride') continue; const de = p.state === 'kerb' ? p.group.at(p.i + 1) : p.onto ? p.edge() : -1;
         if (de >= 0 && net.isCrossing(de)) sim.crossings.note(net.crossing(de), p.state !== 'kerb');
       }
-      traffic(); bodies();
+      traffic(); horn(); bodiesSeen(); bodies();
       for (let i = list.length - 1; i >= 0; i--) { const p = list[i]; if (++p.phase < p.stride) continue; p.tick(h * p.stride); if (p.fearAfter && p.state !== 'dodge') { const f = p.fearAfter; p.fearAfter = null; p.startFlee(f, 5); } }
       for (const a of actors) a.tick(h);
       if (incidents.length) witnesses(h);

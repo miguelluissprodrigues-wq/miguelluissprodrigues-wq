@@ -237,12 +237,12 @@ test('the real old town: tiled fronts, shops, doors on the walls; the suburb: sh
     }
     for (const w of [out.solid, out.bars]) {        // every triangle turns its front the way its normal says
       for (let t = 0; t < w.indices.length; t += 3) {
-        const [p, q, r] = w.indices.slice(t, t + 3).map((v) => w.data[0].subarray(3 * v, 3 * v + 3));
+        const [p, q, r] = [...w.indices.view().subarray(t, t + 3)].map((v) => w.data[0].subarray(3 * v, 3 * v + 3));
         const [a, c] = [q, r].map((u) => [0, 1, 2].map((k) => u[k] - p[k]));
         const n = [a[1] * c[2] - a[2] * c[1], a[2] * c[0] - a[0] * c[2], a[0] * c[1] - a[1] * c[0]];
-        const m = w.data[1].subarray(4 * w.indices[t], 4 * w.indices[t] + 3);
+        const m = w.data[1].subarray(4 * w.indices.view()[t], 4 * w.indices.view()[t] + 3);
         const l = Math.hypot(...n);
-        if (l > 1e-3) assert.ok(n.reduce((s, v, k) => s + v * m[k], 0) > 60 * l, `type ${w.data[w.columns.aLook][4 * w.indices[t]]}: normal ${m} against ${n}`);
+        if (l > 1e-3) assert.ok(n.reduce((s, v, k) => s + v * m[k], 0) > 60 * l, `type ${w.data[w.columns.aLook][4 * w.indices.view()[t]]}: normal ${m} against ${n}`);
       }
     }
     for (let v = 0; v < out.bars.n; v++) assert.ok([SOLID.BARS, SOLID.AERIAL, SOLID.WASHING].includes(out.bars.data[out.bars.columns.aLook][4 * v]));

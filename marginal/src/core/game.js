@@ -20,6 +20,8 @@ export class Game {
     this.cameraOwner = 'debugcam';
     /** Where the game starts: `{ x, z, heading, y? }`; set before any system's `init`. */
     this.start = { x: 0, z: 0, heading: 0 };
+    /** Free roam: the town as a sandbox, without story, and nothing of it is kept. Set by the title and by `?roam=1`. */
+    this.roaming = false;
     /** Core's screens; see `shell.js`. */
     this.shell = null;
     /** True while an opaque screen covers the canvas: the scene is not drawn. */
@@ -420,7 +422,7 @@ export class Game {
 
   /** Write the autosave. @returns {boolean} false when it was refused or is too large */
   autosave() {
-    if (this.phase !== 'play') return false;
+    if (this.phase !== 'play' || this.roaming) return false;
     const save = this.buildSave();
     if (JSON.stringify(save).length > MAX_SAVE_BYTES) {
       this.ctx.debug.error('core', new Error('save larger than 64 KB'), 'autosave');

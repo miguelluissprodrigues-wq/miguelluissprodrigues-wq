@@ -17,7 +17,7 @@ export const CRIMES = {
   // seen by anybody
   parkedCar: { level: 1, points: 4, cap: 2, delay: 7, gone: 55 },
   crash: { level: 1, points: 5, cap: 2, delay: 6, gone: 60 },
-  punch: { level: 1, points: 6, cap: 2, delay: 6, gone: 45, arrest: true },
+  punch: { level: 1, points: 6, cap: 2, delay: 6, gone: 45 },
   carTheft: { level: 1, points: 8, cap: 2, delay: 8, gone: 70, arrest: true },
   threat: { level: 1, points: 10, cap: 3, delay: 6, gone: 60, arrest: true },
   hitAndRun: { level: 2, points: 26, cap: 3, delay: 6, gone: 110 },
@@ -26,7 +26,7 @@ export const CRIMES = {
   failToStop: { level: 2, points: 10, cap: 2, patrol: true },
   // against the police: they know at once
   officerPunch: { level: 2, points: 18, cap: 3, police: true },
-  policeHit: { level: 1, points: 16, cap: 4, police: true, arrest: true },
+  policeHit: { level: 1, points: 16, cap: 4, police: true },
   policeRammed: { level: 3, points: 16, cap: 4, police: true },
   policeCarTheft: { level: 3, points: 30, cap: 4, police: true },
   officerDown: { level: 3, points: 45, cap: 5, police: true },
@@ -145,13 +145,20 @@ export const POLICE = {
   spawn: { near: 85, far: 260, clear: 9, ahead: 0.5 },        // m; nothing within `ahead` rad of his nose nearer than 160 m
   leave: 90,                                                  // m: units that give up go when nobody sees them and they are this far
   lostAt: 420,                                                // m: too far behind to be of use
-  stop: { near: 22, still: 1.2, talk: 3.2 },                  // the warning at level 1: m, m/s, s
-  arrest: { still: 1.3, unit: 10, officer: 3.4, seconds: 5, alone: 7.5, ease: 0.6 },
-  grab: { reach: 1.35, seconds: 0.9, loose: 4.6 },            // on foot: m, s, m/s of the player at which he tears himself away
-  surrender: { still: 0.5, seconds: 1.4, calm: 1 },           // m/s, s until his hands go up, m/s below which nobody fires at one with empty hands
-  baton: { reach: 1.5, every: 1.5, harm: [0, 0, 6, 9, 11, 11], leaves: 12 },
+  // Level 1: m, m/s, s of talk; `choose`: s after the order in which nothing he does counts against him; `spared`: so many stops for a small offence end in a word, those after cost the fine
+  stop: { near: 22, still: 1.2, talk: 3.2, choose: 4, spared: 1 },
+  /** The bar before every arrest, in a vehicle: below `still` m/s and boxed in for `seconds`, by one unit alone `alone`; free again it is empty after 1 / `ease` s. */
+  arrest: { still: 1.4, unit: 10, officer: 3.4, seconds: 6, alone: 9, ease: 0.55 },
+  /**
+   * The same on foot: somebody within `reach` m of him, for `seconds`. Faster than `loose` m/s one of them cannot hold him; `pack` or more of them can, up to `run`. A blow at the one
+   * who holds him takes `shove` off the bar and sends that officer reeling for `reel` s.
+   */
+  grab: { reach: 1.35, seconds: 3, ease: 0.8, loose: 2.4, pack: 2, run: 4.6, shove: 0.5, reel: 1.6 },
+  surrender: { still: 0.5, seconds: 2.2, calm: 1 },           // m/s, s until his hands go up, m/s below which nobody fires at one with empty hands
+  baton: { reach: 1.5, every: 1.5, harm: [0, 0, 6, 9, 11, 11], leaves: 12, alone: 2.4 },                 // `alone`: s between blows of one who has nobody with him, and they do not fell
   fire: { from: 6, to: 38, every: 1.6, stance: 0.55, apart: 11 },   // m, m, s, s that he stands for a shot; m at which they stop before one with a gun in his hand
-  officer: { walk: 1.5, run: 5.7, height: 1.78, back: 14, forget: 70 },
+  // After `wind` s of running he tires, over `tires` s, down to `spent` m/s; standing gives it back twice as fast.
+  officer: { walk: 1.5, run: 5.7, height: 1.78, back: 14, forget: 70, wind: 6, tires: 7, spent: 3 },
   pit: { from: 9, to: 24 },                                   // m/s
   block: { ahead: [130, 330], gap: 3.9, room: 14, most: 18.5, keep: 130, life: 55 },   // m; `most`: widest road they can close
   spikes: { grip: 0.62, top: 0.6 },

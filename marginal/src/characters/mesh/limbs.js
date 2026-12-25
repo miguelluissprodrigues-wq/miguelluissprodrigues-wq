@@ -2,7 +2,7 @@
  * Hands and feet. Three-free. On Low a hand is a mitten with a thumb; else it has four fingers with two joints and a thumb.
  */
 import { B, rotate } from '../skeleton.js';
-import { ARM_LENGTH } from './body.js';
+import { ARM_LENGTH, SKIN_LIMB } from './body.js';
 import { clamp, curve, lerp, mixHex, smooth } from './builder.js';
 
 const TAU = Math.PI * 2;
@@ -23,16 +23,17 @@ export function buildHand(b, f, s, mat, bare = false, off = 0) {
   const hand = B['hand' + n]; const fing = B['fing' + n]; const tip = B['tip' + n]; const thumb = B['thumb' + n];
   const k = f.arm * (f.female ? 0.89 : 1); const P = f.skel.bindP; const Q = f.skel.bindQ; const o = [0, 0, 0];
   const at = (x, y, z) => { rotate(Q, hand * 4, s * x * k, y * k, z * k, o); return [o[0] + P[hand * 3], o[1] + P[hand * 3 + 1], o[2] + P[hand * 3 + 2]]; };
-  const join = (above, below) => { if (s > 0) b.strip(below, above); else b.strip([...below].reverse(), [...above].reverse()); };
+  const join = (above, below, round = false) => { if (s > 0) b.strip(below, above, round); else b.strip([...below].reverse(), [...above].reverse(), round); };
   const close = (row, pos, w, shade = 1) => b.cap(s > 0 ? row : [...row].reverse(), pos, mat, w, false, shade);
   const red = bare && !b.low ? { ...mat, color: mixHex(mat.color, 0xB4553F, 0.2), packed: null } : mat;                 // skin over the joints and at the tips
-  const sides = b.low ? 7 : b.fine ? 14 : 9;
-  // The first ring is the end of the forearm, so that there is no step at the wrist.
-  const wrist = () => Array.from({ length: sides }, (_, i) => { const a = i / sides * TAU; return b.vertex(f.arm3(s, ARM_LENGTH - 0.012, a, off + 0.0007), mat, f.armWeights(s, ARM_LENGTH - 0.012), a * 0.03, 0); });
-  const ring = (y, w, t, cz, cx, weights, shade = 1) => Array.from({ length: sides }, (_, i) => {
+  const nailMat = { ...mat, color: mixHex(mat.color, 0xE9BDAE, 0.3), rough: 0.32, layer: null, packed: null }; const sides = b.res.arm;
+  // The first ring is the end of the forearm: the same places, and one smooth surface with it; under a cuff it begins a little inside of that. Rings end with their first place once more, so that the relief goes round without a seam.
+  const end = b.wrists?.[s]; const on = end && end.mat === mat && end.d === ARM_LENGTH; const d0 = ARM_LENGTH - (on ? 0 : 0.012);
+  const wrist = () => { const g = b.group; if (on) b.group = end.group; const row = Array.from({ length: sides + 1 }, (_, i) => { const a = i / sides * TAU; return b.vertex(f.arm3(s, d0, a, off + (on ? 0 : 0.0007)), mat, f.armWeights(s, d0), a * SKIN_LIMB, 0); }); b.group = g; return row; };
+  const ring = (y, w, t, cz, cx, weights, shade = 1) => Array.from({ length: sides + 1 }, (_, i) => {
     const a = i / sides * TAU; const c = Math.cos(a); const q = Math.sin(a); let x = cx + Math.sign(c) * Math.abs(c) ** 0.8 * t; const z = cz - Math.sign(q) * Math.abs(q) ** 0.8 * w;
     if (c < 0 && !b.low) x -= 0.0055 * Math.exp(-(((y - 0.038) / 0.02) ** 2) - (((z + 0.02) / 0.014) ** 2)) + 0.003 * Math.exp(-(((y - 0.045) / 0.025) ** 2) - (((z - 0.022) / 0.013) ** 2)) - 0.0028 * Math.exp(-(((y - 0.06) / 0.02) ** 2) - ((z / 0.013) ** 2));     // the balls of the thumb and of the little finger, the hollow between them
-    return b.vertex(at(x, -y, z), mat, weights, a * 0.03, -y, shade);
+    return b.vertex(at(x, -y, z), mat, weights, a * SKIN_LIMB, -y, c > 0 ? 1 - (1 - shade) * 0.4 : shade);
   });
   b.crease();
   let prev = wrist();
@@ -46,25 +47,30 @@ export function buildHand(b, f, s, mat, bare = false, off = 0) {
       const [w, t, cz, cx] = PALM(y); const g = smooth(0.07, 0.1, y) * 0.35;
       const row = ring(y, w, t, cz, cx, [hand, 1 - g, fing, g], 1 - 0.12 * smooth(0.07, 0.1, y)); join(prev, row); prev = row;
     }
-    close(prev, at(0.001, -0.103, 0.002), [hand, 0.6, fing, 0.4], 0.7);
+    close(prev, at(0.001, -0.103, 0.002), [hand, 0.6, fing, 0.4], 0.8);
     // Fingers: rings about a line that bends towards the palm. They begin inside the back of the hand: what stands out there are the knuckles.
-    const m = b.fine ? 7 : 5; const T = b.fine ? [-0.2, 0, 0.2, 0.4, 0.5, 0.6, 0.8, 0.94] : [-0.12, 0.47, 0.92];
+    const m = b.fine ? 7 : 6; const T = b.fine ? [-0.2, 0, 0.2, 0.4, 0.5, 0.6, 0.8, 0.94] : [-0.12, 0.47, 0.93]; const turn = b.fine ? 0 : TAU / 12;      // six sides: one lies flat on the back, under the nail
     for (const [z0, len, r, bend] of FINGERS) {
       b.crease(); prev = null; const l = len * (f.female ? 0.98 : 1); const y0 = 0.09 - Math.abs(z0 + 0.004) * 0.16; const thin = f.female ? 0.9 : 1;
-      const line = (t) => [0.0028 - bend * Math.max(0, t) ** 2 - 0.0035 * Math.max(0, -t - 0.05) / 0.15, -(y0 + l * t), z0 * (1 + 0.05 * t)];
+      const line = (t) => [0.0028 - bend * Math.max(0, t) ** 2 - (b.fine ? 0.0085 : 0.006) * smooth(0.22, -0.16, t), -(y0 + l * t), z0 * (1 + 0.05 * t)];
       const joint = (t) => Math.exp(-((t / 0.13) ** 2)) + 0.8 * Math.exp(-(((t - 0.5) / 0.075) ** 2)) + 0.5 * Math.exp(-(((t - 0.78) / 0.06) ** 2));
       for (const t of T) {
-        const [x, y, z] = line(t); const wt = smooth(0.36, 0.64, t); const g = joint(t); const rr = r * thin * (1 - 0.17 * t) * (1 + 0.075 * g) * (t > 0.9 ? 0.78 : 1); const wf = smooth(-0.24, 0.02, t);
-        const row = Array.from({ length: m }, (_, i) => { const a = i / m * TAU; const c = Math.cos(a); return b.vertex(at(x + c * rr * (c > 0 ? 0.92 + 0.12 * g : 0.98), y, z - Math.sin(a) * rr), c > -0.2 && t > 0.3 && (g > 0.5 || t > 0.9) ? red : mat, [hand, 1 - wf, fing, wf * (1 - wt), tip, wf * wt], a * 0.01, y, t < 0.05 ? 0.86 : 1 - 0.2 * Math.abs(Math.sin(a)) * (1 - 0.6 * t)); });
-        if (prev) join(prev, row); prev = row;
+        const [x, y, z] = line(t); const wt = smooth(0.36, 0.64, t); const g = joint(t); const rr = r * thin * (1 - 0.17 * t) * (1 + 0.075 * g) * (t > 0.9 ? 0.78 : 1); const wf = smooth(-0.16, 0.05, t);
+        const row = Array.from({ length: m }, (_, i) => { const a = i / m * TAU + turn; const c = Math.cos(a); return b.vertex(at(x + c * rr * (c > 0 ? 0.92 + 0.12 * g : 0.98), y, z - Math.sin(a) * rr), c > -0.2 && t > 0.3 && (g > 0.5 || t > 0.9) ? red : mat, [hand, 1 - wf, fing, wf * (1 - wt), tip, wf * wt], a * 0.01, y, t < 0.05 ? 0.9 : 1 - 0.2 * Math.abs(Math.sin(a)) * (1 - 0.6 * t)); });
+        if (prev) join(prev, row, true); prev = row;
       }
       const [x, y, z] = line(b.fine ? 1 : 0.975); close(prev, at(x - 0.0005, y, z), [tip, 1]);
-      if (bare && b.fine) nail(line(0.82), line(0.985), r * thin * 0.84, 0.0005, tip);
+      if (bare && !b.fine) plate((t) => { const p = line(0.47); const q = line(0.93); return p.map((v, i) => lerp(v, q[i], (t - 0.47) / 0.46)); }, r * thin, tip); else if (bare) nail(line(0.82), line(0.985), r * thin * 0.84, 0.0005, tip);
     }
+  }
+  /** A nail of three triangles, for people who are not the player. */
+  function plate(on, r, bone) {
+    b.crease(); const v = [[0.74, -0.37, 0.66], [0.74, 0.37, 0.66], [0.935, 0.34, 0.53], [0.975, 0, 0.45], [0.935, -0.34, 0.53]].map(([t, g, up]) => { const [x, y, z] = on(t); return b.vertex(at(x + r * up + 0.0005, y, z + g * r), nailMat, [bone, 1], 0, 0, t > 0.8 ? 1 : 0.88); });
+    for (let i = 1; i < 4; i++) if (s > 0) b.tri(v[0], v[i], v[i + 1]); else b.tri(v[0], v[i + 1], v[i]);
   }
   /** A nail: three facets across, from its root to its free edge. */
   function nail([x1, y1, z1], [x2, y2, z2], rr, up, bone) {
-    b.crease(); const m = { ...mat, color: mixHex(mat.color, 0xE9BDAE, 0.36), rough: 0.32, layer: null, packed: null };
+    b.crease(); const m = nailMat;
     const row = (x, y, z, r, w) => [-0.78, -0.35, 0.35, 0.78].map((g) => b.vertex(at(x + Math.sqrt(1 - g * g) * r + up, y, z + g * r * w), m, [bone, 1], 0, 0, Math.abs(g) > 0.5 ? 0.9 : 1.05));
     const top = row(x1, y1, z1, rr * 0.99, 0.95); const low = row(x2, y2, z2, rr * 0.78, 0.95); if (s > 0) b.strip([...low].reverse(), [...top].reverse(), false); else b.strip(low, top, false);
   }
@@ -76,9 +82,10 @@ export function buildHand(b, f, s, mat, bare = false, off = 0) {
     let u = [1 - dx * dx, -dx * dy, -dx * dz]; const lu = Math.hypot(...u); u = u.map((v) => v / lu); const v = [dy * u[2] - dz * u[1], dz * u[0] - dx * u[2], dx * u[1] - dy * u[0]];
     const w = b.low ? 0 : smooth(0.05, 0.5, i / (line.length - 1)); const R = r * thin; const flat = i > line.length * 0.6 ? 0.86 : 1;
     const row = Array.from({ length: m }, (_, j) => { const a = j / m * TAU; const c = Math.cos(a) * R * flat; const e = Math.sin(a) * R; return b.vertex(at(x + u[0] * c + v[0] * e, y + u[1] * c + v[1] * e, z + u[2] * c + v[2] * e), !b.low && i > line.length - 3 ? red : mat, [hand, 1 - w, thumb, w], a * 0.012, y, i === 0 ? 0.85 : 1); });
-    if (prev) join(prev, row); prev = row;
+    if (prev) join(prev, row, true); prev = row;
   });
   const [x, y, z] = line[line.length - 1]; close(prev, at(x - 0.001, y - 0.0065 * thin, z - 0.0035 * thin), b.low ? [hand, 1] : [thumb, 1]);
+  if (bare && !b.fine && !b.low) plate((t) => line[2].map((v, i) => lerp(v, line[3][i], (t - 0.74) * 2.9 + 0.35)), 0.0138 * thin, thumb);
   if (bare && b.fine) nail(line[6].map((v, i) => v + [0, 0.004, 0.0022, 0][i]), line[7].map((v, i) => v + [0.0003, -0.0015, -0.001, 0][i]), 0.0092 * thin, 0.0006, thumb);
 }
 

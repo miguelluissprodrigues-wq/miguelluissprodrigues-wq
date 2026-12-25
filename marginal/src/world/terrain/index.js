@@ -306,8 +306,12 @@ export default function create(ctx) {
             yield;
             if (stale()) return;
           }
+          yield;
+          if (stale()) return;
           uploadIds(n, taken.id, facts);
           spare.push(facts);
+          yield;
+          if (stale()) return;
           for (const _ of painter.paint(tile, tile.x0, tile.z0, ts, MARGIN1, n.tile, taken.map)) {
             yield;
             if (stale()) return;
@@ -367,8 +371,12 @@ export default function create(ctx) {
             yield;
             if (stale()) return;
           }
+          yield;
+          if (stale()) return;
           uploadIds(n, taken.id, facts);
           spare.push(facts);
+          yield;
+          if (stale()) return;
         }
       }
       if (taken.map >= 0) {

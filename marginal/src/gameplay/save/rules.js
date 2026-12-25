@@ -26,11 +26,12 @@ export class Clock {
 
 /**
  * Why the autosave has to wait, or null.
- * @param {{ phase: string, mission: boolean, heat: number, health: number, busy: boolean }} now
+ * @param {{ phase: string, mission: boolean, heat: number, health: number, busy: boolean, roaming?: boolean }} now
  * @param {{ leaving?: boolean }} [o] the page goes away: also under an alert
  */
-export function held({ phase, mission, heat, health, busy }, { leaving = false } = {}) {
+export function held({ phase, mission, heat, health, busy, roaming = false }, { leaving = false } = {}) {
   if (phase !== 'play') return 'phase';
+  if (roaming) return 'roam';                       // the sandbox: nothing of it is kept, the save is the story's
   if (busy) return 'busy';
   if (mission) return 'mission';                    // what counts then is its last checkpoint, and that is saved
   if (!(health > 0)) return 'down';
@@ -40,7 +41,7 @@ export function held({ phase, mission, heat, health, busy }, { leaving = false }
 /** Why the player cannot save himself here, or null. `home`: metres to the store on the quay, null when it is not his yet. */
 export function refused(now, home, reach = 25) {
   const why = held(now);
-  if (why === 'mission' || why === 'heat') return why;
+  if (why === 'mission' || why === 'heat' || why === 'roam') return why;
   if (why) return 'busy';
   return home === null ? 'locked' : home <= reach ? null : 'away';
 }

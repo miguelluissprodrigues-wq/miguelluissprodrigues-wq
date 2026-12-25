@@ -84,7 +84,9 @@ if (DESK.some(part)) await run({ task: 'game.police', page: 'index', world: 'dat
       player.vehicle.setPose(1911, undefined, -475, 1.5); await g.teleport(975, -484, 2.8); await g.settle(); T.quiet = false; await T.go(4); const at = { state: heat.state, bar: heat.bar, zone: heat.zone && { ...heat.zone } }; return at;
     });
     assert.ok(gone.state === 'search' && gone.bar < 1 && gone.zone.r > 30, JSON.stringify(gone)); await look(s, 'flee-search', { heat: 2 });
-    assert.ok(await game.eval(() => window.__t.go(60, () => window.__game.ctx.systems.heat.level === 0)), 'the search ends'); assert.ok((await state(s)).told.some((e) => e.endsWith('escaped')));
+    // Who waits in the middle of the zone may be found there; he leaves it.
+    await game.eval(async () => { const g = window.__game; const T = window.__t; T.quiet = true; const { player } = g.ctx.systems; player.vehicle.setPose(1911, undefined, -475, 1.5); await g.teleport(139, -45, 0); await g.settle(); T.quiet = false; });
+    assert.ok(await game.eval(() => window.__t.go(60, () => window.__game.ctx.systems.heat.level === 0)), 'the search ends: ' + JSON.stringify(await state(s))); assert.ok((await state(s)).told.some((e) => e.endsWith('escaped')));
     await game.step(40); await look(s, 'flee-over', { heat: 0, not: ['heat'] });
   });
 
@@ -105,10 +107,12 @@ if (DESK.some(part)) await run({ task: 'game.police', page: 'index', world: 'dat
   if (part('foot')) await beat('foot', async () => {
     await game.setTime(16); await game.eval(async (o) => { const T = window.__t; await T.stage(o); window.__game.cmd['heat.set'](2, true); }, { ...STRAIGHT, type: null, units: [['patrol', 26]] });
     await page.keyboard.down('KeyW'); await page.keyboard.down('ShiftLeft');
-    const chased = await game.eval(async () => { const { police } = window.__game.ctx.systems; let on = 0; await window.__t.go(9, () => { if (police.officers.some((o) => o.unit && !o.down && o.d < 25)) on++; return on > 12; }); return on; });
+    const chased = await game.eval(async () => { const { police } = window.__game.ctx.systems; let on = 0;      // the car overtakes him, stops before him, and they get out
+      await window.__t.go(15, () => { if (police.officers.some((o) => o.unit && !o.down && o.d < 25)) on++; return on > 12; }); return on; });
     await game.eval(() => { const { police, player } = window.__game.ctx.systems; const o = [...police.officers].sort((a, b) => a.d - b.d)[0]; if (o) window.__t.sight(o.x, o.y + 1.2, o.z); void player; }); await look(s, 'foot-chase', { heat: 2 });
-    await page.keyboard.up('KeyW'); await page.keyboard.up('ShiftLeft'); assert.ok(chased > 0, 'somebody runs after him: ' + JSON.stringify((await state(s)).police.officers));
-    const taken = await game.eval(() => window.__t.go(30, () => window.__t.heard('police:arrest').length > 0)); const t = await state(s); assert.ok(taken, JSON.stringify([t.police, t.player.speed])); assert.equal(t.player.health, 100, 'no harm to one who gives up');
+    await page.keyboard.up('KeyW'); await page.keyboard.up('ShiftLeft'); const gave = (await state(s)).player.health;       // who runs may feel the baton
+    assert.ok(chased > 0, 'somebody runs after him: ' + JSON.stringify((await state(s)).police.officers));
+    const taken = await game.eval(() => window.__t.go(30, () => window.__t.heard('police:arrest').length > 0)); const t = await state(s); assert.ok(taken, JSON.stringify([t.police, t.player.speed])); assert.equal(t.player.health, gave, 'no harm to one who gives up: ' + JSON.stringify(await game.eval(() => window.__t.told)));
     await game.step(6); await look(s, 'foot-taken'); await game.step(80); await page.keyboard.press('Enter'); await game.step(40); await game.eval(() => window.__t.free());
   });
 

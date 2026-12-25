@@ -96,7 +96,7 @@ export function arrange({ w, h, inset, touch, context, scheme, size, left, off, 
   // The heading tape gives way to the pause button on a short view.
   vars['--tape-shift'] = px(Math.max(0, w / 2 + 17 * em + 8 - (w - inset.right - map - 64 - 56)));
   const rects = controlRects({ w, h, inset, tall: false, context, scheme, size, left, off });
-  const low = Object.entries(rects).filter(([id]) => ['throttle', 'brake', 'handbrake', 'steerL', 'steerR', 'slider', 'jump', 'attack', 'horn'].includes(id)).map(([, r]) => r);
+  const low = Object.entries(rects).filter(([id]) => ['throttle', 'brake', 'handbrake', 'steerL', 'steerR', 'slider', 'jump', 'attack', 'crouch', 'horn'].includes(id)).map(([, r]) => r);
   const onRight = low.filter((r) => r.x + r.w / 2 > w / 2);
   const onLeft = low.filter((r) => r.x + r.w / 2 <= w / 2);
   const rightEdge = Math.min(w - inset.right, ...onRight.map((r) => r.x));

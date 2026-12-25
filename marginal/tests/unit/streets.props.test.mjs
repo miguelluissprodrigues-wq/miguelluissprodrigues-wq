@@ -97,13 +97,13 @@ test('instances: chosen by distance and frustum, meshes grow, removal empties th
   const m = props.pools.signal.far.mesh.instanceMatrix.array;
   assert.deepEqual([m[12], m[13], m[14], m[15]], [0, 0, -70, 1]);
   // Nothing has moved: only the lenses are looked at, and sent only when they change.
-  const sent = () => [props.pools.signal.far.mesh.geometry.attributes.aProp.version, props.pools.bollard.near.mesh.instanceMatrix.version, props.pools.signal.far.mesh.instanceMatrix.version];
+  const sent = () => [props.pools.signal.far.mesh.geometry.attributes.aProp.data.version, props.pools.bollard.near.mesh.instanceMatrix.version, props.pools.signal.far.mesh.instanceMatrix.version];
   const before = sent();
   props.update(camera, live);
   assert.deepEqual(sent(), before);
   props.update(camera, { bits: () => 4, water: null });
   assert.deepEqual(sent(), [before[0] + 1, before[1], before[2]]);
-  assert.equal(props.pools.signal.far.mesh.geometry.attributes.aProp.array[1], 4);
+  assert.equal(props.pools.signal.far.mesh.geometry.attributes.aProp.data.array[1], 4);
   props.remove(block);
   props.update(camera, live);
   assert.equal(props.count().drawn, 0);

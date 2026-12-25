@@ -5,7 +5,7 @@
  *   guard    an armed guard notices, fires, is hit, falls or gives up; the player is hurt and stays in the fight
  *   drive    from the wheel to the side; a gunman in another car answers
  *   tyre     a round in a tyre of a moving car pulls it to that side
- *   people   an officer hit in the arm and in the leg; no wounds when the pace keeper sheds; a driver of the traffic
+ *   people   an officer hit in the arm and in the leg; the same wounds when the pace keeper sheds; a driver of the traffic
  *   gore     pools, a limb, prints of soles; "reduced" and "off" draw what they say
  *   phone    weapon, aim, fire, reload on an iPhone upright and on its side, by thumb
  *   cost     what combat adds: script a frame and draw calls, idle and in a fight
@@ -113,9 +113,9 @@ if (DESK.some(part)) await run({ task: 'combat.game', page: 'index', world: 'dat
       S.police.officers.splice(S.police.officers.indexOf(window.o), 1); window.o.leave(0); return out;
     });
     console.log('  ', JSON.stringify(officer)); assert.equal(officer.arm.holds, null); assert.equal(officer.arm.state === 'down', false); assert.equal(officer.leg.state, 'down'); assert.notEqual(officer.leg.later, 'down'); assert.ok(officer.leg.health > 0);
-    // The pace keeper has taken the dear part away: no new wound on anybody, and yet the arm hangs.
+    // The pace keeper thins what there is of it, and takes no kind away: the wound is there, and the arm hangs.
     const shed = await game.eval(async () => { const T = window.__c; const g = window.__game; const S = g.ctx.systems; const out = []; for (const level of [0, 1]) { await T.stage(); g.ctx.gfx.knobs.shed(new Map([['combat.blood', level]])); T.arm('pistol'); const f = S.combat.enemies.spawn({ ...T.at(5), heading: T.h + Math.PI, hostile: false, weapon: 'pistol' }); g.step(20); S.combat.damage(f, 20, { source: S.player, kind: 'shot', zone: 'arm', x: f.x, y: f.y + 1.2, z: f.z }); g.step(5); out.push([S.combat.gore, f.who.injury?.wounds.length ?? 0, f.maimed]); } g.ctx.gfx.knobs.shed(new Map()); return out; });
-    assert.deepEqual(shed, [['full', 1, true], ['reduced', 0, true]]);
+    assert.deepEqual(shed, [['full', 1, true], ['full', 1, true]]);
     // A driver of the traffic, through the side window.
     const drive = await game.eval(async () => {
       const T = window.__c; const g = window.__game; const S = g.ctx.systems; await T.stage(); g.cmd['traffic.force'](14); let v = null; for (let i = 0; i < 200 && !v; i++) { g.step(20); v = S.vehicles.list.find((o) => S.traffic.agentOf(o) && o.spec.wheels === 4 && o.driver === 'dummy' && !o.police && o.spec.class !== 'bus') ?? null; } if (!v) return null;

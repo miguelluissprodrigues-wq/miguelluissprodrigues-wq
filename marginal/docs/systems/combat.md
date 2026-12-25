@@ -8,7 +8,8 @@ Rules of the design: GAME_DESIGN C3.5 and C10. In registry order after `police`:
 |---|---|
 | `index.js` | the system: who holds what, the one path of a shot and of harm, crimes, save, menu, commands |
 | `rules.js` | arithmetic without a world: harm by distance and zone, spread, magazine (`Arm`), choice of a target, what a hit does (`reactionTo`, `severs`, `goreLevel`) |
-| `hero.js`, `hud.js` | the player's side: raising, assisted and free aim, recoil, trigger, blows, at the wheel; sight, red edge, touch buttons |
+| `hero.js`, `hud.js` | the player's side: raising, assisted and free aim, recoil, trigger, blows, at the wheel; sight, red edge, touch buttons, the row to pick from |
+| `lesson.js` | the card that shows how to shoot |
 | `fighter.js` | armed people who are not police |
 | `cars.js`, `rider.js` | flat tyres, smoke, fire; whoever sits inside a vehicle of others |
 | `anatomy.js` | whose body it is, where its bones are, names of limbs |
@@ -37,6 +38,7 @@ An **actor** is the player system, an `Officer`, a `Fighter`, a vehicle (its gun
 | member | |
 |---|---|
 | `give(actor, id, ammo?)` → boolean | rounds go into the clip first; without `ammo` what a found one holds. The player gets it into the pocket, everybody else into the hand. Unknown id: `RangeError` |
+| `arsenal()` | every firearm for the player with all the rounds he can carry; his hands stay as they are. What free roam begins with |
 | `disarm(actor, { id?, all? })` → boolean | one, all, or the one in the hand; whether there was any. After `{ all: true }` `player.armed` is null: what an arrest needs |
 | `select(actor, id \| null)`, `armed(actor)`, `owned(actor)`, `carries(actor)`, `reload(actor)`, `drop(actor)` | `armed` → `{ id, clip, reserve }` live, null for fists |
 | `fire(actor, target \| { x, y, z }, { skill = 0.45, spread? })` → `{ target, zone, distance, what, fell } \| null` | one pull of the trigger; null: nothing went off (between two shots, empty: it loads, outside the window of a vehicle). With a target he aims at the chest and misses by skill, distance and movement; of people on the way only the target and the player can be met. With a stick or fists it is `strike` |
@@ -57,9 +59,14 @@ An **actor** is the player system, an `Officer`, a `Fighter`, a vehicle (its gun
 
 - `gripOf(id, wheel?)`: `smg shotgun rifle` are long guns, carried with both hands and raised to the shoulder; `pistol revolver` hang in the right hand until they are raised in both. Fighters and officers hold them the same way; a fighter raises his weapon as soon as he takes aim, before the first shot.
 - **Loading** follows the clock of `Arm`: magazine (pistol, smg, rifle), drum (revolver), shell after shell (shotgun, one movement of 0.48 s each). The rounds are seen in the left hand, and the long magazine is out of the weapon meanwhile.
-- **At the wheel** the arm on the side of the target goes out of the window, the left one also for what lies ahead; the stock of the smg is folded. The weapon is drawn only while he fires and loads. Gunmen in other cars are figures of the vehicle's model and show no arm.
+- **At the wheel** the arm on the side of the target goes out of the window beside him, over the door and between the pillars (`windowOf` in `cars.js`: the belt line and the first side window of the body's design), the left one also for what lies ahead. To the far side he leans over the seat next to him and fires through the window there, from inside: the pane stays in place, and from the camera behind the car little of him is to be seen; the stock of the smg is folded. The weapon is drawn only while he fires and loads. Gunmen in other cars are figures of the vehicle's model and show no arm.
 - **Crouched** (the player; a fighter behind what covers him) his eyes and his target are at 72 % of the height: rounds pass over him.
 - **It falls** out of the hand to the ground when he is felled, disarmed by a hit, or the arm or hand that holds it comes off, whoever took it.
+
+## How he learns it
+
+The first time he has a firearm, in the story and in free roam, a card shows with the real pictures of buttons, keys or pad how to choose a weapon, aim, fire and reload; the first time at the wheel with one that can be fired there, a second one: fire, change. Each line is ticked off as he does it;
+the card goes 2 s after the last tick, after 75 s, or with its cross, and never stops the game or takes a touch elsewhere. What he has seen is in the setting `combat.taught` (`story.foot roam.foot story.ride roam.ride`); *How to shoot* on the page "Weapons" shows it again.
 
 ## Being hit — one path for everybody
 
@@ -83,9 +90,10 @@ Below 30 health the edge of the picture stays faintly red.
 | `combat.gore` | |
 |---|---|
 | `full` | burst, spatter, wounds on the body that darken, limbs, pools that spread for some 14 s, prints of soles (9 m) and tyres (14 m) after a pool, the mark on a vehicle |
-| `reduced` | burst, falls, spatter; nothing new on or under the body (the arm hangs all the same). Also what the pace keeper goes back to (knob `combat.blood`; what is there stays) |
+| `reduced` | burst, falls, spatter; nothing new on or under the body (the arm hangs all the same) |
 | `off` | dust and sparks |
 
+**Full stays full.** The knob `combat.blood` of the pace keeper takes no kind of it away, on no tier: it thins the amount (`BLOOD.thin`: 60 % of the drops, 55 % of the marks and 60 % of the pools at once, pools wet half as long). Only the setting changes the level.
 The setting is on the page "Weapons" of the pause menu, with "Assisted aim".
 
 ## Events
@@ -97,7 +105,7 @@ The setting is on the page "Weapons" of the pause menu, with "Assisted aim".
 | `combat:down { target, by, kind, stay, limb, x, y, z }` | `stay`: he will not get up; `limb`: the one that was hit or is off |
 | `crime` | the player's: `gunfire` a shot (every 0.25 s at most), `punch`, `assault` (hurt by a round, a blast or fire, or felled, and he gets up again), `killing` (he stays down, whatever the weapon), `officerDown` (an officer whose leg gave way; the others `police` tells itself), `threat` (aimed at a bystander within 11 m), `policeHit`. Harm that is neither round nor blow is told at most every 2 s for each victim, unless it gets worse. Against a fighter who had begun: none but the shot. Of others `gunfire` with `by` and `npc: true`, which `heat` leaves out. Nothing pays |
 
-Consumed: `game:ready game:teleport player:attack player:hurt player:down player:heal player:respawn heat:change vehicle:despawn vehicle:impact ped:knockdown input:key i18n:change`.
+Consumed: `game:ready game:teleport player:attack player:hurt player:down player:heal player:respawn heat:change vehicle:despawn vehicle:impact ped:knockdown i18n:change`.
 `player:down`: the bill of the hospital through `heat.paper`, then `player.respawn('respawn.hospital')`; not while `police.arresting`.
 
 ## Controls
@@ -105,10 +113,14 @@ Consumed: `game:ready game:teleport player:attack player:hurt player:down player
 | | keys | pad | touch |
 |---|---|---|---|
 | fire, strike | left button | RT | the core's attack button; moving the thumb on it aims |
-| aim | right button | LT | `aim` (on and off); firing raises the weapon by itself |
-| next weapon | Q, wheel | RB, LB | `weapon`; held 0.45 s: put away |
+| aim | right button; draws the last firearm when the hands are empty | LT | `aim` (on and off); firing raises the weapon by itself |
+| next weapon | Q, wheel | RB, LB | `weapon`, or the box with weapon and rounds: a row of all he has with their rounds, a tap picks, the fist puts away. It closes with a tap elsewhere or after 6 s |
 | reload | R; by itself when empty | B | `reload`, when the clip is not full |
-| at the wheel: fire / weapon | left button / X | B / right | `fire`, `weapon` |
+| at the wheel: fire / weapon out / next weapon | left button / right button / X | B / – / right | `fire` / – / `weapon` (the row) |
+
+The button `weapon` is there on foot as long as he owns anything but his fists, and at the wheel, with `fire`, as long as he owns a firearm that can be fired there; it shows what he holds.
+
+All of them are actions of `ctx.input`; the button `fire` holds `Touch:attack`. At the wheel every button of a pad has its work already, so there is none for `aim`: `attack` raises the weapon too.
 
 **Assisted aim** (touch and pad, setting `combat.assist`): the nearest threat within 34° and 70 m is held while the button is down; a flick (34 px in 0.2 s) takes the next one on that side; a slow drag
 lets go and aims freely. Bystanders are never taken. The line to him is looked at four times a second: while he is behind a wall no round is fired, after 0.5 s he is let go of for the next one in the open; with nobody there
@@ -134,7 +146,7 @@ together, median, under 0.05 ms idle, 0.2 ms in that fight, under 0.05 ms afterw
 
 `combat.kit()`, `combat.give(id, ammo?)`, `combat.select(id)`, `combat.disarm()`, `combat.spar(n?, o?)` two guards before him, `combat.enemy(o)`, `combat.gunner(vehicleId, o?)`, `combat.flatten(vehicleId, wheel)`,
 `combat.ignite(vehicleId)`, `combat.clear()`, `combat.state()`,
-`combat.seed(n?)` (the same random numbers again, for tests). In free roam without `missions` the page "Weapons" has the kit and the two guards.
+`combat.seed(n?)` (the same random numbers again, for tests). In free roam the page "Weapons" has all weapons and the two guards.
 
 ## Save
 
@@ -145,7 +157,7 @@ together, median, under 0.05 ms idle, 0.2 ms in that fight, under 0.05 ms afterw
 - `police`: `Officer.buckle(limb)`: on one knee for a moment, then a limp; until then a round in the leg fells him through `officer.hurt(0, way, 3.6)`. A way to have the driver of a police vehicle hit.
 - `traffic`: drivers of `spawnScripted` that can be hit (now only its own, `agentOf(vehicle)`); a figure that leans over in the seat (`vehicles`).
 - `fx`, when it exists: it can listen to the same events; then `blood.js` and `fx.js` here have to go quiet (now they always draw; `Blood` and `Effects` are made in one line of `init`).
-- core: `attack`, `aim` and `weaponNext` in the vehicle layouts, so that `wheelInput`, `padInput` and the key X here can go.
+- `vehicles`: a way to lower or break the pane beside a seat, so that he does not fire through glass.
 
 A limb that is off is drawn there with matrices of zeros, on the stump (`collapse()`) **and** on the piece (`pieceOf()`): both need a normal of their own from the shader (`markCut`), or they glow white on Medium and above.
 Seen right on Medium, by day and by night, on 25 December.
@@ -153,6 +165,7 @@ Seen right on Medium, by day and by night, on 25 December.
 ## Known limits
 
 - Nobody crawls. The bolt, the drum and the pump of the models do not move.
+- In the first-person view on foot a carried weapon and his arms are not seen; while he aims with one, the view is that over the shoulder (docs/systems/player.md).
 - Aiming down steeply while crouched, the muzzle can touch his knee.
 - Those inside police vehicles, buses' passengers without a figure, vehicles with a driver under orders and riders of two-wheelers cannot be hit in their seats. A driver who is hit and lives does not react beyond what `traffic` does at a shot.
 - Blood on vehicles is a flat picture just off the hull.
@@ -163,4 +176,4 @@ Seen right on Medium, by day and by night, on 25 December.
 
 ## Tests
 
-`tests/unit/combat.{rules,system,gore}.test.mjs`; `tests/e2e/combat.game.mjs` (the game, by mouse and by thumb; parts by `COMBAT_GAME`), `tests/e2e/combat.look.mjs` (pictures), `tests/e2e/combat.hands.mjs` (what he holds, on foot, at the wheel and falling; parts by `COMBAT_HANDS`). Pictures: `tests/out/combat/`.
+`tests/unit/combat.{rules,system,gore}.test.mjs`; `tests/e2e/combat.game.mjs` (the game, by mouse and by thumb; parts by `COMBAT_GAME`), `tests/e2e/combat.look.mjs` (pictures), `tests/e2e/combat.guns.mjs` (free roam from the title: card, row, each firearm by touch on both layouts and by mouse, from the wheel; parts by `GUNS`), `tests/e2e/combat.hands.mjs` (what he holds, on foot, at the wheel and falling; parts by `COMBAT_HANDS`). Pictures: `tests/out/combat/`.

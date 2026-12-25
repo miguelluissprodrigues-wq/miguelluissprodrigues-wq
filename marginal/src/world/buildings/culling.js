@@ -1,8 +1,9 @@
 /**
  * Less work for the renderer with the world's big static meshes. three walks every piece of a `BatchedMesh` for every camera, builds its matrix
  * and its sphere anew and sends the list of what is drawn to the GPU each time, changed or not.
- * `cullPieces` does the same with spheres that are kept, and sends the list only when it is another one. It uses private fields of three 0.187:
- * `tests/unit/world.culling.test.mjs` compares the two.
+ * `cullPieces` does the same with spheres that are kept, and keeps a list for every camera that looks: the picture and each cascade of the shadow
+ * have their own, so that none overwrites that of another. A camera that has not moved, over pieces that have not changed, costs a comparison;
+ * a list is sent only when it is another one. It uses private fields of three 0.187: `tests/unit/world.culling.test.mjs` compares the two.
  */
 import { Matrix4, MeshBasicMaterial, Sphere } from 'three';
 
@@ -37,28 +38,44 @@ function outside(b, o) {
   return false;
 }
 
+/** Lists kept for a mesh at most: the view, the cascades, a side or two of a mirror. */
+const MOST = 7;
+
 /**
  * @param {import('three').BatchedMesh} mesh with `perObjectFrustumCulled`
+ * @param {((camera) => boolean) | null} [less] does this camera see only the first `core` indices (a field of `_geometryInfo`) of every piece?
  * @returns {{ inView(camera): boolean, any(): boolean, forget(): void }} is any visible piece in the view of a camera; is any piece visible at all
  */
-export function cullPieces(mesh) {
+export function cullPieces(mesh, less = null) {
   let balls = new Float64Array(4 * 64);
   let known = new Uint8Array(64);
-  let sent = null;                                  // the texture that holds what was written last
+  let stamp = 0;                                    // changes of the pieces so far
+  let shown = -1;                                   // `any` as of `counted`
+  let counted = -1;
+  /** camera → `{ texture, starts, counts, n, bytes, stamp, clip, short, used }` */
+  const lists = new Map();
+  let clock = 0;
   const three = mesh._updateDrawParameters;
 
   const change = (name, forget) => {
     const own = mesh[name];
     mesh[name] = function changed(...a) {
       const r = own.apply(this, a);
+      stamp++;
       forget(a[0], r);
       return r;
     };
   };
-  const all = () => { known.fill(0); };
+  const all = () => { known.fill(0); stamp++; };
+  const drop = () => {
+    for (const l of lists.values()) if (l.texture !== mesh._indirectTexture) l.texture.dispose();
+    lists.clear();
+  };
   change('setMatrixAt', (i) => { known[i] = 0; });
   change('addInstance', (_, i) => { known[i] = 0; });
-  for (const name of ['setGeometryAt', 'setGeometryIdAt', 'setInstanceCount', 'setGeometrySize', 'optimize']) change(name, all);
+  for (const name of ['setGeometryAt', 'setGeometryIdAt', 'setGeometrySize', 'optimize']) change(name, all);
+  change('setInstanceCount', () => { all(); drop(); });
+  mesh.addEventListener('dispose', drop);
 
   const ballOf = (i, geometry) => {
     if (i >= known.length) {
@@ -79,19 +96,60 @@ export function cullPieces(mesh) {
     balls[4 * i + 3] = ball.radius;
   };
 
-  mesh._updateDrawParameters = function draw(camera, geometry, material, format) {
-    if (material.wireframe || camera.isArrayCamera || this.sortObjects || !this.perObjectFrustumCulled || (format && format !== 'multiDraw')) {
-      sent = null;
-      three.call(this, camera, geometry, material, format);
-      return;
+  /** The list of a camera: a new one takes the place of the one that was not asked for the longest. */
+  const listOf = (camera) => {
+    let l = lists.get(camera);
+    if (l) return l;
+    let texture = mesh._indirectTexture;
+    if (lists.size >= MOST) {
+      let old = null;
+      for (const [c, o] of lists) if (!old || o.used < old[1].used) old = [c, o];
+      lists.delete(old[0]);
+      l = old[1];
+      l.stamp = -1;
+      lists.set(camera, l);
+      return l;
     }
-    const { _instanceInfo: pieces, _geometryInfo: info, _multiDrawStarts: starts, _multiDrawCounts: counts, _indirectTexture: texture } = this;
+    if (lists.size) {
+      mesh._initIndirectTexture();
+      [texture, mesh._indirectTexture] = [mesh._indirectTexture, texture];
+    }
+    const first = lists.size === 0;
+    l = {
+      texture, starts: first ? mesh._multiDrawStarts : new Int32Array(mesh._maxInstanceCount), counts: first ? mesh._multiDrawCounts : new Int32Array(mesh._maxInstanceCount),
+      n: 0, bytes: 1, stamp: -1, clip: new Float64Array(16), short: false, sent: false, used: 0,
+    };
+    lists.set(camera, l);
+    return l;
+  };
+
+  /** Bring the list of a camera up to date. */
+  const choose = (camera, geometry) => {
+    if (mesh._visibilityChanged) {
+      stamp++;
+      mesh._visibilityChanged = false;
+    }
+    const l = listOf(camera);
+    l.used = ++clock;
+    sides(camera, mesh.matrixWorld);
+    const short = !!less && less(camera);
+    let same = l.stamp === stamp && l.short === short;
+    const { elements } = clip;
+    for (let k = 0; k < 16; k++) {
+      if (l.clip[k] === elements[k]) continue;
+      l.clip[k] = elements[k];
+      same = false;
+    }
+    if (same) return l;
+    l.stamp = stamp;
+    l.short = short;
+    const { _instanceInfo: pieces, _geometryInfo: info } = mesh;
+    const { starts, counts, texture } = l;
     const list = texture.image.data;
     const index = geometry.getIndex();
-    const bytes = index === null ? 1 : index.array.BYTES_PER_ELEMENT;
-    let other = sent !== texture;
+    const bytes = l.bytes = index === null ? 1 : index.array.BYTES_PER_ELEMENT;
+    let other = !l.sent;
     let n = 0;
-    sides(camera, this.matrixWorld);
     for (let i = 0; i < pieces.length; i++) {
       const p = pieces[i];
       if (!p.visible || !p.active) continue;
@@ -99,7 +157,7 @@ export function cullPieces(mesh) {
       if (outside(balls, 4 * i)) continue;
       const g = info[p.geometryIndex];
       starts[n] = g.start * bytes;
-      counts[n] = g.count;
+      counts[n] = short ? g.core ?? g.count : g.count;
       if (list[n] !== i) {
         list[n] = i;
         other = true;
@@ -108,29 +166,46 @@ export function cullPieces(mesh) {
     }
     if (other && n) {
       texture.needsUpdate = true;
-      sent = texture;
+      l.sent = true;
     }
-    this._multiDrawCount = n;
-    this._multiDrawBytesPerElement = bytes;
-    this._visibilityChanged = false;
+    l.n = n;
+    return l;
   };
 
-  const any = () => mesh._instanceInfo.some((p) => p.visible && p.active);
+  mesh._updateDrawParameters = function draw(camera, geometry, material, format) {
+    if (material.wireframe || camera.isArrayCamera || this.sortObjects || !this.perObjectFrustumCulled || (format && format !== 'multiDraw')) {
+      for (const l of lists.values()) {
+        l.stamp = -1;
+        l.sent = false;
+      }
+      three.call(this, camera, geometry, material, format);
+      return;
+    }
+    const l = choose(camera, geometry);
+    this._indirectTexture = l.texture;
+    this._multiDrawStarts = l.starts;
+    this._multiDrawCounts = l.counts;
+    this._multiDrawCount = l.n;
+    this._multiDrawBytesPerElement = l.bytes;
+  };
+
   return {
-    any,
+    any() {
+      if (mesh._visibilityChanged) {
+        stamp++;
+        mesh._visibilityChanged = false;
+      }
+      if (counted !== stamp) {
+        counted = stamp;
+        shown = 0;
+        for (const p of mesh._instanceInfo) if (p.visible && p.active) { shown = 1; break; }
+      }
+      return shown === 1;
+    },
     /** For a second mesh over the same geometries, which does not hear of their changes. */
     forget: all,
-    inView(camera) {
-      sides(camera, mesh.matrixWorld);
-      const pieces = mesh._instanceInfo;
-      for (let i = 0; i < pieces.length; i++) {
-        const p = pieces[i];
-        if (!p.visible || !p.active) continue;
-        if (!known[i]) ballOf(i, p.geometryIndex);
-        if (!outside(balls, 4 * i)) return true;
-      }
-      return false;
-    },
+    /** The list is then ready for the draw of this frame, too. */
+    inView: (camera) => choose(camera, mesh.geometry).n > 0,
   };
 }
 

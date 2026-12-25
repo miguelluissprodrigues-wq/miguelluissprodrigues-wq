@@ -82,3 +82,14 @@ test('words: the same keys in both languages, none unused among the lines, none 
   for (const c of Object.values(CAST)) assert.ok(c.preset in PRESETS || /^(tico|mestreZe|tiaGraca|bia|nigel|iris|quintela|caixao|rocha|donaAmelia)$/.test(c.preset), c.preset);
   assert.equal(ARCHIVE.length, 8); for (const q of ARCHIVE) assert.ok(en.has(`missions.archive.${q.id}.title`));
 });
+
+test('a cut to a place that cannot be loaded does not leave him in the dark', async () => {
+  const stage = new FakeStage(); const told = []; stage.ctx = { debug: { error: (...a) => told.push(a) } }; const run = new Run(story(), stage); await run.start(); stage.covered.length = 0;
+  stage.arrange = () => Promise.reject(new Error('no network')); await run.cut({ to: { at: 'far' } }); assert.deepEqual(stage.covered, [true, false]); assert.equal(told.length, 1); assert.equal(run.state, 'play');
+});
+
+test('hints: the card goes when the controls are taken away and comes again afterwards; with the step it goes for good', () => {
+  const shown = []; let up = false; const input = { device: 'touch', axis: () => 0, down: () => false, look: { dx: 0 }, glyph: (a) => a }; const h = new Hints(input, (k) => { up = true; shown.push(k); }, () => { up = false; }); const me = { speed: 0, vehicle: null }; const wait = (s) => { for (let t = 0; t < s; t += H) h.tick(H, me); };
+  h.set(['map']); wait(2); assert.equal(up, true); h.rest(); assert.equal(up, false); wait(2); assert.equal(up, true); assert.equal(shown.length, 2); h.set([]); assert.equal(up, false); h.set(['map']); wait(3); assert.equal(up, false, 'he has seen it');
+  h.set(['move']); wait(2); assert.equal(up, true); me.speed = 3; wait(2); assert.equal(up, false, 'he does it');
+});

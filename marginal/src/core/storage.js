@@ -6,7 +6,7 @@ const PREFIX = 'marginal.';
 
 /**
  * @param {() => Storage} [open] returns the backing store; may throw
- * @returns {{ available: boolean, get(key: string): any, set(key: string, value: any): boolean, remove(key: string): void,
+ * @returns {{ available: boolean, get(key: string): any, has(key: string): boolean, set(key: string, value: any): boolean, remove(key: string): void,
  *   watch(fn: (key: string, value: any, kept: boolean) => void): () => void }}
  */
 export function createStorage(open = () => window.localStorage) {
@@ -55,6 +55,16 @@ export function createStorage(open = () => window.localStorage) {
         return JSON.parse(text);
       } catch {
         return undefined;
+      }
+    },
+    /** Is anything there, readable or not? `get` says undefined for both a missing and a spoilt value. */
+    has(key) {
+      const k = full(key);
+      if (memory.has(k)) return true;
+      try {
+        return Boolean(store) && store.getItem(k) !== null;
+      } catch {
+        return false;
       }
     },
     /** @returns {boolean} true when the value will survive a reload */

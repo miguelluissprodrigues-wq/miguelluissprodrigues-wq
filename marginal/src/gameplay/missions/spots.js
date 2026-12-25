@@ -2,11 +2,12 @@
  * Places that a mission names by rule, worked out on the map: no coordinates in the content. Three-free. A place is an anchor id, or one of
  *   `{ anchor, right?, ahead?, face?, loose? }`  metres in the frame of the anchor; `face`: radians added to its heading; `loose`: the nearest clear ground from there
  *   `{ lane, toward? }`  in the nearest lane of the nearest public street to an anchor; `toward`: on that side of it from which another anchor is soonest reached
- *   `{ kerb, reach? }`  where a vehicle can stand near an anchor: beside the street on hard ground, in a bay, at the kerb
+ *   `{ kerb, reach?, right?, ahead? }`  where a vehicle can stand near an anchor, or near a point in its frame: beside the street on hard ground, in a bay, at the kerb
  *   `{ shore }`     the nearest dry ground to an anchor that lies on the water
  *   `{ behind }`    so many metres behind the player on the streets
  */
 const TAU = 2 * Math.PI;
+const REACH = 8;                         // m that `loose` looks round a point
 const anchorOf = (world, id) => { const a = world.anchor(id); if (!a) throw new RangeError('unknown anchor: ' + id); return a; };
 
 /** A point in the frame of something with a heading. */
@@ -28,12 +29,19 @@ function away(px, pz, [ax, az, bx, bz]) { const dx = bx - ax; const dz = bz - az
 /** Metres from a point to the nearest solid thing of the map, at most `r`. */
 export function room(world, x, z, r) { let d = r; for (const s of solids(world, x, z, r)) d = Math.min(d, away(x, z, s) - s[4]); return d; }
 
+const T = { ix: 0, iz: 0 };
+/** Are all tiles loaded from which `clearNear` would read round a point? Before that it knows of nothing that stands there. */
+export function known(world, x, z, r = REACH + 2) {
+  for (let i = -1; i < 2; i += 2) for (let j = -1; j < 2; j += 2) { const t = world.tileAt(x + i * r, z + j * r, T); if (world.hasTile(t.ix, t.iz) && !world.getTile(t.ix, t.iz)) return false; }
+  return true;
+}
+
 const surfaces = (world, names) => new Set(names.map((n) => world.ids.surface[n]).filter((v) => v !== undefined));
 const walkable = (world) => surfaces(world, ['pavement', 'plaza', 'concrete', 'parking', 'cobble', 'lawn', 'gravel', 'track', 'dirt', 'bare', 'meadow', 'boardwalk', 'ground', 'sand']);
 const hard = (world) => surfaces(world, ['asphalt', 'concrete', 'parking', 'gravel', 'track', 'dirt', 'bare']);
 
 /** The nearest place with clear ground round it where somebody or something can stand, off the carriageway. @returns {{ x, z }} the point itself when there is none */
-export function clearNear(world, x, z, { r = 1, reach = 8 } = {}) {
+export function clearNear(world, x, z, { r = 1, reach = REACH } = {}) {
   const good = walkable(world);
   for (let d = 0; d <= reach; d += 0.8) for (let k = 0; k < (d ? 12 : 1); k++) {
     const px = x + Math.sin((k * TAU) / 12) * d; const pz = z - Math.cos((k * TAU) / 12) * d;
@@ -131,8 +139,8 @@ export function resolve(world, def) {
     return { x: a.x, z: a.z, heading: a.heading };
   }
   const a = anchorOf(world, def.anchor ?? def.kerb);
-  if (def.kerb) return { x: a.x, z: a.z, y: a.y, heading: a.heading };
   let p = offset(a, def.right ?? 0, def.ahead ?? 0);
+  if (def.kerb) return { ...p, ...(def.right || def.ahead ? {} : { y: a.y }), heading: a.heading };
   if (def.loose) p = clearNear(world, p.x, p.z, { r: def.r ?? 1 });
   return { ...p, heading: a.heading + (def.face ?? 0) };
 }

@@ -26,6 +26,7 @@ The logic is three-free and runs in Node. Not saved: 0 after loading (DESIGN 4.1
 | `hide(on)` | in a safehouse: unseen up to level 2 it is over at once, above that the search ends three times as fast |
 | `charge(amount, reason)` | `economy.spend(amount, { reason, force: true })`; without a wallet it adds to `owed` (€). Not finite or below 0: `RangeError` |
 | `glow(strength, side)` | for `police`: blue light from sirens the camera does not show: at the lower edge of the picture, in the tall layout along both sides, clear of the station card and the hint strip |
+| `notice({ kind, value, hint } \| null)` | for `police`, every frame: the panel under the alert row. `kind`: `order` (`value` 1…0, what is left to choose), `flight` (0…1 towards level 2), `arrest` (0…1); `hint`: a key of `heat.hint` |
 | `say(speakerKey \| null, key, seconds)` | one line: `ui.subtitle`, else under the alert row |
 | `paper({ kind: 'arrest' \| 'hospital', zone, level, amount, weapons }, then)` → Promise | the slip of GAME_DESIGN 7.11, waits for `confirm` or a tap, does `then()` behind a covered picture. **One at a time**: a second waits until the first is over, so never await one inside `then`. Resolves at once, without `then`, when the game goes |
 
@@ -48,6 +49,11 @@ Every kind has the `level` it raises to by itself, `points` for the mayhem, a `c
   **who fires a shot for somebody else than the player says so.**
 - **Collisions** (`vehicle:impact` of his vehicle): whose speed closed the gap decides whose fault it is. Hit an occupied car and be 45 m off within 25 s without having stood for 2.5 s: `hitAndRun`.
 - One kind within 6 s and 30 m is one crime.
+
+## What he reads
+
+Under the alert row, whoever draws that (`#heat-box`, both layouts): for 6 s after each rise **why** ("Alert 2: You did not stop", `heat.why.<kind>`), then while they see him from level 2 on that he has to get out of their sight, and while they search **how many seconds** out of sight are left (at the pace inside the circle).
+Above it the panel of `notice`. The blow and the bump at a police car are no arrest at level 1 any more (`arrest: true` is left for `carTheft` and `threat`).
 
 ## Seen and search
 
@@ -79,4 +85,4 @@ Consumed: `crime`, `vehicle:impact`, `vehicle:wrecked`, `player:down`, `game:rea
 
 ## Tests
 
-`tests/unit/heat.state.test.mjs`, `tests/unit/police.system.test.mjs` (both systems on real physics), `tests/e2e/heat.game.mjs` (each beat in the game; phones), `tests/e2e/heat.pursuit.mjs` (five minutes, costs). Pictures: `tests/out/heat/`.
+`tests/unit/heat.state.test.mjs`, `tests/unit/police.system.test.mjs` (both systems on real physics), `tests/e2e/heat.game.mjs` (each beat in the game; phones), `tests/e2e/heat.chance.mjs` (order, bar, breaking away, countdown, by keys and by thumb), `tests/e2e/heat.pursuit.mjs` (five minutes, costs). Pictures: `tests/out/heat/`.

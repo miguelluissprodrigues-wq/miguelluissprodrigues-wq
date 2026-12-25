@@ -63,6 +63,16 @@ await run({ task: 'core.touch', touch: true, viewport: { width: 844, height: 390
   await game.eval(() => window.__game.ctx.config.set('touch.left', false));
   await game.step(1);
 
+  // Crouching: there while it does something; one tap on, the next off; it outlasts the finger and the pause menu, a jump ends it.
+  const low = () => game.eval(() => window.__game.ctx.input.down('crouch')); const crouchTo = (on) => game.eval((o) => window.__game.ctx.input.setPrompt('crouch', o !== null, o === null ? null : { label: o ? 'core.touch.stand' : 'core.touch.crouch', icon: o ? 'stand' : undefined, on: o }), on);
+  const button = () => page.$eval('[data-touch=crouch]', (b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed'), b.classList.contains('set')]);
+  await crouchTo(false); await game.step(1); assert.equal((await read()).shown, 'attack crouch jump map pause'); assert.deepEqual(await button(), ['Crouch', 'false', false]);
+  await page.tap('[data-touch=crouch]'); await game.step(1); assert.equal(await low(), true); await crouchTo(true); await game.step(30); assert.equal(await low(), true, 'without the finger'); assert.deepEqual(await button(), ['Stand up', 'true', true]); await game.render(); await shot('touch-crouch');
+  await game.eval(() => window.__game.ctx.i18n.setLanguage('pt')); await game.step(1); assert.deepEqual((await button())[0], 'Levantar'); await game.eval(() => window.__game.ctx.i18n.setLanguage('en'));
+  await page.tap('[data-touch=pause]'); await game.step(2); await page.tap('#shell [data-id=resume]'); await game.step(1); assert.equal(await low(), true, 'also after the menu');
+  await page.tap('[data-touch=crouch]'); await game.step(1); assert.equal(await low(), false); await page.tap('[data-touch=crouch]'); await game.step(1); assert.equal(await low(), true); await page.tap('[data-touch=jump]'); await game.step(1); assert.equal(await low(), false, 'a jump ends it');
+  await page.tap('[data-touch=crouch]'); await game.step(1); await crouchTo(null); await game.step(1); assert.equal(await low(), false, 'nowhere to crouch'); assert.equal((await read()).shown, 'attack jump map pause');
+
   // A prompt brings its button; a tap is one press.
   await game.eval(() => window.__game.ctx.input.setPrompt('enterExit', true));
   await game.step(1);

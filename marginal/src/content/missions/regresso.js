@@ -1,6 +1,7 @@
 /** 1. Regresso. On foot from the train to the kiosk, the van to the fish quay and back: walking, driving, the map. */
-const KIOSK = { anchor: 'venue.nortada', right: 4.6, ahead: 3.4, loose: true };
-const TABLE = { anchor: 'venue.nortada', right: 6.4, ahead: 5.4, face: 2.6, loose: true };
+// Before the counter, two metres clear of the menu board (4.4 to the right, 3.6 ahead), which the map does not know of.
+const KIOSK = { anchor: 'venue.nortada', right: 3.4, ahead: 5.3, loose: true };
+const TABLE = { anchor: 'venue.nortada', right: 6.4, ahead: 5.4, face: -Math.PI / 2, loose: true };
 const STORE = { anchor: 'venue.mare_store', right: 1.6, ahead: 8 };
 const YARD = { anchor: 'venue.mare_store', right: 0.8, ahead: 11, face: Math.PI };
 const VAN = { kerb: 'venue.nortada' }; const QUAY = { kerb: 'meet.fish_quay' };

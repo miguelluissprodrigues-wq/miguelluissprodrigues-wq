@@ -1,5 +1,6 @@
 /** What rounds do to vehicles beyond their health: tyres without air that pull, smoke, fire. No models, no health of its own. */
 import { CAR } from '../../content/weapons.js';
+import { designOf } from '../../vehicles/visual/designs.js';
 
 const at = { x: 0, y: 0, z: 0 }; const vel = { x: 0, y: 0, z: 0 }; const F = { x: 0, y: 0, z: 0 };
 
@@ -11,6 +12,20 @@ export function toWorld(o, q, x, y, z, out = {}) {
 }
 const back = { x: 0, y: 0, z: 0, w: 1 }; const NONE = Object.freeze({ x: 0, y: 0, z: 0 });
 export function toLocal(o, q, x, y, z, out = {}) { back.x = -q.x; back.y = -q.y; back.z = -q.z; back.w = q.w; return toWorld(NONE, back, x - o.x, y - o.y, z - o.z, out); }
+
+const openings = new Map(); const LEAST = 0.44;
+/** Height of a line [[n, y]…] at `n`, m from the nose. */
+function lineAt(line, n) { let i = 0; while (i < line.length - 2 && n > line[i + 1][0]) i++; const a = line[i]; const b = line[i + 1]; return a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (n - a[0]) / (b[0] - a[0]))); }
+/**
+ * The window beside the driver, as its body is drawn: `sill` its lower edge, m above the seat's own point (the hips); `front` and `rear` where it begins and ends, m behind that point (negative: before it).
+ * A body without side windows has no pillars either. One object a type, kept: whoever asks every frame makes nothing. @param {{ y: number, z: number }} seat
+ */
+export function windowOf(type, dims, seat) {
+  let w = openings.get(type); if (w) return w;
+  const design = designOf(type); const n = seat.z + dims.wheelbase / 2 + dims.overhangF; const pane = design?.windows?.[0]; const belt = design?.belt;
+  const sill = !belt ? LEAST : (pane ? Math.max(lineAt(belt, pane[0]), lineAt(belt, pane[1])) : lineAt(belt, n)) - seat.y;
+  openings.set(type, w = Object.freeze({ sill, front: pane ? pane[0] - n : -Infinity, rear: pane ? pane[1] - n : Infinity })); return w;
+}
 
 export class Cars {
   constructor(sys) { this.sys = sys; this.flats = new Map(); this.fires = new Map(); this.t = 0; }

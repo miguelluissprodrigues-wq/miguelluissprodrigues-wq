@@ -3,22 +3,26 @@
  * material. Ranges of removed pieces are kept and used again for pieces that fit, so that the
  * buffers are compacted rarely; when nothing fits they are compacted, a few pieces at a time, then grown.
  */
-import { Box3, BatchedMesh, BufferAttribute, BufferGeometry, Matrix4, Sphere, Vector3 } from 'three';
+import { Box3, BatchedMesh, BufferAttribute, BufferGeometry, Matrix4, Sphere } from 'three';
 import { cullPieces } from './culling.js';
 
 const ROUND = 256;                                  // vertices; reserved ranges are multiples of this
 const SLICE = 1.5;                                  // milliseconds of moving pieces between two yields
 const MATRIX = new Matrix4();
+/** Indices into `to` from `at` on, each more by `by`. */
+function shifted(to, at, from, by) {
+  for (let k = 0; k < from.length; k++) to[at + k] = from[k] + by;
+}
 const roundUp = (n, k) => Math.ceil(n / k) * k;
 
-function toGeometry(piece) {
+/** A geometry without vertices that has the attributes of a piece: from it three makes the buffers. */
+function blankOf(piece) {
   const g = new BufferGeometry();
-  for (const [name, a] of Object.entries(piece.attributes)) g.setAttribute(name, new BufferAttribute(a.array, a.itemSize, a.normalized));
-  g.setIndex(new BufferAttribute(piece.index, 1));
-  const { origin: o, unit: s } = piece;
-  const [x0, y0, z0, x1, y1, z1] = s ? piece.box.map((v, k) => (v - o[k % 3]) / s) : piece.box;
-  g.boundingBox = new Box3(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1));
-  g.boundingSphere = g.boundingBox.getBoundingSphere(new Sphere());
+  for (const name in piece.attributes) {
+    const a = piece.attributes[name];
+    g.setAttribute(name, new BufferAttribute(a.array.slice(0, 0), a.itemSize, a.normalized));
+  }
+  g.setIndex(new BufferAttribute(piece.index.slice(0, 0), 1));
   return g;
 }
 
@@ -37,21 +41,12 @@ export class Batch {
     this.mesh.sortObjects = false;
     this.mesh.perObjectFrustumCulled = true;
     this.mesh.frustumCulled = false;                // culled piece by piece; the whole surrounds the player
-    this.culled = cullPieces(this.mesh);
+    this.culled = cullPieces(this.mesh, casts ? distant : null);
     this.mesh.castShadow = casts;
     this.mesh.receiveShadow = !casts;
     if (casts) {
       // The main pass has nothing to draw: no draw call is made for an empty batch.
       this.mesh.onBeforeRender = () => { this.mesh._multiDrawCount = 0; };
-      if (distant) {
-        this.mesh.onBeforeShadow = (...a) => {
-          const info = this.mesh._geometryInfo;
-          const less = distant(a[3]);
-          if (less) for (const p of this.live.values()) info[p.geometry].count = p.core;
-          BatchedMesh.prototype.onBeforeShadow.apply(this.mesh, a);                    // lists what the camera sees, with these counts
-          if (less) for (const p of this.live.values()) info[p.geometry].count = 3 * p.triangles;
-        };
-      }
     }
     this.round = round;
     this.pieces = pieces;
@@ -79,15 +74,8 @@ export class Batch {
       yield* this._room(v, n);
       best = this._hole(v, n);                      // another job may have left one meanwhile
     }
-    const g = toGeometry(piece);
-    let slot;
-    if (best >= 0) {
-      [slot] = this.free.splice(best, 1);
-      this.mesh.setGeometryAt(slot.geometry, g);
-    } else {
-      slot = { geometry: this.mesh.addGeometry(g, v, n), vertices: v, indices: n };
-    }
-    g.dispose();
+    const slot = best >= 0 ? this.free.splice(best, 1)[0] : { geometry: this._reserve(piece, v, n), vertices: v, indices: n };
+    this._fill(slot.geometry, piece);
     if (this.live.size >= this.pieces) {
       this.pieces = Math.ceil(this.pieces * 1.5);
       this.mesh.setInstanceCount(this.pieces);
@@ -95,8 +83,68 @@ export class Batch {
     const id = this.mesh.addInstance(slot.geometry);
     if (piece.unit) this.mesh.setMatrixAt(id, MATRIX.makeScale(piece.unit, piece.unit, piece.unit).setPosition(...piece.origin));
     this.mesh.setVisibleAt(id, false);
-    this.live.set(id, { ...slot, triangles: piece.index.length / 3, core: piece.core ?? piece.index.length, visible: false });
+    this.live.set(id, { ...slot, triangles: piece.index.length / 3, visible: false });
     return id;
+  }
+
+  /** Room for v vertices and n indices at the end of what is in use: `BatchedMesh.addGeometry` without its geometry. @returns {number} its id */
+  _reserve(piece, v, n) {
+    const { mesh } = this;
+    if (!mesh._geometryInitialized) {
+      const blank = blankOf(piece);
+      mesh._initializeGeometry(blank);
+      blank.dispose();
+    }
+    const info = {
+      vertexStart: mesh._nextVertexStart, vertexCount: 0, reservedVertexCount: v, indexStart: mesh._nextIndexStart, indexCount: 0, reservedIndexCount: n,
+      start: mesh._nextIndexStart, count: 0, core: 0, boundingBox: new Box3(), boundingSphere: new Sphere(), active: true,
+    };
+    mesh._nextVertexStart += v;
+    mesh._nextIndexStart += n;
+    const ids = mesh._availableGeometryIds;
+    if (ids.length) {
+      ids.sort((a, b) => a - b);
+      const id = ids.shift();
+      mesh._geometryInfo[id] = info;
+      return id;
+    }
+    mesh._geometryInfo.push(info);
+    return mesh._geometryCount++;
+  }
+
+  /**
+   * Copy a piece into its range. `BatchedMesh.setGeometryAt` does the same number by number, and writes zeros over what is left of the range, up to
+   * 10 ms for one piece; nothing draws what lies beyond `count`.
+   */
+  _fill(id, piece) {
+    const { mesh } = this;
+    const info = mesh._geometryInfo[id];
+    const { attributes, index } = mesh.geometry;
+    for (const name in attributes) {
+      const to = attributes[name];
+      const { array } = piece.attributes[name];
+      const at = info.vertexStart * to.itemSize;
+      to.array.set(array, at);
+      to.addUpdateRange(at, array.length);
+      to.needsUpdate = true;
+    }
+    shifted(index.array, info.indexStart, piece.index, info.vertexStart);
+    index.addUpdateRange(info.indexStart, piece.index.length);
+    index.needsUpdate = true;
+    info.vertexCount = piece.vertices;
+    info.indexCount = info.count = piece.index.length;
+    info.start = info.indexStart;
+    info.core = piece.core ?? piece.index.length;    // for `distant`
+    const { box, origin: o, unit: s } = piece;
+    const { min, max } = info.boundingBox;
+    if (s) {
+      min.set((box[0] - o[0]) / s, (box[1] - o[1]) / s, (box[2] - o[2]) / s);
+      max.set((box[3] - o[0]) / s, (box[4] - o[1]) / s, (box[5] - o[2]) / s);
+    } else {
+      min.set(box[0], box[1], box[2]);
+      max.set(box[3], box[4], box[5]);
+    }
+    info.boundingBox.getBoundingSphere(info.boundingSphere);
   }
 
   /** The smallest free range that takes a piece without much waste, or -1. */

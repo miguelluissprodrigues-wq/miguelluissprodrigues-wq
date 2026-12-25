@@ -115,12 +115,77 @@ test('a save that is refused is said once and does not come back every second', 
   assert.deepEqual(r.notes, ['save.failed']); assert.equal(r.errors.length, 1); r.end();
 });
 
+test('free roam: nothing is saved, nothing is said to have failed, and the story comes back out of its save', async () => {
+  const r = await rig(); r.play(); r.economy.add(10); await r.go(3); const story = JSON.stringify(r.stored()); r.game.phase = 'title';
+  // As `freedrive.roam` does it.
+  r.game.roaming = true; r.economy.add(500); r.play(); await r.go(130); r.cmd['save.leave'](); assert.equal(r.cmd['save.now'](), false);
+  assert.equal(JSON.stringify(r.stored()), story); assert.deepEqual(r.notes, []); assert.equal(r.save.cannot, 'roam'); assert.equal(r.save.save(), false); assert.equal(r.stored('1'), undefined);
+  // The way back that the title takes; also when somebody opens it straight away.
+  assert.equal(await r.save.load('auto'), true); assert.equal(r.game.roaming, false); assert.equal(r.economy.money, 10); await r.go(3); assert.notEqual(JSON.stringify(r.stored()), story, 'saved again');
+  assert.deepEqual(r.errors, []); r.end();
+});
+
 test('the copy of another device: asked while he plays, taken over by his answer', async () => {
   const it = { v: 1, t: Date.now() + 1e6, systems: { core: { v: 1, x: 12, z: -9, heading: 2 }, economy: { v: 1, money: 77 }, player: { v: 1, health: 40 } } };
   const host = createFakeHost({ data: { 'data/users/me/auto': { v: 1, t: it.t, json: JSON.stringify(it) } } });
   const r = await rig({ claude: { use: host.use } }); r.play(); await r.go(5); assert.equal(r.save.cloud, 'asking'); assert.equal(r.economy.money, 0, 'nothing happens by itself');
   assert.equal(await r.save.answer('cloud'), true); assert.equal(r.economy.money, 77); assert.equal(r.player.health, 40); assert.ok(Math.hypot(r.player.position.x - 12, r.player.position.z + 9) < 0.5);
   assert.equal(r.stored().t, it.t); r.economy.add(1); await r.go(65); assert.equal(JSON.parse(host.docs.get('data/users/me/auto').json).systems.economy.money, 78); assert.equal(r.save.cloud, 'on'); r.end();
+});
+
+const cloudy = (it) => createFakeHost({ data: { 'data/users/me/auto': { v: 1, t: it.t, json: JSON.stringify(it) } } });
+/** A disk with one good autosave (10 euros), then changed by `fn`. */
+async function after(fn) { const disk = browser(); const a = await rig({ disk }); a.play(); a.economy.add(10); a.cmd['save.now'](); fn(a); a.end(); return disk; }
+
+test('an autosave that is spoilt as a whole: said once, and the good copy of the host is offered, not written over', async () => {
+  const disk = await after((a) => a.cmd['save.corrupt'](null)); const { t } = JSON.parse(disk.map.get('marginal.save.auto'));
+  const plain = await rig({ disk: browser(new Map(disk.map)) }); plain.play(); await plain.go(5); assert.deepEqual(plain.notes, ['save.broken']); assert.equal(plain.stored().systems.economy.money, 0); plain.play(); await plain.go(70); assert.deepEqual(plain.notes, ['save.broken']); plain.end();
+  const text = await rig({ disk: browser(new Map([['marginal.save.auto', '{"v":1,"t']])) }); text.play(); await text.go(3); assert.deepEqual(text.notes, ['save.broken'], 'cut off in the middle'); text.end();
+  disk.map.set('marginal.save.copies', JSON.stringify({ id: 'me', auto: t }));
+  const good = { v: 1, t, systems: { economy: { v: 1, money: 999 } } }; const host = cloudy(good); const r = await rig({ disk, claude: { use: host.use } });
+  r.play(); await r.go(70); assert.equal(r.save.cloud, 'asking'); assert.equal(JSON.parse(host.docs.get('data/users/me/auto').json).systems.economy.money, 999);
+  assert.equal(await r.save.answer('cloud'), true); assert.equal(r.economy.money, 999); r.end();
+});
+
+test('a save of a later version: he is told before it is written over; his own slot is only replaced on purpose', async () => {
+  const disk = await after((a) => { a.ctx.storage.set('save.auto', { v: 2, t: 60, systems: {} }); a.ctx.storage.set('save.1', { v: 2, t: 60, systems: {} }); });
+  const r = await rig({ disk }); assert.equal(r.stored().v, 2); r.play(); assert.deepEqual(r.notes, ['save.replaced']); assert.equal(r.stored().v, 2, 'told first'); await r.go(3); assert.equal(r.stored().v, 1);
+  r.missions.data = { v: 1, done: { regresso: { seconds: 1 } } }; r.cmd['player.place'](30, 3, 0);
+  assert.equal(r.save.cannot, 'newer'); assert.equal(r.save.save(), false); assert.equal(r.stored('1').v, 2); assert.equal(r.save.save({ replace: true }), true); assert.equal(r.stored('1').v, 1); assert.equal(r.save.cannot, null); r.end();
+  // The host has loaded the page again: he goes on from its snapshot, and nothing is lost.
+  const hot = await rig({ disk: browser(new Map([['marginal.save.auto', '{']])), claude: { hot: { data: { v: 1, t: 5, systems: {} } } } }); hot.play(); await hot.go(3); assert.deepEqual(hot.notes, []); hot.end();
+});
+
+test('a save that cannot be opened leaves the game as it was, and so does the next autosave', async () => {
+  const r = await rig(); r.play(); r.economy.add(5); r.ctx.storage.set('save.1', r.game.buildSave()); r.economy.add(5); r.cmd['player.place'](20, 9, 0);
+  const { respawn } = r.player; for (const times of [1, 2]) {
+    let n = 0; r.player.respawn = (...a) => (n++ < times ? Promise.reject(new Error('no')) : respawn.apply(r.player, a));
+    assert.equal(await r.save.load('1'), false); assert.equal(r.economy.money, 10); assert.equal(r.ctx.time.paused, false);
+    await r.go(65); assert.equal(r.stored().systems.economy.money, 10); assert.ok(Math.hypot(r.player.position.x - 20, r.player.position.z - 9) < 1);
+  }
+  assert.deepEqual(r.notes, ['save.broken', 'save.broken']); r.player.respawn = respawn; assert.equal(await r.save.load('1'), true); assert.equal(r.economy.money, 5); r.end();
+});
+
+test('the browser keeps nothing but the account does: saving by hand is saved', async () => {
+  const host = createFakeHost(); const r = await rig({ denied: true, claude: { use: host.use } }); const heard = []; r.ctx.systems.audio = { play: (id) => heard.push(id) };
+  r.missions.data = { v: 1, done: { regresso: { seconds: 1 } } }; r.play(); await r.go(30); r.cmd['player.place'](30, 3, 0); assert.equal(r.save.cloud, 'on');
+  assert.equal(r.save.save(), true); assert.deepEqual(heard, ['ui.save']); assert.deepEqual(r.notes, ['save.done']); await r.go(30); assert.ok(host.docs.has('data/users/me/slot1')); r.end();
+});
+
+test('his own slot differs from the one of another device: both are shown, his answer counts', async () => {
+  for (const which of ['cloud', 'local']) {
+    const disk = await after((a) => a.ctx.storage.set('save.1', { v: 1, t: 40, systems: { economy: { v: 1, money: 100 } } }));
+    const it = { v: 1, t: 50, systems: { economy: { v: 1, money: 5 } } }; const host = createFakeHost({ data: { 'data/users/me/slot1': { v: 1, t: 50, json: JSON.stringify(it) } } });
+    const r = await rig({ disk, claude: { use: host.use } }); r.play(); await r.go(5); assert.deepEqual(r.notes, ['save.other.note']); assert.equal(r.stored('1').t, 40); assert.equal(r.cmd['save.state']().offers[1], true);
+    assert.equal(await r.save.answer(which, '1'), true); await r.go(30); assert.equal(r.economy.money, 10, 'the game goes on'); const t = which === 'cloud' ? 50 : 40; assert.equal(r.stored('1').t, t); assert.equal(host.docs.get('data/users/me/slot1').t, t); r.end();
+  }
+});
+
+test('a new game when `missions` has left the store of the old one behind: the page is loaded again', async () => {
+  const r = await rig(); const marks = [{ kind: 'home' }]; r.ctx.systems.ui = { markers: () => marks }; r.play(); r.economy.add(5); r.cmd['save.now']();
+  let loads = 0; globalThis.window = { location: { reload() { loads++; } } };
+  void r.save.newGame(); await settle(); await r.go(1); assert.equal(loads, 1); assert.equal(r.stored(), undefined); assert.equal(r.ctx.storage.get('core.newGame'), true); r.cmd['save.leave'](); assert.equal(r.stored(), undefined, 'the page that goes writes nothing'); r.end();
+  const b = await rig(); globalThis.window = { location: { reload() { loads++; } } }; b.ctx.systems.ui = { markers: () => [{ kind: 'mission' }] }; b.play(); assert.equal(await b.save.reset(), true); assert.equal(loads, 1); delete globalThis.window; b.end();
 });
 
 test('every system that saves is part of a new game, or is excused', async () => {

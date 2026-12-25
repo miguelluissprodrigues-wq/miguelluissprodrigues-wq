@@ -52,6 +52,7 @@ export class Ped {
     this.alive = true; this.scripted = false; this.state = 'stay'; this.t = 0; this.age = 0;
     this.group = null; this.i = 0; this.d = 0; this.side = 0; this.lane = 0; this.row = 0; this.sum = 0; this.onto = false;
     this.pace = 1.4; this.aim = heading; this.slow = 1; this.steps = 1;
+    this.shockedBy = 0;                                 // id of the last one lying in the street he has seen
     this.stuck = 0; this.lost = 0; this.corner = 0; this.since = 0; this.markX = x; this.markZ = z; this.thin = false; this.turnedBack = 0; this.waited = 0;
     this.spot = null; this.slot = 0; this.until = Infinity; this.visit = null; this.gone = false;
     this.target = null; this.after = null; this.limit = 0; this.running = false;

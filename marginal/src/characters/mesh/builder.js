@@ -50,7 +50,7 @@ export function curve(rows) {
 /** Numbers of columns and the width of rows by detail: 0 Low, 1 near, 2 the player. `cols` is a multiple of 8. */
 const FINENESS = [
   { cols: 16, arm: 6, leg: 8, step: 1.9, shell: 0.7 },
-  { cols: 24, arm: 9, leg: 11, step: 1.32, shell: 0.9 },
+  { cols: 24, arm: 9, leg: 11, step: 1.32, stepLeg: 1.45, shell: 0.9 },
   { cols: 32, arm: 15, leg: 17, step: 0.66, shell: 1.6 },
 ];
 

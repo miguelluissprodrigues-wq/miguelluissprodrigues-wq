@@ -1,7 +1,7 @@
 /** What traffic gives away comes back to nobody and goes in the end; sirens; what the public calls refuse. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { simRig, trafficRig } from '../lib/traffic-rig.mjs';
+import { simRig, specOf, trafficRig } from '../lib/traffic-rig.mjs';
 
 const AT = [40, -250];
 /** Player and camera to another place, without the tiles behind them going. */
@@ -85,6 +85,22 @@ test('a scripted driver who keeps to the law goes round what stands in his lane,
   r.end();
 });
 
+for (const [behind, passes] of [[1.2, false], [9, true]]) {
+  test(`too close to a van to turn out, somebody ${behind} m behind him: he backs up as far as there is room and touches nobody`, async () => {
+    const r = await trafficRig({ at: AT }); const { traffic, vehicles, world } = r; traffic.density(0); traffic.clearArea(...AT, 600);
+    const on = (s) => { const p = world.roads.lanePoint(22, 0, s, [0, 0, 0]); return { x: p[0], z: p[1], heading: p[2] }; };
+    const len = (t) => specOf(t).dims.length;
+    const me = 50; const van = vehicles.spawn('van_a', { ...on(me + (len('van_a') + len('hatch_a')) / 2 + 1.5), parked: true }); van.owner = 'test';
+    const other = vehicles.spawn('city_a', { ...on(me - (len('city_a') + len('hatch_a')) / 2 - behind), parked: true }); other.owner = 'test';
+    const d = traffic.spawnScripted('hatch_a', on(me)); let there = null; const goal = on(100); d.driveTo(goal).then((ok) => { there = ok; });
+    let hits = 0; let backed = 0; r.ctx.events.on('vehicle:impact', () => { hits++; });
+    for (let i = 0; i < 60 && there === null; i++) { r.run(1, () => { if (d.backing > 0) backed++; }); await null; }
+    assert.equal(hits, 0, 'nobody is touched');
+    if (passes) { assert.ok(backed > 20, `backed for ${backed} ticks`); assert.equal(there, true, 'he gets past'); } else assert.equal(backed, 0, 'he stays where he is');
+    r.end();
+  });
+}
+
 test('who is taken away while he changes lanes leaves no place behind in either', async () => {
   const r = await simRig(); const { sim, net } = r;
   const a = r.put('hatch_a', 18, 1, 60, 8); assert.ok(a);
@@ -95,4 +111,33 @@ test('who is taken away while he changes lanes leaves no place behind in either'
   sim.remove(a);
   assert.deepEqual([...old.occ, ...now.occ].map((o) => o.agent), [b], 'only the other one is there');
   r.run(4); assert.ok(b.gone || b.v > 4, `drives on at ${b.v} m/s`);
+});
+
+test('nobody drives into a stretch for one while the player comes through it the other way', async () => {
+  const run = async (kind) => {
+    const r = await simRig(); const { sim, net } = r;
+    const lane = net.lane(38, 0); const [z] = lane.zones; assert.ok(z, 'edge 19 has kerb parking');
+    const a = r.put('hatch_a', 38, 0, Math.max(6, z.u0 - 20), 7); assert.ok(a);
+    const p = lane.track.at(z.u0 + (z.u1 - z.u0) * 0.8, [0, 0, 0, 0]);
+    const o = { x: p[0], z: p[1], heading: Math.atan2(p[2], -p[3]) + (kind === 'oncoming' ? Math.PI : 0), vx: 0, vz: 0, hl: 2.1, hw: 0.9, person: false, agent: null, still: true, since: 0, vehicle: { driver: 'player' } };
+    if (kind !== 'none') sim.obstacles.push(o);
+    const s = () => (a.segs[a.front].seg === lane ? a.X - a.segs[a.front].x0 : Infinity);
+    r.run(6); const then = s() > z.u0 + 1; const why = a.gates.find((g) => g.kind === 'zone')?.deny;
+    sim.obstacles.length = 0; r.run(10); return { then, why, after: s() > z.u0 + 1 };
+  };
+  const met = await run('oncoming'); assert.equal(met.then, false, 'he waits before it'); assert.equal(met.why, 'zone'); assert.ok(met.after, 'and goes when it is free');
+  assert.equal((await run('none')).then, true); assert.equal((await run('along')).then, true, 'behind him he may');
+});
+
+test('a scooter that was spun round turns at walking pace: it does not ride at those who follow', async () => {
+  const run = async (turn) => {
+    const r = await trafficRig({ at: AT }); const { traffic, sim, vehicles, world } = r; traffic.density(0); traffic.clearArea(...AT, 600); r.run(0.5);
+    const lane = sim.net.lane(22, 0); const b = sim.add(specOf('hatch_a'), lane, 24, 5); const a = sim.add(specOf('scooter_a'), lane, 46, 5); assert.ok(a && b);
+    r.run(1); assert.ok(a.phys && b.phys, 'real ones'); assert.ok(vehicles && world);
+    const { vehicle } = a.phys; const { x, y, z, heading } = a.body; vehicle.setPose(x, undefined, z, heading + turn); vehicle.setSpeed(0); assert.ok(Number.isFinite(y));
+    let fast = 0; let hits = 0; r.ctx.events.on('vehicle:impact', ({ vehicle: v, other }) => { if (v.agent && other.entity?.agent) hits++; });
+    r.run(20, () => { if (!a.gone && a.phys && Math.abs(a.yaw) > 1.4) fast = Math.max(fast, vehicle.state.speed); });
+    const out = { fast, hits, straight: a.gone || Math.abs(a.yaw) < 0.4 }; r.end(); return out;
+  };
+  for (const turn of [Math.PI * 0.95, -2, 2.4]) { const o = await run(turn); assert.equal(o.hits, 0); assert.ok(o.fast < 2, `${o.fast} m/s the wrong way`); assert.ok(o.straight, 'he is on his way again'); }
 });

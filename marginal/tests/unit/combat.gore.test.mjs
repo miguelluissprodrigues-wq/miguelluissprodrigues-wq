@@ -19,8 +19,8 @@ function body(x = 0, z = 0, heading = 0, preset = 'casual') {
   return { person, skel, height: skel.height, anim: new Animator(skel, person), object3D: o, alive: true, wounds: [], healed: 0, play() {}, hurt(e) { this.wounds.push(e); return { bone: 'chest', side: null }; }, heal() { this.healed++; } };
 }
 
-test('the level: what he chose, and less of it when the phone is short of time', () => {
-  assert.deepEqual([goreLevel('full'), goreLevel(undefined), goreLevel('full', true), goreLevel('reduced'), goreLevel('off'), goreLevel('off', true)], ['full', 'full', 'reduced', 'reduced', 'off', 'off']);
+test('the level: what he chose, and nothing else', () => {
+  assert.deepEqual([goreLevel('full'), goreLevel(undefined), goreLevel('reduced'), goreLevel('off')], ['full', 'full', 'reduced', 'off']);
 });
 
 test('a round in the head ends it, in a leg he goes down, an arm hangs; blows and spent rounds do none of it', () => {
@@ -67,7 +67,11 @@ test('full: a burst, marks behind and below, a pool that spreads, prints of who 
 
 test('reduced and off; short of time; nothing grows without end', async () => {
   const s = await stage(); s.settings['combat.gore'] = 'reduced'; s.hit(); s.events.emit('combat:down', { target: s.target, kind: 'shot', stay: true }); s.run(2); assert.deepEqual([s.fx.bursts, s.blood.pools.length], [1, 0]); assert.ok(s.blood.marks.mesh.count > 0);
-  s.settings['combat.gore'] = 'off'; s.blood.bare(); s.hit(); assert.equal(s.fx.bursts, 1); assert.equal(s.blood.marks.mesh.count, 0); s.settings['combat.gore'] = 'full'; s.blood.thin(true); s.events.emit('combat:down', { target: s.target, kind: 'shot', stay: true }); s.run(2); assert.equal(s.blood.pools.length, 0); s.blood.thin(false);
+  s.settings['combat.gore'] = 'off'; s.blood.bare(); s.hit(); assert.equal(s.fx.bursts, 1); assert.equal(s.blood.marks.mesh.count, 0); s.settings['combat.gore'] = 'full';
+  // Short of time: less of each kind, but all of them, as long as the setting says full.
+  s.blood.thin(true); assert.equal(s.blood.level, 'full'); assert.ok(s.fx.sparing < 1); const before = s.fx.bursts; s.hit(); assert.equal(s.fx.bursts, before + 1); s.events.emit('combat:down', { target: s.target, kind: 'shot', stay: true }); s.run(16); assert.equal(s.blood.pools.length, 1); assert.ok(s.blood.pools[0].r > 0.45, 'it spreads as wide');
+  const him = s.ctx.systems.player; const [pool] = s.blood.pools; Object.assign(him.position, { x: pool.x, z: pool.z }); s.blood.update(0.01); const { next } = s.blood; for (let i = 0; i < 160; i++) { him.position.z -= 0.025; s.blood.update(1 / 60); } assert.ok(s.blood.next !== next, 'prints'); him.position.z = 50;
+  for (let i = 0; i < 60; i++) { s.events.emit('combat:down', { target: { ...s.target, id: 'n' + i }, kind: 'shot', stay: true }); s.hit(); if (i % 10 === 9) s.run(1.5); } assert.ok(s.blood.pools.length >= 2 && s.blood.pools.length < s.blood.tier.pools); s.blood.thin(false); assert.equal(s.fx.sparing, 1);
   for (let i = 0; i < 400; i++) { s.hit(); s.events.emit('combat:down', { target: { ...s.target, id: i }, kind: 'shot', stay: true }); if (i % 40 === 0) s.run(1.5); } const { tier } = s.blood; assert.ok(s.blood.marks.mesh.count <= tier.pools + tier.marks && s.blood.pools.length <= tier.pools); s.blood.dispose();
 });
 

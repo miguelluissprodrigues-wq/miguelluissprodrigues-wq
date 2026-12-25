@@ -12,6 +12,9 @@ import { B, fromBasis, mul, nlerp, rotate, setAxis, setEuler, twoBone } from './
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ease = (x) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t); };
+const ACROSS = 0.75;                                           // m: no arm reaches out of a window further off
+const POST = 0.075;                                            // m from the middle of the arm to the pillars of the window
+const SHOULDER = 0.1;                                          // m the shoulder of a driver is behind his hips
 const PALM = 0.08;                                             // m from the wrist to the palm, reference body
 
 /** Turn of a weapon in the frame of the hand that holds its grip, as a quaternion: `long`: with a stock, the wrist bent a little under it. */
@@ -76,10 +79,10 @@ export class Hold {
     this.what = null;
     /** 0…1: how far it is up, the unit direction it points to in the frame of the person, the blow of the last shot. */
     this.up = 0; this.d = [0, 0, -1]; this.kick = 0;
-    /** The hand that has the grip: 1 right; 0 left, only out of a window. `pane`: m from the seat to the window on that side, 0 where there is none. */
-    this.side = 1; this.pane = 0;
+    /** The hand that has the grip: 1 right; 0 left, only out of a window. `pane`: m from the seat to the window on that side, 0 where there is none; `sill`: its lower edge, m above the hips; `front`, `rear`: where it begins and ends, m behind them. */
+    this.side = 1; this.pane = 0; this.sill = 0.44; this.front = -Infinity; this.rear = Infinity;
     /** Share of the time of loading that has gone, 0…1, or −1. */
-    this.loaded = -1;
+    this.loaded = -1; this.tight = 0;
     this.weight = 0; this.loading = 0; this.t = 0; this.kind = 'magazine';
   }
 
@@ -97,6 +100,9 @@ export class Hold {
     if (this.loaded >= 0) { this.t = this.loaded; this.kind = this.what.load; }
   }
 
+  /** The window is beyond the seat next to his: he leans over to it, and the arm stays inside. */
+  get across() { return this.pane > ACROSS; }
+
   /** What the trunk and the head do for it: before the forward pass. */
   brace(q) {
     const eyes = this.weight * ease(this.loading) * (this.seated ? 0.4 : 1);
@@ -105,8 +111,11 @@ export class Hold {
     const [x, y, z] = this.d; const pitch = Math.asin(clamp(y, -1, 1));
     if (this.seated) {
       const s = this.side ? 1 : -1; const turn = clamp(Math.atan2(-x, -z), -1.2, 1.2) * 0.35 * w;
-      setEuler(T, 0, -0.1 * w, turn, -s * (this.pane > 0 ? 0.22 : 0.1) * w); mul(q, B.chest * 4, T, 0, q, B.chest * 4);
-      setEuler(T, 0, 0.05 * w, 0, s * (this.pane > 0 ? 0.2 : 0.08) * w); mul(q, B.neck * 4, T, 0, q, B.neck * 4);
+      // The window may begin before his shoulder: he bends forward until the arm finds it. To the far one he leans over as far as the belt lets him.
+      const lean = this.pane > 0 && !this.across ? clamp((SHOULDER + POST - this.rear) / 0.34, 0, 0.62) * w : 0; const over = this.across ? 0.5 * w : 0; const out = this.pane > 0 && !over ? 1 : 0;
+      if (lean > 0 || over > 0) { setEuler(T, 0, -lean - 0.25 * over, 0, -s * over); mul(q, B.spine * 4, T, 0, q, B.spine * 4); }
+      setEuler(T, 0, -0.1 * w, lean > 0 ? turn * 0.3 : turn, -s * (out ? 0.22 : 0.1) * w); mul(q, B.chest * 4, T, 0, q, B.chest * 4);
+      setEuler(T, 0, 0.05 * w + lean * 0.8, 0, s * ((out ? 0.2 : 0.08) * w + over * 0.7)); mul(q, B.neck * 4, T, 0, q, B.neck * 4);
       setEuler(T, 0, 0, s * 0.25 * w, s * 0.08 * w); mul(q, CLAV[this.side] * 4, T, 0, q, CLAV[this.side] * 4);
       return;
     }
@@ -156,7 +165,7 @@ export class Hold {
     // ---- the hand at the grip
     const s = this.side ? 1 : -1;
     mul(W, 0, BACK[what.long ? 'long' : 'short'], 0, hq, 0);
-    if (seated && load < 0.5) { pole[0] = s * 0.35; pole[1] = -1; pole[2] = 0.35; } else if (what.long) { pole[0] = 0.75; pole[1] = -0.75 + 0.1 * up; pole[2] = 0.35; } else { pole[0] = 0.75; pole[1] = -1; pole[2] = 0.15; }
+    if (seated && load < 0.5 && this.pane > 0 && !this.across) { pole[0] = s * 0.2; pole[1] = 0.8; pole[2] = 0.6 - 0.9 * this.tight; } else if (seated && load < 0.5) { pole[0] = s * 0.35; pole[1] = -1; pole[2] = 0.35; } else if (what.long) { pole[0] = 0.75; pole[1] = -0.75 + 0.1 * up; pole[2] = 0.35; } else { pole[0] = 0.75; pole[1] = -1; pole[2] = 0.15; }
     this._reach(this.side, g, 0.95, w, k);
     // ---- the other one
     if (seated && load < 0.02) return;
@@ -172,12 +181,21 @@ export class Hold {
     rotate(Q, B.chest * 4, o.at[0] * k, o.at[1] * k, o.at[2] * k, out); out[0] += P[c]; out[1] += P[c + 1]; out[2] += P[c + 2];
   }
 
-  /** Grip of a weapon held out of the window: as far beyond the pane as the arm goes, the rest of its reach the way he fires. */
+  /**
+   * Grip of a weapon held out of the window: as far beyond the pane as the arm goes and high enough for the arm to clear the door, the rest of its reach the way he fires, but no further
+   * than the pillars let the arm go through: it crosses the pane between `front` and `rear`.
+   */
   _window(out) {
-    const { P, skel } = this.anim; const k = skel.armScale; const o = ARM[this.side] * 3; const s = this.side ? 1 : -1; const reach = 0.53 * k;
-    if (!(this.pane > 0)) { for (let j = 0; j < 3; j++) out[j] = P[o + j] + dir[j] * reach * 0.95; return; }
-    const x = clamp(Math.abs(s * (this.pane + 0.2) - P[o]), 0, reach * 0.94); const y = 0.02 + dir[1] * 0.2; const rest = Math.sqrt(Math.max(0, reach * reach - x * x - y * y)) * 0.96;
-    out[0] = P[o] + s * x; out[1] = P[o + 1] + y; out[2] = P[o + 2] + rest * clamp(dir[2] * 1.3, -0.7, 1);
+    const { P, skel } = this.anim; const k = skel.armScale; const o = ARM[this.side] * 3; const s = this.side ? 1 : -1; const reach = 0.53 * k; this.tight = 0;
+    if (!(this.pane > 0) || this.across) { for (let j = 0; j < 3; j++) out[j] = P[o + j] + dir[j] * reach * 0.95; return; }
+    const to = Math.max(0.03, s * (s * this.pane - P[o])); let x = clamp(to + 0.2, 0, reach * 0.94); const over = clamp(to / (x || 1), 0.4, 1);
+    const y = Math.max(0.02 + dir[1] * 0.2, Math.min(0.26 * k, (this.sill + 0.06 - P[o + 1]) / over)); const rest = Math.sqrt(Math.max(0, reach * reach - x * x - y * y)) * 0.96;
+    let z = rest * clamp(dir[2] * 1.3, -0.7, 1);
+    // Along the arm `z` grows as `x` does: at the pane it has come `to / x` of its way.
+    const back = this.rear - POST - P[o + 2]; const fore = this.front + POST - P[o + 2]; const at = (z * to) / x;
+    this.tight = clamp(1 + (at - back) / 0.16, 0, 1);         // the nearer the rear pillar, the less the elbow goes back
+    if (at > back || at < fore) { const m = clamp(at, fore, back); const most = Math.sqrt(Math.max(0, reach * reach - y * y)) * 0.96 / Math.sqrt(to * to + m * m); const n = Math.min(x / to, most); x = to * n; z = m * n; }
+    out[0] = P[o] + s * x; out[1] = P[o + 1] + y; out[2] = P[o + 2] + z;
   }
 
   /** Place (of the palm, into `out`) and turn (into `hq`) of the left hand. */

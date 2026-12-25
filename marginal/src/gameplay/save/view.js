@@ -40,9 +40,9 @@ export class View {
   /** @param {string|null} key words in the dark, null: light again */
   dark(key) { this.cover.textContent = key ? this.ctx.t(key) : ''; this.cover.classList.toggle('on', Boolean(key)); }
 
-  /** @param {() => string[]} lines title and paragraphs, asked again when the language changes @param {{ key: string, run: () => void }[]} options */
-  ask(lines, options) {
-    this.question = { lines, options, at: 0 };
+  /** @param {() => string[]} lines title and paragraphs, asked again when the language changes @param {{ key: string, run: () => void }[]} options the first is marked @param {() => void} [gone] closed without a choice; with it `back` closes */
+  ask(lines, options, gone) {
+    this.question = { lines, options, gone, at: 0 };
     this._fill(); this.veil.classList.add('on');
   }
 
@@ -57,9 +57,11 @@ export class View {
 
   _mark() { const { question: q } = this; q.buttons.forEach((b, i) => b.classList.toggle('at', i === q.at && this.ctx.input.device !== 'touch')); }
 
-  choose() { const { question: q } = this; if (!q) return; this.close(); q.options[q.at].run(); }
+  choose() { const { question: q } = this; if (!q) return; this._end(); q.options[q.at].run(); }
 
-  close() { this.question = null; this.veil.classList.remove('on'); }
+  close() { const { question: q } = this; if (!q) return; this._end(); q.gone?.(); }
+
+  _end() { this.question = null; this.veil.classList.remove('on'); }
 
   relabel() { this._fill(); }
 
@@ -67,7 +69,7 @@ export class View {
   drive(acts) {
     const { question: q } = this; if (!q) return;
     for (const [action, by] of [['menuUp', -1], ['menuLeft', -1], ['menuDown', 1], ['menuRight', 1]]) if (acts(action)) { q.at = (q.at + by + q.options.length) % q.options.length; this._mark(); }
-    if (acts('confirm')) this.choose();
+    if (acts('confirm')) this.choose(); else if (q.gone && acts('back')) this.close();
   }
 
   frame(rdt) { if (this.left > 0 && (this.left -= rdt) <= 0) this.sign.classList.remove('on'); }

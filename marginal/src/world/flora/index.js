@@ -54,10 +54,12 @@ const knobsOf = ({ quality, phone }) => KNOBS[phone && quality === 'ultra' ? 'hi
 const BIN = 2;                                      // metres, for choosing the mesh radius
 const CLOSE_FADE = 0.78;                            // the same for the level with twigs
 const NEAR_FADE = 0.87;                             // cross-fade from this share of the mesh radius
+const FADES = 64;                                   // steps of a cross-fade
 const WILD_FADE = 50;                               // metres over which single trees become clumps
 const SHRUB_SHADOW = 60;                            // metres beyond which shrubs cast no shadow
 const SHRUB_LEAVES = 0.6;                           // shrubs cast leafy shadows to this share of the trees' distance
 const DRESS_MOST = 900;                             // instances of one group of dressing in view
+const BLOB_STEP = 0.5;                              // metres of movement between choices of stains
 const CASTER_STEP = 5;                              // metres of movement between choices of casters
 const CELLS = 4;                                    // to a side of a quadrant, for the pictures
 const REACH = 26;                                   // metres the crown of a tree or a clump stands out from its foot at most, any way
@@ -641,6 +643,8 @@ export default function create(ctx) {
   const casts = (row, bin) => (!rows[row].dress && (bin * BIN < SHRUB_SHADOW || plants.types[rows[row].type].form !== 'shrub') ? 1 : 0);
   /** 0 below a, 1 above b, straight between. */
   const rise = (a, b, v) => Math.min(1, Math.max(0, (v - a) / (b - a)));
+  /** The same in steps too small to see: the camera of somebody who stands still sways by millimetres, and no pool is sent again for that. */
+  const fading = (a, b, v) => Math.floor(rise(a, b, v) * FADES) / FADES;
 
   function inView(row, px, py, pz, s) {
     const { planes } = frustum;
@@ -726,11 +730,11 @@ export default function create(ctx) {
         const d = chosen.d[e];
         const row = block.b[4 * i + 1];
         if (pools.close[row] && d < closeRadius) {
-          const twigs = 1 - rise(closeMid, closeRadius, d);
+          const twigs = 1 - fading(closeMid, closeRadius, d);
           if (twigs > 0) pools.close[row].push(block, i, d < closeMid ? 1 : -twigs);
-          const share = rise(closeRadius * CLOSE_FADE, closeMid, d);
+          const share = fading(closeRadius * CLOSE_FADE, closeMid, d);
           if (share > 0) pools.near[row].push(block, i, d < closeMid ? -share : share);
-        } else pools.near[row].push(block, i, 1.001 - rise(nearMid, nearRadius, d));
+        } else pools.near[row].push(block, i, 1.001 - fading(nearMid, nearRadius, d));
       }
     }
     chosen.block.length = 0;                        // keep no block of a tile that left
@@ -744,7 +748,7 @@ export default function create(ctx) {
         const px = a[4 * i]; const py = a[4 * i + 1]; const pz = a[4 * i + 2];
         const d2 = (px - x) ** 2 + (py - y) ** 2 + (pz - z) ** 2;
         if (d2 >= radius * radius || !inView(b[4 * i + 1], px, py, pz, a[4 * i + 3])) continue;
-        pools.near[b[4 * i + 1]].push(block, i, 1.001 - rise(radius * 0.72, radius, Math.sqrt(d2)));
+        pools.near[b[4 * i + 1]].push(block, i, 1.001 - fading(radius * 0.72, radius, Math.sqrt(d2)));
       }
     }
     for (const p of pools.meshes) p.end();
@@ -755,7 +759,8 @@ export default function create(ctx) {
   function chooseBlobs({ x, y, z }) {
     const p = pools.blobs;
     const r2 = nearRadius * nearRadius;
-    if (casterAt.x === x && casterAt.z === z && !casterAt.dirty) return;      // Low has no casters, and so the mark to itself
+    // Low has no casters, and so the mark to itself. Half a metre is nothing at the edge of their circle, and a standing camera sways.
+    if (!casterAt.dirty && seen.settled && Math.abs(casterAt.x - x) + Math.abs(casterAt.z - z) < BLOB_STEP) return;
     casterAt.x = x;
     casterAt.z = z;
     casterAt.dirty = false;
@@ -770,11 +775,11 @@ export default function create(ctx) {
         if ((px - x) ** 2 + (py - y) ** 2 + (pz - z) ** 2 >= r2) continue;
         const row = b[4 * i + 1];
         const reach = 0.7 * rows[row].crownR * a[4 * i + 3];
-        const o = 4 * p.n++;
-        p.a[o] = px; p.a[o + 1] = py; p.a[o + 2] = pz; p.a[o + 3] = a[4 * i + 3];
-        p.b[o] = (world.heightAt(px + reach, pz) - world.heightAt(px - reach, pz)) / (2 * reach);
-        p.b[o + 1] = (world.heightAt(px, pz + reach) - world.heightAt(px, pz - reach)) / (2 * reach);
-        p.b[o + 2] = row; p.b[o + 3] = b[4 * i];
+        const o = 8 * p.n++;
+        p.data[o] = px; p.data[o + 1] = py; p.data[o + 2] = pz; p.data[o + 3] = a[4 * i + 3];
+        p.data[o + 4] = (world.heightAt(px + reach, pz) - world.heightAt(px - reach, pz)) / (2 * reach);
+        p.data[o + 5] = (world.heightAt(px, pz + reach) - world.heightAt(px, pz - reach)) / (2 * reach);
+        p.data[o + 6] = row; p.data[o + 7] = b[4 * i];
       }
     }
     p.end();

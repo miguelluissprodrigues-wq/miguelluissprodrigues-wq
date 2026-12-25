@@ -11,16 +11,21 @@ const LOOK = 9;                          // m within which somebody turns his he
 export class Actor {
   /** @param {object} ctx @param {string} key of `CAST` @param {{ x: number, z: number, heading: number }} at */
   constructor(ctx, key, at) {
+    this.def = null; this.settled = true;   // see `Stage.settle`
     this.ctx = ctx; this.key = key; this.cast = CAST[key]; this.x = at.x; this.z = at.z; this.heading = at.heading; this.home = { ...at };
-    this.y = ctx.world.heightAt(at.x, at.z); this.solid = false;
+    this.y = at.y ?? ctx.world.heightAt(at.x, at.z); this.solid = false;
     this.goal = null; this.speed = 0; this.vehicle = null; this.talking = 0; this.alive = true; this.look = 0;
     const { preset, seed = 1, outfit } = this.cast;
-    this.person = ctx.systems.characters?.create({ preset, seed, ...(outfit ? { outfit } : {}) }) ?? null;
+    // Drawn like the player, not like the crowd: on Low only two people near by have a mesh of their own, and whoever he talks to must be one of them.
+    this.person = ctx.systems.characters?.create({ preset, seed, hero: key !== 'guard', ...(outfit ? { outfit } : {}) }) ?? null; this.gaze = { x: 0, y: 0, z: 0 };
     this.pose();
   }
 
   /** Walk to a point; null: back home. @param {{ x: number, z: number }|null} to @param {{ speed?: number, stop?: number, run?: Function }} [o] `stop`: m before it, `run`: when he is there */
   walk(to, { speed = 1.5, stop = 0.4, run } = {}) { this.goal = { x: (to ?? this.home).x, z: (to ?? this.home).z, face: to ? null : this.home.heading, speed, stop, run }; }
+
+  /** Stand somewhere at once: only while nobody looks. */
+  place(at) { this.x = at.x; this.z = at.z; this.heading = at.heading ?? this.heading; this.y = at.y ?? this.ctx.world.heightAt(at.x, at.z); this.home = { ...at }; this.goal = null; this.solid = false; this.pose(); }
 
   /** Into a seat of a vehicle, at once. */
   sit(vehicle, seat = 1) {
@@ -44,7 +49,7 @@ export class Actor {
   }
 
   /** Move the lips and the hands for so long. */
-  speak(seconds) { this.talking = seconds; if (this.person && !this.vehicle && !(this.speed > 0.1)) this.person.play('talk', { layer: 'upper' }); }
+  speak(seconds) { this.talking = seconds; if (this.person && !this.vehicle && !this.goal) this.person.play('talk', { layer: 'upper' }); }
 
   get position() { return this; }
 
@@ -71,7 +76,8 @@ export class Actor {
     }
     if (this.person) {
       this.person.setLocomotion(this.speed, Math.abs(turn) > 0.3 ? turn : 0);
-      if (near < LOOK && !this.guard) { this.gaze ||= { x: 0, y: 0, z: 0 }; this.gaze.x = player.x; this.gaze.y = player.y + 1.6; this.gaze.z = player.z; this.person.lookAt(this.gaze); } else this.person.lookAt(null);
+      // Always at something: one who looks at nothing would look where the camera looks, as the player does.
+      const { gaze } = this; if (near < LOOK && !this.guard) { gaze.x = player.x; gaze.y = player.y + 1.6; gaze.z = player.z; } else { gaze.x = this.x + Math.sin(this.heading) * 6; gaze.y = this.y + 1.5; gaze.z = this.z - Math.cos(this.heading) * 6; } this.person.lookAt(gaze);
     }
   }
 

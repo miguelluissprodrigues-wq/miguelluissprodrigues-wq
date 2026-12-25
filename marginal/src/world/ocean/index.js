@@ -14,6 +14,7 @@ import {
 } from 'three';
 import { seaGrid } from './grid.js';
 import { Pools } from './pools.js';
+import { stay } from '../buildings/culling.js';
 import { causticStrength, seaFragment, seaVertex } from './seashader.js';
 import { ShoreMap, depthTexels, shoreTexels } from './shoremap.js';
 import { TILE, foamTile, rippleTile } from './textures.js';
@@ -163,6 +164,7 @@ export default function create(ctx) {
       mesh.frustumCulled = false;
       mesh.matrixAutoUpdate = false;
       ctx.scene.add(mesh);
+      stay(mesh);
       pools = new Pools(ctx, uniforms);
 
       events.on('quad:lod', ({ tile, q, lod }) => pools.lod(tile, q, lod));

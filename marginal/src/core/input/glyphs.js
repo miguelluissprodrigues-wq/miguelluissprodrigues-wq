@@ -41,5 +41,5 @@ export function createGlyphs(t) {
 }
 
 const TOUCHABLE = new Set([
-  'throttle', 'brake', 'handbrake', 'horn', 'cameraNext', 'enterExit', 'interact', 'jump', 'attack', 'pause', 'map',
+  'throttle', 'brake', 'handbrake', 'horn', 'cameraNext', 'enterExit', 'interact', 'jump', 'crouch', 'attack', 'pause', 'map',
 ]);

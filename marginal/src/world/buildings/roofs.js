@@ -21,60 +21,103 @@ const GENTLE = 0.12;                                // sine of a bend within one
 const SIDE = 0.35;                                  // …and of the bend of a whole side (20°)
 const LEAN = 0.21;                                  // slope of a lean-to
 
+/** Points for earcut, kept: it reads them and nothing else does. */
+const stock = [];
+const PLAIN = [[1, 2, 0], [1, 0, 2]];               // as earcut begins
+
 /** Triangles of a polygon with holes, in the orientation of the data (facing up). */
 export function triangulate(rings) {
-  const contour = rings.map((r) => r.map((p) => new Vector2(p[0], p[1])));
-  const flat = rings.flat();
+  const [outer] = rings;
+  if (rings.length === 1 && outer.length === 3) {
+    const s = turn(outer[0], outer[1], outer[2]);
+    return Math.abs(s) < 1e-7 ? [] : [PLAIN[s < 0 ? 0 : 1].slice()];
+  }
+  let used = 0;
+  const contour = [];
+  for (const r of rings) {
+    const c = [];
+    for (const p of r) {
+      if (used === stock.length) stock.push(new Vector2());
+      c.push(stock[used++].set(p[0], p[1]));
+    }
+    contour.push(c);
+  }
+  const flat = rings.length === 1 ? outer : rings.flat();
+  const holes = contour.splice(1);
   const out = [];
-  for (const [a, b, c] of ShapeUtils.triangulateShape(contour[0], contour.slice(1))) {
-    const s = (flat[b][0] - flat[a][0]) * (flat[c][1] - flat[a][1]) - (flat[c][0] - flat[a][0]) * (flat[b][1] - flat[a][1]);
+  for (const t of ShapeUtils.triangulateShape(contour[0], holes)) {
+    const s = turn(flat[t[0]], flat[t[1]], flat[t[2]]);
     if (Math.abs(s) < 1e-7) continue;
-    out.push(s < 0 ? [a, b, c] : [a, c, b]);
+    if (!(s < 0)) {
+      const b = t[1];
+      t[1] = t[2];
+      t[2] = b;
+    }
+    out.push(t);
   }
   return out;
 }
 
+const turn = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+
+const byPlace = (a, b) => a[0] - b[0] || a[1] - b[1];
+const hull = [];
+/** One side of the hull of sorted points, appended to `hull`. */
+function halfHull(pts, from, to, step) {
+  const first = hull.length;
+  for (let i = from; i !== to; i += step) {
+    const p = pts[i];
+    while (hull.length - first > 1) {
+      const a = hull[hull.length - 2];
+      const b = hull[hull.length - 1];
+      if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 1e-9) break;
+      hull.pop();
+    }
+    hull.push(p);
+  }
+  hull.pop();
+}
+
 /** Minimum-area rectangle: centre, unit long axis, half length and half width. */
 export function minAreaRect(points) {
-  const pts = points.map((p) => [p[0], p[1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const half = (list) => {
-    const h = [];
-    for (const p of list) {
-      while (h.length > 1) {
-        const [a, b] = [h[h.length - 2], h[h.length - 1]];
-        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 1e-9) break;
-        h.pop();
-      }
-      h.push(p);
-    }
-    h.pop();
-    return h;
-  };
-  const hull = [...half(pts), ...half(pts.reverse())];
-  let best = null;
+  const pts = points.slice().sort(byPlace);
+  hull.length = 0;
+  halfHull(pts, 0, pts.length, 1);
+  halfHull(pts, pts.length - 1, -1, -1);
+  let least = Infinity;
+  let ux = NaN; let uz = NaN; let s0 = NaN; let s1 = NaN; let s2 = NaN; let s3 = NaN;
   for (let i = 0; i < hull.length; i++) {
+    const p = hull[i];
     const b = hull[(i + 1) % hull.length];
-    const l = Math.hypot(b[0] - hull[i][0], b[1] - hull[i][1]);
+    const lx = b[0] - p[0];
+    const lz = b[1] - p[1];
+    const l = Math.sqrt(lx * lx + lz * lz);
     if (l < 1e-6) continue;
-    const ux = (b[0] - hull[i][0]) / l;
-    const uz = (b[1] - hull[i][1]) / l;
-    const s = [Infinity, -Infinity, Infinity, -Infinity];
-    for (const [x, z] of hull) {
-      const a = x * ux + z * uz;
-      const c = -x * uz + z * ux;
-      s[0] = Math.min(s[0], a);
-      s[1] = Math.max(s[1], a);
-      s[2] = Math.min(s[2], c);
-      s[3] = Math.max(s[3], c);
+    const x = lx / l;
+    const z = lz / l;
+    let a0 = Infinity; let a1 = -Infinity; let c0 = Infinity; let c1 = -Infinity;
+    for (let k = 0; k < hull.length; k++) {
+      const q = hull[k];
+      const a = q[0] * x + q[1] * z;
+      const c = -q[0] * z + q[1] * x;
+      if (a < a0) a0 = a;
+      if (a > a1) a1 = a;
+      if (c < c0) c0 = c;
+      if (c > c1) c1 = c;
     }
-    const area = (s[1] - s[0]) * (s[3] - s[2]);
-    if (!best || area < best.area - 1e-6) best = { area, ux, uz, s };
+    const area = (a1 - a0) * (c1 - c0);
+    if (area >= least - 1e-6) continue;
+    least = area;
+    ux = x; uz = z; s0 = a0; s1 = a1; s2 = c0; s3 = c1;
   }
-  const { ux, uz, s } = best;
-  const a = (s[0] + s[1]) / 2;
-  const c = (s[2] + s[3]) / 2;
-  const r = { cx: a * ux - c * uz, cz: a * uz + c * ux, ux, uz, hl: (s[1] - s[0]) / 2, hw: (s[3] - s[2]) / 2 };
-  return r.hl >= r.hw ? r : { ...r, ux: -uz, uz: ux, hl: r.hw, hw: r.hl };
+  hull.length = 0;
+  const a = (s0 + s1) / 2;
+  const c = (s2 + s3) / 2;
+  const hl = (s1 - s0) / 2;
+  const hw = (s3 - s2) / 2;
+  const cx = a * ux - c * uz;
+  const cz = a * uz + c * ux;
+  return hl >= hw ? { cx, cz, ux, uz, hl, hw } : { cx, cz, ux: -uz, uz: ux, hl: hw, hw: hl };
 }
 
 /** Indices of the vertices of a closed ring to keep so that none left out lies more than `tol` from its chord. */
@@ -88,34 +131,42 @@ function simplify(ring, tol) {
   let start = 0;                                    // the sharpest corner: no straight run wraps around it
   for (let k = 1; k < n; k++) if (bend(k) < bend(start)) start = k;
   const at = (k) => ring[(start + k) % n].p;
-  const far = (from, to) => {
-    const [ax, az] = at(from);
+  /** The vertex between two others that lies farthest from their chord, -1 when none is farther than `most`. */
+  const far = (from, to, most) => {
+    const a = at(from);
+    const ax = a[0];
+    const az = a[1];
     const dx = at(to)[0] - ax;
     const dz = at(to)[1] - az;
     const l2 = dx * dx + dz * dz;
-    let best = -1;
+    let best = most;
     let k = -1;
     for (let j = from + 1; j < to; j++) {
-      const [x, z] = at(j);
-      const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
-      const d = Math.hypot(ax + dx * t - x, az + dz * t - z);
-      if (d > best) [best, k] = [d, j];
+      const p = at(j);
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - az) * dz) / l2)) : 0;
+      const ex = ax + dx * t - p[0];
+      const ez = az + dz * t - p[1];
+      const d = Math.sqrt(ex * ex + ez * ez);
+      if (d <= best) continue;
+      best = d;
+      k = j;
     }
-    return [best, k];
+    return k;
   };
-  const keep = new Set([0]);
+  // In order: what lies before a vertex is kept before it.
+  const keep = [0];
   const cut = (from, to) => {
-    const [d, k] = far(from, to);
-    if (k < 0 || d <= tol) return;
-    keep.add(k);
+    const k = far(from, to, tol);
+    if (k < 0) return;
     cut(from, k);
+    keep.push(k);
     cut(k, to);
   };
-  const [, half] = far(0, n);                       // the vertex furthest from the first splits the ring in two
-  keep.add(half);
+  const half = far(0, n, -1);                       // the vertex furthest from the first splits the ring in two
   cut(0, half);
+  keep.push(half);
   cut(half, n);
-  return { start, keep: [...keep].sort((p, q) => p - q) };
+  return { start, keep };
 }
 
 /**
@@ -197,12 +248,16 @@ export function growRings(rings, by) {
   for (let r = 0; r < rings.length; r++) {
     const ring = rings[r];
     const n = ring.length;
-    const e = ring.map((p, k) => edgeOf(p, ring[(k + 1) % n], -by[r][k]));
-    const moved = ring.map((p, k) => {
+    const e = [];
+    for (let k = 0; k < n; k++) e.push(edgeOf(ring[k], ring[(k + 1) % n], -by[r][k]));
+    const moved = [];
+    for (let k = 0; k < n; k++) {
       const v = cornerVelocity(e[(k + n - 1) % n], e[k]);
-      return v && Math.hypot(v[0], v[1]) < 4 ? [p[0] + v[0], p[1] + v[1]] : null;
-    });
-    if (moved.some((p) => !p)) return null;
+      if (!v || !(Math.sqrt(v[0] * v[0] + v[1] * v[1]) < 4)) return null;
+      v[0] = ring[k][0] + v[0];
+      v[1] = ring[k][1] + v[1];
+      moved.push(v);
+    }
     for (let k = 0; k < n; k++) {
       const q = moved[(k + 1) % n];
       if ((q[0] - moved[k][0]) * e[k].dx + (q[1] - moved[k][1]) * e[k].dz < 0.02) return null;
@@ -213,16 +268,25 @@ export function growRings(rings, by) {
 }
 
 function crosses(rings) {
-  const s = [];
-  rings.forEach((ring, r) => ring.forEach((p, k) => s.push([p, ring[(k + 1) % ring.length], r, k, ring.length])));
-  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  for (let i = 0; i < s.length; i++) {
-    for (let j = i + 1; j < s.length; j++) {
-      const [a, b, r, k, n] = s[i];
-      const [c, d, r2, k2] = s[j];
-      if (r === r2 && ((k + 1) % n === k2 || (k2 + 1) % n === k)) continue;
-      if (Math.max(a[0], b[0]) < Math.min(c[0], d[0]) || Math.max(c[0], d[0]) < Math.min(a[0], b[0])) continue;
-      if (side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0) return true;
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    const n = ring.length;
+    for (let k = 0; k < n; k++) {
+      const a = ring[k];
+      const b = ring[(k + 1) % n];
+      const x0 = Math.min(a[0], b[0]);
+      const x1 = Math.max(a[0], b[0]);
+      for (let r2 = r; r2 < rings.length; r2++) {
+        const other = rings[r2];
+        const m = other.length;
+        for (let k2 = r2 === r ? k + 1 : 0; k2 < m; k2++) {
+          const c = other[k2];
+          const d = other[(k2 + 1) % m];
+          if ((c[0] > x1 && d[0] > x1) || (c[0] < x0 && d[0] < x0)) continue;
+          if (r === r2 && ((k + 1) % n === k2 || (k2 + 1) % n === k)) continue;
+          if (turn(a, b, c) * turn(a, b, d) <= 0 && turn(c, d, a) * turn(c, d, b) <= 0) return true;
+        }
+      }
     }
   }
   return false;
@@ -279,7 +343,7 @@ function* pitchedFaces(b, outline, tan, overhang, rake) {
     const faces = s.faces.map(({ edge, points }) => {
       const [r, j] = edge;
       const [p, q] = points;
-      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const l = Math.sqrt((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]));
       const { touch = [], l: wall } = outline[r][j];
       const w0 = plain[r][j];
       const w1 = plain[r][(j + 1) % plain[r].length];
@@ -307,9 +371,12 @@ function* pitchedFaces(b, outline, tan, overhang, rake) {
           lines.push({ a: from[0], b: q, wall: [from[1], w1], rake: false, y: y0 });
         }
       } else if (over) lines.push({ a: p, b: q, wall: [w0, w1], rake: false, y: y0 });
-      const all = [...base, ...points.slice(2)];
+      const all = base.length === 2 && base[0] === p && base[1] === q ? points : [...base, ...points.slice(2)];
+      const tris = triangulate([all]);
+      const lifted = [];
+      for (const v of all) lifted.push([v[0], y0 + k * v[2], v[1]]);
       return {
-        points: all.map(([x, z, t]) => [x, y0 + k * t, z]), tris: triangulate([all]),
+        points: lifted, tris,
         ux: (q[0] - p[0]) / l, uz: (q[1] - p[1]) / l, ox: p[0], oz: p[1], y0, slope: k, edge,
       };
     });
@@ -536,12 +603,19 @@ export function roofHeight(faces, x, z) {
 
 /** Top of the wall p → q under a skeleton roof: `[t, y]` with an entry at every bend. */
 function profile(faces, eave, p, q) {
-  const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-  const dx = (q[0] - p[0]) / l;
-  const dz = (q[1] - p[1]) / l;
+  const lx = q[0] - p[0];
+  const lz = q[1] - p[1];
+  const l = Math.sqrt(lx * lx + lz * lz);
+  const dx = lx / l;
+  const dz = lz / l;
   const ax = p[0] + dz * 0.02;                      // 2 cm inside: a gable wall is itself an edge of the roof
   const az = p[1] - dx * 0.02;
-  const cuts = [];
+  const end = (t) => {
+    const h = roofHeight(faces, ax + dx * l * t, az + dz * l * t);
+    return Number.isNaN(h) ? eave : Math.max(h, eave);
+  };
+  const e = Math.min(0.02 / l, 0.05);
+  const all = [[0, end(e)]];
   for (let i = 0; i < faces.length; i++) {
     const { points } = faces[i];
     let b = points[0];
@@ -554,28 +628,29 @@ function profile(faces, eave, p, q) {
       if (da > 0 === db > 0) continue;
       const s = da / (da - db);
       const t = ((a[0] + (b[0] - a[0]) * s - ax) * dx + (a[2] + (b[2] - a[2]) * s - az) * dz) / l;
-      if (t > 0.002 && t < 0.998) cuts.push([t, a[1] + (b[1] - a[1]) * s]);
+      if (!(t > 0.002 && t < 0.998)) continue;
+      // Into its place: there are two or three.
+      const cut = [t, Math.max(a[1] + (b[1] - a[1]) * s, eave)];
+      let j = all.push(cut) - 1;
+      for (; j > 1 && all[j - 1][0] > t; j--) all[j] = all[j - 1];
+      all[j] = cut;
     }
   }
-  const end = (t) => {
-    const h = roofHeight(faces, ax + dx * l * t, az + dz * l * t);
-    return Number.isNaN(h) ? eave : Math.max(h, eave);
-  };
-  const e = Math.min(0.02 / l, 0.05);
-  const all = [[0, end(e)], ...cuts.sort((a, b) => a[0] - b[0]).map(([t, y]) => [t, Math.max(y, eave)]), [1, end(1 - e)]];
+  all.push([1, end(1 - e)]);
   // Drop what lies on a straight line, and snap heights that are the eave but for the 2 cm.
-  for (const c of all) if (c[1] < eave + 0.03) c[1] = eave;
-  const out = [all[0]];
+  for (let k = 0; k < all.length; k++) if (all[k][1] < eave + 0.03) all[k][1] = eave;
+  let n = 1;
   for (let k = 1; k < all.length; k++) {
     if (k < all.length - 1) {
-      const a = out[out.length - 1];
+      const a = all[n - 1];
       if (all[k][0] - a[0] < 1e-3) continue;
       const c = all[k + 1];
       if (c[0] - a[0] > 1e-6 && Math.abs(a[1] + ((c[1] - a[1]) * (all[k][0] - a[0])) / (c[0] - a[0]) - all[k][1]) < 0.02) continue;
     }
-    out.push(all[k]);
+    all[n++] = all[k];
   }
-  return out;
+  all.length = n;
+  return all;
 }
 
 /** Largest inner offset ring of a flat roof for its parapet: rings moved inwards by `by`, or null. */

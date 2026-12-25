@@ -5,12 +5,13 @@ const QUAY = { kerb: 'meet.fish_quay' };
 const ONE = { lane: 'meet.drop_layby' }; const TWO = { lane: 'meet.drop_beach' }; const THREE = { lane: 'meet.drop_square' };
 /** The same, on the side from which it goes on. */
 const FROM_ONE = { ...ONE, toward: 'meet.drop_beach' }; const FROM_TWO = { ...TWO, toward: 'meet.drop_square' };
-const KIOSK = { anchor: 'venue.nortada', right: 4.6, ahead: 3.4, loose: true };
-const TABLE = { anchor: 'venue.nortada', right: 6.4, ahead: 5.4, face: 2.6, loose: true };
+// Before the counter, two metres clear of the menu board (4.4 to the right, 3.6 ahead), which the map does not know of.
+const KIOSK = { anchor: 'venue.nortada', right: 3.4, ahead: 5.3, loose: true };
+const TABLE = { anchor: 'venue.nortada', right: 6.4, ahead: 5.4, face: -Math.PI / 2, loose: true };
 
 export default {
   id: 'carga', number: 2, chapter: 1, picture: 'fortunata', after: ['regresso'], pay: 300,
-  start: { at: STORE, who: 'ze' }, unlocks: ['jobs'],
+  start: { at: STORE, who: 'ze' }, police: 'calm', unlocks: ['jobs'],
   vehicles: { van: { type: 'van_a', color: 0xE9E3D0, plate: 'MA·1974', name: 'missions.car.van' } },
   steps: [
     { id: 'morning', do: 'talk', with: 'ze', caption: 'missions.carga.when', checkpoint: { at: YARD, time: 7.25, weather: 'clear', vehicles: { van: QUAY } }, actors: { ze: { at: STORE } },

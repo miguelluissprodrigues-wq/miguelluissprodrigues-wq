@@ -53,6 +53,7 @@ export const church = ({ towers: wanted = 1, cap = 'spire', bell = false, azulej
   const ring = s.rings[0];
   const front = frontEdge(ring, 4);
   const e = edge(ring, front);
+  s.enter(e, 1.8);
   const back = ring.map((_, i) => edge(ring, i).nz > 0.97 && edge(ring, i).l > 3);
   const still = [ring.map((_, i) => i === front || back[i])];
   const floor = Math.max(s.ground.max, 0) * 0.6 + 0.1;
@@ -61,7 +62,7 @@ export const church = ({ towers: wanted = 1, cap = 'spire', bell = false, azulej
   yield;
   if (k.detail) {
     quiet(k, () => {
-      k.band(L.limestone, ring, floor - 0.5, floor + 0.55, 0.06);
+      for (let i = 0; i < ring.length; i++) if (i !== front) k.band(L.limestone, [ring[i], ring[(i + 1) % ring.length]], floor - 0.5, floor + 0.55, 0.06, { closed: false });
       k.band(L.trim, ring, H - 0.32, H, 0.16);
     });
   }
@@ -74,10 +75,12 @@ export const church = ({ towers: wanted = 1, cap = 'spire', bell = false, azulej
   k.pushFrame(mid[0], 0, mid[1], Math.atan2(e.nx, -e.nz));
   const w = e.l;
   // Towers stand only where the footprint has room for them behind the front.
-  const deep = Math.min(5.4, w * (wanted > 1 ? 0.25 : 0.32));
+  let deep = Math.min(5.4, w * (wanted > 1 ? 0.25 : 0.32));
   const fits = (a) => [0.1, deep - 0.1].every((d) => outsideBy(ring, ...on(e, a, -d)) < 0.8);
-  const towers = fits(deep) && fits(0.1) && (wanted < 2 || (fits(w - deep) && fits(w - 0.1))) ? wanted : 0;
-  const t = towers ? Math.min(5.4, w * (towers > 1 ? 0.25 : 0.32)) : 0;
+  const stand = () => fits(deep) && fits(0.1) && (wanted < 2 || (fits(w - deep) && fits(w - 0.1)));
+  while (!stand() && deep > 3.2) deep -= 0.2;
+  const towers = stand() ? wanted : 0;
+  const t = towers ? deep : 0;
   const x0 = -w / 2 + (towers > 1 ? t : 0);
   const x1 = w / 2 - t;                               // the lone tower stands at the left hand of who looks at the front
   const cx = (x0 + x1) / 2;
@@ -110,6 +113,9 @@ export const church = ({ towers: wanted = 1, cap = 'spire', bell = false, azulej
   const dh = Math.min(3.9, (H - floorY) * 0.5);
   door(k, cx, floorY, dw, dh, { leaf: look(KIND.WOOD, tint === '#f5f2ea' ? '#2d5a48' : '#6b2f25'), f: 0.32, out: 0.16, steps: 2 });
   if (k.detail) {
+    // The plinth of the front, on both sides of the door.
+    const plinth = Math.max(floor + 0.55, ground + 0.5);
+    quiet(k, () => { for (const [a, b] of [[-w / 2, cx - dw / 2 - 0.34], [cx + dw / 2 + 0.34, w / 2]]) k.box(L.limestone, (a + b) / 2, foot, 0.05, b - a, plinth - foot, 0.24); });
     quiet(k, () => {
       const y = floorY + dh + 0.35;
       k.box(L.trim, cx, y, -0.12, dw + 1.3, 0.24, 0.5, { base: L.trim });
@@ -178,6 +184,7 @@ export function* modernChurch(k, s) {
     });
   }
   k.popFrame();
+  s.enter(e, 1.8);
   const d = on(e, e.l / 2, 0.8);
   k.pushFrame(d[0], Math.max(s.ground.at(d[0], d[1]), 0), d[1], Math.atan2(e.nx, -e.nz));
   k.box(L.paintWhite, 0, 3.1, 0.4, Math.min(e.l * 0.7, 9), 0.25, 2.2, { base: L.paintWhite });

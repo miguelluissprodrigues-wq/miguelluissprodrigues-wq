@@ -23,7 +23,7 @@ import { doorList } from './openings.js';
 import { debugColour, palettes } from './palette.js';
 import { drawSigns, ROOM_PAINTERS, SIGNS, TILE_PAINTERS, TRADES } from './pictures.js';
 import { barsMaterial, farMaterial, kitMaterial, solidMaterial, tables, wallMaterial } from './shaders.js';
-import { Writer, pacer } from './writer.js';
+import { borrow, giveBack, pacer } from './writer.js';
 
 /**
  * near / mid: what is built at LOD0 / LOD1 (`Detail` in builder.js); shader: detail level of the near
@@ -107,20 +107,23 @@ export default function create(ctx) {
   /** Highest eave of the mass at a point, not counting `self`; looks into neighbouring tiles too. */
   function eaveIn(bld) {
     const { world } = ctx;
+    const none = [];
     const search = (data, mass, x, z, self) => {
       let eave = NaN;
-      for (const j of massesOf(data).get(mass) || []) {
-        if (j !== self && insideOuter(data, j, x, z)) eave = Number.isNaN(eave) ? data.eave[j] : Math.max(eave, data.eave[j]);
+      const list = massesOf(data).get(mass) || none;
+      for (let k = 0; k < list.length; k++) {
+        const j = list[k];
+        if (j !== self && !(eave >= data.eave[j]) && insideOuter(data, j, x, z)) eave = data.eave[j];
       }
       return eave;
     };
+    const at = { ix: 0, iz: 0 };
     return (mass, x, z, self) => {
       const own = search(bld, mass, x, z, self);
       if (!Number.isNaN(own)) return own;
-      const at = world.tileAt(x, z);
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const [ix, iz] = [at.ix + dx, at.iz + dz];
+      world.tileAt(x, z, at);
+      for (let iz = at.iz - 1; iz <= at.iz + 1; iz++) {
+        for (let ix = at.ix - 1; ix <= at.ix + 1; ix++) {
           if (ix < 0 || iz < 0 || ix >= world.tilesX || iz >= world.tilesZ) continue;
           const t = world.getTile(ix, iz);
           if (!t || t.bld === bld) continue;
@@ -135,19 +138,19 @@ export default function create(ctx) {
   /** Highest eave of any other footprint at a point, in this tile or a loaded one beside it; NaN when there is none. */
   function otherIn(bld) {
     const { world } = ctx;
-    const canopy = world.ids.buildingKind.canopy;
+    const { canopy } = world.ids.buildingKind;
+    const at = { ix: 0, iz: 0 };
     return (x, z, self, solid) => {
       let eave = NaN;
-      const at = world.tileAt(x, z);
-      for (let k = 0; k < 9; k++) {
-        const [ix, iz] = [at.ix - 1 + (k % 3), at.iz - 1 + Math.floor(k / 3)];
-        if (ix < 0 || iz < 0 || ix >= world.tilesX || iz >= world.tilesZ) continue;
-        const t = world.getTile(ix, iz);
-        if (!t) continue;
-        gridOf(t.bld).at(x, z, (j) => {
-          if ((t.bld === bld && j === self) || (solid && t.bld.kind[j] === canopy)) return;
-          if (!(eave >= t.bld.eave[j])) eave = t.bld.eave[j];
-        });
+      world.tileAt(x, z, at);
+      for (let iz = at.iz - 1; iz <= at.iz + 1; iz++) {
+        for (let ix = at.ix - 1; ix <= at.ix + 1; ix++) {
+          if (ix < 0 || iz < 0 || ix >= world.tilesX || iz >= world.tilesZ) continue;
+          const t = world.getTile(ix, iz);
+          if (!t) continue;
+          const y = gridOf(t.bld).eaveAt(x, z, t.bld === bld ? self : -1, solid ? canopy : -1);
+          if (!(eave >= y) && !Number.isNaN(y)) eave = y;
+        }
       }
       return eave;
     };
@@ -179,10 +182,10 @@ export default function create(ctx) {
   function* buildQuadrant(tile, q, lod, into, memo = null) {
     const { bld } = tile.data;
     const detail = lod ? knobs.mid : knobs.near;
-    const targets = batchesOf(lod);
-    const out = { wall: new Writer('wall'), solid: new Writer('solid'), shadow: targets[SHADOW] ? new Writer('shadow') : null, bars: targets[3] ? new Writer('solid') : null };
-    const here = { ...siteOf(bld), debug: debugTint(bld, lod), memo, keep: !!memo && !!lod };
     if (detail.apron) yield* ctx.world.surfaceGridJob(tile.ix, tile.iz);
+    const targets = batchesOf(lod);
+    const out = { wall: borrow('wall'), solid: borrow('solid'), shadow: targets[SHADOW] ? borrow('shadow') : null, bars: targets[3] ? borrow('solid') : null };
+    const here = { ...siteOf(bld), debug: debugTint(bld, lod), memo, keep: !!memo && !!lod };
     const cell = (i) => {
       const v = bld.vertStart[bld.ringStart[i]];
       return Math.floor((bld.xz[2 * v] - tile.x0) / CELL) + 64 * Math.floor((bld.xz[2 * v + 1] - tile.z0) / CELL);
@@ -190,28 +193,32 @@ export default function create(ctx) {
     const order = [];
     for (let i = bld.qStart[q]; i < bld.qStart[q + 1]; i++) if (drawn(bld, i)) order.push([cell(i), i]);
     order.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    const due = pacer();
-    const flush = function* (k) {
-      yield;
-      const piece = yield* out[LAYERS[k]].takeSteps(true);
-      yield;
-      const id = yield* targets[k].addSteps(piece);
-      if (id !== null) into[k].push(id);            // nothing yields between the two: `into` knows every piece
-    };
-    for (let j = 0; j < order.length; j++) {
-      const steps = recordSteps(out, here, bld, order[j][1], detail);
-      while (!steps.next().done) if (due()) yield;
-      const last = j === order.length - 1;
-      // LOD1 pieces are whole quadrants; near ones end with their cell when they are worth a piece.
-      const cut = !last && !lod && order[j + 1][0] !== order[j][0];
-      for (let k = 0; k < LAYERS.length; k++) {
-        const w = out[LAYERS[k]];
-        if (!w) continue;
-        if (last || w.n > PIECE || (cut && w.n > PIECE / 6)) {
-          yield* flush(k);
+    try {
+      const due = pacer();
+      const flush = function* (k) {
+        yield;
+        const piece = yield* out[LAYERS[k]].takeSteps(true, true);
+        yield;
+        const id = yield* targets[k].addSteps(piece);
+        if (id !== null) into[k].push(id);            // nothing yields between the two: `into` knows every piece
+      };
+      for (let j = 0; j < order.length; j++) {
+        const steps = recordSteps(out, here, bld, order[j][1], detail);
+        while (!steps.next().done) if (due()) yield;
+        const last = j === order.length - 1;
+        // LOD1 pieces are whole quadrants; near ones end with their cell when they are worth a piece.
+        const cut = !last && !lod && order[j + 1][0] !== order[j][0];
+        for (let k = 0; k < LAYERS.length; k++) {
+          const w = out[LAYERS[k]];
+          if (!w) continue;
+          if (last || w.n > PIECE || (cut && w.n > PIECE / 6)) {
+            yield* flush(k);
+          }
         }
+        if (due()) yield;
       }
-      if (due()) yield;
+    } finally {
+      for (const w of Object.values(out)) if (w) giveBack(w);
     }
   }
 

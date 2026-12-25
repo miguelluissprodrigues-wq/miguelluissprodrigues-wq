@@ -3,6 +3,8 @@
  * and the touch buttons that core does not have: aim, weapon, reload on foot, fire and weapon in a vehicle. Ammunition, health and the row of weapons are `ui`'s.
  */
 import { SIZES, controlRects } from '../../core/input/layout.js';
+import { armIcon } from '../../ui/icons.js';
+import { Lesson } from './lesson.js';
 import { clamp } from './rules.js';
 
 const ICONS = {
@@ -37,6 +39,11 @@ const CSS = `
 #app.armed-foot #touch [data-touch=attack]{position:absolute}#app.armed-foot #touch [data-touch=attack] svg{visibility:hidden}
 #app.armed-foot #touch [data-touch=attack]::after{content:"";position:absolute;left:26%;top:32%;width:48%;height:38%;background:#fff;clip-path:polygon(4% 8%,100% 8%,100% 42%,58% 42%,52% 58%,34% 58%,26% 100%,0 100%,9% 42%,4% 42%)}
 #app.armed-foot #touch [data-touch=attack].on::after{background:#1F4E8C}
+#touch button[data-arm=weapon].arm svg{width:78%;height:auto}
+#touch .arm-row{position:absolute;display:flex;gap:6px;z-index:3}#touch .arm-row[hidden]{display:none}
+#touch .arm-row button{position:static;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0;border-radius:6px;background:rgba(27,27,29,.9);border:2px solid rgba(255,255,255,.35);color:#fff;opacity:1;font:600 12px/1 "Barlow Condensed","Arial Narrow",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#touch .arm-row button svg{width:80%;height:auto;fill:#fff}#app #touch .arm-row button.now{border-color:#F3EBD2;background:#F3EBD2;color:#1F4E8C}#app #touch .arm-row button.now svg{fill:#1F4E8C}
+#app[data-touch] #hud .arms .chip{pointer-events:auto}
 #app.armed-ride[data-layout=wide] #hud .station{margin-left:var(--arms-w,0px)}
 `;
 
@@ -73,16 +80,34 @@ export function armRects(r, { tall, context, left, w }) {
   return out;
 }
 
+/**
+ * Where the row to pick from goes. In the deck over the weapon button, or, where the row of small buttons is in the way, at the lower edge of the view; in a wide view at the bottom, in
+ * the room that the thumbs leave between them. @param {Record<string, { x, y, w, h }>} arms rectangles of our buttons @param {Record<string, { x, y, w, h }>} core of core's
+ * @param {number} n how many @param {{ w: number, h: number, inset: object, tall: boolean }} view the area @returns {{ x, y, s, gap }} `s`: size of one
+ */
+export function rowRect(arms, core, n, { w, h, inset, tall }) {
+  const tight = n * 48 + (n - 1) * 6 > w - inset.left - inset.right - 20; const GAP = tight ? 2 : 6; let x0 = inset.left + (tight ? 4 : 10); let x1 = w - inset.right - (tight ? 4 : 10); const size = () => Math.floor(clamp((x1 - x0 - GAP * (n - 1)) / n, 48, 58)); let s = size(); let y; let mid = arms.weapon.x + arms.weapon.w / 2;
+  if (tall) {
+    y = Math.round(Math.min(...Object.values(arms).map((r) => r.y)) - 10 - s); const small = core.pause ? core.pause.y + core.pause.h + 4 : 70; if (y < small && y > -s) y = -10 - s;
+  } else {
+    mid = w / 2; for (const r of [...Object.values(core), ...Object.values(arms)]) { if (r.y + r.h < h - inset.bottom - 74) continue; if (r.x + r.w / 2 < mid) x0 = Math.max(x0, r.x + r.w + 8); else x1 = Math.min(x1, r.x - 8); }
+    s = size(); y = h - inset.bottom - 12 - s;
+  }
+  const wide = n * s + (n - 1) * GAP; return { x: Math.round(clamp(mid - wide / 2, x0, Math.max(x0, x1 - wide))), y, s, gap: GAP };
+}
+const PICKED = 6;                              // s that the row stays open
+
 export class CombatHud {
-  /** @param {object} on what the buttons do: `aim(down)`, `weapon()`, `holster()`, `reload()`, `fire(down)`, `drag(dx, dy, now)`, `lift()` */
+  /** @param {object} on what the buttons do: `aim(down)`, `pick(id)`, `row()` → `{ list: [{ id, clip, reserve }], now }`, `reload()`, `fire(down)`, `drag(dx, dy, now)`, `lift()` */
   constructor(ctx, on) {
-    this.ctx = ctx; this.on = on; this.off = []; this.buttons = {}; this.seen = {}; this.hurt = 0; this.met = 0; this.low = 0; this.rects = {};
+    this.ctx = ctx; this.on = on; this.off = []; this.buttons = {}; this.seen = {}; this.hurt = 0; this.met = 0; this.low = 0; this.rects = {}; this.core = {};
     const make = (tag, name, parent) => { const e = document.createElement(tag); if (name) e.className = name; parent.append(e); return e; };
     this.el = make('div', '', ctx.uiRoot); this.el.id = 'combat';
     make('style', '', this.el).textContent = CSS;
     this.red = make('div', 'hurt', this.el); this.from = make('div', 'from', this.el);
     this.sight = make('div', 'sight', this.el); for (const t of ['i', 'i', 'i', 'i', 'b']) make(t, '', this.sight);
     this.pad = ctx.uiRoot.querySelector('#touch'); this.area = this.pad?.querySelector('.area') ?? null;
+    this.lesson = new Lesson(ctx, this.el, ICONS); this.rowLeft = 0; this.face = '';
     if (this.area) this._touch(make);
   }
 
@@ -91,29 +116,54 @@ export class CombatHud {
   _touch(make) {
     for (const id of Object.keys(ICONS)) {
       const b = make('button', '', this.area); b.type = 'button'; b.tabIndex = -1; b.dataset.arm = id; b.hidden = true; b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg>`;
-      this.buttons[id] = b; let finger = null; let held = 0;
+      this.buttons[id] = b; let finger = null;
       this._listen(b, 'pointerdown', (e) => {
         e.stopPropagation(); if (e.cancelable) e.preventDefault();
         if (finger !== null) return;
         finger = e.pointerId; try { b.setPointerCapture(finger); } catch { /* it is gone already */ }
-        b.classList.add('on'); held = 0;
-        if (id === 'aim') this.on.aim(); else if (id === 'reload') this.on.reload(); else if (id === 'fire') this.on.fire(true); else held = setTimeout(() => { held = 0; this.on.holster(); }, 450);
+        b.classList.add('on'); if (id !== 'weapon') this.pick(false);
+        if (id === 'aim') this.on.aim(); else if (id === 'reload') this.on.reload(); else if (id === 'fire') this.on.fire(true); else this.pick(!this.rowLeft);
       });
       const up = (e) => {
         e.stopPropagation(); if (e.pointerId !== finger) return;
         finger = null; b.classList.remove('on');
         if (id === 'fire') this.on.fire(false);
-        if (held) { clearTimeout(held); held = 0; if (e.type === 'pointerup') this.on.weapon(); }
       };
       for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) this._listen(b, type, up);
       this._listen(b, 'pointermove', (e) => e.stopPropagation());
     }
+    this.row = make('div', 'arm-row', this.area); this.row.hidden = true;
+    this._listen(this.row, 'pointerdown', (e) => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); const b = e.target.closest('button'); if (b) { this.pick(false); this.on.pick(b.dataset.pick); } });
+    this._listen(this.row, 'pointermove', (e) => e.stopPropagation());
+    // The box with the weapon and its rounds does the same; anywhere else closes the row.
+    this._listen(this.ctx.uiRoot, 'pointerdown', (e) => { if (this.ctx.input.device === 'touch' && e.target.closest?.('#hud .arms .chip')) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); this.pick(!this.rowLeft); } else if (this.rowLeft && !e.target.closest?.('.arm-row, [data-arm=weapon]')) this.pick(false); }, true);
     // The thumb on core's button for a blow: it fires, and by moving it aims.
     let thumb = null;
     this._listen(this.pad, 'pointerdown', (e) => { if (thumb === null && e.target.closest?.('[data-touch=attack]')) thumb = { id: e.pointerId, x: e.clientX, y: e.clientY }; }, true);
     this._listen(this.pad, 'pointermove', (e) => { if (thumb?.id !== e.pointerId) return; this.on.drag(e.clientX - thumb.x, e.clientY - thumb.y, e.timeStamp / 1000); thumb.x = e.clientX; thumb.y = e.clientY; });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) this._listen(this.pad, type, (e) => { if (thumb?.id === e.pointerId) { thumb = null; this.on.lift(); } });
     this._label(); this.offWords = this.ctx.events.on('i18n:change', () => this._label());
+  }
+
+  /** The row of what he has, to pick from; or closed. */
+  pick(open) {
+    const { row } = this; if (!row) return;
+    const b = this.rects.weapon; const { view } = this.ctx.input;
+    if (!open || !b || !view) { this.rowLeft = 0; row.hidden = true; return; }
+    const { list, now } = this.on.row(); row.textContent = '';
+    const { x, y, s, gap } = rowRect(this.rects, this.core, list.length, { w: view.w, h: view.deck > 0 ? view.deck : view.h, inset: view.inset, tall: view.deck > 0 });
+    row.style.cssText = `left:${x}px;top:${y}px;gap:${gap}px`;
+    for (const o of list) {
+      const e = document.createElement('button'); e.type = 'button'; e.tabIndex = -1; e.dataset.pick = o.id; e.className = o.id === now ? 'now' : ''; e.style.cssText = `width:${s}px;height:${s}px`;
+      e.setAttribute('aria-label', this.ctx.t('combat.name.' + o.id)); e.innerHTML = armIcon(o.id); if (Number.isFinite(o.clip)) { const n = document.createElement('small'); n.textContent = String(o.clip + o.reserve); e.append(n); } row.append(e);
+    }
+    row.hidden = false; this.rowLeft = PICKED;
+  }
+
+  /** The weapon button shows what is in his hand. @param {string|null} id */
+  wear(id) {
+    if (!this.area || this.face === (id ?? '')) return;
+    this.face = id ?? ''; const b = this.buttons.weapon; b.classList.toggle('arm', Boolean(id)); b.innerHTML = id ? armIcon(id) : `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.weapon}</svg>`;
   }
 
   _label() { for (const [id, b] of Object.entries(this.buttons)) b.setAttribute('aria-label', this.ctx.t('combat.button.' + id)); }
@@ -125,9 +175,9 @@ export class CombatHud {
     const mask = input.device === 'touch' && view && (context === 'foot' || context === 'vehicle') ? show : 0; const size = config.get('touch.size', 1); const hand = config.get('touch.left', false); const scheme = config.get('touch.scheme');
     if (s.mask === mask && s.set === set && s.context === context && s.view === view?.version && s.offer === input.offerVersion && s.size === size && s.hand === hand && s.scheme === scheme) return;
     s.mask = mask; s.set = set; s.context = context; s.view = view?.version; s.offer = input.offerVersion; s.size = size; s.hand = hand; s.scheme = scheme;
-    const on = Object.keys(BIT).filter((id) => mask & BIT[id]);
+    const on = Object.keys(BIT).filter((id) => mask & BIT[id]); this.pick(false);
     const tall = view?.deck > 0; const left = config.get('touch.left', false) === true;
-    const rects = this.rects = on.length ? armRects(controlRects({ w: view.w, h: tall ? view.deck : view.h, inset: view.inset, tall, context, scheme: config.get('touch.scheme') === 'stick' ? 'stick' : 'buttons', size: SIZES[config.get('touch.size', 1)] || 1, left }), { tall, context, left, w: view.w }) : {};
+    this.core = on.length ? controlRects({ w: view.w, h: tall ? view.deck : view.h, inset: view.inset, tall, context, scheme: config.get('touch.scheme') === 'stick' ? 'stick' : 'buttons', size: SIZES[config.get('touch.size', 1)] || 1, left }) : {}; const rects = this.rects = on.length ? armRects(this.core, { tall, context, left, w: view.w }) : {};
     for (const [id, b] of Object.entries(this.buttons)) {
       const r = on.includes(id) ? rects[id] : null; b.hidden = !r; b.classList.toggle('set', Boolean(set & BIT[id]));
       if (r) b.style.cssText = `left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px;width:${r.w}px;height:${r.h}px`;
@@ -152,10 +202,11 @@ export class CombatHud {
 
   /** @param {number} dt s @param {number} health of the player: little of it stays at the edge of the picture */
   frame(dt, health = 100) {
+    if (this.rowLeft && (this.rowLeft = Math.max(0, this.rowLeft - dt)) === 0) this.pick(false);
     const low = health > 0 && health < 30 ? Math.round((30 - health) * 1.3) / 100 : 0; if (low !== this.low) { this.low = low; this.shown = true; }
     if (this.met > 0 && (this.met -= dt) <= 0) this.sight.classList.remove('met', 'fell');
     if (this.hurt > 0 || this.shown) { this.hurt = Math.max(0, this.hurt - dt * 1.9); this.shown = this.hurt > 0; this.red.style.opacity = Math.max(this.hurt, this.low).toFixed(3); this.from.style.opacity = this.angle === null ? '0' : Math.min(1, this.hurt * 1.6).toFixed(3); }
   }
 
-  dispose() { for (const f of this.off.splice(0)) f(); this.offWords?.(); for (const b of Object.values(this.buttons)) b.remove(); this.el.remove(); document.getElementById('app')?.classList.remove('armed-ride', 'armed-foot'); }
+  dispose() { this.lesson.dispose(); this.row?.remove(); for (const f of this.off.splice(0)) f(); this.offWords?.(); for (const b of Object.values(this.buttons)) b.remove(); this.el.remove(); document.getElementById('app')?.classList.remove('armed-ride', 'armed-foot'); }
 }

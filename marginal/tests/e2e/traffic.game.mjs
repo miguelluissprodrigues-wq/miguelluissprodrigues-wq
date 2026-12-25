@@ -86,6 +86,8 @@ const watch = (game) => game.eval(() => {
   });
   const w = window.__watch = {
     log, quiet: false, seen,
+    /** The browser clears up only between tasks: minutes of steps in one go took it 5 GB. */
+    breathe: () => new Promise((resolve) => { setTimeout(resolve, 0); }),
     step(n = 1) {
       for (let i = 0; i < n; i++) {
         for (const v of vehicles.list) { const u = v.body.linvel(); speed.set(v, [u.x, u.z]); }
@@ -149,7 +151,7 @@ async function lap({ game, shot }, quality, round) {
         window.__watch.step(6);
         out.seconds += 0.1;
         const tick = ++ticks;
-        if (tick % 5 === 0) await g.settle();
+        if (tick % 5 === 0) { await g.settle(); await window.__watch.breathe(); }
         const s = g.cmd['freedrive.state']();
         const d = Math.hypot(s.x - last.x, s.z - last.z);
         out.metres += d;
@@ -266,7 +268,7 @@ for (const quality of TIERS.split(',')) {
           const side = new Map(); let past = 0; let longest = 0; const round = new Set();
           for (let i = 0; i < 1500; i++) {                                          // 150 s
             window.__watch.step(6);
-            if (i % 10 === 0) await g.settle();
+            if (i % 10 === 0) { await g.settle(); await window.__watch.breathe(); }
             for (const a of traffic._sim.agents) {
               if (!a.body) continue;
               const dx = a.body.x - x; const dz = a.body.z - z;
@@ -300,7 +302,7 @@ for (const quality of TIERS.split(',')) {
         let behind = 0; let closest = Infinity;
         for (let i = 0; i < 450; i++) {
           window.__watch.step(6);
-          if (i % 10 === 0) await g.settle();
+          if (i % 10 === 0) { await g.settle(); await window.__watch.breathe(); }
           const q = car.body.translation(); const h = car.forward;
           for (const c of traffic.carsNear(q.x, q.z, 25)) {
             const along = (c.x - q.x) * h.x + (c.z - q.z) * h.z; const across = Math.abs((c.x - q.x) * h.z - (c.z - q.z) * h.x);

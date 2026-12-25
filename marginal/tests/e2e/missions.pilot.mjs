@@ -23,9 +23,16 @@ export function pilot() {
       const m = g.cmd['missions.state'](); if (!m.waiting.includes(id)) throw new Error(`${id} does not wait: ${JSON.stringify(m)}`);
       await self.frames(4); const at = g.cmd['missions.offers']().find((q) => q.id === id); if (!at) throw new Error('no marker of the offer');
       const p = ctx.systems.player.position; if (ctx.systems.player.vehicle) ctx.systems.player.leave();
-      if (Math.hypot(at.x - p.x, at.z - p.z) > 150) await g.teleport(at.x, at.z + 5, 0); await self.until(() => ctx.systems.player.state === 'foot', 5);
+      if (Math.hypot(at.x - p.x, at.z - p.z) > 150) { const c = self.before(at, 22); await g.teleport(c.x, c.z, 0, c.y); } await self.until(() => ctx.systems.player.state === 'foot', 5);
       for (let i = 0; i < 2400 && !g.cmd['missions.state']().current; i++) { const d = self.walk({ x: at.x, z: at.z, r: 1.2 }); if (d < 2.4 && ctx.systems.player.prompt?.key === 'missions.start' && i % 20 === 0) { self.free(); edges.add('interact'); } await self.frames(2); edges.clear(); }
       self.free(); if (!g.cmd['missions.state']().current) throw new Error('nobody gave him the job');
+    },
+    /** A place on the footpath to somewhere, so many metres before it. */
+    before(at, metres) {
+      const { paths } = ctx.world; const p = ctx.systems.player.position; const way = paths.route({ x: p.x, z: p.z }, { x: at.x, z: at.z }); if (!way) return { x: at.x, z: at.z + 5 };
+      const l = paths.routeLine(way); let i = l.length / 2 - 1; let left = metres; let x = l[2 * i]; let z = l[2 * i + 1];
+      while (i > 0 && left > 0) { const dx = l[2 * i - 2] - l[2 * i]; const dz = l[2 * i - 1] - l[2 * i + 1]; const d = Math.hypot(dx, dz); const t = d ? Math.min(left / d, 1) : 1; x = l[2 * i] + dx * t; z = l[2 * i + 1] + dz * t; left -= d; i--; }
+      return { x, z, y: ctx.world.heightAt(x, z) };
     },
     /** On foot, a step towards it. @returns {number} metres left */
     walk(to) {
@@ -45,7 +52,7 @@ export function pilot() {
       const yaw = g.cmd['player.state']().yaw; const push = d < 3 ? 0.5 : 1; axes.moveY = Math.cos(wrap(dir - yaw)) * push; axes.moveX = Math.sin(wrap(dir - yaw)) * push; if (d > 40) held.add('sprint'); else held.delete('sprint');
       return d;
     },
-    /** At the wheel, along the line. */
+    /** At the wheel, along the line. `careful: false`: does not brake for what stands before him, only steers round it. */
     drive(line, goal, r) {
       const v = ctx.systems.player.vehicle; const p = v.body.translation(); const h = ctx.systems.player.heading; const speed = v.state.speed; const n = line ? line.length / 2 : 0; const { physics } = ctx.systems;
       const left = Math.hypot(goal.x - p.x, goal.z - p.z); let tx = goal.x; let tz = goal.z; let vmax = self.top / 3.6;
@@ -80,7 +87,7 @@ export function pilot() {
     },
     /** What the present step wants, until another step, a failure, the end, or the time is up. */
     async go({ seconds }) {
-      const at = () => { const c = g.cmd['missions.state']().current; return c ? `${c.id}.${c.step}.${c.state}` : ''; }; const from = at(); const out = { seconds: 0, words: 0 }; let lastTalk = null;
+      const at = () => { const c = g.cmd['missions.state']().current; return c ? `${c.id}.${c.step}.${c.state}` : ''; }; const from = at(); const out = { seconds: 0, words: 0 }; let lastTalk = null; let waited = 0; let spot = null; let mine = -1;
       const { player } = ctx.systems; stuck = 0; back = 0; press = -9;
       while (out.seconds < seconds && at() === from) {
         if (ctx.time.paused) { self.free(); await self.loading(); continue; }
@@ -93,8 +100,12 @@ export function pilot() {
             const { prompt } = player; if (wants && d < 5 && prompt?.action === 'enterExit' && out.seconds - press > 1.5) { press = out.seconds; self.free(); edges.add('enterExit'); }
             if (prompt?.action === 'interact' && /^missions\.use/.test(prompt.key) && out.seconds - press > 0.7) { press = out.seconds; edges.add('interact'); }
           }
-        } else if (v && self.hands) self.drive(guide, t, t.r || 14); else if (v) self.hire(v, t, t.r || 14, { speed: self.top, lawful: true });
-        g.step(1); edges.clear(); g.step(1); frame += 2; out.seconds += 1 / 30; if (frame % 24 < 2) await g.settle();
+        } else if (v) {
+          // The driver of the traffic waits in a jam for ever, or backs and comes on again; a player would go round. After 90 s within the same 8 m (a queue at a crossing may take one) he takes the wheel himself, for 20 s.
+          if (!spot || Math.hypot(p.x - spot.x, p.z - spot.z) > 8) { spot = { x: p.x, z: p.z }; waited = 0; } else waited += 1 / 30; if (waited > 90 && self.hired) { self.fire(); mine = out.seconds + 20; waited = 0; (out.jams ??= []).push({ x: Math.round(p.x), z: Math.round(p.z), cars: g.cmd['traffic.at'](p.x, p.z, 40), people: (ctx.systems.peds?.list ?? []).filter((q) => Math.hypot(q.x - p.x, q.z - p.z) < 40).map((q) => [q.x.toFixed(1), q.z.toFixed(1), q.state].join(' ')) }); }
+          if (self.hands || out.seconds < mine) { self.careful = false; self.drive(guide, t, t.r || 14); } else self.hire(v, t, t.r || 14, { speed: self.top, lawful: true });
+        }
+        g.step(1); edges.clear(); g.step(1); frame += 2; out.seconds += 1 / 30; if (frame % 24 < 2) { await g.settle(); await new Promise((ok) => { setTimeout(ok, 1); }); }   // time of its own for the browser: a file that is asked for before the pause would never arrive
       }
       edges.clear(); self.free(); self.fire(); const s = g.cmd['missions.state'](); const m = s.notes; const p = player.position; return { ...out, blows: self.log.splice(0), seconds: Math.round(out.seconds), notes: m, at: [Math.round(p.x), Math.round(p.z)], health: player.vehicle ? Math.round(player.vehicle.state.health * 100) / 100 : null };
     },

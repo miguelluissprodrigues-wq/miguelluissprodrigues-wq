@@ -256,7 +256,7 @@ has no knobs in its ladder: it is more pixels and little else, and is left befor
 | 6 | `traffic.parked:1` | 55 % of the parked cars, to 75 % of the distance | L M H U | – | 60 k | 12 | 2 % |
 | 7 | `shadow.far:1` | two cascades to 160 m instead of three to 260 | M H U | – | 30 k | 12 | 3 % |
 | 8 | `combat.blood:1` | no pools and prints under the hurt (as with the setting "reduced"); registered by `combat` | L M H U | – | 2 k | 3 | 0.5 % |
-| 9 | `post.ao:1` | no shade in corners | M H U | 22 | – | 3 | 10 % |
+| 9 | `post.ao:1` | no shade in corners | M H U | 25 | – | 2 | 10 % |
 | 10 | `flora.near:1` | plants are meshes to 56 m (Medium 44, Low 38), then pictures | L M H U | – | 25 k | – | 2 % |
 | 11 | `characters.fine:1` | no weave on cloth and skin; `characters` | H U | 1 | – | – | 0.5 % |
 | 12 | `vehicles.shadow:1` | cars cast to 30 m | M H U | – | 20 k | 8 | 1 % |
@@ -264,28 +264,32 @@ has no knobs in its ladder: it is more pixels and little else, and is left befor
 | 14 | `vehicles.rich:1` | no second sky under the lacquer | H U | 1 | – | – | 0.5 % |
 | 15 | `vehicles.light:1` | the light of head lamps on the road to 55 % of the distance; `player` | L M H U | 1 | 1.5 k | – | 1 % |
 | 16 | `streets.reach:1` | street furniture to 70 % of the distance; `streets` | M H U | – | 12 k | 3 | 1.5 % |
-| 17 | `flora.grass:1` | no blades of grass; `flora` | M H U | – | 25 k | 2 | 1.5 % |
-| 18 | `shadow.size:1` | cascades of 768² texels | M H U | – | – | – | 1 % |
-| 19 | `vehicles.cube:1` | the paint mirrors the made-up street, not the real one | H U | – | 60 k | 15 | 3 % |
-| 20 | `vehicles.hero:1` | your car is the `near` model | H U | – | 27 k | – | 1.5 % |
-| 21 | `characters.near:1` | people in full detail: 60 % of the distance and number; `characters` | M H U | – | 45 k | 10 | 2 % |
-| 22 | `traffic.cars:1` | 65 % of the driving cars | L M H U | – | 40 k | 8 | 1 % |
-| 23 | `police.units:1` | fewer units and officers; script counted in calls; `police` | L M H U | – | 15 k | 8 | 0.5 % |
-| 24 | `peds.people:1` | fewer people on the pavements; `peds` | L M H U | – | 20 k | 6 | 1 % |
-| 25 | `world.far:1` | tiles (houses, trees and streets of the outer ring) come from 75 % of the distance; those that stand stay | L M H U | – | 40 k | 6 | 1 % |
-| 26 | `world.near:1` | LOD0 comes from 72 % of the distance, never less than 200 m; what stands stays | M H U | – | 25 k | 4 | 1 % |
-| 27 | `post.bloom:1` | no glow round lights | M H U | 5 | – | 8 | 2 % |
-| 28 | `shadow.soft:2` | one comparison everywhere | M H U | 3 | – | – | 2 % |
-| 29 | `sky.detail:2` | the second one, too | M H U | 1 | – | – | 0.5 % |
-| 30 | `world.far:2` | … from 55 %, never less than 350 m: less work far away on a slow processor | L M H U | – | 30 k | 5 | 1 % |
-| 31 | `streets.reach:2` | … to 45 % | M H U | – | 8 k | 3 | 1 % |
-| 32 | `traffic.parked:2` | 30 %, to 60 % | L M H U | – | 30 k | 8 | 1 % |
-| 33 | `peds.people:2` | … fewer still | L M H U | – | 15 k | 4 | 1 % |
-| 34 | `characters.near:2` | … 36 % | M H U | – | 20 k | 5 | 1 % |
-| 35 | `vehicles.near:2` | … to 8 m | M H U | – | 11 k | 1 | 1 % |
-| 36 | `shadow.far:2` | two to 90 m | M H U | – | 10 k | 4 | 1 % |
-| 37 | `world.near:2` | … to 50 % | M H U | – | 70 k | 4 | 2 % |
-| 38 | `post.smaa:1` | edges are not smoothed | M H U | 11 | – | 3 | 5 % |
+| 17 | `landmarks.detail:1` | full models of landmarks to 110 m; `landmarks` | L M H U | – | 9 k | – | 0.6 % |
+| 18 | `flora.grass:1` | no blades of grass; `flora` | M H U | – | 25 k | 2 | 1.5 % |
+| 19 | `shadow.size:1` | cascades of 768² texels | M H U | – | – | – | 1 % |
+| 20 | `vehicles.cube:1` | the paint mirrors the made-up street, not the real one | H U | – | 60 k | 15 | 3 % |
+| 21 | `vehicles.hero:1` | your car is the `near` model | H U | – | 27 k | – | 1.5 % |
+| 22 | `characters.near:1` | people in full detail: 60 % of the distance and number; `characters` | M H U | – | 45 k | 10 | 2 % |
+| 23 | `traffic.cars:1` | 65 % of the driving cars | L M H U | – | 40 k | 8 | 1 % |
+| 24 | `police.units:1` | fewer units and officers; script counted in calls; `police` | L M H U | – | 15 k | 8 | 0.5 % |
+| 25 | `peds.people:1` | fewer people on the pavements; `peds` | L M H U | – | 20 k | 6 | 1 % |
+| 26 | `activities.cast:1` | happenings with three people and a vehicle at most; `activities` | L M H U | – | 8 k | 3 | 0.4 % |
+| 27 | `world.far:1` | tiles (houses, trees and streets of the outer ring) come from 75 % of the distance; those that stand stay | L M H U | – | 40 k | 6 | 1 % |
+| 28 | `world.near:1` | LOD0 comes from 72 % of the distance, never less than 200 m; what stands stays | M H U | – | 25 k | 4 | 1 % |
+| 29 | `post.bloom:1` | no glow round lights | M H U | 2 | – | 2 | 1 % |
+| 30 | `shadow.soft:2` | one comparison everywhere | M H U | 3 | – | – | 2 % |
+| 31 | `sky.detail:2` | the second one, too | M H U | 1 | – | – | 0.5 % |
+| 32 | `world.far:2` | … from 55 %, never less than 350 m: less work far away on a slow processor | L M H U | – | 30 k | 5 | 1 % |
+| 33 | `streets.reach:2` | … to 45 % | M H U | – | 8 k | 3 | 1 % |
+| 34 | `landmarks.detail:2` | … to 45 m | L M H U | – | 7 k | – | 0.5 % |
+| 35 | `traffic.parked:2` | 30 %, to 60 % | L M H U | – | 30 k | 8 | 1 % |
+| 36 | `peds.people:2` | … fewer still | L M H U | – | 15 k | 4 | 1 % |
+| 37 | `activities.cast:2` | … none at all | L M H U | – | 12 k | 4 | 0.4 % |
+| 38 | `characters.near:2` | … 36 % | M H U | – | 20 k | 5 | 1 % |
+| 39 | `vehicles.near:2` | … to 8 m | M H U | – | 11 k | 1 | 1 % |
+| 40 | `shadow.far:2` | two to 90 m | M H U | – | 10 k | 4 | 1 % |
+| 41 | `world.near:2` | … to 50 % | M H U | – | 70 k | 4 | 2 % |
+| 42 | `post.smaa:1` | edges are not smoothed | M H U | 11 (M 4) | – | 2 (M 0) | 5 % |
 | | `scale:0.85`, `scale:0.80` … | 28 %, 36 % of the pixels | all | | | | 8 %, 9 % |
 
 Tiers: those where the step is one (L M H U; those of Ultra are open to the player only). Reads count where the step acts, on High; triangles and calls are those of a busy view. **`share` is the part of the time of a frame on High
@@ -301,7 +305,7 @@ that the step is estimated to save. Nobody has measured it**: there is no GPU he
   In the quick start scale and knobs go first, down to those 55 %, and two more windows must confirm it, about 4 s after Play: the first seconds are uploads. Later four windows. Knobs shed on the way stay shed; the scale is full again.
 - **Changes of tier in play** never stop the game. *Medium ↔ High ↔ Ultra* are **light** (`config.applyQuality(tier, { light: true })`): pixels, passes, shadows, clouds, cars, people and
   sounds change; the world stays as it was built (`config.built`) and `terrain`, `buildings`, `streets`, `flora`, `landmarks` and `ocean` are not told (they do not get `quality:change`: the list is `BUILDERS` in `config.js`, and a unit test fails when a system under
-  `src/world` that listens is not on it). `config.quality` is the new tier at once; the others are told **one system a frame** (`game.takeTurn`, before the frame is drawn), about a dozen frames, and `post.ao` and `post.smaa` rest until the end, because the first frame that draws them makes three programs. Measured at 4×: the longest
+  `src/world` that listens is not on it). `config.quality` is the new tier at once; the others are told **one system a frame** (`game.takeTurn`, before the frame is drawn), about a dozen frames. No pass rests meanwhile: `post` makes the programs of all tiers above Low while the game loads. Measured at 4×: the longest
   frame of the change has 117 ms of script where it had 247 to 376. A handler of `quality:change` must therefore not count on another system having heard it, too. `config.knobs` is then a mixture (`lightKnobs`):
   light counts and terrain steps are those of `built`, rings and shadows reach no farther than either tier, and `keep0`, `keep1` say to where tiles that stand may stay. Given up until the next start: the
   plainer shaders of façades and ground, which only a rebuild brings. *Across Low* every system is made anew, 5 to 20 s on a slow phone. The pacer only **wishes** for it (`pacer.wish`, a row with `later` in its log), once, and goes on with the steps of its tier. The wish is stored for the next start and
@@ -379,6 +383,7 @@ Named in the systems' documents but **not** wired, since they are fixed when the
   pad), `confirm` Enter, `back`.
 - While the pointer is free and has not been refused, the first canvas click only takes the
   pointer: it is not an `attack`.
+- At the wheel: `attack` (left button, B), `aim` (right button; no button of a pad is left for it) and `weaponNext` (X, D-pad right) for `combat`. A button held through the door counts for nothing until it is pressed anew.
 - Touch button corner (wide layout): `--touch-pause-right` and `--touch-map-right` on `#ui` move the pause and map buttons when `ui` places its tile map there;
   the other buttons of the row follow pause. Default: map 24 px from the edge or the notch, pause 64 px further in, or in its place while there is no map button.
 
@@ -390,7 +395,7 @@ Named in the systems' documents but **not** wired, since they are fixed when the
   `--safe-top`, `-right`, `-bottom`, `-left`, which are `env(safe-area-inset-*)`: use these variables, tests and hosts set them. `#game` and `#ui` end above the deck.
   `#ui` is a size container: `cqw` and `cqh`, never `vw` or `vh`.
 - `#deck` is the ground, `#touch` (inside `#ui`, reaching down over the deck) holds the controls: elements `[data-touch=<id>]` with the ids `throttle brake handbrake
-  steerL steerR slider horn cameraNext interact enterExit pause map jump attack`. `controlRects(o)` in `layout.js` is the one place that says where they are, the waiting
+  steerL steerR slider horn cameraNext interact enterExit pause map jump attack crouch`. `controlRects(o)` in `layout.js` is the one place that says where they are, the waiting
   stick on foot in the deck (`stick`) included; pure and tested for every size, scheme and hand on 16 screen shapes.
 - **Steering** (`STEER`). `easeSteer`: a button runs the wheel to full lock in 0.25 s up to 2 m/s, and 0.013 s longer for each m/s beyond; back to the centre in 0.6
   of that. `steerCurve`: exponent 1 when parking to 1.5 at 25 m/s; from 12 to 35 m/s full lock falls to 80 %. The vehicle's own lock by speed comes after that.
@@ -398,8 +403,10 @@ Named in the systems' documents but **not** wired, since they are fixed when the
   brake all in 0.1 s; as reverse 45 % at once and all after 1.6 s, for parking.
 - A thumb slides from one steer button or pedal to the next; one that lands beside a driving control takes the nearest (26 px in the wide layout, anywhere below the
   small buttons in the deck); the handbrake only when it is hit. Any other touch is look. On foot a floating stick comes under a thumb in
-  the left 45 % of the width; with `touch.left` in the right 45 %, and jump and attack are on the left. Leaving the context, a rotation, or a
+  the left 45 % of the width; with `touch.left` in the right 45 %, and jump, attack and crouch are on the left. Leaving the context, a rotation, or a
   change of size drops all fingers.
+- `crouch` is a switch: one tap holds `Touch:crouch`, the next lets go, and so does a jump. It is there while `setPrompt('crouch', true, look)` says so (`player`: on foot, on the ground, in control), outlasts the finger, the map and the menu, and ends with another device or when the
+  prompt goes. Wide: beside `attack`; tall: in the row of small buttons. `look.on` shows it as switched on, `look.icon` `'stand'` as what the next tap does.
 - Wide layout: 55 % opacity after 3 s without a finger. Tall: the hint about the wider view, once, at the bottom of the view above the deck, the first time
   there is a deck: from the start or after turning the phone.
 - Narrowest supported view: 360 px upright.
@@ -455,7 +462,7 @@ cache. A tile file that fails three times is recorded as an error and delivered 
   repository root, except that `terrain/…`, `tiles/…` and `far/…` (as the data manifest writes
   them) resolve against the data root, so
   `ctx.assets.bitmap(ctx.world.manifest.terrain.overview.file)` works. `dataRoot` reads it.
-- `storage.available`, `get(key)`, `set(key, value) → persisted?`, `remove(key)`. Values are JSON;
+- `storage.available`, `get(key)`, `has(key)` (something is there, also when `get` cannot read it and says undefined), `set(key, value) → persisted?`, `remove(key)`. Values are JSON;
   the `marginal.` prefix is optional. `watch(fn) → off`: `fn(full key, value, persisted?)` after every `set`, whoever called it; the value is the caller's object, not a copy.
   `gameplay/save.js` follows the saves with it, to copy them to the player's store on the hosting page (`docs/systems/save.md`).
 - `i18n.register(id, { en, pt })` (nested objects become dotted keys), `t(key, vars)`,
@@ -499,6 +506,19 @@ new ShaderMaterial({
 - `lights.sun`, `lights.hemi`, `lights.pool`; `lights.request({ kind: 'spot' | 'point', priority })
   → { lit, set({ position, direction, color, intensity, distance, angle }), release() }`. Vectors and
   colours are copied. Intensity in candela, `angle` = half cone.
+- **What all programs share** is in one uniform block, sent once for each camera of a frame (`src/core/gfx/frameblock.js`, `gfx.block`): the matrices of the camera, fog, haze and cloud shade, exposure, the
+  sun, the hemisphere light, the lamps of the pool and the cascades, and of `uniforms` all that is no texture. **You need not do anything**: declare and use the names as uniforms, as before. `shareFrame` takes the
+  declarations out of every source (GLSL 3.00) before WebGL sees it, and three, which finds no uniform of that name, sets none. So **a name of `FIELDS` means the same in every shader**: `uTime`, `uNight`, `fogColor`, `viewMatrix`, `sunLights` … are the values of the
+  frame, whatever a material has under that name; call a value of your own differently. A new value that every program needs goes into `FIELDS` and `_fill`. The values are read when a camera is used (`block.use`), the last time before the scene is drawn: one written later counts in the next frame.
+  Arrays that only your materials have are still sent for every material (three keeps no copy of arrays): keep them few, or put them into a texture.
+- `still(root) → wake()`: nothing below this object moves; the matrix walk of every frame stops there. What is added below later, at any depth, is seen by itself in the next frame; after moving something below by hand call `wake()`. The scene and what lies
+  directly in it work out their matrices only when moved: before, all matrices of all objects were multiplied anew in every frame. Set `matrixAutoUpdate = false` on what never moves, too.
+- **Casters** need no depth material: plain, instanced, skinned and batched ones each get a shared one (`casters.js`). An object with an `onBeforeShadow` of its own calls `super`'s, or sets `customDepthMaterial` itself; else three looks its program up anew in every frame. The same holds
+  for one material on objects of two kinds (a mesh and a batch): make two. `node tests/perf/gfx.frame.mjs` names what is looked up; the number must be 0.
+- **Behind the loading screen** (`compile`): the programs of everything in the scene, hidden or not, and of its casters are compiled at once, in the driver's own time, then everything is drawn once into 16 × 16 pixels, because a program is
+  finished, and a buffer or picture sent, only by a draw (not in tests). So put into the scene in `init` what the first minutes may show, if only hidden.
+- **What comes later** (`newcomers.js`, not in tests): a mesh that is added with a material nobody has drawn is looked at once. If it needs a new program, that is made in the driver's own time, and the mesh, whose `layers` are empty until then, appears when it is ready, usually after a few
+  frames. A material of a known kind costs no wait. Not caught: a mesh whose geometry or material is set only after it was added; its first draw makes the program in the middle of the frame.
 - `setRenderPipeline(fn | null)`, `sceneRT` (null on Low; a new object after a change of samples:
   re-read it on `gfx:resize` and `quality:change`), `renderScene()`.
 - `requestSceneRender({ camera, target, label, face, before, after })` — from `preRender`, every

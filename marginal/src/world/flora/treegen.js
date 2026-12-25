@@ -13,7 +13,8 @@
  *     in that, 0…1. Wood has turn 1.
  * On wood aCell also carries the layer of the bark textures: atlas cell + 32 · layer.
  */
-import { hash32, mulberry32 } from '../../core/hash.js';
+import { mulberry32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { CELL } from './atlas.js';
 import { BARKS, BARK_TILE } from './bark.js';
 

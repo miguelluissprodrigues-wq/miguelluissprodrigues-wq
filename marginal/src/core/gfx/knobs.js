@@ -9,9 +9,9 @@
  */
 export const ORDER = [
   'shadow.soft:1', 'sky.detail:1', 'flora.taps:1', 'vehicles.near:1', 'traffic.bodies:1', 'traffic.parked:1', 'shadow.far:1', 'combat.blood:1', 'post.ao:1', 'flora.near:1',
-  'characters.fine:1', 'vehicles.shadow:1', 'flora.fine:1', 'vehicles.rich:1', 'vehicles.light:1', 'streets.reach:1', 'flora.grass:1', 'shadow.size:1', 'vehicles.cube:1', 'vehicles.hero:1',
-  'characters.near:1', 'traffic.cars:1', 'police.units:1', 'peds.people:1', 'world.far:1', 'world.near:1', 'post.bloom:1', 'shadow.soft:2', 'sky.detail:2', 'world.far:2', 'streets.reach:2',
-  'traffic.parked:2', 'peds.people:2', 'characters.near:2', 'vehicles.near:2', 'shadow.far:2', 'world.near:2', 'post.smaa:1',
+  'characters.fine:1', 'vehicles.shadow:1', 'flora.fine:1', 'vehicles.rich:1', 'vehicles.light:1', 'streets.reach:1', 'landmarks.detail:1', 'flora.grass:1', 'shadow.size:1', 'vehicles.cube:1', 'vehicles.hero:1',
+  'characters.near:1', 'traffic.cars:1', 'police.units:1', 'peds.people:1', 'activities.cast:1', 'world.far:1', 'world.near:1', 'post.bloom:1', 'shadow.soft:2', 'sky.detail:2', 'world.far:2', 'streets.reach:2', 'landmarks.detail:2',
+  'traffic.parked:2', 'peds.people:2', 'activities.cast:2', 'characters.near:2', 'vehicles.near:2', 'shadow.far:2', 'world.near:2', 'post.smaa:1',
 ];
 
 /** Setting of a knob that the player has set by hand. */

@@ -165,6 +165,7 @@ async function start(ctx, { params, local, harness, app }) {
   gfx.attachWorld(ctx.world);
 
   // --- where to start
+  game.roaming = !harness && params.get('roam') === '1';
   const save = harness ? null : startSave(await hostData(), game);
   game.start = (harness && parsePlace(ctx, params.get('at'))) || (save && game.savedStart(save)) || defaultStart(ctx);
   const stream = new TileStream({
@@ -320,7 +321,7 @@ function hostData() {
 
 function startSave(data, game) {
   const hot = window.claude && window.claude.hot;
-  if (hot && hot.snapshot) hot.snapshot(() => game.buildSave());
+  if (hot && hot.snapshot) hot.snapshot(() => (game.roaming ? game.loadSave() : game.buildSave()));
   return data && data.v && data.systems ? data : game.loadSave();
 }
 

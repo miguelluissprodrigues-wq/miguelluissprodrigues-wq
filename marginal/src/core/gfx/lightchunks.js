@@ -8,6 +8,7 @@
  * - Lights that do not reach a pixel cost nothing there, and lamps of the pool that are out cost one comparison.
  * - The environment map lights matt surfaces with `IBL_DIFFUSE` of its strength (the hemisphere light gives the rest) and is
  *   mirrored at full strength; matt surfaces mirror what lights them already, without a read of their own.
+ * - The factors of the mirror image come from a formula instead of a table on Medium (`uGfxPlain`, of the frame: `frameblock.js`).
  * - `gfx_surround`: the hook for what the surroundings do to the light of the sky (`SURROUND` below).
  */
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, ShaderChunk } from 'three';
@@ -94,11 +95,13 @@ const SUN_SHADOW = `
         vec2 out2 = abs( at.xy - 0.5 ) * 2.0;
         float share = 1.0 - smoothstep( 0.9, 1.0 - 8.0 / sunLightShadow.shadowMapSize.x, max( out2.x, out2.y ) );
         if ( share <= 0.0 ) continue;
+        // Where two are read both are read once, unless both have the filter: the border costs no more than what lies before it.
+        bool soft = float( i ) < sunLightShadow.shadowRadius && ( share >= 1.0 || rest < 1.0 || float( i + 1 ) < sunLightShadow.shadowRadius );
         if ( rest < 1.0 ) share = 1.0;                 // the second one read is the last
         share *= rest;
         at.z = clamp( at.z, 0.0, 1.0 );
         #if defined( SHADOWMAP_TYPE_PCF )
-          lit += share * ( float( i ) < sunLightShadow.shadowRadius
+          lit += share * ( soft
             ? gfxSoftShadow( shadowMap, sunLightShadow.shadowMapSize, cascade.xy, at )
             : texture( shadowMap, vec3( ( at.x + cascade.x ) * cascade.y, at.yz ) ) );
         #else
@@ -156,6 +159,22 @@ function cut(name, from, until, to) {
   ShaderChunk[name] = text.slice(0, a) + to + text.slice(b + until.length);
 }
 
+/**
+ * Medium takes the split-sum factors of the mirror image from a formula instead of three's table: one read less. Two polynomials fitted to
+ * the table; on a surface that is no metal the mirror image is off by 0.006 of what it shows on average, 0.023 at most (roughness over 0.2).
+ */
+const TABLE = `uniform sampler2D dfgLUT;
+uniform float uGfxPlain;
+vec2 gfxDfg( float r, float t ) {
+  if ( uGfxPlain < 0.5 ) return textureLod( dfgLUT, vec2( r, t ), 0.0 ).rg;
+  float a = 0.073 + t * ( 2.217 + t * ( - 1.029 - 0.29 * t ) ) + r * ( 1.798 + t * ( - 3.857 + 2.402 * t ) + r * ( - 1.236 - 0.04 * t + 0.3 * r ) );
+  float s = 1.0 - t;
+  float s3 = s * s * s;
+  vec3 q = vec3( 1.0, r, r * r );
+  float b = s3 * ( dot( q, vec3( 0.21, 0.085, - 0.32 ) ) + s3 * ( dot( q, vec3( 1.557, - 4.49, 3.076 ) ) + s3 * s3 * dot( q, vec3( - 0.872, 2.412, - 1.576 ) ) ) );
+  return clamp( vec2( a, b ), 0.0, 1.0 );
+}`;
+
 const SHADED = 'defined( USE_SHADOWMAP ) && NUM_SUN_LIGHT_SHADOWS > 0';
 
 /** Once, before the first material is compiled. */
@@ -209,6 +228,11 @@ export function patchLightChunks() {
     #endif
     iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );`);
   ShaderChunk.lights_fragment_maps += APPLY_SURROUND;
+
+  const physical = 'lights_physical_pars_fragment';
+  swap(physical, 'uniform sampler2D dfgLUT;', TABLE);
+  swap(physical, 'texture2D( dfgLUT, vec2( roughness, dotNV ) ).rg', 'gfxDfg( roughness, dotNV )');
+  swap(begin, 'texture2D( dfgLUT, vec2( material.roughness, dotNVms ) ).rg', 'gfxDfg( material.roughness, dotNVms )');
 
   swap('envmap_physical_pars_fragment', 'return PI * envMapColor.rgb * envMapIntensity;', `return PI * ${IBL_DIFFUSE} * envMapColor.rgb * envMapIntensity;`);
 }

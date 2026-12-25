@@ -32,7 +32,7 @@ export class Unit {
     this.aim = { x: 0, z: 0 }; this.why = { want: 0, side: 0, at: 0, off: 0 };
     this.to = null; this.since = 9; this.pit = 0; this.age = 0; this.how = '';
     this.still = 0; this.out = [];
-    this.lamps = null; this.flip = -1; this.arrived = false; this.goal = null;      // all there is from the start: one shape for the compiler
+    this.lamps = null; this.flip = -1; this.arrived = false; this.goal = null; this.pass = 0; this.passAt = -9;      // all there is from the start: one shape for the compiler
     vehicle.police = this;
     for (let i = 1; i < Math.min(this.def.crew, vehicle.seats.length); i++) vehicle.setOccupant(i, 'dummy');
     this.read();
@@ -241,8 +241,15 @@ export class Unit {
     const fx = Math.sin(him.heading); const fz = -Math.cos(him.heading); const along = (this.x - him.x) * fx + (this.z - him.z) * fz;
     if (him.speed > 3 && this.open && this.d < DIRECT && this.place !== 'tail') {      // he runs: past him, and stop before him
       if (along > 7) { this.stop(); return; }
-      const side = -(this.x - him.x) * fz + (this.z - him.z) * fx; const k = (side < 0 ? -1 : 1) * 3.6;
-      this._go(him.x + fx * 15 - fz * k, him.z + fz * 15 + fx * k, Math.min(13, him.speed + 5), null);
+      const side = -(this.x - him.x) * fz + (this.z - him.z) * fx;
+      // On his own side of him, unless a post or a wall stands there.
+      if (this.age - this.passAt > 0.25 || this.age < this.passAt) {
+        this.passAt = this.age; const own = side < 0 ? -1 : 1; this.pass = 0;
+        for (let i = 0; i < 3 && !this.pass; i++) { const w = i === 0 ? 3.6 * own : i === 1 ? 2.3 * own : -3.6 * own; if (this.sys.room(this, him.x + fx * 15 - fz * w, him.z + fz * 15 + fx * w)) this.pass = w; }
+        if (!this.pass) this.pass = 2.3 * own;
+      }
+      const k = this.pass;
+      this._go(him.x + fx * 15 - fz * k, him.z + fz * 15 + fx * k, Math.min(17, him.speed + 5 + clamp((this.d - 12) * 0.45, 0, 6)), null);
       return;
     }
     if (this.d < 12 || (this.d < 20 && this.open && him.speed < 2)) { this.stop(); return; }

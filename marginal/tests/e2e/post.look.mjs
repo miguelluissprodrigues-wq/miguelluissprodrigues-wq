@@ -66,7 +66,7 @@ await run({ task: 'post.look', sys: 'physics,debugworld,post', quality, viewport
   await look(SET + '-on', SET === 'bird' ? BIRD : STREET);
   const s = await game.stats();
   console.log(JSON.stringify({ calls: s.calls, triangles: s.triangles, gpuMB: s.gpuMB, ms: s.ms.post }));
-  assert.ok(s.calls.post <= 25);
+  assert.ok(s.calls.post <= 9);
   await game.cmd('post.toggle', 'all', false);
   await look(SET + '-core');
   await game.cmd('post.toggle', 'all', true);

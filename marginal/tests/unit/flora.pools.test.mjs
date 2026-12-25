@@ -7,21 +7,21 @@ import { StreamPool, impostorGeometry, quadGeometry } from '../../src/world/flor
 test('a pool that has not been drawn draws one instance of size 0, then nothing until it has some', () => {
   const p = new StreamPool('t', quadGeometry(), new MeshBasicMaterial(), 4);
   const block = { a: new Float32Array(4).fill(2), b: new Float32Array(4) };
-  assert.deepEqual([p.mesh.visible, p.geometry.instanceCount, p.a[3]], [true, 1, 0]);
+  assert.deepEqual([p.mesh.visible, p.geometry.instanceCount, p.data[3]], [true, 1, 0]);
   p.begin();
   p.end();
-  assert.deepEqual([p.mesh.visible, p.geometry.instanceCount, p.a[3]], [true, 1, 0]);
+  assert.deepEqual([p.mesh.visible, p.geometry.instanceCount, p.data[3]], [true, 1, 0]);
   p.mesh.onAfterRender();
   p.end();
   assert.deepEqual([p.mesh.visible, p.geometry.instanceCount], [false, 0]);
   p.begin();
   assert.ok(p.push(block, 0));
   p.end();
-  assert.deepEqual([p.mesh.visible, p.geometry.instanceCount, p.a[3]], [true, 1, 2]);
+  assert.deepEqual([p.mesh.visible, p.geometry.instanceCount, p.data[3]], [true, 1, 2]);
   p.begin();
   p.end();
   p.warm();
-  assert.deepEqual([p.mesh.visible, p.geometry.instanceCount, p.a[3]], [true, 1, 0]);
+  assert.deepEqual([p.mesh.visible, p.geometry.instanceCount, p.data[3]], [true, 1, 0]);
 });
 
 test('what only throws shadows is never drawn in the main pass, not even to get it ready', () => {

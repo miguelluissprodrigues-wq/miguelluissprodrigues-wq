@@ -31,6 +31,8 @@ const ICONS = {
   enterExit: '<path d="M4 3h10v4h-2V5H6v14h6v-2h2v4H4zm12 5l4 4-4 4v-3H9v-2h7z"/>',
   interact: '<path d="M10 3h4v10h-4zm0 13h4v4h-4z"/>',
   jump: '<path d="M12 3l6 7h-4v5h-4v-5H6zM5 18h14v2.5H5z"/>',
+  crouch: '<path d="M8 5.7a2.3 2.3 0 110 4.6 2.3 2.3 0 010-4.6zM5.6 11.1h4.6l.6 3.4h4.4V21h-2.4v-4.1H8.9L6.4 21H3.6l2.6-4.6zM18.8 12.6l-3.4-4.6h2.2V2.6H20V8h2.2z"/>',
+  stand: '<path d="M10 2.2a2.3 2.3 0 110 4.6 2.3 2.3 0 010-4.6zM7.6 7.6h4.8l1.4 6-1.9.5-.4-1.6V21H9.4v-5h-.8v5H6.5v-8.5l-.4 1.6-1.9-.5zM18 5l3.4 4.6h-2.2V19h-2.4V9.6h-2.2z"/>',
   attack: '<path d="M4 9h11a4 4 0 014 4v2a4 4 0 01-4 4H9a5 5 0 01-5-5z"/>',
   pause: '<path d="M6 4h4v16H6zm8 0h4v16h-4z"/>',
   map: '<path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zm6 0v12l6 2V7z"/>',
@@ -39,7 +41,7 @@ const ICONS = {
   car: '<path d="M5.6 6.2A2 2 0 017.5 5h9a2 2 0 011.9 1.2L20 10.4a2 2 0 011 1.7V18h-3v-2H6v2H3v-5.9a2 2 0 011-1.7zM7.4 7.4L6.2 10h11.6l-1.2-2.6zM6.6 11.8a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zm10.8 0a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6z"/>',
 };
 
-/** id, contexts, `prompt`: contexts in which it is shown only while prompted; `slide`: group a thumb may slide within. */
+/** id, contexts, `prompt`: contexts in which it is shown only while prompted; `slide`: group a thumb may slide within; `keeps`: one tap switches it on, the next one off. */
 const BUTTONS = [
   { id: 'throttle', in: ['vehicle'], slide: 'pedals' },
   { id: 'brake', in: ['vehicle'], slide: 'pedals' },
@@ -49,6 +51,7 @@ const BUTTONS = [
   { id: 'horn', in: ['vehicle'] },
   { id: 'jump', in: ['foot'] },
   { id: 'attack', in: ['foot'] },
+  { id: 'crouch', in: ['foot'], prompt: ['foot'], keeps: true },
   { id: 'cameraNext', in: ['vehicle'] },
   { id: 'interact', in: ['foot', 'vehicle'], prompt: ['foot', 'vehicle'] },
   { id: 'enterExit', in: ['foot', 'vehicle'], prompt: ['foot'] },
@@ -65,7 +68,8 @@ const CSS = `
   -webkit-appearance:none;appearance:none;outline:none;transition:transform .07s ease-out,background-color .07s,opacity .4s}
 #touch button[hidden],#touch .slider[hidden]{display:none}
 #touch button.on{background:#F3EBD2;border-color:#F3EBD2;transform:scale(1.07)}
-#touch button.on svg{fill:#1F4E8C}
+#touch button.on svg,#touch button.set svg{fill:#1F4E8C}
+#touch button.set,#app[data-layout=tall] #touch button.set{background:#F3EBD2;border-color:#F3EBD2}
 #touch svg{width:min(52%,44px);height:min(52%,44px);fill:#fff;pointer-events:none}
 #touch [data-touch=throttle]{background:rgba(43,166,160,.55)}
 #touch [data-touch=brake]{background:rgba(196,104,63,.55)}
@@ -134,6 +138,7 @@ export class Touch {
     this._changed = 0;                          // counts changes of settings
     this._scheme = 'buttons';
     this._left = false;                         // setting `touch.left`
+    this._low = false;                          // he has been told to crouch, until the next tap: the right thumb is needed for looking and firing
 
     this.el = el('div');
     this.el.id = 'touch';
@@ -186,6 +191,7 @@ export class Touch {
       this.el.style.display = visible ? 'block' : 'none';
       if (!visible) this.releaseAll();
     }
+    if (this._low) this._stayLow(input, visible);
     if (!visible) return;
     this._arrange(context);
     for (const b of this._buttons) {
@@ -237,6 +243,19 @@ export class Touch {
       this._hint -= rdt || 0;
       if (this._hint <= 0 || !this._tall) this._hintBox.style.display = 'none';
     }
+  }
+
+  /** Crouching outlasts the finger and a look at the map or the menu, but not another device, nor a place where it means nothing. */
+  _stayLow(input, visible) {
+    if (input.device !== 'touch' || (visible && !input.prompted('crouch'))) { this._crouch(false); return; }
+    if (!visible) return;
+    if (input.isBlocked('Touch:crouch')) input.release('Touch:crouch');
+    input.press('Touch:crouch');
+  }
+
+  _crouch(on) {
+    this._low = on;
+    if (on) this.input.press('Touch:crouch'); else this.input.release('Touch:crouch');
   }
 
   releaseAll() {
@@ -390,6 +409,12 @@ export class Touch {
       b.label = label;
       b.el.setAttribute('aria-label', this.t(label));
     }
+    const on = Boolean(look && look.on);
+    if (b.def.keeps && b.on !== on) {
+      b.on = on;
+      b.el.classList.toggle('set', on);
+      b.el.setAttribute('aria-pressed', String(on));
+    }
     const icon = (look && ICONS[look.icon] && look.icon) || b.def.id;
     if (b.icon === icon) return;
     b.icon = icon;
@@ -446,13 +471,15 @@ export class Touch {
     p.el = this._byId.get(id).el;
     p.group = this._byId.get(id).def.slide;
     p.el.classList.add('on');
+    if (this._byId.get(id).def.keeps) { this._crouch(!this._low); return; }
+    if (id === 'jump' && this._low) this._crouch(false);          // up with him
     this.input.press(p.code);
   }
 
   _lift(p) {
     for (const o of this._pointers.values()) if (o !== p && o.kind === 'button' && o.id === p.id) return;
     p.el.classList.remove('on');
-    this.input.release(p.code);
+    if (!this._byId.get(p.id).def.keeps) this.input.release(p.code);
   }
 
   _move(e) {

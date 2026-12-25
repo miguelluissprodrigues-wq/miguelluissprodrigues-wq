@@ -3,10 +3,10 @@
  * and a cloud of points for the streets beyond the streamed ring.
  */
 import {
-  BufferAttribute, BufferGeometry, DataTexture, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NearestFilter, Points,
+  BufferAttribute, BufferGeometry, DataTexture, DynamicDrawUsage, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Mesh, NearestFilter, Points,
   RedFormat, Sphere, Vector3,
 } from 'three';
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { SlotAllocator } from '../flora/slots.js';
 import { lampTint } from './lamps.js';
 import { frustum, planes } from './props.js';
@@ -33,7 +33,9 @@ export class Glow {
       const g = new InstancedBufferGeometry();
       g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
       g.setIndex([0, 1, 2, 0, 2, 3]);
-      for (const n of ['iLamp', 'iMore']) g.setAttribute(n, new InstancedBufferAttribute(new Float32Array(4 * capacity), 4).setUsage(DynamicDrawUsage));
+      const both = new InstancedInterleavedBuffer(new Float32Array(8 * capacity), 8).setUsage(DynamicDrawUsage);
+      g.setAttribute('iLamp', new InterleavedBufferAttribute(both, 4, 0));
+      g.setAttribute('iMore', new InterleavedBufferAttribute(both, 4, 4));
       g.instanceCount = 0;
       g.boundingSphere = WIDE;
       const m = new Mesh(g, material);
@@ -78,9 +80,15 @@ export class Glow {
       return;
     }
     const e = camera.matrixWorld.elements;
-    const now = [e[12], e[13], e[14], e[8], e[9], e[10], camera.fov, camera.aspect];
-    if (!this.dirty && !now.some((v, k) => Math.abs(v - this.last[k]) > 1e-5)) return;
-    this.last.set(now);
+    const { last } = this;
+    let moved = this.dirty;
+    for (let k = 0; k < 8; k++) {
+      const v = k < 3 ? e[12 + k] : k < 6 ? e[5 + k] : k === 6 ? camera.fov : camera.aspect;
+      if (Math.abs(v - last[k]) <= 1e-5) continue;
+      moved = true;
+      last[k] = v;
+    }
+    if (!moved) return;
     this.dirty = false;
     const n = frustum(camera);
     const { lamp, more } = this;
@@ -88,31 +96,22 @@ export class Glow {
     const far = this.reach.value.w;
     let glows = 0;
     let pools = 0;
-    const put = ({ geometry: { attributes: { iLamp, iMore } } }, i, k) => {
-      for (let c = 0; c < 4; c++) {
-        iLamp.array[4 * i + c] = lamp[k + c];
-        iMore.array[4 * i + c] = more[k + c];
-      }
-    };
+    const glowing = this.glow.geometry.attributes.iLamp.data;
+    const lying = this.pools.geometry.attributes.iLamp.data;
     for (let k = 0; k < 4 * this.slots.top; k += 4) {
       if (lamp[k + 3] === NONE) continue;
-      const [x, y, z] = [lamp[k], lamp[k + 1], lamp[k + 2]];
-      const d = Math.hypot(x - e[12], z - e[14]);
+      const x = lamp[k];
+      const y = lamp[k + 1];
+      const z = lamp[k + 2];
+      const d = Math.sqrt((x - e[12]) * (x - e[12]) + (z - e[14]) * (z - e[14]));
       if (d > far) continue;
       let gap = Infinity;                           // to the nearest side of the frustum, negative outside
       for (let i = 0; i < n; i++) gap = Math.min(gap, planes[i].x * x + planes[i].y * y + planes[i].z * z + planes[i].w);
-      if (gap > -2 - 0.01 * d) put(this.glow, glows++, k);
-      if (gap > -POOL && d > near) put(this.pools, pools++, k);
+      if (gap > -2 - 0.01 * d) put(glowing.array, 8 * glows++, lamp, more, k);
+      if (gap > -POOL && d > near) put(lying.array, 8 * pools++, lamp, more, k);
     }
-    for (const [m, count] of [[this.glow, glows], [this.pools, pools]]) {
-      m.geometry.instanceCount = count;
-      m.visible = count > 0;
-      for (const a of [m.geometry.attributes.iLamp, m.geometry.attributes.iMore]) {
-        a.clearUpdateRanges();
-        a.addUpdateRange(0, 4 * count);
-        a.needsUpdate = count > 0;
-      }
-    }
+    show(this.glow, glowing, glows);
+    show(this.pools, lying, pools);
   }
 
   dispose() {
@@ -121,6 +120,22 @@ export class Glow {
       m.geometry.dispose();
     }
   }
+}
+
+function put(to, i, lamp, more, k) {
+  for (let c = 0; c < 4; c++) {
+    to[i + c] = lamp[k + c];
+    to[i + 4 + c] = more[k + c];
+  }
+}
+
+function show(mesh, buffer, count) {
+  mesh.geometry.instanceCount = count;
+  mesh.visible = count > 0;
+  if (!count) return;
+  buffer.clearUpdateRanges();
+  buffer.addUpdateRange(0, 8 * count);
+  buffer.needsUpdate = true;
 }
 
 const LIT = { motorway: 50, primary: 30, secondary: 30, tertiary: 30, unclassified: 40, residential: 42, livingStreet: 40 };

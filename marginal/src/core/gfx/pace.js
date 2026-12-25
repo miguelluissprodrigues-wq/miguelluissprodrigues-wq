@@ -797,7 +797,6 @@ export class Pace {
       this._wish = null;
       this.pacer.ceiling = Math.min(this.pacer.ceiling, this._highest());       // a lost context may have been the reason
       this._show(true);
-      this._passes();
     });
     events.on('core:play', () => {
       const { config } = ctx;
@@ -834,20 +833,6 @@ export class Pace {
         this._show();
       }
     });
-  }
-
-  /**
-   * A light change makes programs anew for these passes, 20 to 70 ms each on a slow phone and more than one in the first frame that draws them. So
-   * they rest until all systems have been told, and come back one a frame.
-   */
-  _passes() {
-    const { knobs } = this;
-    const { game, config } = this.ctx;
-    if (!knobs || !game?.addTurn) return;
-    for (const def of knobs.list()) {
-      if (def.id !== 'post.smaa' && def.id !== 'post.ao') continue;
-      if (knobs.level(def.id) === 0 && game.addTurn(() => def.apply(knobs.level(def.id), config.quality))) def.apply(1, config.quality);
-    }
   }
 
   /** Build of the map. */

@@ -3,7 +3,7 @@
  * line where the roof rises above the eave, parapets. Party edges get a blank wall above the
  * neighbour's eave only. No three.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { WALL } from './shaders.js';
 import { accentOf } from './palette.js';
 import { wallBottom } from './footprint.js';
@@ -33,38 +33,69 @@ export function wallBytes(b, tint, seed, panel, bits = 0, extra = 0) {
  * @param {object} out `{ wall, shadow }` writers
  */
 export function wallStrip(out, b, e, p, q, low, tops, bytes, u0, flip = false) {
-  const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-  const normal = flip ? [-e.nx, 0, -e.nz] : [e.nx, 0, e.nz];
-  const at = (t, y) => {
-    const x = p[0] + (q[0] - p[0]) * t;
-    const z = p[1] + (q[1] - p[1]) * t;
-    return [
-      out.wall.vertex(x, y, z, normal, u0 + l * t, b.eave - y, bytes.look, bytes.tint, bytes.bay, bytes.more),
-      out.shadow ? out.shadow.vertex(x, y, z) : 0,
-    ];
-  };
-  const poly = (corners) => {
-    const v = corners.map(([t, y]) => at(t, y));
-    for (let k = 2; k < v.length; k++) {
-      const [a, c, d] = flip ? [0, k, k - 1] : [0, k - 1, k];
-      out.wall.triangle(v[a][0], v[c][0], v[d][0]);
-      if (out.shadow) out.shadow.triangle(v[a][1], v[c][1], v[d][1]);
-    }
-  };
-  const body = Math.min(...tops.map(([, y]) => y));
-  if (body > low + cm) poly([[0, low], [1, low], [1, body], [0, body]]);
+  const lx = q[0] - p[0];
+  const lz = q[1] - p[1];
+  STRIP.wall = out.wall;
+  STRIP.shadow = out.shadow;
+  STRIP.x = p[0];
+  STRIP.z = p[1];
+  STRIP.lx = lx;
+  STRIP.lz = lz;
+  STRIP.l = Math.sqrt(lx * lx + lz * lz);
+  STRIP.eave = b.eave;
+  STRIP.u0 = u0;
+  STRIP.bytes = bytes;
+  NORMAL[0] = flip ? -e.nx : e.nx;
+  NORMAL[2] = flip ? -e.nz : e.nz;
+  let body = Infinity;
+  for (let k = 0; k < tops.length; k++) if (tops[k][1] < body) body = tops[k][1];
+  if (body > low + cm) {
+    const v = STRIP.wall.n;
+    const s = STRIP.shadow ? STRIP.shadow.n : 0;
+    wallPoint(0, low);
+    wallPoint(1, low);
+    wallPoint(1, body);
+    wallPoint(0, body);
+    wallFan(v, s, 4, flip);
+  }
   const from = Math.max(low, body);
   for (let k = 1; k < tops.length; k++) {
-    const [t0, y0] = tops[k - 1];
-    const [t1, y1] = tops[k];
+    const t0 = tops[k - 1][0];
+    const t1 = tops[k][0];
     if (t1 - t0 < 1e-6) continue;
-    const a = Math.max(y0, from);
-    const c = Math.max(y1, from);
+    const a = Math.max(tops[k - 1][1], from);
+    const c = Math.max(tops[k][1], from);
     if (a - from < cm && c - from < cm) continue;
-    const corners = [[t0, from], [t1, from]];
-    if (c - from > 1e-3) corners.push([t1, c]);
-    if (a - from > 1e-3) corners.push([t0, a]);
-    poly(corners);
+    const v = STRIP.wall.n;
+    const s = STRIP.shadow ? STRIP.shadow.n : 0;
+    let n = 2;
+    wallPoint(t0, from);
+    wallPoint(t1, from);
+    if (c - from > 1e-3) { wallPoint(t1, c); n++; }
+    if (a - from > 1e-3) { wallPoint(t0, a); n++; }
+    wallFan(v, s, n, flip);
+  }
+}
+
+/** The strip in hand. Nothing of it outlives a call of `wallStrip`. */
+const STRIP = { wall: null, shadow: null, x: 0.5, z: 0.5, lx: 0.5, lz: 0.5, l: 0.5, eave: 0.5, u0: 0.5, bytes: null };
+const NORMAL = [0.5, 0, 0.5];
+
+function wallPoint(t, y) {
+  const x = STRIP.x + STRIP.lx * t;
+  const z = STRIP.z + STRIP.lz * t;
+  const { bytes } = STRIP;
+  STRIP.wall.vertex(x, y, z, NORMAL, STRIP.u0 + STRIP.l * t, STRIP.eave - y, bytes.look, bytes.tint, bytes.bay, bytes.more);
+  if (STRIP.shadow) STRIP.shadow.vertex(x, y, z);
+}
+
+/** Triangles of a convex polygon of n corners, the first of them vertex v of the wall and s of the shadow. */
+function wallFan(v, s, n, flip) {
+  for (let k = 2; k < n; k++) {
+    const c = flip ? k : k - 1;
+    const d = flip ? k - 1 : k;
+    STRIP.wall.triangle(v, v + c, v + d);
+    if (STRIP.shadow) STRIP.shadow.triangle(s, s + c, s + d);
   }
 }
 
@@ -94,6 +125,7 @@ export function cutProfile(tops, t0, t1) {
  */
 export function buildWalls(out, b, roof, panels, { tintOf, rise, geometry, shops, balconies = 0 }) {
   const shut = b.kind.name !== 'apartments' && hash32(b.seed, 23) % 12 === 0;      // a closed-up summer house
+  let ring = null;
   for (const w of panels) {
     const e = w.edge;
     let bits = 0;
@@ -106,7 +138,7 @@ export function buildWalls(out, b, roof, panels, { tintOf, rise, geometry, shops
     const index = Math.round((((w.p[0] - e.p[0]) * e.dx + (w.p[1] - e.p[1]) * e.dz) / e.l) * w.parts);
     const up = rise(e);
     const tops = up ? [[0, b.eave + up], [1, b.eave + up]] : cutProfile(roof.top(e.p, e.q), index / w.parts, (index + 1) / w.parts);
-    const ring = b.rings.find((r) => r.includes(e));
+    if (!ring || !ring.includes(e)) ring = b.rings.find((r) => r.includes(e));      // the panels follow the rings
     const k = ring.indexOf(e);
     const o0 = index === 0 && ring[(k + ring.length - 1) % ring.length].party ? OVERLAP : 0;
     const o1 = index === w.parts - 1 && ring[(k + 1) % ring.length].party ? OVERLAP : 0;

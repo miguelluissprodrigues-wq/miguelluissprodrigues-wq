@@ -42,6 +42,7 @@ export default function create(ctx) {
   let wait = 0; let blockWait = 0; let exitWait = 0; let exitAt = 0; let meter = 0; let busy = false;
   const quiet = new Set();                               // who keeps them away: one token for each `suspend`
   let order = null;                                      // level 1: `{ unit, t, run, talk, officer, still }`
+  let stops = 0;                                         // small offences that ended in a word
   let hands = 0; let lineAt = -9; let missed = 0; let show = null; let look = 0;
   let way = [];                                          // where he will probably drive
   const him = { x: 0, y: 0, z: 0, vx: 0, vz: 0, speed: 0, heading: 0, vehicle: null, foot: true };
@@ -70,6 +71,10 @@ export default function create(ctx) {
       o.x = p.x + Math.sin(h) * mid; o.z = p.z - Math.cos(h) * mid; o.heading = h; o.hl = dims.length / 2; o.hw = dims.width / 2; o.vehicle = v;
       const u = v.body.isSleeping() ? STILL : v.body.linvel(vel); o.vx = u.x; o.vz = u.z;
     }
+    for (let i = 0; i < officers.length; i++) {          // their own people on foot: nobody runs his colleague over
+      const c = officers[i]; const o = pool[n] ?? (pool[n] = {}); n++; const v = c.down ? 0 : c.speed;
+      o.x = c.x; o.z = c.z; o.heading = c.heading; o.hl = o.hw = 0.75; o.vehicle = null; o.vx = Math.sin(c.heading) * v; o.vz = -Math.cos(c.heading) * v;
+    }
     boxes.length = 0; for (let i = 0; i < n; i++) boxes.push(pool[i]);
     if (ticks - railAt >= 12) {                          // those on rails are far away and keep their line
       railAt = ticks; rails.length = 0;
@@ -85,6 +90,7 @@ export default function create(ctx) {
   // ---- seeing ---------------------------------------------------------------------------------
 
   const solid = (collider) => { const { source } = physics.tagOf(collider); return source !== 'prop' && source !== 'tree' && source !== 'kerb'; };
+  const notKerb = { filter: (collider) => physics.tagOf(collider).source !== 'kerb' }; let hull = null;
   const cast = { filter: solid, out: {} }; const plain = { out: {} };
   function free(x, y, z, tx, ty, tz) {
     eye.x = x; eye.y = y; eye.z = z; dir.x = tx - x; dir.y = ty - y; dir.z = tz - z;
@@ -479,6 +485,7 @@ export default function create(ctx) {
       if (u) call(u);
       order = { unit: u ?? null, officer: o ?? null, by: (u ?? o).kind, t: 0, run: 0, still: 0, talk: 0 };
       say(order.by, him.vehicle ? 'order' : 'foot', 3.5, true);
+      const { audio } = systems; const from = u ?? o; audio?.play?.('whistle', { x: from.x, y: from.y + 1.6, z: from.z }); audio?.play?.('shout', { x: from.x, y: from.y + 1.6, z: from.z, delay: 0.3 });
       events.emit('police:order', { by: order.by });
     }
     order.t += h;
@@ -487,11 +494,10 @@ export default function create(ctx) {
     const who = order.unit ?? order.officer;
     if (!who) { order = null; return; }
     // ---- he does not listen
-    const { resisting } = HEAT;
-    if (order.t > 3 && him.speed > (him.vehicle ? resisting.speed : 3) && state === 'seen') order.run += h; else order.run = Math.max(0, order.run - h * 0.5);
+    const { resisting } = HEAT; const { stop } = POLICE;
+    if (order.t > stop.choose && him.speed > (him.vehicle ? resisting.speed : 3) && state === 'seen') order.run += h; else order.run = Math.max(0, order.run - h * 0.5);
     if (order.run > resisting.seconds) { const { by } = order; order = null; heat.add('failToStop', { seen: true }); say(by, 'chase', 3, true); return; }
     // ---- he does
-    const { stop } = POLICE;
     const waiting = him.speed < stop.still && hyp(who.x - him.x, who.z - him.z) < stop.near;
     order.still = waiting ? order.still + h : Math.max(0, order.still - 2 * h);
     if (order.unit && order.still > 1.1 && !order.officer && Math.abs(order.unit.v) < 1.5) order.officer = getOut(order.unit);
@@ -501,15 +507,22 @@ export default function create(ctx) {
       if (order.still > 0.3 || !him.vehicle) { if (there) { o.stand(Math.atan2(him.x - o.x, o.z - him.z)); o.watch(him); } else o.go(p.x, p.z, order.unit ? 2.6 : him.speed > 2 ? 4 : 2.6, 0.7); }
     }
     if (there || (order.still > 8)) {                                             // nobody can get to him: through the loudspeaker
-      if (order.talk === 0) { if (heat.arrestable) { const { by } = order; order = null; void arrest(by); return; } say(o?.kind ?? order.by, 'warn', stop.talk + 1, true); o?.play('talk', { layer: 'upper', fade: 0.3 }); }
+      if (heat.arrestable) {                                                       // no matter of words: the bar, for as long as he lets them
+        meter = Math.min(1, meter + h / (him.vehicle ? POLICE.arrest.seconds : POLICE.grab.seconds));
+        if (meter >= 1) { const { by } = order; order = null; void arrest(by); }
+        return;
+      }
+      if (order.talk === 0) { order.free = stops < stop.spared; say(o?.kind ?? order.by, 'warn', stop.talk + 1, true); o?.play('talk', { layer: 'upper', fade: 0.3 }); }
       order.talk += h;
       if (order.talk > stop.talk) {
         o?.character?.stop?.({ layer: 'upper', fade: 0.3 }); o?.watch(null);
-        heat.charge(HEAT.fines[1], 'fine');
+        stops++;
+        if (!order.free) heat.charge(HEAT.fines[1], 'fine');
+        heat.say(null, order.free ? 'heat.warned' : 'heat.fined', 4);
         order = null;
         heat.clear('warning');
       }
-    }
+    } else meter = Math.max(0, meter - h * POLICE.grab.ease);
   }
 
   /** Behind him; when he stands, a little way off his bumper. */
@@ -613,11 +626,12 @@ export default function create(ctx) {
 
   function holding(h) {
     if (busy || heat.level < 1) { meter = 0; hands = 0; return; }
+    if (heat.level === 1 && !order) meter = Math.max(0, meter - h * POLICE.grab.ease);
     const { grab, baton, arrest: A, surrender } = POLICE; const { level } = heat;
     let first = null; for (const o of officers) if (!o.down && o.d < (first?.d ?? 60)) first = o;
     if (him.vehicle) {
       hands = 0;
-      if (level < 2) { meter = 0; return; }
+      if (level < 2) return;
       let atDoor = 0; for (const o of officers) if (!o.down && o.d < 40 && distanceToBody(o) < 1.7) atDoor++;
       let round = 0; for (const u of units) if (u.d < 30 && u.fit && u.mode !== 'block' && distanceBetween(u) < A.unit - 5) round++;
       held.speed = him.speed; held.units = round; held.officers = atDoor; held.seen = heat.state === 'seen';
@@ -634,25 +648,24 @@ export default function create(ctx) {
     if (level > 1 && was < surrender.seconds && hands >= surrender.seconds) { player.character?.play('handsUp', { layer: 'upper', fade: 0.3 }); say(first?.kind ?? nearest()?.kind ?? 'patrol', 'up', 2.5, true); }
     if (was >= surrender.seconds && hands === 0) player.character?.stop?.({ layer: 'upper', fade: 0.2 });
     if (level < 2) return;
-    for (const o of officers) {
-      if (o.down || o.d > 40) continue;
-      const d = hyp(o.x - him.x, o.z - him.z); const near = d < grab.reach && Math.abs(o.y - him.y) < 1.4;
-      if (player.state === 'down' && player.health > 0 && d < 2.2) { void arrest(o.kind); return; }
-      reach.near = near; reach.speed = him.speed;
-      o.hold = grabMeter(o.hold, reach, grab, h);
-      if (o.hold >= 1 && player.state === 'foot') { void arrest(o.kind); return; }
-      if (near && him.speed > 1.5 && o.swing <= 0 && hands === 0) {
-        o.swing = baton.every;
-        o.play('punch', { layer: 'upper', fade: 0.06 });
-        const harm = Math.min(baton.harm[level], player.health - baton.leaves);
-        if (harm > 0) player.hurt(harm, { cause: 'baton', by: o });
-        o.hits++;
-        if (o.hits % 3 === 0) player.knockDown({ x: him.x - o.x, z: him.z - o.z }, { speed: 2.6, cause: 'baton', by: o });
-        systems.audio?.play?.('punch', { x: him.x, y: him.y + 1.2, z: him.z });
-      }
+    let by = null; let near = 0;
+    for (let i = 0; i < officers.length; i++) { const o = officers[i]; if (!o.down && o.reel <= 0 && Math.abs(o.y - him.y) < 1.4 && hyp(o.x - him.x, o.z - him.z) < (player.state === 'down' ? 2.2 : grab.reach)) { near++; by ??= o; } }
+    reach.near = near; reach.speed = him.speed; reach.down = player.state === 'down' && player.health > 0;
+    meter = grabMeter(meter, reach, grab, h);
+    if (meter >= 1 && by && (player.state === 'foot' || player.state === 'down')) { void arrest(by.kind); return; }
+    if (!near || him.speed <= 1.5 || hands > 0 || player.state === 'down') return;
+    for (let i = 0; i < officers.length; i++) {
+      const o = officers[i]; if (o.down || o.reel > 0 || o.swing > 0 || Math.abs(o.y - him.y) >= 1.4 || hyp(o.x - him.x, o.z - him.z) >= grab.reach) continue;
+      o.swing = near >= grab.pack ? baton.every : baton.alone;
+      o.play('punch', { layer: 'upper', fade: 0.06 });
+      const harm = Math.min(baton.harm[level], player.health - baton.leaves);
+      if (harm > 0) player.hurt(harm, { cause: 'baton', by: o });
+      o.hits++;
+      if (o.hits % 3 === 0 && near >= grab.pack) player.knockDown({ x: him.x - o.x, z: him.z - o.z }, { speed: 2.6, cause: 'baton', by: o });
+      systems.audio?.play?.('punch', { x: him.x, y: him.y + 1.2, z: him.z });
     }
   }
-  let pushed = 0; let doorSaid = false; const held = { speed: 0, units: 0, officers: 0, seen: false }; const reach = { near: false, speed: 0 };
+  let pushed = 0; let doorSaid = false; const held = { speed: 0, units: 0, officers: 0, seen: false }; const reach = { near: 0, speed: 0, down: false };
 
   /** From an officer to the outside of his vehicle. */
   function distanceToBody(o) {
@@ -752,6 +765,12 @@ export default function create(ctx) {
     mayPush(seconds) { if (ctx.time.now - pushed < seconds) return false; pushed = ctx.time.now; return true; },
     /** One plan of a way a tick for all of them. */
     mayPlan() { if (plans > 0) return false; plans++; return true; },
+    /** Could a unit go straight to a point without a post, a trunk or a wall in its way? */
+    room(u, x, z) {
+      const l = hyp(x - u.x, z - u.z); if (l < 1) return true; hull ??= new physics.RAPIER.Ball(0.95);
+      eye.x = u.x; eye.y = u.y + 1.15; eye.z = u.z; dir.x = (x - u.x) / l; dir.y = 0; dir.z = (z - u.z) / l;
+      return !physics.shapeCast(hull, eye, null, dir, l, physics.GROUPS.STATIC, notKerb);
+    },
     things(self, target) { gather(); list.length = 0; for (let i = 0; i < boxes.length; i++) { const b = boxes[i]; if (!b.vehicle || (b.vehicle !== self && b.vehicle !== target)) list.push(b); } if (him.foot) { WALKER.x = him.x; WALKER.z = him.z; WALKER.vx = him.vx; WALKER.vz = him.vz; list.push(WALKER); } return list; },
   };
 
@@ -761,7 +780,7 @@ export default function create(ctx) {
     get sees() { return sees; },
     units, officers, blocks,
     /** 0…1 towards an arrest. */
-    get holding() { return Math.max(meter, ...officers.map((o) => o.hold)); },
+    get holding() { return meter; },
     get helicopter() { return heli?.active ? heli : null; },
     /** From the hand on his shoulder until he stands before the station. */
     get arresting() { return busy; },
@@ -790,7 +809,7 @@ export default function create(ctx) {
       return {
         units: units.map((u) => ({ id: u.id, kind: u.kind, mode: u.mode, how: u.how, place: u.place, x: u.x, z: u.z, v: u.v, d: hyp(him.x - u.x, him.z - u.z), sees: u.sees, rails: u.vehicle.mode === 'rails', wrecked: u.vehicle.state.wrecked })),
         officers: officers.map((o) => ({ kind: o.kind, state: o.state, x: o.x, z: o.z, d: hyp(him.x - o.x, him.z - o.z), sees: o.sees, post: Boolean(o.post) })),
-        blocks: blocks.map((b) => ({ x: b.x, z: b.z, heading: b.heading, gap: b.gap, width: b.width, exit: b.exit, spikes: Boolean(b.strip), vehicles: b.units.length })), helicopter: Boolean(heli?.active), suspended: [...quiet].map((t) => t.reason), sees, meter, hands, tickMs: ms, longest: slow,
+        blocks: blocks.map((b) => ({ x: b.x, z: b.z, heading: b.heading, gap: b.gap, width: b.width, exit: b.exit, spikes: Boolean(b.strip), vehicles: b.units.length })), helicopter: Boolean(heli?.active), suspended: [...quiet].map((t) => t.reason), sees, meter, hands, stops, order: order && { t: order.t, run: order.run, still: order.still, talk: order.talk }, tickMs: ms, longest: slow,
       };
     },
 
@@ -842,6 +861,8 @@ export default function create(ctx) {
           const d = hyp(o.x - x, o.z - z);
           if (o.down || d > 1.7 || Math.abs(wrap(Math.atan2(o.x - x, z - o.z) - heading)) > 0.9) continue;
           heat.add('officerPunch', { x: o.x, z: o.z });
+          meter = Math.max(0, meter - POLICE.grab.shove);
+          o.stagger({ x: (o.x - x) / (d || 1), z: (o.z - z) / (d || 1) }, POLICE.grab.reel);
           o.hurt(34, { x: (o.x - x) / (d || 1), z: (o.z - z) / (d || 1) });
           return;
         }
@@ -888,7 +909,7 @@ export default function create(ctx) {
       if (!started) return;
       kit?.update(dt, ctx.time.now);
       heli.update(dt);
-      feed(dt); shine();
+      feed(dt); shine(); tellHim();
       if (show) show.draw(units, officers, him, way, trail);
     },
 
@@ -943,6 +964,18 @@ export default function create(ctx) {
     }
   }
   let fed = 0; const marks = [];
+
+  /** What he sees of it: the order and the time to choose, that he is taken to be running away, the bar before an arrest. One object, for ever. */
+  const notice = { kind: 'order', value: 0, hint: '', off: false };
+  function tellHim() {
+    if (!heat.notice) return;
+    const { stop } = POLICE; notice.kind = '';
+    if (busy || !heat.level) { heat.notice(null); return; }
+    if (meter > 0.01) { notice.kind = 'arrest'; notice.value = meter; notice.hint = him.vehicle ? 'drive' : player.state === 'down' ? 'down' : 'foot'; } else if (order && order.talk === 0) {
+      if (order.run > 0.3) { notice.kind = 'flight'; notice.value = order.run / HEAT.resisting.seconds; notice.hint = 'flight'; } else { notice.kind = 'order'; notice.value = clamp(1 - order.t / stop.choose, 0, 1); notice.hint = order.still > 0 ? 'wait' : him.vehicle ? 'pull' : 'stand'; }
+    }
+    heat.notice(notice.kind ? notice : null);
+  }
 
   /** Blue light on the lower edge of the picture: sirens near him that the camera does not show. */
   function shine() {

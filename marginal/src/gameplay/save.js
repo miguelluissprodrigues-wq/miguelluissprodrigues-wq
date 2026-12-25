@@ -7,8 +7,8 @@
 import { money } from '../ui/format.js';
 import { Cloud } from './save/cloud.js';
 import { createFakeHost } from './save/fake.js';
-import { MOST, SLOTS, describe, sizes, usable } from './save/format.js';
-import { put } from './save/place.js';
+import { MOST, SLOTS, check, describe, sizes, usable } from './save/format.js';
+import { leftover, put } from './save/place.js';
 import { Clock, held, refused } from './save/rules.js';
 import { STRINGS } from './save/strings.js';
 import { View } from './save/view.js';
@@ -27,13 +27,17 @@ export default function create(ctx) {
   const say = (key, kind = 'info') => events.emit('ui:notify', { text: 'save.' + key, kind });
   const now = () => {
     const { missions, heat, player } = ctx.systems;
-    return { phase: game.phase, mission: Boolean(missions?.current), heat: heat?.level ?? 0, health: player ? player.health : 100, busy: busy || game.isPausedFor('loading') };
+    return { phase: game.phase, mission: Boolean(missions?.current), heat: heat?.level ?? 0, health: player ? player.health : 100, busy: busy || game.isPausedFor('loading'), roaming: Boolean(game.roaming) };
   };
+
+  /** One function for all: `update` runs at every step. */
+  const may = () => held(now()) === null;
 
   // ---- writing -----------------------------------------------------------------------------------
 
   /** Write the autosave at once. @returns {boolean} whether it will be there after a reload */
   function write() {
+    if (game.phase !== 'play' || game.roaming) return false;
     const calls = session.writes;
     const kept = game.autosave();
     if (session.writes === calls) { rest = REST; clock.wrote(); fail(); }     // refused by core: too large
@@ -55,7 +59,7 @@ export default function create(ctx) {
     const slot = key === SLOTS.auto.key ? 'auto' : key === SLOTS[1].key ? '1' : null; if (!slot) return;
     session.writes++; rest = 0;
     if (slot === 'auto') clock.wrote();
-    if (kept) { session.failed = false; if (!game.covered) view?.blink(); } else if (storage.available) fail(); else if (session.cloud.state === 'off' || session.cloud.state === 'refused') {
+    if (kept || session.cloud.keeps(slot)) { session.failed = false; if (!game.covered) view?.blink(); } else if (storage.available) fail(); else if (['off', 'refused', 'newer'].includes(session.cloud.state)) {
       if (!session.told) { session.told = true; say('session', 'warning'); }
     }
     session.cloud.queue(slot, save);
@@ -74,11 +78,15 @@ export default function create(ctx) {
 
   const manual = () => usable(storage.get(SLOTS[1].key));
 
-  function save() {
-    if (system.cannot) return false;
+  /** Does a later version of the game hold his own slot? */
+  const later = () => check(storage.get(SLOTS[1].key)) === 'newer';
+
+  function save({ replace = false } = {}) {
+    const why = system.cannot; if (why && !(replace && why === 'newer')) return false;
     const it = game.buildSave();
     if (JSON.stringify(it).length > MOST) { session.failed = false; fail(); return false; }
-    const kept = storage.set(SLOTS[1].key, it);
+    // The browser may keep nothing and his account all the same: it gets the save in a moment.
+    const kept = storage.set(SLOTS[1].key, it) || session.cloud.keeps('1');
     storage.set(SLOTS.auto.key, it);
     ctx.systems.audio?.play?.(kept ? 'ui.save' : 'ui.error');
     if (kept) say('done');
@@ -90,16 +98,35 @@ export default function create(ctx) {
   /** @param {object|null} it a save, null for a new game @returns {Promise<boolean>} */
   async function open(it) {
     if (busy) return false;
-    busy = true; view?.close();
+    view?.close(); busy = true;
     const release = game.pause('loading');
     view?.dark(it ? 'save.working' : 'save.fresh');
-    let mission = null; let good = true;
-    try { ({ mission } = await put(ctx, it, session.neutral)); } catch (error) { ctx.debug.error('save', error, 'open'); say('broken', 'warning'); good = false; } finally { release(); view?.dark(null); busy = false; }
+    let mission = null; let good = true; let before = null; const roaming = Boolean(game.roaming);
+    game.roaming = false;                    // what a save holds, and a new game, is the story
+    try {
+      before = JSON.parse(JSON.stringify(game.buildSave()));
+      ({ mission } = await put(ctx, it, session.neutral));
+      if (!it && leftover(ctx)) return await loadAgain();
+    } catch (error) {
+      ctx.debug.error('save', error, 'open'); say('broken', 'warning'); good = false; game.roaming = roaming;
+      if (before) mission = await undo(before);
+    } finally { release(); view?.dark(null); busy = false; }
     if (good && !it) storage.remove(SLOTS.auto.key);
     if (good) clock.soon(2);
-    if (good && mission) ctx.systems.missions.start(mission.id, { step: mission.step, bag: mission.bag }).catch(() => {});
+    if (mission) ctx.systems.missions.start(mission.id, { step: mission.step, bag: mission.bag }).catch(() => {});
     page?.refresh();
     return good;
+  }
+
+  /** Some systems have a part of the save that failed, some their own: all get back what they had. Should he not even find a place, they have at least their parts. */
+  async function undo(before) {
+    try { return (await put(ctx, before, session.neutral)).mission; } catch { game.start = game.savedStart(before) ?? game.start; game.applySave(before); return null; }
+  }
+
+  /** A new game the long way, as the title does without this system. In the dark and `busy`, so nothing is written any more; never resolves. */
+  function loadAgain() {
+    storage.remove(SLOTS.auto.key); storage.set(FRESH, true); window.location.reload();
+    return new Promise(() => {});
   }
 
   /** Behind the title: the first entry of its menu, Play or Continue, as a tap would. */
@@ -117,10 +144,18 @@ export default function create(ctx) {
   };
   const here = () => usable(storage.get(SLOTS.auto.key));
 
-  function offered() {
-    const { offer } = session.cloud; if (!offer || !started) return;
-    page?.refresh();
-    if (game.phase !== 'title') { if (game.phase === 'play') say('other.note'); return; }
+  /** A save that cannot be used is written over soon: over the title a later version's is spoken of at once, everything else in play. */
+  function greet() {
+    if (session.lost !== 'newer' || game.phase !== 'title' || !view) { offered(); return; }
+    view.ask(() => [ctx.t('save.newer.title'), ctx.t('save.newer.ask')], [{ id: 'ok', key: 'save.newer.ok', run: () => { session.lost = null; offered(); } }]);
+  }
+
+  /** @param {object} [it] @param {string} [slot] */
+  function offered(it, slot = 'auto') {
+    const { offer } = session.cloud; page?.refresh(); if (!started || busy) return;
+    if (game.phase === 'play') { if (it && !game.roaming) say('other.note'); return; }
+    // A question about his own slot can wait for the menu; Play speaks of it. One question at a time.
+    if (!offer || slot !== 'auto' || game.phase !== 'title' || view?.question) return;
     const mine = here();
     view?.ask(() => [ctx.t('save.other.title'), ctx.t(mine ? 'save.other.ask' : 'save.other.only'), about(offer), ...(mine ? [`${ctx.t('save.other.here')} ${about(mine)}`] : [])], [
       { id: 'take', key: 'save.other.take', run: () => { void answer('cloud'); } },
@@ -128,10 +163,23 @@ export default function create(ctx) {
     ]);
   }
 
-  /** @param {'cloud'|'local'} which @returns {Promise<boolean>} */
-  async function answer(which) {
+  /** The autosave of now is newer than his own slot: opening that one from the title costs him something. The menu of the game has its own page for this. */
+  const sure = (own) => new Promise((resolve) => {
+    const end = (yes) => { resolve(yes); if (!yes) offered(); };
+    view.ask(() => [ctx.t('save.load'), about(own), `${ctx.t('save.auto')}: ${about(here())}`, ctx.t('save.loadAsk')], [{ id: 'back', key: 'save.back', run: () => end(false) }, { id: 'yes', key: 'save.loadYes', run: () => end(true) }], () => end(false));
+  });
+
+  /** @param {'cloud'|'local'} which @param {'auto'|'1'} [slot] @returns {Promise<boolean>} */
+  async function answer(which, slot = 'auto') {
     if (busy) return false;
-    const { offer } = session.cloud; if (!offer) return false;
+    const offer = session.cloud.offerOf(slot); if (!offer) return false;
+    if (slot !== 'auto') {
+      session.cloud.answer(which, slot);
+      if (which === 'cloud') storage.set(SLOTS[slot].key, offer);
+      page?.refresh();
+      return true;
+    }
+    session.lost = null;
     // First into the game: if it cannot be opened, the one here stays and the question, too.
     if (which === 'cloud' && !await open(offer)) return false;
     session.cloud.answer(which);
@@ -144,7 +192,8 @@ export default function create(ctx) {
 
   const where = () => ({ on: 'cloud', reading: 'looking', waiting: 'looking', refused: 'refused', newer: 'newer' }[session.cloud.state] ?? 'device');
   function rows() {
-    const mine = here(); const own = manual(); const why = system.cannot; const { offer } = session.cloud;
+    const mine = here(); const own = manual(); const why = system.cannot; const roaming = why === 'roam'; const offer = roaming ? null : session.cloud.offer; const second = roaming ? null : session.cloud.offerOf('1');
+    const replace = () => ({ id: 'replace', title: 'save.replace', rows: () => [{ type: 'text', key: 'save.replaceAsk', id: 'ask' }, { type: 'action', key: 'save.replaceYes', id: 'yes', close: true, run: () => { save({ replace: true }); } }] });
     const sure = () => ({ id: 'load', title: 'save.load', rows: () => [{ type: 'text', text: about(own), id: 'which' }, { type: 'text', key: 'save.loadAsk', id: 'ask' }, { type: 'action', key: 'save.loadYes', id: 'yes', close: true, run: () => { void system.load('1'); } }] });
     return [
       ...(offer ? [
@@ -152,28 +201,35 @@ export default function create(ctx) {
         { type: 'action', key: 'save.other.take', id: 'take', close: true, run: () => { void answer('cloud'); } }, { type: 'action', key: 'save.other.keep', id: 'keep', close: true, run: () => { void answer('local'); } },
       ] : []),
       { type: 'text', head: true, key: 'save.auto', id: 'auto' }, mine ? { type: 'text', text: about(mine), id: 'auto-about' } : { type: 'text', key: 'save.none', id: 'auto-about' },
-      { type: 'text', head: true, key: 'save.slot', id: 'slot' }, own ? { type: 'text', text: about(own), id: 'slot-about' } : { type: 'text', key: 'save.none', id: 'slot-about' },
-      why ? { type: 'text', key: 'save.why.' + why, id: 'why' } : { type: 'action', key: 'save.save', id: 'save', close: true, run: save },
-      ...(own ? [{ type: 'link', key: 'save.load', id: 'load', page: sure }] : []),
-      { type: 'text', small: true, key: 'save.where.' + (storage.available || session.cloud.state === 'on' ? where() : 'session'), id: 'where' },
+      { type: 'text', head: true, key: 'save.slot', id: 'slot' }, own ? { type: 'text', text: about(own), id: 'slot-about' } : { type: 'text', key: later() ? 'save.newer.slot' : 'save.none', id: 'slot-about' },
+      ...(second ? [
+        { type: 'text', text: `${ctx.t('save.other.there')} ${about(second)}`, id: 'slot-other' },
+        { type: 'action', key: 'save.other.takeSlot', id: 'slot-take', close: true, run: () => { void answer('cloud', '1'); } }, { type: 'action', key: 'save.other.keep', id: 'slot-keep', close: true, run: () => { void answer('local', '1'); } },
+      ] : []),
+      why === 'newer' ? { type: 'link', key: 'save.replace', id: 'replace', page: replace } : why ? { type: 'text', key: 'save.why.' + why, id: 'why' } : { type: 'action', key: 'save.save', id: 'save', close: true, run: () => save() },
+      ...(own && !roaming ? [{ type: 'link', key: 'save.load', id: 'load', page: sure }] : []),
+      { type: 'text', small: true, key: 'save.where.' + (storage.available ? where() : session.cloud.state === 'on' ? 'account' : 'session'), id: 'where' },
     ];
   }
 
   const system = {
     id: 'save',
-    /** Why he cannot save himself now: `'locked' 'away' 'mission' 'heat' 'busy'`, or null when he can. */
-    get cannot() { return refused(now(), toHome()); },
-    /** Save into his own slot, as "Guardar" does. @returns {boolean} kept beyond this session */
+    /** Why he cannot save himself now: `'locked' 'away' 'mission' 'heat' 'busy' 'roam'`, `'newer'` (his slot holds a save of a later version of the game), or null when he can. */
+    get cannot() { return refused(now(), toHome()) ?? (later() ? 'newer' : null); },
+    /** Save into his own slot, as "Guardar" does. @param {{ replace?: boolean }} [o] `replace`: also over a save of a later version @returns {boolean} kept beyond this session, in the browser or in his account */
     save,
     /** What the slots hold, for a menu: `{ auto, 1 }`, each `{ t, x, z, money, missions, played }` or null. */
     get slots() { const a = here(); const b = manual(); return { auto: a && describe(a), 1: b && describe(b) }; },
-    /** Open a slot in the running game; behind the title he then plays. @param {'auto'|'1'} slot @returns {Promise<boolean>} */
+    /** Open a slot in the running game; behind the title he then plays, and is asked before when the autosave is newer than his own slot. @param {'auto'|'1'} slot @returns {Promise<boolean>} */
     async load(slot) {
       if (!Object.hasOwn(SLOTS, slot)) throw new RangeError('save: no slot ' + slot);
       const it = usable(storage.get(SLOTS[slot].key)); if (!it) { say('broken', 'warning'); return false; }
+      if (slot === '1' && view && game.phase === 'title' && here()?.t > it.t) {
+        if (system.asking || !await sure(it)) return false;
+      }
       return goOn(it);
     },
-    /** Every system as in a new game, without loading the page again; the autosave is gone, the player's own slot stays. @returns {Promise<boolean>} */
+    /** Every system as in a new game, without loading the page again; the autosave is gone, the player's own slot stays. Where `missions` leaves the store of the old game behind, the page is loaded again after all, and this never resolves. @returns {Promise<boolean>} */
     reset: () => open(null),
     /** `reset`, and behind the title he then plays. */
     newGame: () => goOn(null),
@@ -190,12 +246,14 @@ export default function create(ctx) {
       if (!session) {
         // Before the save is applied: what `environment` says now is a new game.
         const stamps = [storage.get(FRESH) ? null : usable(storage.get(SLOTS.auto.key))?.t, usable(globalThis.window?.claude?.hot?.data)?.t].filter(Number.isFinite);
-        session = { writes: 0, played: 0, failed: false, told: false, neutral: {}, on: {}, cloud: null };
+        session = { writes: 0, played: 0, failed: false, told: false, lost: null, neutral: {}, on: {}, cloud: null };
         const environment = ctx.systems.environment?.serialize?.(); if (environment) session.neutral.environment = environment;
         session.cloud = new Cloud({
           storage, since: stamps.length ? Math.max(...stamps) : null,
-          on: { state: () => session.on.state?.(), ask: () => session.on.ask?.(), take: (slot, it) => session.on.take?.(slot, it) },
+          on: { state: () => session.on.state?.(), ask: (it, slot) => session.on.ask?.(it, slot), take: (slot, it) => session.on.take?.(slot, it) },
         });
+        // A whole save that cannot be used, and nothing else to go on with: he is told once.
+        if (storage.has(SLOTS.auto.key) && !stamps.length && !game.loadSave?.()) session.lost = check(storage.get(SLOTS.auto.key)) === 'newer' ? 'newer' : 'bad';
         sessions.set(game, session);
         session.cloud.start(globalThis.window?.claude?.use?.bind(window.claude));
       }
@@ -206,8 +264,13 @@ export default function create(ctx) {
       const soon = () => clock.soon(1);
       for (const type of ['mission:pass', 'mission:leave', 'mission:tile', 'player:respawn']) events.on(type, soon);
       // Core says "title" right after this event, in the same turn.
-      events.on('game:ready', () => queueMicrotask(() => { started = true; offered(); }));
-      events.on('core:play', () => { clock.soon(2); if (view?.question) { view.close(); say('other.note'); } });
+      events.on('game:ready', () => queueMicrotask(() => { started = true; greet(); }));
+      events.on('core:play', () => { 
+        clock.soon(2); view?.close();
+        if (game.roaming) return;            // nothing is written over, and the page of the menu offers nothing
+        if (session.lost) { say(session.lost === 'newer' ? 'replaced' : 'broken', 'warning'); session.lost = null; }
+        if (session.cloud.offer || session.cloud.offerOf('1')) say('other.note');
+      });
       events.on('ui:quit', leaving);
       events.on('i18n:change', () => { view?.relabel(); page?.refresh(); });
       events.on('input:key', ({ code }) => {
@@ -226,10 +289,10 @@ export default function create(ctx) {
 
       const command = (name, fn) => ctx.debug.register('save.' + name, fn);
       command('dump', () => { const it = game.buildSave(); return { save: it, ...sizes(it) }; });
-      command('state', () => ({ cloud: system.cloud, calls: session.cloud.calls, offer: Boolean(session.cloud.offer), cannot: system.cannot, held: held(now()), since: clock.since, played: session.played, writes: session.writes, asking: system.asking, slots: system.slots, kept: storage.available }));
-      command('now', () => write()); command('leave', leaving); command('manual', save);
+      command('state', () => ({ cloud: system.cloud, calls: session.cloud.calls, offer: Boolean(session.cloud.offer), offers: { auto: Boolean(session.cloud.offer), 1: Boolean(session.cloud.offerOf('1')) }, cannot: system.cannot, held: held(now()), since: clock.since, played: session.played, writes: session.writes, asking: system.asking, slots: system.slots, kept: storage.available }));
+      command('now', () => write()); command('leave', leaving); command('manual', () => save());
       command('load', (slot = '1') => system.load(slot)); command('reset', () => system.reset()); command('newGame', () => system.newGame());
-      command('answer', (which) => answer(which));
+      command('answer', (which, slot) => answer(which, slot));
       /** Spoil a part of a slot, `null` for the whole; it shows after a reload or `save.load`. */
       command('corrupt', (part = 'player', slot = 'auto') => { const it = storage.get(SLOTS[slot].key); if (!it) return false; if (part === null) it.systems = 5; else it.systems[part] = { v: 999 }; return storage.set(SLOTS[slot].key, it); });
       command('wipe', () => { for (const { key } of Object.values(SLOTS)) storage.remove(key); storage.remove('save.copies'); page?.refresh(); });
@@ -241,11 +304,11 @@ export default function create(ctx) {
     update(dt) {
       session.played += dt;
       if (rest > 0) { rest -= dt; return; }
-      if (queued || !clock.tick(dt, () => held(now()) === null)) return;
+      if (queued || !clock.tick(dt, may)) return;
       queued = true;
       // In the time that is left over in a frame, not in one that is full already.
       const end = () => { queued = false; };
-      ctx.scheduler.add(() => { if (held(now()) === null) write(); }, { priority: 3, label: 'save.write' }).then(end, end);
+      ctx.scheduler.add(() => { if (may()) write(); }, { priority: 3, label: 'save.write' }).then(end, end);
     },
 
     frame(rdt) {

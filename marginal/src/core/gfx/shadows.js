@@ -29,6 +29,8 @@ const SPARE = 0.07;
 const GROWTH = 0.07;
 const LOOSE = 0.16;
 const SLACK = 0.03;
+/** Frames for which the maps of a paused game are kept. */
+const KEPT = 30;
 /** Depths are measured from planes that move in steps of this many metres. */
 const DEPTH_STEP = 32;
 
@@ -43,8 +45,9 @@ const corner = new Vector3();
 const projected = new Matrix4();
 
 /** Which cascades are due in frame `n`? Each `every[i]`-th; the ones that share a beat take turns. */
-export function due(every, n) {
-  return every.map((k, i) => (n + (i > 1 ? 1 : 0)) % k === 0);
+export function due(every, n, out = []) {
+  for (let i = 0; i < every.length; i++) out[i] = (n + (i > 1 ? 1 : 0)) % every[i] === 0;
+  return out;
 }
 
 export class CascadeShadow extends SunLightShadow {
@@ -71,7 +74,13 @@ export class CascadeShadow extends SunLightShadow {
     this._radii = [0, 0, 0];
     this._direction = new Vector3();
     this._drawing = false;
+    /** Told the camera of a cascade before what it sees is drawn. */
+    this.onFace = null;
     this._faces = [];
+    this._beat = [];
+    this._view = new Matrix4();
+    this._lens = new Matrix4();
+    this._kept = 0;
     this._frame = 0;
     this._stale = true;
   }
@@ -134,7 +143,9 @@ export class CascadeShadow extends SunLightShadow {
     return this._cameras[this._drawing ? this._faces[i] : i];
   }
 
+  /** three asks for it once a view, right before it draws it. */
   getFrustum(i = 0) {
+    if (this._drawing && this.onFace) this.onFace(this._cameras[this._faces[i]]);
     return this._frustums[this._drawing ? this._faces[i] : i];
   }
 
@@ -159,12 +170,24 @@ export class CascadeShadow extends SunLightShadow {
   /**
    * Choose what to draw in this frame and place it.
    * @param {Vector3} toSun unit vector to the light @param {import('three').PerspectiveCamera} view with current matrices
-   * @param {boolean} reversed depth
+   * @param {boolean} reversed depth @param {boolean} [still] nothing in the scene moves, as in a pause: while the view stands, too, the maps are
+   *   kept, but for one drawing in `KEPT` frames, for what is still being built
    */
-  prepare(toSun, view, reversed) {
+  prepare(toSun, view, reversed, still = false) {
     const count = this.splits.length;
     if (!count || !this.map) return;
     const turned = this._direction.distanceToSquared(toSun) > 1e-12;
+    const stands = this._view.equals(view.matrixWorld) && this._lens.equals(view.projectionMatrix);
+    if (!stands) {
+      this._view.copy(view.matrixWorld);
+      this._lens.copy(view.projectionMatrix);
+    }
+    if (still && stands && !turned && !this._stale && ++this._kept < KEPT) {
+      this._faces.length = 0;
+      return;
+    }
+    if (this._kept >= KEPT) this._stale = true;
+    this._kept = 0;
     this._direction.copy(toSun);
     direction.copy(toSun).negate();
     up.set(0, 1, 0);
@@ -188,7 +211,7 @@ export class CascadeShadow extends SunLightShadow {
     bottom = Math.floor(bottom / DEPTH_STEP) * DEPTH_STEP;
 
     const frame = this._frame++;
-    const beat = due(this.every, frame);
+    const beat = due(this.every, frame, this._beat);
     const all = this._stale || turned;
     this._stale = false;
     this._faces.length = 0;
@@ -229,7 +252,8 @@ export class CascadeShadow extends SunLightShadow {
     for (let j = 0; j < 4; j++) {
       const n = near[j];
       const f = far[j];
-      for (const t of [a, b]) {
+      for (let k = 0; k < 2; k++) {
+        const t = k ? b : a;
         const x = n.x + (f.x - n.x) * t - centre.x;
         const y = n.y + (f.y - n.y) * t - centre.y;
         const z = n.z + (f.z - n.z) * t - centre.z;

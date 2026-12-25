@@ -3,7 +3,8 @@
  * neighbours, storey heights, the front of the house, the wall panels and their window bays.
  * No three, no DOM: runs in Node.
  */
-import { hash32, mulberry32 } from '../../core/hash.js';
+import { mulberry32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 
 const SINK = 0.8;                                   // walls start this far below the lowest ground
 const EDGE_MARGIN = 0.4;                            // no opening closer than this to the end of a wall
@@ -96,6 +97,20 @@ export class FootprintGrid {
     }
   }
 
+  /** Highest eave of a footprint over a point, but for record `self` and those of kind `without`; NaN when there is none. */
+  eaveAt(x, z, self = -1, without = -1) {
+    let eave = NaN;
+    const list = this.cells.get(Math.floor(x / GRID) * 65536 + Math.floor(z / GRID));
+    if (!list) return eave;
+    const { bld } = this;
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k];
+      if (i === self || bld.kind[i] === without || eave >= bld.eave[i] || !insideOuter(bld, i, x, z)) continue;
+      eave = bld.eave[i];
+    }
+    return eave;
+  }
+
   at(x, z, visit) {
     for (const i of this.cells.get(Math.floor(x / GRID) * 65536 + Math.floor(z / GRID)) || []) {
       if (insideOuter(this.bld, i, x, z)) visit(i);
@@ -119,6 +134,9 @@ export function buildingSeed(bld, i) {
  * @property {object[][]} rings edges per ring; `other` eave of the neighbour behind a party edge, `close` of one
  *   that stands within 35 cm of a free edge, else NaN
  */
+
+/** Shares of an edge at which `readBuilding` looks for a neighbour. */
+const BESIDE = [0.15, 0.5, 0.85];
 
 /**
  * @param {object} world WorldData
@@ -155,18 +173,27 @@ export function readBuilding(world, bld, i, eaveAt) {
     for (let k = 0; k < n; k++) {
       const v = from + k;
       const w = from + ((k + 1) % n);
+      const lx = bld.xz[2 * w] - bld.xz[2 * v];
+      const lz = bld.xz[2 * w + 1] - bld.xz[2 * v + 1];
+      const l = Math.sqrt(lx * lx + lz * lz);
+      if (l < 1e-3) continue;
       const p = [bld.xz[2 * v], bld.xz[2 * v + 1]];
       const q = [bld.xz[2 * w], bld.xz[2 * w + 1]];
-      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      if (l < 1e-3) continue;
-      const dx = (q[0] - p[0]) / l;
-      const dz = (q[1] - p[1]) / l;
+      const dx = lx / l;
+      const dz = lz / l;
       const e = { p, q, l, dx, dz, nx: -dz, nz: dx, party: !!bld.party[v], other: NaN, close: NaN };       // n outwards
-      const beside = (t) => eaveAt(bld.mass[i], p[0] + (q[0] - p[0]) * t + e.nx * CLOSE, p[1] + (q[1] - p[1]) * t + e.nz * CLOSE, i);
-      if (e.party) e.other = beside(0.5);
+      if (e.party) e.other = eaveAt(bld.mass[i], p[0] + lx * 0.5 + e.nx * CLOSE, p[1] + lz * 0.5 + e.nz * CLOSE, i);
       else {                                        // not touching, but too near for an eave between the two
-        const near = [0.15, 0.5, 0.85].map(beside).filter((y) => !Number.isNaN(y));
-        if (near.length > 1) e.close = Math.min(...near);
+        let near = 0;
+        let least = Infinity;
+        for (let j = 0; j < 3; j++) {
+          const t = BESIDE[j];
+          const y = eaveAt(bld.mass[i], p[0] + lx * t + e.nx * CLOSE, p[1] + lz * t + e.nz * CLOSE, i);
+          if (Number.isNaN(y)) continue;
+          near++;
+          if (y < least) least = y;
+        }
+        if (near > 1) e.close = least;
       }
       if (!rings.length) {
         sx += ((p[0] + q[0]) / 2) * l;
@@ -349,8 +376,10 @@ export function insideRings(rings, x, z, margin = 0) {
   let inside = false;
   for (const ring of rings) {
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [ax, az] = ring[i];
-      const [bx, bz] = ring[j];
+      const ax = ring[i][0];
+      const az = ring[i][1];
+      const bx = ring[j][0];
+      const bz = ring[j][1];
       if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
       if (margin > 0) {
         const l2 = (bx - ax) ** 2 + (bz - az) ** 2 || 1;

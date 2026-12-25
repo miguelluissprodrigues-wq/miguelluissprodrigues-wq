@@ -229,8 +229,8 @@ export default function create(ctx) {
     stop({ fade = 0.25, layer = 'full' } = {}) { this.anim.stop(fade, layer); }
     /** @returns {{ duration: number, loop: boolean, origin: string }} */
     clipInfo(name) { return clipInfo(name); }
-    /** Speed in m/s and turning rate in rad/s, + to the right. Call it as often as it changes. */
-    setLocomotion(speed, turn = 0) { this.anim.setLocomotion(speed, turn); }
+    /** Speed in m/s and turning rate in rad/s, + to the right. Call it as often as it changes. `way`: rad from where he faces to where he goes, + to the right: aside, or back. */
+    setLocomotion(speed, turn = 0, way = 0) { this.anim.setLocomotion(speed, turn, way); }
     /** Show the first frame of a clip at once and stay there at no cost per frame. */
     setPose(name) { this.anim.setPose(name); this.stale = true; this.nearStale = true; this.posed(); }
     /** World-space point (kept by reference, so it may move) or null. */
@@ -251,10 +251,12 @@ export default function create(ctx) {
     /**
      * Raise what he holds, every frame that it changes. @param {number} up 0…1 @param {number} x @param {number} y @param {number} z way of the barrel in the world, any length
      * @param {number} [kick] 0…1, blow of the last shot @param {'L'|'R'} [side] at the wheel: which arm goes out @param {number} [pane] m from the seat to the window there; 0: no window
+     * @param {number} [sill] m from his hips up to the lower edge of that window: the arm lies over it
+     * @param {number} [front] @param {number} [rear] where that window begins and ends, m behind his hips (negative: before them): the arm goes out between them
      */
-    aimAt(up, x, y, z, kick = 0, side = 'R', pane = 0) {
+    aimAt(up, x, y, z, kick = 0, side = 'R', pane = 0, sill = 0.44, front = -Infinity, rear = Infinity) {
       const { hold } = this.anim; if (!hold) return;
-      const l = Math.hypot(x, y, z); hold.up = Math.min(1, Math.max(0, up)) || 0; hold.kick = kick; hold.side = hold.seated && side === 'L' ? 0 : 1; hold.pane = pane;
+      const l = Math.hypot(x, y, z); hold.up = Math.min(1, Math.max(0, up)) || 0; hold.kick = kick; hold.side = hold.seated && side === 'L' ? 0 : 1; hold.pane = pane; hold.sill = sill; hold.front = front; hold.rear = rear;
       if (!(l > 1e-6)) return;
       const e = this.object3D.matrixWorld.elements; const { d } = hold;
       d[0] = (e[0] * x + e[1] * y + e[2] * z) / l; d[1] = (e[4] * x + e[5] * y + e[6] * z) / l; d[2] = (e[8] * x + e[9] * y + e[10] * z) / l;
@@ -362,6 +364,7 @@ export default function create(ctx) {
       const { floors } = this.anim;                            // measured close by only; elsewhere nobody keeps the last kerb under a foot
       if (this.lod !== NEAR || !(this.hero || this.distance < 9)) floors[0] = floors[1] = 0;
       else if (dt > 0 && !this.anim.frozen && (this.hero || (tick + this.slot) % 8 === 0)) this.footing();
+      if (this.hero) { const o = this.object3D; if (o.parent === root && this.lod !== FAR && this.lod !== HIDDEN) this.anim.stand(o.position.x, o.position.z, -2 * Math.atan2(o.quaternion.y, o.quaternion.w)); else if (o.parent === root || !this.anim.feet) this.anim.stand(NaN); else this.anim.feet.lost = true; }
       const dirty = this.anim.advance(dt);
       this.wait -= dt;
       if (!dirty) return;
@@ -547,7 +550,7 @@ export default function create(ctx) {
       if (l === NEAR) near++; else if (l === MID) mid++; else far++;
       const alpha = c.alpha * Math.min(1, Math.max(0, (knobs.far - c.distance) / (knobs.far * 0.12)));
       if (alpha !== c.shownAlpha) { c.shownAlpha = alpha; c.nearStale = true; c.alphaStale = true; }
-      if (c.stale && c.lod === HIDDEN) { c.wait = 0; c.pose(); }
+      const { feet } = c.anim; if ((c.stale && c.lod === HIDDEN) || (c.hero && (c.anim.dirty || feet?.cut))) { c.wait = 0; if (feet?.cut) feet.meet(c.object3D.matrixWorld.elements); c.pose(); } if (feet) feet.saw(c.object3D.matrixWorld.elements);   // the player: a clip that began after his pose was made shows in the same picture as the place it belongs to
       if (l === NEAR) {
         if (c.nearStale) c.writeBones();
         c.mesh.castShadow = c.distance < Math.min(c.hero ? 12 : OWN_SHADOW, knobs.shadow) && c.alpha > 0.5 && ownShade < knobs.own; if (c.mesh.castShadow) ownShade++;

@@ -93,6 +93,8 @@ function* faces(w, { positions: p, normals: n, indices }, g, lower) {
   }
 }
 
+const ENDS = { corner: new Float64Array(6) };
+
 /** Triangles of the walking surface, split into the round arris, the stone up to `KERB` metres from the edge, and paving. */
 function* tops(out, { positions: p, normals: n, uvs, indices, groups: { top } }, id) {
   const corner = (k) => [p[3 * k], p[3 * k + 1], p[3 * k + 2], n[3 * k], n[3 * k + 1], n[3 * k + 2], uvs[2 * k + 1]];
@@ -125,41 +127,66 @@ function* tops(out, { positions: p, normals: n, uvs, indices, groups: { top } },
     const q = Math.hypot(nx, ny, nz);
     return [c[0], c[1] - ARRIS * t, c[2], nx / q, ny / q, nz / q];
   };
-  const mix = (a, b, at) => {
-    const t = (at - a[6]) / (b[6] - a[6]);
-    return a.map((v, q) => v + (b[q] - v) * t);
-  };
-  const put = (w, c, a) => w.vertex(c[0], c[1], c[2], c[3], c[4], c[5], a);
   const w = out.solid;
-  let last = null;                                  // the end of the section before: its vertices are used again
+  const { paved } = out;
+  const cx = ENDS.corner;
+  /** The corner `k` of the mesh, on the way from `a` to `b` where that is `at` metres from the edge, into `cx`; `at` null: `b` itself. */
+  const between = (a, b, at) => {
+    const t = at === null ? 1 : (at - uvs[2 * a + 1]) / (uvs[2 * b + 1] - uvs[2 * a + 1]);
+    for (let q = 0; q < 3; q++) {
+      const v = p[3 * a + q];
+      const m = n[3 * a + q];
+      cx[q] = at === null ? p[3 * b + q] : v + (p[3 * b + q] - v) * t;
+      cx[3 + q] = at === null ? n[3 * b + q] : m + (n[3 * b + q] - m) * t;
+    }
+  };
+  /** The six vertices across the pavement at one end of a section, from corner `a` on the edge to `b`, into `to`. */
+  const across = (to, a, b, rx, rz) => {
+    const t = 1 - uvs[2 * a + 1] / ARRIS;
+    const nx = n[3 * a] + rx * 0.9 * t;
+    const ny = n[3 * a + 1];
+    const nz = n[3 * a + 2] + rz * 0.9 * t;
+    const q = Math.hypot(nx, ny, nz);
+    const o = [p[3 * a], p[3 * a + 1] - ARRIS * t, p[3 * a + 2]];
+    to[0] = w.vertex(o[0], o[1], o[2], nx / q, ny / q, nz / q, id);
+    between(a, b, ARRIS);
+    to[1] = w.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
+    to[2] = w.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
+    between(a, b, KERB);
+    to[3] = w.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
+    to[4] = paved.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
+    between(a, b, null);
+    to[5] = paved.vertex(cx[0], cx[1], cx[2], cx[3], cx[4], cx[5], id);
+  };
+  let start = new Int32Array(6);                    // the end of the section before: its vertices are used again
+  let stop = new Int32Array(6);
+  let lastAt = -1;
+  let lastSeed = 0;
   for (let k = top.start; k < top.start + top.count; k += 3) {
     if (k % 96 === 0) yield;
-    const v = [indices[k], indices[k + 1], indices[k + 2]];
-    const e = v[0];
-    if (e % 2 === 0 && v[1] === e + 2 && v[2] === e + 3 && indices[k + 3] === e && indices[k + 4] === e + 3 && indices[k + 5] === e + 1 && k + 3 < top.start + top.count) {
+    const e = indices[k];
+    if (e % 2 === 0 && indices[k + 1] === e + 2 && indices[k + 2] === e + 3 && indices[k + 3] === e && indices[k + 4] === e + 3 && indices[k + 5] === e + 1 && k + 3 < top.start + top.count) {
       // A whole section: three quads side by side.
-      const [a, c, d, b] = [corner(e), corner(e + 2), corner(e + 3), corner(e + 1)];
-      const [dx, dz] = [c[0] - a[0], c[2] - a[2]];
+      const dx = p[3 * e + 6] - p[3 * e];
+      const dz = p[3 * e + 8] - p[3 * e + 2];
       const l = Math.hypot(dx, dz) || 1;
       const seed = bearing(dx, dz);
-      const ends = (from, to) => {
-        const [r, i] = [mix(from, to, ARRIS), mix(from, to, KERB)];
-        const o = round(from, -dz / l, dx / l);
-        return [[put(w, o), put(w, r)], [put(w, r), put(w, i)], [put(out.paved, i, id), put(out.paved, to, id)]];
-      };
       w.look(CODE.GRANITE, STONE, seed);
-      const start = last && last.at === e && last.seed === seed ? last.ends : ends(a, b);
-      const stop = ends(c, d);
-      start.forEach(([p0, p1], q) => {
-        const t = q < 2 ? w : out.paved;
-        t.triangle(p0, stop[q][0], stop[q][1]);
-        t.triangle(p0, stop[q][1], p1);
-      });
-      last = { at: e + 2, seed, ends: stop };
+      if (lastAt !== e || lastSeed !== seed) across(start, e, e + 1, -dz / l, dx / l);
+      across(stop, e + 2, e + 3, -dz / l, dx / l);
+      for (let q = 0; q < 6; q += 2) {
+        const t = q < 4 ? w : paved;
+        t.triangle(start[q], stop[q], stop[q + 1]);
+        t.triangle(start[q], stop[q + 1], start[q + 1]);
+      }
+      [start, stop] = [stop, start];
+      lastAt = e + 2;
+      lastSeed = seed;
       k += 3;
       continue;
     }
-    last = null;
+    lastAt = -1;
+    const v = [e, indices[k + 1], indices[k + 2]];
     // Two vertices per cross-section, the even one on the edge: the triangle runs from section s to s + 1.
     const s = 2 * (Math.min(...v) >> 1);
     const [dx, dz] = [p[3 * s + 6] - p[3 * s], p[3 * s + 8] - p[3 * s + 2]];
@@ -190,18 +217,23 @@ export function* buildGutter(w, world, kerbs, i) {
     w.look(CODE.GUTTER, SETTS, bearing(dx, dz));
     w.frame = { x: x0 - (dz * GUTTER) / 2, z: z0 + (dx * GUTTER) / 2, dx, dz, d0: OPEN, d1: Infinity, half: GUTTER / 2 };
     const line = follow(world, [x0, z0, x1, z1], 4, 0.012);
-    let before = null;
+    let a0 = -1;
+    let b0 = -1;
     for (let k = 0; k < line.length; k += 2) {
-      const [x, z] = [line[k], line[k + 1]];
+      const x = line[k];
+      const z = line[k + 1];
       const t = Math.hypot(x - x0, z - z0) / l;
-      const [mx, mz] = [(m[v] + (m[v + 2] - m[v]) * t) * GUTTER, (m[v + 1] + (m[v + 3] - m[v + 1]) * t) * GUTTER];
+      const mx = x + (m[v] + (m[v + 2] - m[v]) * t) * GUTTER;
+      const mz = z + (m[v + 1] + (m[v + 3] - m[v + 1]) * t) * GUTTER;
       world.normalAt(x, z, normal);
-      const pair = [[x, z], [x + mx, z + mz]].map(([px, pz]) => w.vertex(px, world.heightAt(px, pz) + 0.02, pz, normal[0], normal[1], normal[2]));
-      if (before) {
-        w.triangle(before[0], pair[1], pair[0]);
-        w.triangle(before[0], before[1], pair[1]);
+      const a1 = w.vertex(x, world.heightAt(x, z) + 0.02, z, normal[0], normal[1], normal[2]);
+      const b1 = w.vertex(mx, world.heightAt(mx, mz) + 0.02, mz, normal[0], normal[1], normal[2]);
+      if (k) {
+        w.triangle(a0, b1, a1);
+        w.triangle(a0, b0, b1);
       }
-      before = pair;
+      a0 = a1;
+      b0 = b1;
     }
     w.frame = null;
   }

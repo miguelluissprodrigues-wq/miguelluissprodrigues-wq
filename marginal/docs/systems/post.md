@@ -1,22 +1,28 @@
 # post — from the rendered scene to the canvas
 
-`src/gfx/post.js` with `ao.js`, `bloom.js`, `grade.js`, `smaa.js`, `output.js`, `params.js`, `tiers.js` beside it.
+`src/gfx/post.js` with `ao.js`, `bloom.js`, `smaa.js`, `resolve.js`, `grade.js`, `params.js`, `quad.js`, `tiers.js` beside it.
 Medium and above only. **On Low the system creates nothing and draws nothing**; `set` is accepted and has no effect.
 
-## Pass order
+## The chain
 
 Core renders the scene into `ctx.gfx.sceneRT` and calls the function installed with `ctx.gfx.setRenderPipeline`.
 
-| # | pass | class | draw calls | size |
+| # | draw | draws | size | tiers |
 |---|---|---|---|---|
-| 1 | copy of the scene | `TexturePass` (stock) | 1 | full |
-| 2 | ambient occlusion | `AmbientOcclusionPass extends GTAOPass` | 3: occlusion, denoise, apply | half, half, full |
-| 3 | glow | `GlowPass extends UnrealBloomPass` | 13 | `bloomSize()` and five halvings |
-| 4 | grading | `GradePass extends ShaderPass` | 1; 3 while `blur` > 0 | full; blur at a quarter |
-| 5 | antialiasing | `AntialiasPass extends SMAAPass` | 3 | full |
-| 6 | tone mapping, sRGB, fade, dither | `FinalPass extends OutputPass` | 1 | canvas |
+| 1 | ambient occlusion (`Occlusion`): rays, then the mean of 5 × 5 | 2 | half | M H U |
+| 2 | glow (`Glow`): what is bright, then five of its mip levels added up | 2 | `bloomSize()`, 256 lines | M H U |
+| 3 | edges (`EdgeFinder`): the first two passes of SMAA | 2 | full, 2 and 4 bytes a pixel | H U |
+| – | blur (`Blur`), only while `blur` > 0 | 2 | a quarter | M H U |
+| 4 | **resolve** (`Resolve`): edges mixed, sharpness, occlusion, glow, blur, grading, tone mapping, sRGB, fade, dither | 1 | canvas | M H U |
 
-22 calls, 24 with blur (budget 25). Passes 1 to 5 work in linear light; tone mapping happens once, in 6.
+**5 draws on Medium, 7 on High and Ultra**, 2 more while a menu blurs; until 25 December it was 22 on all three. On Medium one draw covers the screen, on High three, where there
+were seven. No picture of the scene is stored between the scene and the canvas: the two half-float buffers of three's `EffectComposer` are gone (16 bytes a pixel, 37 MB at 2.3 megapixels), and so is the composer.
+
+- **Every program of every tier above Low is made behind the loading screen** (`build` in `post.js`: compiled all at once with `compileAsync`, then drawn once each). A switched part is a uniform (`parts`), a changed tier another
+  material that exists already. So no pass rests during a change of tier, and no knob of `post.*` costs a frame.
+- **Low has no chain and gets none.** A resolve there would need a target of its own with four samples to keep the canvas' smooth edges, 0.9 megapixels in and out of the phone's memory for a vignette: dearer than what it brings. Tone mapping is part of its materials.
+- **Sharpness.** While the render scale is under 1 the browser enlarges the canvas to the screen, as it does with every canvas here, whose pixels are larger than the phone's. The resolve then sharpens beforehand (`sharpFor(renderScale)`: 0 at 1, all at 0.75): the brightness of a pixel is moved
+  away from the mean of its four neighbours, never beyond the darkest and brightest of them, so there is no ringing. Five reads where it acts, no draw, no larger buffer. A pass of our own that enlarges would cost one more draw over all pixels of the full size, which is what the pace keeper wants to save.
 
 ## API: `ctx.systems.post` (null-check it)
 
@@ -75,7 +81,7 @@ Glow depends on *exposed* brightness: scene value × `ctx.env.exposure`, largest
 three 0.187.0, read from the installed source. Stock `GTAOPass` does know `USE_REVERSED_DEPTH_BUFFER`, and core's
 projection matrix is already the reversed one, so its positions are right; its other properties are not:
 
-**GTAOPass** (own shaders; the class keeps the structure and `setGBuffer(depthTexture)`)
+**GTAOPass** (own shaders and an own class, `Occlusion`; what differs from the stock ones)
 - At half resolution it read depth from a texel corner and placed it at the pixel centre, which shades flat
   ground at low angles. Every position here is that of the centre of the texel read. Distance comes from
   `1/distance`, which is linear in either kind of depth buffer; the one difference is behind the `#ifdef`.
@@ -93,25 +99,24 @@ projection matrix is already the reversed one, so its positions are right; its o
   pixels over an olive at the spawn (high, 1280 × 720), 2.2 % of its pixels change by more than 12 levels
   from frame to frame, with occlusion and without; before, 22 %. The ground under the trunk keeps its shade.
 - Occlusion ends with distance (`fade`) and with fog (`uFogDensity`); sky and far field are untouched.
-- Two RG16F targets instead of RGBA16F; copy and blend merged into one call; two forgotten materials disposed.
+- Two RG16F targets instead of RGBA16F. Laying it over the picture is a function of the resolve (`occlusionAt`).
 
-**UnrealBloomPass** — own bright pass: exposure, soft threshold on the excess only, upper limit, 4 × 4 pixel average,
+**UnrealBloomPass** is replaced by `Glow`. The bright pass: exposure, soft threshold on the excess only, upper limit, 4 × 4 pixel average,
 and a gain for the disc of the sun (`SUN` in `bloom.js`): it covers some 60 pixels, its reflection thousands, and no
 one strength suits both. The wide glare in the sky round the sun is painted by `environment`; this adds the inner glow.
-The glow image has a fixed number of lines, so the glow is equally wide at every resolution and render scale.
+Then, instead of ten blurs and a sum, one draw reads the mip levels 1, 2, 3, 5, 6 and 7 of that picture, each with a cubic B-spline (four linear reads), so that the squares of the levels do not show. Widths and shares are those of
+the stock pass; the widest is narrower (the picture has no wider level). The glow image has a fixed number of lines, so the glow is equally wide at every resolution and render scale, and sides in steps of 64, so that the levels halve evenly.
 
 **SMAAPass** — stock SMAA expects a finished picture. Edges are now found in an estimate of the display value and
-pixels are mixed with highlights compressed; the stock `pow(2.2)` is gone. Targets are RG8 and RGBA8. `init` waits
-for the two lookup pictures, so no frame uses empty ones. Every patch, also the one of OutputPass, throws if three's
+pixels are mixed with highlights compressed; the stock `pow(2.2)` is gone. Targets are RG8 and RGBA8, and exist on High and Ultra only. `ready` waits
+for the two lookup pictures, so no frame uses empty ones. The last of its three passes is part of the resolve. Every patch throws if three's
 text ever changes (unit-tested). SMAA stays on with ultra's 4× MSAA: MSAA is resolved before tone mapping and does not touch shadow
 edges or bright silhouettes; the gain is small but visible.
 
+**Quick edges** (Medium): the resolve finds them itself, after the well-known FXAA: five reads for a pixel without an edge, four more and at most ten along the edge for one with. Long, nearly level steps are smoothed over 8 texels to either side, not 16 to 32 as by SMAA: distant roof lines keep a trace of steps.
+
 **All passes** — scene values past the range of half floats are clamped on entry and after grading; infinity would
-come out of SMAA and tone mapping as black.
-
-**OutputPass** — stock text plus the fade and ±½ step of noise against bands in the sky.
-
-**EffectComposer** — `setPixelRatio(1)`: it would multiply the given pixel sizes by the ratio again.
+come out as black. Edges are found and mixed in the picture before occlusion and glow, which are smooth themselves.
 
 ## Look
 
@@ -125,13 +130,28 @@ same value with the system on and off (131/129/124 both, `post.check`).
 |---|---|---|---|
 | occlusion directions × steps (× 2 reads) | 2 × 4 | 3 × 6 | 4 × 8 |
 | occlusion fades out over (m) | 90–220 | 120–300 | 150–400 |
-| glow lines (never under a quarter of the picture) | 216 | 270 | 270 |
-| SMAA threshold, search steps | 0.1, 8 | 0.075, 16 | 0.075, 16 |
+| glow lines (about a quarter of the picture at least) | 256 | 256 | 256 |
+| edges | quick | SMAA, 0.075, 16 | SMAA, 0.075, 16 |
 
 Equal on all three: occlusion radius 1.8 m + 1.4 cm per metre of distance up to 4 m, power 1.5; glow strength 0.035
 by day, 0.08 at night.
 
-Memory (tracked as `post.composer`, `.ao`, `.bloom`, `.smaa`, `.blur`): at 1920 × 1080 about 32 + 4 + 4 + 12 = 51 MB,
+### What a pixel pays
+
+Texture reads of a pixel of the canvas, the small pictures counted by their share of it; the picture 2233 × 1030.
+
+| | before, H | now, H | before, M | now, M |
+|---|---|---|---|---|
+| copy, blend and tone mapping passes | 4 | 1 | 4 | 1 |
+| occlusion: rays, a quarter of the pixels | 12 | 12 | 6.5 | 6.5 |
+| … mean, a quarter of the pixels | 8 | 8 | 8 | 8 |
+| … laid over | 6 | 5 | 6 | 5 |
+| glow | 6 | 2 | 4 | 2 |
+| edges, a pixel without one / with one | 12 / 30 | 11 / 29 | 12 / 22 | 4 / 18 |
+| grading, dither | 1 | 0 | 1 | 0 |
+| pixels written, half float / 8 bit | 5 / 3 | 0 / 3 | 5 / 3 | 0 / 1 |
+
+Memory (tracked as `post.ao`, `.bloom`, `.smaa`, `.blur`): at 1920 × 1080 4 + 2.3 + 12 = 18 MB on High, 6.3 MB on Medium (51 before),
 2 MB more while a blur is or was shown since the last resize; core's scene target adds 24 MB.
 
 ## Debug commands
@@ -141,7 +161,7 @@ Memory (tracked as `post.composer`, `.ao`, `.bloom`, `.smaa`, `.blur`): at 1920 
 | `post.toggle(name, on?)` | `ao`, `bloom`, `grade`, `smaa`, `dither`, or `all` (off = core's plain output). Unknown names throw; false on Low. With `grade` off the parameters other than `fade` have no effect |
 | `post.show('ao')`, `post.show()` | the occlusion alone; back to the picture |
 | `post.set(values, options)`, `post.reset(options)` | the API |
-| `post.info()` | `{ active, layers, size, passes, …parameters }` |
+| `post.info()` | `{ active, layers, size, passes, …parameters }`; `passes`: which parts are on |
 
 Tests: `post.params.test.mjs`; `post.check.mjs` (measured on pixels: every pass, a pan across leaves, resize, tiers, the real sky
 at three hours, both kinds of depth, the sandbox); `post.look.mjs` (pictures, `POST_LOOK=day|night|bird`, `POST_TIER=…`).
@@ -153,6 +173,6 @@ at three hours, both kinds of depth, the sandbox); `post.look.mjs` (pictures, `P
   so does what stands right behind or among them (branches, a trunk inside the crown).
 - It sees only what is on the screen: ground beside a wall that runs away from the camera gets less than the wall.
 - A faint regular ripple can remain at the foot of near walls seen at a flat angle.
-- SMAA rounds the corners of small rectangular signs a little.
-- `blur` reads the picture before antialiasing. Between 0 and 0.25 it is a mix of sharp and blurred.
+- Smoothing rounds the corners of small rectangular signs a little.
+- `blur` reads the scene as drawn, without occlusion and glow. Between 0 and 0.25 it is a mix of sharp and blurred.
 - No frame time has been measured on a real GPU.

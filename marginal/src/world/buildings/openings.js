@@ -3,7 +3,7 @@
  * (tests/unit/buildings.openings.test.mjs runs the shader text as JavaScript against it). Everything that is built near the
  * camera, every door other systems ask for, and what the shader paints come from it. No three, no DOM.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { accentOf } from './palette.js';
 import { hasBalcony, storeyFloor } from './footprint.js';
 import { TRADES } from './pictures.js';

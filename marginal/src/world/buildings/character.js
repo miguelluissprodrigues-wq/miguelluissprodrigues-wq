@@ -3,7 +3,7 @@
  * and of what trade, which boxes in gardens are sheds. Only from the record, its mass, the streets and the facilities of
  * `places.json`, so it is the same on every visit, at every level of detail and on every tier. No three, no DOM.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { TRADES } from './pictures.js';
 
 const REACH = 130;                                  // metres: facilities that make a place a centre

@@ -350,7 +350,7 @@ test('a light change takes one frame for every system, and a rebuild or the next
   await change;
   assert.deepEqual(told, ['peds medium', 'audio high medium']);
   assert.ok(Math.max(...frames) === 1, String(frames));
-  assert.deepEqual(passes.slice(-2), [1, 0], 'passes with new programs rest until all have been told');
+  assert.ok(!passes.includes(1), 'no pass rests during the change: its programs were made while the game loaded');
   const back = ctx.game.setQuality('high', { auto: true });
   await null; await null; await null;
   ctx.game._endTurns();                            // what `reinit` does

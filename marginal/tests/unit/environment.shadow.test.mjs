@@ -49,6 +49,18 @@ test('the first frame draws all cascades, then they take turns, the near one alw
   assert.deepEqual([0, 1, 2, 3].map((n) => due([1, 2, 4], n)), [[true, true, false], [true, false, false], [true, true, false], [true, false, true]]);
 });
 
+test('a paused game keeps its maps while the view stands, but for one drawing in thirty', () => {
+  const { shadow, view } = setup('high');
+  for (let i = 0; i < 4; i++) shadow.prepare(sun, view, false);
+  const drawn = [];
+  for (let i = 0; i < 31; i++) { shadow.prepare(sun, view, false, true); drawn.push(shadow._faces.length); }
+  assert.deepEqual([drawn.slice(0, 29).every((n) => n === 0), drawn[29], drawn[30]], [true, 3, 0]);
+  view.position.x += 0.1;
+  view.updateMatrixWorld();
+  shadow.prepare(sun, view, false, true);
+  assert.ok(shadow._faces.length > 0, 'the view has moved');
+});
+
 test('a jump of the camera or a step of the light draws them all', () => {
   const { shadow, view } = setup('high');
   for (let i = 0; i < 3; i++) shadow.prepare(sun, view, false);

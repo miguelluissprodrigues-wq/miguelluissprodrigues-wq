@@ -2,7 +2,7 @@
  * Walls, fences, hedges and guard rails (DATA_FORMAT 7.8): continuous strips along the centre line with mitred
  * corners, draped on the ground. Three-free.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { mitres } from '../data/meshbuilder.js';
 import { CODE, rgb } from './writer.js';
 

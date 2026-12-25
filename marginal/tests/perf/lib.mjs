@@ -443,7 +443,7 @@ export async function open({ throttle = 4, slowStart = false, draw = false, pace
     await cdp.send('Performance.enable');
     if (slowStart) await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
     const t0 = Date.now();
-    await page.goto(server.origin + '/index.html?world=data&lang=en', { waitUntil: 'commit' });
+    await page.goto(server.origin + '/index.html?world=data&lang=en&roam=1', { waitUntil: 'commit' });
     const dead = new Promise((_, no) => { page.on('console', (m) => { if (/dynamically imported module/.test(m.text())) no(new Error(m.text())); }); });
     await Promise.race([dead, page.waitForFunction(() => window.__game && window.__game.ctx.game.phase !== 'loading', null, { polling: 250 })]).catch(async (e) => {
       const where = await page.evaluate(() => [document.getElementById('card-status')?.textContent, document.getElementById('card-percent')?.textContent, window.__game?.errors.map((x) => x.message)]).catch(() => 'the page does not answer');

@@ -29,7 +29,7 @@ function eye(x, y, z, yaw, pitch = 0) {
 }
 
 const field = (capacity = 20000) => new PictureField('t', quadGeometry(), new MeshBasicMaterial(), capacity);
-const drawn = ({ pool }) => Array.from({ length: pool.n }, (_, i) => [...pool.a.subarray(4 * i, 4 * i + 3)].join());
+const drawn = ({ pool }) => Array.from({ length: pool.n }, (_, i) => [...pool.data.subarray(8 * i, 8 * i + 3)].join());
 
 test('cells hold every plant once, inside their ball, and know their tile', () => {
   const b = wood(3000, 1, MODE.WILD);
@@ -83,7 +83,7 @@ test('near cells come first; when the room ends the far ones are left out and co
   p.add(intoCells(wood(4000, 3, MODE.CLUMP_ALONE), 60, REACH));
   const { camera, frustum } = eye(-480, 10, 0, -Math.PI / 2);
   p.update(camera, frustum, FADE, RING);
-  const d = Array.from({ length: p.pool.n }, (_, i) => Math.hypot(p.pool.a[4 * i] + 480, p.pool.a[4 * i + 2]));
+  const d = Array.from({ length: p.pool.n }, (_, i) => Math.hypot(p.pool.data[8 * i] + 480, p.pool.data[8 * i + 2]));
   const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
   assert.ok(mean(d.slice(0, d.length / 4)) < 0.6 * mean(d.slice((-d.length / 4) | 0)));
   for (let i = 1; i < d.length; i++) assert.ok(d[i] > d[i - 1] - 200);
@@ -107,7 +107,7 @@ test('blocks come and go at once, give their mode, and hide with their tile', ()
   assert.deepEqual([shares[0].used, shares[1].used, p.used], [100, 50, 150]);
   shares[1].setMode(b, MODE.FAR);
   assert.ok(see());
-  assert.equal(Array.from({ length: 150 }, (_, i) => p.pool.b[4 * i + 3]).filter((m) => m === MODE.FAR).length, 50);
+  assert.equal(Array.from({ length: 150 }, (_, i) => p.pool.data[8 * i + 7]).filter((m) => m === MODE.FAR).length, 50);
   p.hidden = new Uint8Array([1, 0]);
   p.dirty = true;
   see();

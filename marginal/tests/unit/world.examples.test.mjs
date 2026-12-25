@@ -1,6 +1,8 @@
 /** Every worked example of docs/DATA_FORMAT.md decodes to the values stated beside it. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { hash32 } from '../../src/core/hash.js';
+import { hash32 as quick } from '../../src/world/data/hashes.js';
 import { REAL_WORLD, TILE, exampleRoads } from '../lib/example-world.mjs';
 import { decodeTile, createRoadGraph, createPedGraph } from '../../src/world/data/index.js';
 import { decodeFarChunk, decodeChart, decodeBackdrop } from '../../src/world/data/worldwide.js';
@@ -152,4 +154,9 @@ test('12 chart', () => {
   close(c.land.xz, [-3125, 1482, -3131, 1491, -3120, 1495, -3117, 1483]);
   close([...c.depth.xz, c.depth.level[0]], [-2150, 1900, -1750, 1960, -1360, 1870, -5]);
   assert.equal(c.beach.count, 0);
+});
+
+test('the quick hash of the world is that of core', () => {
+  const list = [0, 1, -7, 65535, 3e9, -2.7, 1e6 + 0.5];
+  for (let n = 1; n <= 6; n++) for (let k = 0; k < 40; k++) { const a = Array.from({ length: n }, (_, i) => list[(k * 3 + i * 5) % 7] + k); assert.equal(quick(...a), hash32(...a)); }
 });

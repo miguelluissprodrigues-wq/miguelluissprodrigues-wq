@@ -124,12 +124,16 @@ export function railDistance(world, x, z, limit = 6) {
   const { rail } = world.roads;
   let best = limit;
   for (let t = 0; t < rail.count; t++) {
-    const [bx0, bz0, bx1, bz1] = boundsOf(rail, t);
-    if (x < bx0 - limit || x > bx1 + limit || z < bz0 - limit || z > bz1 + limit) continue;
+    const box = boundsOf(rail, t);
+    if (x < box[0] - limit || x > box[2] + limit || z < box[1] - limit || z > box[3] + limit) continue;
     for (let v = rail.vertStart[t]; v < rail.vertStart[t + 1] - 1; v++) {
-      const [x0, z0, x1, z1] = [rail.xz[2 * v], rail.xz[2 * v + 1], rail.xz[2 * v + 2], rail.xz[2 * v + 3]];
+      const x0 = rail.xz[2 * v];
+      const z0 = rail.xz[2 * v + 1];
+      const x1 = rail.xz[2 * v + 2];
+      const z1 = rail.xz[2 * v + 3];
       if (Math.min(x0, x1) > x + best || Math.max(x0, x1) < x - best || Math.min(z0, z1) > z + best || Math.max(z0, z1) < z - best) continue;
-      const [dx, dz] = [x1 - x0, z1 - z0];
+      const dx = x1 - x0;
+      const dz = z1 - z0;
       const f = Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / (dx * dx + dz * dz || 1)));
       best = Math.min(best, Math.hypot(x0 + dx * f - x, z0 + dz * f - z));
     }

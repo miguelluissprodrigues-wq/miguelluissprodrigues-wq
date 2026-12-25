@@ -81,24 +81,24 @@ function browAt(a, v) {
 }
 const lipT = (a) => clamp(a / REFERENCE_LINES.mw);
 /** 1 on the lips. */
-const lipAt = (a, v) => (a > REFERENCE_LINES.mw ? 0 : smooth(-0.0004, 0.0008, REFERENCE_LINES.lip(a, 1, 1) - v) * smooth(-0.0004, 0.0008, v - REFERENCE_LINES.lip(a, -1, 1)));
+const lipAt = (a, v) => (a > REFERENCE_LINES.mw ? 0 : smooth(1, 0.84, a / REFERENCE_LINES.mw) * smooth(-0.0004, 0.0008, REFERENCE_LINES.lip(a, 1, 1) - v) * smooth(-0.0004, 0.0008, v - REFERENCE_LINES.lip(a, -1, 1)));
 /** The line from the wing of the nose to the corner of the mouth: distance from it, and how much of it is there. */
 const foldAt = (a, v) => [a - (0.0178 + 0.3 * (0.041 - v) + 0.0012 * Math.sin(v * 160)), smooth(0.044, 0.037, v) * smooth(-0.002, 0.013, v)];
 
 /** What the face layer shows at `u` metres from the middle, height `v`: brow, blush, lightness, beard. */
 function face(u, v, o) {
   const a = faceX(u, v); const L = REFERENCE_LINES; const patch = fbm(u / FACE.u, (v - FACE.low) / 0.2, 7, 11, 121, 3) - 0.5; const fine = fbm(u / FACE.u, (v - FACE.low) / 0.2, 38, 58, 125, 2) - 0.5;
-  const blush = 0.5 * gauss(a - 0.046, 0.0185) * gauss(v - 0.044, 0.0165) + 0.62 * gauss(a, 0.0115) * gauss(v - 0.041, 0.011) + 0.35 * gauss(a - 0.013, 0.006) * gauss(v - 0.035, 0.007) + 0.22 * gauss(a, 0.017) * gauss(v + 0.026, 0.011) + 0.2 * gauss(a - 0.03, 0.016) * gauss(v - 0.062, 0.006) + 0.6 * patch + 0.25 * fine;
+  const blush = 0.5 * gauss(a - 0.046, 0.0185) * gauss(v - 0.044, 0.0165) + 0.62 * gauss(a, 0.0115) * gauss(v - 0.041, 0.011) + 0.35 * gauss(a - 0.013, 0.006) * gauss(v - 0.035, 0.007) + 0.22 * gauss(a, 0.017) * gauss(v + 0.026, 0.011) + 0.2 * gauss(a - 0.03, 0.016) * gauss(v - 0.062, 0.006) + 0.32 * patch + 0.2 * fine;
   const [fd, fk] = foldAt(a, v); const nostril = gauss(a - 0.0072, 0.0034) * gauss(v - 0.0292 - 0.12 * Math.max(0, a - 0.0072), 0.0021); const wing = gauss(a - 0.0186, 0.0016) * gauss(v - 0.0365, 0.0062);
   const eye = L.eyeT(a); const inEye = smooth(-0.12, 0.08, eye) * smooth(1.14, 0.94, eye); const crease = gauss(v - L.lidUp(a) - L.fold, 0.0011) * inEye; const under = gauss(v - L.lidLow(a) + 0.0085, 0.0034) * smooth(-0.1, 0.2, eye) * smooth(1.05, 0.5, eye);
-  const lip = lipAt(a, v); const corner = gauss(a - L.mw - 0.0006, 0.0022) * gauss(v - L.part(L.mw), 0.0026);
+  const lip = lipAt(a, v); const corner = gauss(a - L.mw - 0.0006, 0.0022) * gauss(v - L.part(L.mw), 0.0032);
   const bright = 0.14 * gauss(a, 0.0045) * smooth(0.036, 0.05, v) * smooth(0.09, 0.07, v) + 0.12 * gauss(a - 0.048, 0.013) * gauss(v - 0.056, 0.008) + 0.1 * gauss(v - L.lip(Math.min(a, L.mw), 1, 1) - 0.0012, 0.0009) * smooth(0.016, 0.004, a);
-  const light = bright - 0.16 * gauss(fd, 0.0022) * fk - 1.1 * nostril - 0.3 * wing - 0.34 * crease - 0.2 * under - 0.12 * gauss(a - 0.0185, 0.007) * gauss(v - 0.0785, 0.007) - 0.2 * gauss(v + 0.0055, 0.003) * gauss(a, 0.012) - 0.3 * corner
-    + 0.16 * patch + 0.2 * fine * (1 - lip) + lip * (0.2 * (noise(a / 0.05 + 0.5, v / 0.2 + 0.4, 46, 9, 131) - 0.5) - 0.12 * smooth(0.002, 0.0, Math.abs(v - L.part(a))));
+  const light = bright - 0.06 * gauss(fd, 0.0034) * fk - 1.1 * nostril - 0.14 * wing - 0.34 * crease - 0.2 * under - 0.12 * gauss(a - 0.0185, 0.007) * gauss(v - 0.0785, 0.007) - 0.2 * gauss(v + 0.0055, 0.003) * gauss(a, 0.012) - 0.12 * corner
+    + 0.09 * patch + 0.15 * fine * (1 - lip) + lip * (0.2 * (noise(a / 0.05 + 0.5, v / 0.2 + 0.4, 46, 9, 131) - 0.5) - 0.12 * smooth(0.002, 0.0, Math.abs(v - L.part(a))));
   const jaw = 0.047 - 0.07 * smooth(0.069, 0.02, a); const cheek = smooth(jaw + 0.013, jaw - 0.011, v) * smooth(0.127, 0.112, Math.abs(u));
   const upper = gauss(v - 0.0212, 0.0052) * smooth(0.034, 0.024, a) * (1 - 0.35 * gauss(a, 0.0025)); const free = gauss(a, 0.0245) * gauss(v - 0.0078, 0.0085) + 0.5 * gauss(a - 0.017, 0.006) * gauss(v + 0.007, 0.006);
   const grain = noise(u / FACE.u, (v - FACE.low) / 0.2, 170, 170, 141); const beard = clamp(Math.max(cheek * smooth(-0.0595, -0.05, v), upper) * (1 - 1.1 * free) * (1 - lip)) * clamp(0.5 + 0.85 * (grain - 0.22) + 0.6 * patch);
-  o[0] = Math.round(255 * clamp(browAt(a, v))); o[1] = Math.round(255 * clamp(blush)); o[2] = pack(light); o[3] = Math.round(255 * clamp(beard));
+  o[0] = Math.round(255 * clamp(browAt(a, v))); const edge = smooth(0.1235, 0.104, Math.abs(u)); o[1] = Math.round(255 * clamp(blush) * edge); o[2] = pack(light * edge); o[3] = Math.round(255 * clamp(beard));
 }
 
 /** Lines that come with age, 0…1 deep: across the forehead, between the brows, from the corner of the eye, under it, beside the mouth. */
@@ -115,10 +115,10 @@ function wrinkle(a, v) {
 /** Height in millimetres of what is too fine for the grid of the face. */
 function reliefAt(u, v) {
   const a = faceX(u, v); const L = REFERENCE_LINES; const eye = L.eyeT(a); const inEye = smooth(-0.1, 0.1, eye) * smooth(1.12, 0.92, eye); const lip = lipAt(a, v); const [fd, fk] = foldAt(a, v);
-  const x = u / FACE.u; const y = (v - FACE.low) / 0.2; const oily = gauss(a, 0.028) * smooth(0.0, 0.03, v);
-  return 0.5 * browAt(a, v) - 0.55 * gauss(v - L.lidUp(a) - L.fold, 0.0009) * inEye - 0.3 * gauss(v - L.lidLow(a) + 0.0035, 0.0009) * inEye - 0.35 * gauss(fd, 0.0022) * fk - 0.7 * gauss(a - 0.0186, 0.0013) * gauss(v - 0.0365, 0.006)
+  const x = u / FACE.u; const y = (v - FACE.low) / 0.2; const edge = smooth(0.1235, 0.104, Math.abs(u)); const oily = gauss(a, 0.028) * smooth(0.0, 0.03, v);
+  return 0.5 * browAt(a, v) - 0.55 * gauss(v - L.lidUp(a) - L.fold, 0.0009) * inEye - 0.3 * gauss(v - L.lidLow(a) + 0.0035, 0.0009) * inEye - 0.14 * gauss(fd, 0.003) * fk - 0.35 * gauss(a - 0.0186, 0.0018) * gauss(v - 0.0365, 0.006)
     - 1.6 * gauss(a - 0.0072, 0.003) * gauss(v - 0.0292, 0.002) + 0.35 * gauss(a - 0.0046, 0.0013) * smooth(0.0155, 0.018, v) * smooth(0.027, 0.0235, v)
-    + lip * 0.34 * (noise(a / 0.05 + 0.5, v / 0.2 + 0.4, 46, 5, 131) - 0.5) + (1 - lip) * ((0.12 + 0.12 * oily) * (noise(x, y, 120, 180, 161) - 0.5) + 0.12 * (noise(x, y, 44, 66, 163) - 0.5));
+    + lip * 0.34 * (noise(a / 0.05 + 0.5, v / 0.2 + 0.4, 46, 5, 131) - 0.5) + (1 - lip) * edge * ((0.07 + 0.07 * oily) * (noise(x, y, 120, 180, 161) - 0.5) + 0.05 * (noise(x, y, 44, 66, 163) - 0.5));
 }
 
 /**
@@ -149,7 +149,7 @@ export function* drawDetail() {
       for (let x = 0; x < N; x++) {
         const o = o0 + (y * N + x) * 4; const u = faceU(x); const v = FACE.low + (y + 0.5) / N * (FACE.high - FACE.low); const a = faceX(u, v);
         data[o] = pack(-(at(x + 1, y) - at(x - 1, y)) / mu); data[o + 1] = pack(-(at(x, y + 1) - at(x, y - 1)) / mv);
-        data[o + 2] = pack(-0.35 * gauss(a, 0.02) * smooth(0.03, 0.05, v) - 0.3 * gauss(a, 0.035) * gauss(v - 0.118, 0.014) - 0.2 * gauss(a, 0.014) * gauss(v + 0.026, 0.01) + 0.5 * (noise(x / N, y / N, 60, 60, 165) - 0.5)); data[o + 3] = pack(-0.95 * wrinkle(a, v));
+        data[o + 2] = pack(-0.35 * gauss(a, 0.02) * smooth(0.03, 0.05, v) - 0.3 * gauss(a, 0.035) * gauss(v - 0.118, 0.014) - 0.2 * gauss(a, 0.014) * gauss(v + 0.026, 0.01) + 0.5 * (noise(u / FACE.u, y / N, 60, 60, 165) - 0.5)); data[o + 3] = pack(-0.95 * wrinkle(a, v));
       }
       if (y % 3 === 2) yield;
     }

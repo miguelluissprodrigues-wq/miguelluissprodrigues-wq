@@ -5,6 +5,8 @@
  * `solid` (24 bytes): position, normal, `aTint` (sRGB, 0…255) and `aLook`: material code (`CODE`), seed, lamplight
  * that falls on the vertex at night (0…255) and height above the foot of the thing (2 cm steps).
  */
+import { IndexList } from '../data/indexlist.js';
+
 export const CODE = {
   PAINT: 0, RENDER: 1, RUBBLE: 2, GRANITE: 3, CONCRETE: 4, HEDGE: 5, METAL: 6, WOOD: 7, RAIL: 8, MARK: 9, TACTILE: 10, COPING: 11,
   BALLAST: 12, GUTTER: 13,
@@ -45,7 +47,7 @@ const LAYOUTS = {
 export const OPEN = 30;
 const mm = (v) => Math.round(Math.max(-OPEN, Math.min(OPEN, v)) * 1000);
 
-const STEP = 6000;                                  // vertices copied in one step of `takeSteps`
+const STEP = 12000;                                 // vertices looked at in one step of `takeSteps`
 
 export class Writer {
   /** @param {keyof LAYOUTS} layout */
@@ -54,7 +56,7 @@ export class Writer {
     this.layout = LAYOUTS[layout];
     this.capacity = 2048;
     this.n = 0;
-    this.indices = [];
+    this.indices = new IndexList(3072);
     this.data = this.layout.map(([, Type, size]) => new Type(this.capacity * size));
     /** Box of the `mark` vertices that follow, or null: `{ x, z, dx, dz, d0, d1, half }`, see `markPolygons`. */
     this.frame = null;
@@ -69,7 +71,7 @@ export class Writer {
   /** Empty and ready for the next job. Returns this. */
   reset() {
     this.n = 0;
-    this.indices = [];
+    this.indices.clear();
     this.lamps = this.foot = this.frame = null;
     return this;
   }
@@ -203,40 +205,36 @@ export class Writer {
   }
 
   /**
-   * Hand over what was written. Generator: a step copies one column or part of one; write nothing in between.
+   * Hand over what was written. Generator; write nothing in between.
+   * @param {boolean} [lent] the arrays are the writer's own memory, true until something is written to it again: for a batch, which copies them at once
    * @returns {object|null} `{ attributes, index, vertices, box }`; the writer starts afresh
    */
-  * takeSteps() {
+  * takeSteps(lent = false) {
     if (!this.indices.length) {
       this.n = 0;
       return null;
     }
-    const attributes = {};
-    for (let k = 0; k < this.layout.length; k++) {
-      const [name, , itemSize, normalized] = this.layout[k];
-      attributes[name] = { array: this.data[k].slice(0, this.n * itemSize), itemSize, normalized };
-      if (this.n > STEP) yield;
-    }
-    const { indices } = this;
-    const index = this.n > 65535 ? new Uint32Array(indices.length) : new Uint16Array(indices.length);
-    for (let i = 0; i < indices.length;) {
-      for (const to = Math.min(indices.length, i + 3 * STEP); i < to; i++) index[i] = indices[i];
-      if (i < indices.length) yield;
-    }
-    const p = attributes.position.array;
+    const { n, indices } = this;
+    const [p] = this.data;
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < p.length;) {
-      for (const to = Math.min(p.length, i + 3 * STEP); i < to; i += 3) {
+    for (let i = 0; i < 3 * n;) {
+      for (const to = Math.min(3 * n, i + 3 * STEP); i < to; i += 3) {
         for (let k = 0; k < 3; k++) {
           if (p[i + k] < box[k]) box[k] = p[i + k];
           if (p[i + k] > box[k + 3]) box[k + 3] = p[i + k];
         }
       }
-      if (i < p.length) yield;
+      if (i < 3 * n) yield;
     }
-    const out = { attributes, index, vertices: this.n, box };
+    const attributes = {};
+    for (let k = 0; k < this.layout.length; k++) {
+      const [name, , itemSize, normalized] = this.layout[k];
+      attributes[name] = { array: lent ? this.data[k].subarray(0, n * itemSize) : this.data[k].slice(0, n * itemSize), itemSize, normalized };
+      if (!lent && n > STEP) yield;
+    }
+    const out = { attributes, index: lent ? indices.view() : indices.copy(n), vertices: n, box };
     this.n = 0;
-    this.indices = [];
+    indices.clear();
     return out;
   }
 }

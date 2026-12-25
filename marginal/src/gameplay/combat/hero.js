@@ -13,8 +13,8 @@ export class Hero {
   /** @param {object} sys what `index.js` shares: `ctx combat player() marks() clear(from, mark) loose(actor, arm, direction, spread) aimPoint() blow(def, n, shove) tell() hud` */
   constructor(sys) {
     this.sys = sys; this.raise = 0; this.keep = 0; this.lock = null; this.free = false; this.aimOn = false; this.trigger = 0; this.heldFor = 0; this.next = 0; this.waited = 0;
-    this.kickX = this.kickY = 0; this.t = 0; this.swing = null; this.string = 0; this.sinceBlow = 9; this.gesture = { dx: 0, dy: 0, t: 0, since: 0 }; this.driving = false; this.wheelFire = false; this.dry = 0; this.held = false; this.point = null;
-    this.steady = false; this.late = 0; this.tapped = false; this.glance = 0; this.blind = false; this.unseen = 0; this.lost = false; this.watched = null;
+    this.kickX = this.kickY = 0; this.t = 0; this.swing = null; this.string = 0; this.sinceBlow = 9; this.gesture = { dx: 0, dy: 0, t: 0, since: 0 }; this.driving = false; this.dry = 0; this.point = null;
+    this.steady = false; this.late = 0; this.glance = 0; this.blind = false; this.unseen = 0; this.lost = false; this.watched = null;
     /** The way he fires from the wheel, while `keep` lasts. */
     this.way = WAY;
   }
@@ -39,11 +39,8 @@ export class Hero {
 
   /** The hands are empty again, or somebody else has the controls. */
   rest() {
-    const { input } = this.sys.ctx; input.release?.('Touch:aim'); this.virtual = false; this.raise = 0; this.keep = 0; this.lock = null; this.trigger = 0; this.kickX = this.kickY = 0; this.wheelFire = this.tapped = this.steady = this.blind = this.lost = false; this.watched = null;
+    const { input } = this.sys.ctx; input.release?.('Touch:aim'); this.virtual = false; this.raise = 0; this.keep = 0; this.lock = null; this.trigger = 0; this.kickX = this.kickY = 0; this.steady = this.blind = this.lost = false; this.watched = null;
   }
-
-  /** The button for fire at the wheel; a tap between two frames counts, too. */
-  press(on) { this.wheelFire = on; if (on) this.tapped = true; }
 
   /** The thumb on the fire button has moved. */
   drag(dx, dy, now) {
@@ -65,8 +62,10 @@ export class Hero {
     const context = input.context; const on = !p.locked && (context === 'foot' || context === 'vehicle') && p.health > 0;
     if (Boolean(p.vehicle) !== this.driving) { this.driving = Boolean(p.vehicle); this.rest(); this.aimOn = false; this.sys.tell(); }
     if (!on || p.state === 'down' || p.state === 'busy') { if (this.virtual || this.raise) this.rest(); hud?.aimAt(null); this.buttons(context, on); this.swing = null; return; }
-    if (this.driving) { this.wheel(dt, p); this.buttons(context, on); return; }
+    if (this.driving) { if (input.pressed('weaponNext')) this.cycle(1); this.wheel(dt, p); this.buttons(context, on); return; }
     if (input.pressed('weaponNext')) this.cycle(1); else if (input.pressed('weaponPrev')) this.cycle(-1);
+    // The aim key draws a firearm that is put away: the last one he held.
+    if (input.pressed('aim') && input.device === 'kbm' && combat.armed(p) === null) this.sys.last(p);
     const arm = combat.armed(p); const gun = arm?.def.kind === 'gun';
     if (gun && input.pressed('reload')) this.sys.reload(p);
     if (gun) this.hold(dt, p, arm); else { if (this.virtual || this.raise) this.rest(); this.aimOn = false; hud?.aimAt(null); }
@@ -188,10 +187,11 @@ export class Hero {
   wheel(dt, p) {
     const { ctx, hud } = this.sys; const arm = this.driveArm(); const v = p.vehicle;
     if (!arm || !v) { hud?.aimAt(null); return; }
-    const { def } = arm; const fire = this.wheelFire || ctx.input.down('attack'); const press = (fire && !this.held) || this.tapped; this.held = fire; this.tapped = false;
-    if (press) this.trigger = 0.4; else this.trigger = Math.max(0, this.trigger - dt);
+    const { def } = arm; const fire = ctx.input.down('attack');
+    // Without a locked pointer the right button is what turns the view.
+    if (ctx.input.pressed('attack')) this.trigger = 0.4; else this.trigger = Math.max(0, this.trigger - dt);
     this.heldFor = fire ? this.heldFor + dt : 0; this.next = Math.max(0, this.next - dt);
-    this.keep = fire ? 1.2 : Math.max(0, this.keep - dt);
+    this.keep = fire || this.trigger > 0 || (ctx.input.down('aim') && (ctx.input.pointerLocked || ctx.input.device !== 'kbm')) ? 1.2 : Math.max(0, this.keep - dt);
     if (this.keep <= 0) { hud?.aimAt(null); this.lock = null; return; }
     const { x, z } = p.position; const { yaw } = p.aim(LOOK); const { heading } = p; const ok = (m) => inArc(heading, bearing(m.x - x, m.z - z)) && this.sys.clear(m);
     this.lock = this.lock && this.sys.fresh(this.lock); if (this.lock && !ok(this.lock)) this.lock = null;
@@ -210,11 +210,12 @@ export class Hero {
     const p = this.sys.player(); let show = 0; let set = 0;
     if (on && this.sys.combat.carries(p)) {
       const { aim, weapon, reload, fire } = BIT;
-      if (this.driving) { if (this.driveArm()) { show = fire; if (this.sys.arms(p).filter((a) => a.def.drive).length > 1) show |= weapon; } } else {
+      if (this.driving) { if (this.driveArm()) show = fire | weapon; } else {
         const arm = this.sys.combat.armed(p); show = weapon;
         if (arm?.def.kind === 'gun') { show |= aim; if (arm.clip < arm.def.clip && arm.reserve > 0) show |= reload; if (this.aimOn) set = aim; }
       }
     }
+    hud.wear(this.driving ? this.driveArm()?.id ?? null : this.sys.combat.armed(p)?.id ?? null);
     hud.arrange(context, show, set);
   }
 }

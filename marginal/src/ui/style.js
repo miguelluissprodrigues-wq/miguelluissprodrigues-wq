@@ -85,6 +85,9 @@ export const CSS = `
 .plate-street.none{visibility:hidden}
 .plate-zone span,.plate-street span{overflow:hidden;text-overflow:ellipsis;transition:opacity .2s}
 .plate-zone span{font:600 1.4em/1.3 var(--sign);font-size:max(1.4em,11px);letter-spacing:.05em;text-transform:uppercase}
+[data-mode=tall] .plate-zone{height:auto;min-height:max(2.2em,15px);white-space:normal}
+[data-mode=tall] .plate-zone span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;text-wrap:balance}
+.plate-zone span.tight{flex:none;overflow:visible;letter-spacing:0;transform-origin:0 50%}
 .plate-street span{font:600 1.3em/1.3 var(--sign);font-size:max(1.3em,11px)}
 .swap span{opacity:0}
 .purse{display:flex;justify-content:space-between;align-items:center;margin-top:.4em;height:max(2.2em,18px);font:700 1em/1 var(--sign);text-shadow:0 0 3px rgba(0,0,0,.9),0 1px 2px #000}

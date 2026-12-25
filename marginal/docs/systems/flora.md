@@ -213,6 +213,9 @@ Tracked memory (MB): leaves 10.7 + normals 5.3, bark 1.7, impostors 16.0, meshes
 meshes 0.4: 12. Texture units on High, those of core and of the vertex shader counted: meshes 6, impostors 5, cover 4, grass 4, casters 1; on Low 2 at most. Six programs, all compiled
 and drawn once behind the loading screen (`flora.world` checks that none comes later).
 
+Uploads: `iA` and `iB` of a pool lie side by side in one buffer (`StreamPool.data`, eight numbers an instance), so a pool that has changed is one upload; one that has not is not sent. Cross-fades go in 64 steps, or the sway of a standing player's
+camera would send every pool with a plant in a fade again in each frame. Standing still, flora sends nothing. `scatter.cover` and `scatter.grass` write straight into the arrays of a cell.
+
 Hooks of flora on the loaded build machine, camera moving 0.4 m and turning 1° a frame: median 0.4 ms. Every 5 m the casters and the colours of the ground come on top. In play the jobs of tiles and quadrants run in slices of 0.06 and 0.2 ms on average;
 28 of 11 449 and 34 of 2 345 took more than 4 ms with the machine twice overloaded. The jobs of the loading screen are coarser: a cell of the leaf atlas or a tree with twigs is made in one piece, 5 to 50 ms there. They run at `init` only (start, and a change to or from Low).
 No GPU time has been measured: there is no GPU where the game is built.

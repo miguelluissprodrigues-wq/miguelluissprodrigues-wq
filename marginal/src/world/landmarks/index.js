@@ -11,7 +11,9 @@
  */
 import { CanvasTexture, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, SRGBColorSpace } from 'three';
 import { rectDistance } from '../stream.js';
-import { Batch, geometryOf } from './batch.js';
+import { Batch } from '../buildings/batch.js';
+import { onlyShadow } from '../buildings/culling.js';
+import { geometryOf, shadowPiece } from './pieces.js';
 import { LAMP, LIGHTS, farLight } from './forts.js';
 import { Kit } from './kit.js';
 import { Shine } from './lights.js';
@@ -21,18 +23,20 @@ import { boundsOf, itemsOf, recordBox, siteOf, venueOf } from './site.js';
 
 /** near: detail of LOD0 models (LOD1 is always 0); room: buffers for the fullest place of the real world; glows shown at once. */
 const KNOBS = {
-  low: { near: 1, fine: false, glows: 60, room: { vertices: 60e3, indices: 110e3 }, shade: null },
-  medium: { near: 1, fine: true, glows: 120, room: { vertices: 90e3, indices: 170e3 }, shade: { vertices: 40e3, indices: 60e3 } },
-  high: { near: 2, fine: true, glows: 160, room: { vertices: 130e3, indices: 230e3 }, shade: { vertices: 60e3, indices: 90e3 } },
-  ultra: { near: 2, fine: true, glows: 200, room: { vertices: 170e3, indices: 300e3 }, shade: { vertices: 80e3, indices: 120e3 } },
+  low: { near: 1, fine: false, glows: 60, room: { vertices: 56e3, indices: 96e3 }, shade: null },
+  medium: { near: 1, fine: true, glows: 120, room: { vertices: 62e3, indices: 106e3 }, shade: { vertices: 26e3, indices: 44e3 } },
+  high: { near: 2, fine: true, glows: 160, room: { vertices: 74e3, indices: 126e3 }, shade: { vertices: 30e3, indices: 50e3 } },
+  ultra: { near: 2, fine: true, glows: 200, room: { vertices: 82e3, indices: 138e3 }, shade: { vertices: 32e3, indices: 54e3 } },
 };
 const PIECES = 96;
+const ROUND = 128;                                  // ranges of the buffers are multiples of so many vertices
 const CAST_BEYOND = 100;                            // metres past the shadow distance (DESIGN 4.4)
+const TRIMMED = [Infinity, 110, 45];                // knob `landmarks.detail`: metres to a quadrant within which its LOD0 models are shown
 const LAMP_REACH = 80;                              // metres within which the nearest lamp gets a real light
 
 const STRINGS = {
-  en: { kind: { cape: 'Cape', beach: 'Beach', fort: 'Fort', lighthouse: 'Lighthouse', park: 'Park', station: 'Station', viewpoint: 'Viewpoint', harbour: 'Harbour', casino: 'Casino', hotel: 'Hotel', hospital: 'Hospital', shopping: 'Shopping centre', circuit: 'Autódromo', church: 'Church', market: 'Market', stadium: 'Stadium' } },
-  pt: { kind: { cape: 'Cabo', beach: 'Praia', fort: 'Forte', lighthouse: 'Farol', park: 'Parque', station: 'Estação', viewpoint: 'Miradouro', harbour: 'Porto', casino: 'Casino', hotel: 'Hotel', hospital: 'Hospital', shopping: 'Centro comercial', circuit: 'Autódromo', church: 'Igreja', market: 'Mercado', stadium: 'Estádio' } },
+  en: { knob: 'Detail of landmarks', kind: { cape: 'Cape', beach: 'Beach', fort: 'Fort', lighthouse: 'Lighthouse', park: 'Park', station: 'Station', viewpoint: 'Viewpoint', harbour: 'Harbour', casino: 'Casino', hotel: 'Hotel', hospital: 'Hospital', shopping: 'Shopping centre', circuit: 'Autódromo', church: 'Church', market: 'Market', stadium: 'Stadium' } },
+  pt: { knob: 'Pormenor dos monumentos', kind: { cape: 'Cabo', beach: 'Praia', fort: 'Forte', lighthouse: 'Farol', park: 'Parque', station: 'Estação', viewpoint: 'Miradouro', harbour: 'Porto', casino: 'Casino', hotel: 'Hotel', hospital: 'Hospital', shopping: 'Centro comercial', circuit: 'Autódromo', church: 'Igreja', market: 'Mercado', stadium: 'Estádio' } },
 };
 
 /** @param {object} ctx */
@@ -53,6 +57,8 @@ export default function create(ctx) {
   let lamp = null;                                  // handle of the core light pool
   let lampTimer = 0;
   let stale = true;                                 // the glows need collecting again
+  let trim = 0;                                     // level of the knob
+  let unregister = null;
   let worst = { ms: 0, slice: 0, key: '' };
   let disposed = false;
 
@@ -100,10 +106,11 @@ export default function create(ctx) {
 
   function resources() {
     knobs = KNOBS[ctx.config.quality] || KNOBS.high;
-    main = new Batch('landmarks.main', material, { pieces: PIECES, ...knobs.room });
+    main = new Batch('landmarks.main', material, { pieces: PIECES, round: ROUND, ...knobs.room });
     root.add(main.mesh);
     if (knobs.shade && ctx.config.knobs.shadowDistance > 0) {
-      shade = new Batch('landmarks.shadow', shadowMaterial, { pieces: PIECES, ...knobs.shade, shadow: true });
+      shade = new Batch('landmarks.shadow', shadowMaterial, { pieces: PIECES, round: ROUND, ...knobs.shade, casts: true });
+      onlyShadow(shade.mesh, ctx.gfx.lights.sun.shadow);
       root.add(shade.mesh);
     }
     shine = new Shine(ctx, knobs.glows);
@@ -116,13 +123,19 @@ export default function create(ctx) {
       const [x, z] = [landmarks.xz[2 * i], landmarks.xz[2 * i + 1]];
       const kit = new Kit({ x, y: row.foot, z, heading: 0 }, { detail: 0 });
       for (const _ of farLight(kit, id, row.foot)) { /* one small model */ }
-      const g = geometryOf(kit.take());
-      const piece = main.add(g);
-      g.dispose();
-      lighthouses.push({ id, ...row, x, y: row.top + LAMP, z, piece });
+      lighthouses.push({ id, ...row, x, y: row.top + LAMP, z, piece: put(main, kit.take()) });
     }
     lighthouses.forEach((l) => main.show(l.piece, !standing(l)));
     stale = true;
+  }
+
+  /** At once, for the few pieces that are there before the first tile. */
+  function put(batch, piece) {
+    const steps = batch.addSteps(piece);
+    for (;;) {
+      const { value, done } = steps.next();
+      if (done) return value;
+    }
   }
 
   function dropResources() {
@@ -139,37 +152,34 @@ export default function create(ctx) {
   /** One item at a level of detail → `{ main, shade, lamps, lights }`; yields between the parts of the model. */
   function* build(rec, item, detail, into) {
     const { build: make, site } = siteOf(ctx.world, rec.tile.data, item);
-    if (item.kind === 'landmark') {
-      if (!boxes.has(item.id)) boxes.set(item.id, {});
-      boxes.get(item.id)[rec.tile.key + '.' + item.key] = recordBox(site);
-    }
     yield;
     site.furnish = !ctx.systems.streets;             // `streets` draws every table of the data; without it they are ours
     const kit = new Kit(site.frame, { detail });
     for (const _ of make(kit, site)) yield;
     const piece = kit.take();
+    if (item.kind === 'landmark') {
+      if (!boxes.has(item.id)) boxes.set(item.id, {});
+      boxes.get(item.id)[rec.tile.key + '.' + item.key] = recordBox(site);
+    }
     yield;
     if (!piece) return;
-    const out = { main: null, shade: null, lamps: piece.lamps, lights: detail ? site.lights : [], casting: false };
-    let g = geometryOf(piece);
-    out.main = main.add(g);
+    const [seen, dark] = [main, shade];             // a change of tier puts others in their place
+    const out = { batch: seen, main: null, shade: null, lamps: piece.lamps, lights: detail ? site.lights : [] };
     into.push(out);
-    g.dispose();
-    if (shade && detail) {
-      yield;
-      g = geometryOf(piece, 'shadow');
-      if (g) {
-        out.shade = shade.add(g);
-        g.dispose();
-      }
-    }
+    out.main = yield* seen.addSteps(piece);
+    if (!dark || !detail) return;
+    yield;
+    const proxy = shadowPiece(piece);
+    yield;
+    out.shade = yield* dark.addSteps(proxy);
   }
 
   function release(pieces) {
     if (!pieces) return;
     for (const p of pieces) {
-      if (p.main !== null) main.remove(p.main);
-      if (p.shade !== null && shade) shade.remove(p.shade);
+      if (p.batch !== main) continue;               // of a tier that is gone, with its buffers
+      main.remove(p.main);
+      if (shade) shade.remove(p.shade);
     }
     stale = true;
   }
@@ -274,6 +284,25 @@ export default function create(ctx) {
     return !!(rec && rec.lod1);
   };
 
+  /** Does the knob let the finer models of a quadrant show? With 10 m of play, so that nothing flickers at the border. */
+  function close(rec, q) {
+    if (!trim) return true;
+    const r = ctx.stream.quadRect(rec.tile, q);
+    const { x, z } = ctx.stream.focus;
+    return rectDistance(x, z, r.x0, r.z0, r.x1, r.z1) <= TRIMMED[trim] + (rec.fine[q] ? 10 : 0);
+  }
+
+  /** The player has moved, or the knob: swap where it matters. */
+  function retrim(rec) {
+    if (!rec.lod1) return;
+    for (let q = 0; q < 4; q++) {
+      if (rec.quads[q] && rec.fine[q] !== close(rec, q)) {
+        swap(rec);
+        return;
+      }
+    }
+  }
+
   function swap(rec) {
     if (!rec.lod1) return;
     for (let q = 0; q < 4; q++) {
@@ -282,8 +311,9 @@ export default function create(ctx) {
         rec.quads[q] = null;
       }
       const quad = rec.quads[q];
-      for (const p of rec.lod1[q]) main.show(p.main, !quad);
-      if (quad) for (const p of quad) main.show(p.main, true);
+      rec.fine[q] = !!quad && close(rec, q);
+      for (const p of rec.lod1[q]) main.show(p.main, !rec.fine[q]);
+      if (quad) for (const p of quad) main.show(p.main, rec.fine[q]);
     }
     for (const l of lighthouses) main.show(l.piece, !standing(l));
     casters(rec);
@@ -298,7 +328,7 @@ export default function create(ctx) {
       const quad = rec.quads[q];
       if (!quad || !quad.length) continue;
       const r = ctx.stream.quadRect(rec.tile, q);
-      const on = !!rec.lod1 && rectDistance(x, z, r.x0, r.z0, r.x1, r.z1) <= reach;
+      const on = !!rec.lod1 && rec.fine[q] && rectDistance(x, z, r.x0, r.z0, r.x1, r.z1) <= reach;
       for (const p of quad) if (p.shade !== null) shade.show(p.shade, on);
     }
   }
@@ -321,7 +351,7 @@ export default function create(ctx) {
   function onEnter({ tile }) {
     const items = itemsOf(ctx.world, tile.data);
     if (!items.length) return;
-    const rec = { tile, items, lod1: null, quads: [null, null, null, null], turn: [0, 0, 0, 0], turn1: 0 };
+    const rec = { tile, items, lod1: null, quads: [null, null, null, null], fine: [false, false, false, false], turn: [0, 0, 0, 0], turn1: 0 };
     records.set(tile.key, rec);
     queueTile(rec);
   }
@@ -379,7 +409,7 @@ export default function create(ctx) {
     for (const rec of records.values()) {
       if (!rec.lod1) continue;
       for (let q = 0; q < 4; q++) {
-        for (const p of rec.quads[q] || rec.lod1[q]) {
+        for (const p of rec.fine[q] ? rec.quads[q] : rec.lod1[q]) {
           lamps.push(...p.lamps);
           lights.push(...p.lights);
         }
@@ -403,15 +433,16 @@ export default function create(ctx) {
     let d = LAMP_REACH ** 2;
     if (night > 0.05) {
       const p = ctx.camera.position;
-      for (const l of shine.lights || []) {
+      for (const l of shine.lights) {
         const e = (l.x - p.x) ** 2 + (l.y - p.y) ** 2 + (l.z - p.z) ** 2;
         if (e < d) { d = e; best = l; }
       }
     }
     if (best) {
       lampAt.position.x = best.x; lampAt.position.y = best.y; lampAt.position.z = best.z;
-      [lampAt.color.r, lampAt.color.g, lampAt.color.b] = best.color;
-      lampAt.intensity = best.intensity * Math.min(1, night * 1.6) * Math.min(1, (LAMP_REACH - Math.sqrt(d)) / 20);
+      lampAt.color.r = best.color[0]; lampAt.color.g = best.color[1]; lampAt.color.b = best.color[2];
+      // A third of what the models ask for: the night is exposed so that street lamps read, and white walls burned out.
+      lampAt.intensity = best.intensity * 0.35 * Math.min(1, night * 1.6) * Math.min(1, (LAMP_REACH - Math.sqrt(d)) / 20);
       lampAt.distance = best.distance;
     } else lampAt.intensity = 0;
     lamp.set(lampAt);
@@ -422,12 +453,15 @@ export default function create(ctx) {
   function rock() {
     const { ocean } = ctx.systems;
     if (!ocean || !boats.size) return;
+    const t = ctx.time.now;
     for (const { mesh, pose } of boats.values()) {
-      const [fx, fz] = [Math.sin(pose.heading), -Math.cos(pose.heading)];
-      const at = (f, r) => ocean.drawnHeightAt(pose.x + fx * f - fz * r, pose.z + fz * f + fx * r);
-      const [bow, stern, right, left] = [at(4.5, 0), at(-4.5, 0), at(0, 1.6), at(0, -1.6)];
+      const fx = Math.sin(pose.heading);
+      const fz = -Math.cos(pose.heading);
+      const bow = ocean.drawnHeightAt(pose.x + fx * 4.5, pose.z + fz * 4.5);
+      const stern = ocean.drawnHeightAt(pose.x - fx * 4.5, pose.z - fz * 4.5);
+      const right = ocean.drawnHeightAt(pose.x - fz * 1.6, pose.z + fx * 1.6);
+      const left = ocean.drawnHeightAt(pose.x + fz * 1.6, pose.z - fx * 1.6);
       // Harbours lie still: a little swell of its own keeps a moored boat alive.
-      const t = ctx.time.now;
       mesh.position.y = pose.y + (bow + stern) / 2 + 0.025 * Math.sin(t * 0.9);
       mesh.rotation.x = Math.atan2(bow - stern, 9) * 0.8 + 0.006 * Math.sin(t * 0.7 + 1);
       mesh.rotation.z = Math.atan2(right - left, 3.2) * 0.6 + 0.018 * Math.sin(t * 1.1);
@@ -451,7 +485,7 @@ export default function create(ctx) {
     }
     const bounds = boundsOf(parts.flatMap(({ bounds: b }) => [[b.min.x, b.min.z], [b.max.x, b.max.z]]),
       Math.min(...parts.map((p) => p.bounds.min.y)), Math.max(...parts.map((p) => p.bounds.max.y)));
-    const first = parts.reduce((a, b) => (b.area > a.area ? b : a));
+    const first = parts.reduce((a, b) => (b.area * (b.gate ? 100 : 1) > a.area * (a.gate ? 100 : 1) ? b : a));      // of several houses that with the gate
     return { id, kind, position, bounds, entrance: { ...first.entrance }, exact: true };
   }
 
@@ -475,10 +509,15 @@ export default function create(ctx) {
   /** True for props that this system draws: venue boats, and venue tables while there is no `streets` system. */
   const ownsProp = (type, ref) => ref >= 0 && (type === ctx.world.ids.propType.venueBoat || (type === ctx.world.ids.propType.table && !ctx.systems.streets));
 
-  const count = () => ({
-    tiles: records.size, boats: boats.size, glows: shine ? shine.mesh.geometry.instanceCount : 0, worst,
-    main: main ? main.count() : null, shadow: shade ? shade.count() : null,
-  });
+  /** @param {boolean} [fresh] measure the longest slice anew from here on */
+  function count(fresh = false) {
+    const out = {
+      tiles: records.size, boats: boats.size, glows: shine ? shine.mesh.geometry.instanceCount : 0, worst,
+      main: main ? main.count() : null, shadow: shade ? shade.count() : null,
+    };
+    if (fresh) worst = { ms: 0, slice: 0, key: '' };
+    return out;
+  }
 
   /** Breaches of S5 in what is shown now; empty when all is well. */
   function check() {
@@ -491,8 +530,8 @@ export default function create(ctx) {
         if (quad && rec.tile.qlod[q] !== 0) bad.push(`${key}.${q}: stale LOD0`);
         if (quad && !rec.lod1 && seen(quad).some(Boolean)) bad.push(`${key}.${q}: LOD0 before LOD1`);
         if (!rec.lod1) continue;
-        if (seen(rec.lod1[q]).some((v) => v === !!quad)) bad.push(`${key}.${q}: LOD1 with LOD0`);
-        if (quad && !seen(quad).every(Boolean)) bad.push(`${key}.${q}: LOD0 hidden`);
+        if (seen(rec.lod1[q]).some((v) => v === rec.fine[q])) bad.push(`${key}.${q}: LOD1 with LOD0`);
+        if (quad && seen(quad).some((v) => v !== rec.fine[q])) bad.push(`${key}.${q}: LOD0 hidden`);
       }
     }
     for (const l of lighthouses) if (main.live.get(l.piece).visible === standing(l)) bad.push(`${l.id}: silhouette`);
@@ -519,6 +558,14 @@ export default function create(ctx) {
       ctx.events.on('tile:exit', onExit);
       ctx.events.on('quality:change', onQuality);
       for (const [name, fn] of Object.entries({ get, venue, list, count, check, label })) ctx.debug.register('landmarks.' + name, fn);
+      unregister = ctx.gfx.knobs?.register({
+        id: 'landmarks.detail', system: 'landmarks', label: 'landmarks.knob', levels: ['full', 'less', 'least'].map((w) => 'knobs.level.' + w),
+        start: { low: 0, medium: 0, high: 0, ultra: 0 }, saves: [null, { triangles: 9000, share: 0.006 }, { triangles: 7000, share: 0.005 }],
+        apply(level) {
+          trim = level;
+          records.forEach(retrim);
+        },
+      });
       letter();
     },
 
@@ -526,12 +573,17 @@ export default function create(ctx) {
       lampTimer -= dt;
       if (lampTimer > 0) return;
       lampTimer = 0.2;
-      for (const rec of records.values()) casters(rec);
+      for (const rec of records.values()) {
+        retrim(rec);
+        casters(rec);
+      }
     },
 
     preRender() {
       if (!main) return;
       if (stale) collect();
+      // Until play begins it is drawn, so that everything is on the GPU before anybody looks. The paint of cars mirrors it.
+      if (ctx.game?.phase === 'play') main.settle(ctx.camera, true);
       shine.update();
       lampLight();
       rock();
@@ -539,6 +591,7 @@ export default function create(ctx) {
 
     dispose() {
       disposed = true;
+      unregister?.();
       dropBoats();
       dropResources();
       records.clear();

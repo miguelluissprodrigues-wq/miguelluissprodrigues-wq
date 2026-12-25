@@ -63,8 +63,8 @@ export function wireKnobs(ctx, gfx, knobs) {
 
   // --- post: parts of the chain
   const part = (what) => (level) => systems.post.toggle(what, level === 0);
-  for (const [what, share, reads] of [['ao', 0.1, 22], ['bloom', 0.02, 5], ['smaa', 0.05, 11]]) {
-    add('post.' + what, { levels: words('on', 'off'), start: FROM_MEDIUM, ready: () => !!systems.post?.toggle, apply: part(what), saves: [none, { reads, calls: { ao: 3, bloom: 8, smaa: 3 }[what], share }] });
+  for (const [what, share, reads] of [['ao', 0.1, 25], ['bloom', 0.01, 2], ['smaa', 0.05, 11]]) {
+    add('post.' + what, { levels: words('on', 'off'), start: FROM_MEDIUM, ready: () => !!systems.post?.toggle, apply: part(what), saves: [none, { reads, calls: 2, share }] });
   }
 
   // --- uniforms that all materials of a system share

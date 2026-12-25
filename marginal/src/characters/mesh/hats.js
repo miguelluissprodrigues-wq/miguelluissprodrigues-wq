@@ -39,7 +39,7 @@ export function buildGlasses(b, h, g) {
 }
 
 /** Dome over the skull from `y0` up: base of caps, helmets and hats. Returns the lowest row. */
-function dome(b, h, y0, off, mat, { lift = 0, rows = b.low ? 3 : b.fine ? 6 : 4, forward = 0, flat = 0, shade = 0.9 } = {}) {
+function dome(b, h, y0, off, mat, { lift = 0, rows = b.low ? 3 : b.fine ? 6 : 5, forward = 0, flat = 0, shade = 0.9 } = {}) {
   b.crease();
   let prev = null; let first = null;
   for (let r = 0; r <= rows; r++) {

@@ -105,3 +105,21 @@ test('a junction worked out in slices is the same as one worked out at once, als
   assert.ok(slices > 50);
   assert.deepEqual(known(b), known(a));
 });
+
+test('real map: the lanes keep clear of whoever is parked on the carriageway, a taxi rank and motorcycles too', { skip: !existsSync(DATA + 'manifest.json') }, async () => {
+  const at = { taxi: [1147, -430], moto: [-2017, 152] };
+  for (const [kind, place] of Object.entries(at)) {
+    const m = await simRig({ root: DATA, at: place, reach: 300 }); let n = 0;
+    const t = m.world.tileAt(...place); const { parking } = m.world.getTile(t.ix, t.iz);
+    for (let i = 0; i < parking.count; i++) {
+      const [x, z] = [parking.xz[2 * i], parking.xz[2 * i + 1]];
+      if (parking.kind[i] !== m.world.ids.parkingKind[kind] || Math.hypot(x - place[0], z - place[1]) > 25) continue;
+      for (const e of m.world.roads.edgesNear(x, z, 6)) for (const de of [2 * e, 2 * e + 1]) {
+        const l = m.net.lane(de, 0); if (!l) continue;
+        l.track.project(x, z, l.len / 2, l.len, P); if (P[0] < 5 || P[0] > l.len - 5) continue;
+        n++; assert.ok(Math.abs(P[1]) > 2.3, `${kind} at ${x}, ${z}: ${P[1]} m from the line of ${de}`);
+      }
+    }
+    assert.ok(n > 1, `${n} ${kind} slots`);
+  }
+});

@@ -171,6 +171,12 @@ const FAR = 255;
  * @param {number} n cells a side
  */
 export function spread(value, dist, n) {
+  spreadOn(value, dist, n);
+  spreadBack(value, dist, n);
+}
+
+/** The first half of `spread`, from the north-west. */
+function spreadOn(value, dist, n) {
   for (let j = 0, p = 0; j < n; j++) {
     for (let i = 0; i < n; i++, p++) {
       if (dist[p] === 0) continue;
@@ -186,6 +192,10 @@ export function spread(value, dist, n) {
       value[p] = value[from];
     }
   }
+}
+
+/** The second half, from the south-east. */
+function spreadBack(value, dist, n) {
   for (let j = n - 1, p = n * n - 1; j >= 0; j--) {
     for (let i = n - 1; i >= 0; i--, p--) {
       if (dist[p] === 0) continue;
@@ -204,8 +214,6 @@ export function spread(value, dist, n) {
 }
 
 const cells = ID_SIZE * ID_SIZE;
-/** Shared by all jobs, so what is in it must not be needed after a `yield`. */
-const scratch = { value: new Uint8Array(cells), dist: new Uint8Array(cells) };
 
 /** Classes of the cells from the tile's 1 m class grid at their centres. */
 function ownClasses(world, tile, x0, z0, span, own, local, localZ) {
@@ -228,13 +236,35 @@ function lists(table) {
   return { family: Uint8Array.from(table, (t) => t.family), code: Uint8Array.from(table, (t) => t.code) };
 }
 
-/** Class codes of family `f` in byte R. */
-function familyPass(own, kind, f, out) {
-  const { value, dist } = scratch;
-  if (!own.some((c) => kind.family[c] === f)) {     // most squares have neither water nor sand; code 0 stands for none
-    if (!f) for (let p = 0; p < cells; p++) out[4 * p] = 0;
-    return;
+/** Which families there are: 1 by number. */
+function familiesIn(own, kind) {
+  const classes = new Uint8Array(256);
+  for (let p = 0; p < cells; p++) classes[own[p]] = 1;
+  const out = new Uint8Array(256);
+  for (let c = 0; c < 256; c++) if (classes[c]) out[kind.family[c]] = 1;
+  return out;
+}
+
+/** Class codes of family `f` in byte R. Generator; `value` and `dist` are buffers of the job. */
+function* familyPass(own, kind, f, out, value, dist) {
+  const known = knownOf(own, kind, f, value, dist);
+  if (known && known < cells) {
+    yield;
+    spreadOn(value, dist, ID_SIZE);
+    yield;
+    spreadBack(value, dist, ID_SIZE);
   }
+  yield;
+  const bits = Uint8Array.from({ length: 8 }, (_, code) => packCode(f, code));
+  putBits(out, value, bits, f);
+}
+
+function putBits(out, value, bits, f) {
+  if (f) for (let p = 0; p < cells; p++) out[4 * p] |= bits[value[p]];
+  else for (let p = 0; p < cells; p++) out[4 * p] = bits[value[p]];
+}
+
+function knownOf(own, kind, f, value, dist) {
   let known = 0;
   for (let p = 0; p < cells; p++) {
     const c = own[p];
@@ -243,13 +273,11 @@ function familyPass(own, kind, f, out) {
     dist[p] = mine ? 0 : FAR;
     if (mine) known++;
   }
-  if (known && known < cells) spread(value, dist, ID_SIZE);
-  const bits = Uint8Array.from({ length: 8 }, (_, code) => packCode(f, code));
-  for (let p = 0; p < cells; p++) out[4 * p] = (f ? out[4 * p] : 0) | bits[value[p]];
+  return known;
 }
 
-/** Nearest natural class of every cell into two buffers of the job. */
-function nearestNatural(own, kind, value, dist) {
+/** Every natural cell with its class, into two buffers of the job. @returns {number} how many */
+function naturalCells(own, kind, value, dist) {
   let known = 0;
   for (let p = 0; p < cells; p++) {
     const natural = kind.family[own[p]] === 255;
@@ -257,13 +285,13 @@ function nearestNatural(own, kind, value, dist) {
     dist[p] = natural ? 0 : FAR;
     if (natural) known++;
   }
-  if (known && known < cells) spread(value, dist, ID_SIZE);
+  return known;
 }
 
-/** Natural class and family of the cell in byte G. */
-function naturalPass(world, tile, { own, style: value, wall: dist }, kind, local, localZ, out) {
+/** Natural class and family of the cells of rows `from`…`to` − 1 in byte G. */
+function naturalPass(world, tile, { own, style: value, wall: dist }, kind, local, localZ, out, from, to) {
   const n = ID_SIZE;
-  for (let j = 0, p = 0; j < n; j++) {
+  for (let j = from, p = from * n; j < to; j++) {
     for (let i = 0; i < n; i++, p++) {
       let c = value[p];
       if (dist[p] > 8) {                            // more than about 4 cells from natural ground
@@ -328,14 +356,26 @@ export function* fillIds(world, tile, x0, z0, span, table, out, facts, places, t
   const localZ = new Int32Array(ID_SIZE);
   ownClasses(world, tile, x0, z0, span, own, local, localZ);
   yield;
+  const { style: value, wall: dist } = facts;         // free until the facts are filled
+  const there = familiesIn(own, kind);
   for (let f = 0; f < 4; f++) {
-    familyPass(own, kind, f, out);
+    // Most squares have neither water nor sand; code 0 stands for none.
+    if (there[f]) yield* familyPass(own, kind, f, out, value, dist);
+    else if (!f) for (let p = 0; p < cells; p++) out[4 * p] = 0;
     yield;
   }
-  nearestNatural(own, kind, facts.style, facts.wall);      // free until the facts are filled
+  const known = naturalCells(own, kind, value, dist);
   yield;
-  naturalPass(world, tile, facts, kind, local, localZ, out);
-  yield;
+  if (known && known < cells) {
+    spreadOn(value, dist, ID_SIZE);
+    yield;
+    spreadBack(value, dist, ID_SIZE);
+    yield;
+  }
+  for (let j = 0; j < ID_SIZE; j += 64) {
+    naturalPass(world, tile, facts, kind, local, localZ, out, j, Math.min(ID_SIZE, j + 64));
+    yield;
+  }
   const { code } = naturalCodes(world);
   for (let j = 0; j < ID_SIZE; j++) {
     besideRow(own, kind, code, j, out);

@@ -345,7 +345,7 @@ export function* mareStore(k, s) {
   k.board(SIGNS.mare, 0, 3.05, -0.09, 3.7, 0.69, { light: 40, back: L.wood });
   lantern(k, -1.75, 2.0, -0.38);
   k.popFrame();
-  s.light(-1.75, g + 2.2, -hd - 0.7, { intensity: 14, distance: 10 });
+  s.light(-1.75, g + 2.4, -hd - 2.0, { intensity: 14, distance: 10 });
   yield;
   if (!k.detail) return;
   // Windows on the long sides.
@@ -464,7 +464,7 @@ export function* biaYard(k, s) {
     });
     k.glow(0, H - 0.9, lz, { color: [1, 0.95, 0.8], size: 5, strength: 0.7 });
   }
-  s.light(0, g + 4, -hd - 0.4, { intensity: 40, distance: 18 });
+  s.light(0, g + 4, -hd - 2.6, { intensity: 40, distance: 18 });
   yield;
   k.board(SIGNS.bia, 0, H - 0.55 + rise * 0.18, -hd - 0.08, 5.6, 1.05, { light: 55, back: L.iron });
   k.pushFrame(-4.4, g, -hd, 0);
@@ -562,7 +562,7 @@ export function* quintela(k, s) {
     k.box(look(KIND.GLOW, '#ffd9a0', { a: 40 }), -0.9, y1 + 0.44, f + 0.1, w - 2.8, 0.03, 0.05);
   });
   k.glow(-1.5, y1 - 0.6, -hd + 0.5, { size: 5, strength: 0.7 });
-  s.light(0, g + 2.4, -hd - 0.6, { intensity: 34, distance: 18 });
+  s.light(0, g + 2.6, -hd - 2.6, { intensity: 34, distance: 18 });
   if (!k.detail) return;
   yield;
   const y = (x, z) => s.ground.at(x, z);
@@ -739,7 +739,7 @@ export function* siteCabin(k, s) {
     k.box(L.paintWhite, 3.4, g + 1.7, hd + 0.2, 0.8, 0.55, 0.34);
   });
   lantern(k, -1.45, g + 2.1, -hd - 0.3);
-  s.light(-1.5, g + 2.3, -hd - 0.8, { intensity: 16, distance: 11 });
+  s.light(-1.5, g + 2.4, -hd - 1.9, { intensity: 16, distance: 11 });
   yield;
   // Hoarding on the inside of the front of the fence, left and right of the gate.
   const y = (x, z) => s.ground.at(x, z);
@@ -841,7 +841,7 @@ export function* garageMonte(k, s) {
   k.board(SIGNS.garage, -0.7, 3.02, -0.09, 1.9, 0.4275, { light: 50, back: L.wood });
   lantern(k, 1.65, 2.15, -0.38);
   k.popFrame();
-  s.light(1.65, front + 2.4, -hd - 0.8, { intensity: 16, distance: 11 });
+  s.light(1.65, front + 2.5, -hd - 1.9, { intensity: 16, distance: 11 });
   yield;
   // Pergola with a bougainvillea that has won.
   const y = top + 0.02;
@@ -875,12 +875,16 @@ export function* boatShed(k, s) {
   const [x0, x1, oh] = [-3.2, 1.8, 3.9];             // the wide opening
   for (let i = 0; i < 4; i++) {
     const e = edge(ring, i);
-    k.wall(L.rubble, e.p, e.q, -0.8, g + 0.6);
-    if (-e.nz > 0.5) {
+    if (-e.nz <= 0.5) {
+      k.wall(L.rubble, e.p, e.q, -0.8, g + 0.6);
+      k.wall(boards, e.p, e.q, g + 0.6, H);
+    } else {                                           // no plinth across the opening
+      for (const [a, b] of [[hw, x1], [x0, -hw]]) k.wall(L.rubble, [a, -hd], [b, -hd], -0.8, g + 0.6);
+      k.wall(L.concrete, [x1, -hd], [x0, -hd], -0.8, g + 0.09);
       k.wall(boards, [hw, -hd], [x1, -hd], g + 0.6, H);
       k.wall(boards, [x0, -hd], [-hw, -hd], g + 0.6, H);
       k.wall(boards, [x1, -hd], [x0, -hd], g + oh, H, [0, 0, x1 - x0, H - g - oh]);
-    } else k.wall(boards, e.p, e.q, g + 0.6, H);
+    }
   }
   const rise = 2.3;
   k.gable(look(KIND.RIBBED, '#75858c', { seed: 6, a: 160 }), 0, H, 0, w, d, rise, { over: 0.45, wall: boards });
@@ -906,7 +910,7 @@ export function* boatShed(k, s) {
   dinghy(k, '#2e7f8a');
   k.popFrame();
   k.glow(-0.8, g + 3.4, -hd + 2.5, { size: 3, strength: 0.7 });
-  s.light(-0.6, g + 3.2, -hd - 0.3, { intensity: 24, distance: 14 });
+  s.light(-0.6, g + 3.2, -hd - 1.8, { intensity: 24, distance: 14 });
   k.board(SIGNS.boathouse, -0.7, g + oh + 0.62, -hd - 0.1, 3.6, 0.75, { light: 45, back: white });
   quiet(k, () => {
     // Round window and hoist beam in the gable.

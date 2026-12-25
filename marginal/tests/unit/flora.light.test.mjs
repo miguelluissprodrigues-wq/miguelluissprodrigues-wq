@@ -16,7 +16,7 @@ test('core still declares what the short shadow lookup of plants reads', () => {
 
 test('the physical light that plants leave out reads its table only where they switch it off', () => {
   const begin = ShaderChunk.lights_fragment_begin;
-  const at = begin.indexOf('dfgLUT');
+  const at = begin.search(/dfgLUT|gfxDfg/);         // the table, or core's function that reads it
   assert.ok(at > 0 && begin.lastIndexOf('#ifdef STANDARD', at) > begin.lastIndexOf('#endif', at));
-  assert.equal(begin.indexOf('texture2D( dfgLUT', at + 10), -1);
+  assert.equal(begin.slice(at + 10).search(/texture2D\( dfgLUT|gfxDfg\(/), -1);
 });

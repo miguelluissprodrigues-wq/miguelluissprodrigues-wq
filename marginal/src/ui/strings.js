@@ -11,7 +11,7 @@ export const STRINGS = {
     action: {
       moveY: 'Walk', look: 'Look round', sprint: 'Sprint', jump: 'Jump, climb', crouch: 'Crouch', interact: 'Use, talk', enterExit: 'Get in or out', attack: 'Hit, fire', aim: 'Aim', reload: 'Reload',
       weaponNext: 'Next weapon', weaponPrev: 'Previous weapon', cameraNext: 'Camera', map: 'Map', pause: 'Pause', throttle: 'Accelerate', brake: 'Brake, reverse', steer: 'Steer', handbrake: 'Handbrake',
-      horn: 'Horn', headlights: 'Head lamps', lookBack: 'Look back', radioNext: 'Next station', radioPrev: 'Previous station', fireOut: 'Fire from the window', armOut: 'Weapon at the wheel', menuUp: 'Choose', confirm: 'Confirm', back: 'Back',
+      horn: 'Horn', headlights: 'Head lamps', lookBack: 'Look back', radioNext: 'Next station', radioPrev: 'Previous station', fireOut: 'Fire from the window', aimOut: 'Weapon out of the window', armOut: 'Weapon at the wheel', menuUp: 'Choose', confirm: 'Confirm', back: 'Back',
     },
     postal: { done: 'Completed', returned: 'Returned', retry: 'Retry', leave: 'Leave' },
     slip: {
@@ -34,7 +34,7 @@ export const STRINGS = {
     action: {
       moveY: 'Andar', look: 'Olhar em volta', sprint: 'Correr', jump: 'Saltar, trepar', crouch: 'Agachar', interact: 'Usar, falar', enterExit: 'Entrar ou sair', attack: 'Bater, disparar', aim: 'Apontar', reload: 'Recarregar',
       weaponNext: 'Arma seguinte', weaponPrev: 'Arma anterior', cameraNext: 'Câmara', map: 'Mapa', pause: 'Pausa', throttle: 'Acelerar', brake: 'Travar, recuar', steer: 'Virar', handbrake: 'Travão de mão',
-      horn: 'Buzina', headlights: 'Faróis', lookBack: 'Olhar para trás', radioNext: 'Estação seguinte', radioPrev: 'Estação anterior', fireOut: 'Disparar da janela', armOut: 'Arma ao volante', menuUp: 'Escolher', confirm: 'Confirmar', back: 'Voltar',
+      horn: 'Buzina', headlights: 'Faróis', lookBack: 'Olhar para trás', radioNext: 'Estação seguinte', radioPrev: 'Estação anterior', fireOut: 'Disparar da janela', aimOut: 'Arma fora da janela', armOut: 'Arma ao volante', menuUp: 'Escolher', confirm: 'Confirmar', back: 'Voltar',
     },
     postal: { done: 'Cumprida', returned: 'Devolvido', retry: 'Repetir', leave: 'Sair' },
     slip: {

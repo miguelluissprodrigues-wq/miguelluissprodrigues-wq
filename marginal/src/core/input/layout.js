@@ -28,7 +28,7 @@ export const SIZES = [0.86, 1, 1.16];
 /** Small buttons by context, in the order of the deck's row; the wide layout counts them from the right. */
 export const SMALL = {
   vehicle: ['pause', 'map', 'cameraNext', 'horn', 'interact', 'enterExit'],
-  foot: ['pause', 'map', 'interact', 'enterExit'],
+  foot: ['pause', 'map', 'crouch', 'interact', 'enterExit'],
 };
 
 /**
@@ -40,10 +40,10 @@ export const SMALL = {
  * @param {'foot'|'vehicle'} o.context
  * @param {'buttons'|'stick'} [o.scheme] steering
  * @param {number} [o.size] factor, one of SIZES
- * @param {boolean} [o.left] left-handed: pedals, jump and attack under the left thumb
+ * @param {boolean} [o.left] left-handed: pedals, jump, attack and, in the wide layout, crouch under the left thumb
  * @param {string[]} [o.off] small buttons that are not offered; the others close up
  * @returns {Record<string, { x: number, y: number, w: number, h: number }>} by control id, relative to the area.
- *   Vehicle: `steerL steerR` or `slider`, `throttle brake handbrake`; foot: `jump attack` and, in the deck, `stick`, where the
+ *   Vehicle: `steerL steerR` or `slider`, `throttle brake handbrake`; foot: `jump attack crouch` (in the deck `crouch` is one of the row) and, in the deck, `stick`, where the
  *   stick waits (in the wide layout it is nowhere until a thumb lands); and the small buttons.
  */
 export function controlRects(o) {
@@ -65,7 +65,7 @@ export function controlRects(o) {
     const s = 56;
     const y = inset.top + 12;
     let right = x1 + pad - 24;         // 24 px from the edge, or from the notch
-    const top = small.filter((id) => id !== 'horn');
+    const top = small.filter((id) => id !== 'horn' && id !== 'crouch');
     // From the right: map, pause, then the others.
     for (const id of ['map', 'pause', ...top.filter((t) => t !== 'map' && t !== 'pause')]) {
       if (!top.includes(id)) continue;
@@ -82,11 +82,13 @@ export function controlRects(o) {
     const attack = Math.max(68 * k, MIN_DRIVE);
     out.jump = { x: x1 - jump, y: y1 - jump, w: jump, h: jump };
     out.attack = { x: x1 - jump - GAP - attack, y: y1 - attack - (tall ? 0 : 10), w: attack, h: attack };
+    // Beside the thumb that hits: the row above belongs to the buttons of `combat`.
+    if (!tall && small.includes('crouch')) out.crouch = { x: out.attack.x - GAP - 52, y: y1 - 52 - 10, w: 52, h: 52 };
     if (tall) {
       const x = inset.left + (w - inset.left - inset.right) * 0.225;
       out.stick = { x: x - STICK_RADIUS, y: (68 + h - inset.bottom) / 2 - STICK_RADIUS, w: 2 * STICK_RADIUS, h: 2 * STICK_RADIUS };
     }
-    if (left) mirror(out, ['jump', 'attack', 'stick'], x0 + x1);
+    if (left) mirror(out, ['jump', 'attack', 'stick', ...(tall ? [] : ['crouch'])], x0 + x1);
     return out;
   }
 

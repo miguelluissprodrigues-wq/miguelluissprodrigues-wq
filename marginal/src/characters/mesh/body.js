@@ -15,7 +15,11 @@ import { clamp, curve, gauss, lerp, smooth } from './builder.js';
 const TAU = Math.PI * 2; const DEG = Math.PI / 180;
 /** Surface metres for a radian round the trunk and round a limb: whole repetitions of the folds (0.42 m), so they have no seam. */
 const AROUND = 0.84 / TAU; const LIMB = 0.42 / TAU;
+/** The same for bare skin on an arm and a hand: four repetitions of the pores, about as wide as the arm is round, so that they keep their shape. */
+export const SKIN_LIMB = 0.2 / TAU;
 const UNDERARM = 1.3; const SHOULDER = 1.448;
+/** Share of the bend of a knee over which the skin goes from the bone to the half turn between the two; what is left in the middle follows the half turn alone, so that a deep bend is round and not a point. */
+const JOINT = 0.36;
 export const HIPS_LOW = 0.865;               // where the legs begin
 const TOP = 1.555;                           // under the jaw
 
@@ -23,7 +27,7 @@ const TOP = 1.555;                           // under the jaw
 const TRUNK = curve([
   [0.86, 0.158, 0.09, 0.112, 0.006, 2.25], [0.91, 0.169, 0.093, 0.122, 0.006, 2.3], [0.96, 0.166, 0.095, 0.116, 0.006, 2.3], [1.02, 0.152, 0.096, 0.096, 0.007, 2.25],
   [1.08, 0.14, 0.095, 0.084, 0.008, 2.2], [1.14, 0.143, 0.099, 0.086, 0.01, 2.25], [1.21, 0.156, 0.107, 0.096, 0.012, 2.35], [1.28, 0.168, 0.113, 0.105, 0.014, 2.4],
-  [1.34, 0.171, 0.109, 0.109, 0.015, 2.4], [1.395, 0.163, 0.096, 0.107, 0.016, 2.35], [1.43, 0.148, 0.084, 0.1, 0.017, 2.25], [1.455, 0.122, 0.073, 0.09, 0.017, 2.15], [1.474, 0.09, 0.063, 0.077, 0.016, 2.05], [1.488, 0.07, 0.057, 0.068, 0.015, 2],
+  [1.34, 0.171, 0.109, 0.109, 0.015, 2.4], [1.395, 0.163, 0.096, 0.107, 0.016, 2.35], [1.43, 0.153, 0.084, 0.1, 0.017, 2.25], [1.455, 0.127, 0.074, 0.09, 0.017, 2.15], [1.474, 0.09, 0.063, 0.077, 0.016, 2.05], [1.488, 0.07, 0.057, 0.068, 0.015, 2],
   [1.5, 0.061, 0.054, 0.062, 0.013, 2], [1.53, 0.0525, 0.051, 0.054, 0.008, 2], [1.56, 0.0505, 0.05, 0.052, 0.004, 2],
 ]);
 // height: radius to the sides, to the front, to the back, how far the middle lies forward
@@ -32,7 +36,7 @@ const LEG = curve([
   [0.39, 0.052, 0.047, 0.063, 0], [0.44, 0.051, 0.058, 0.052, 0.002], [0.49, 0.055, 0.059, 0.047, 0.003], [0.54, 0.058, 0.068, 0.051, 0.002], [0.62, 0.067, 0.071, 0.064, 0.002], [0.72, 0.078, 0.08, 0.079, 0.002], [0.8, 0.084, 0.086, 0.09, 0.002], [0.86, 0.087, 0.088, 0.098, 0.002],
 ]);
 // distance from the shoulder joint: radius outwards and inwards, radius to front and back
-const ARM = curve([[0, 0.021, 0.043], [0.04, 0.0385, 0.052], [0.09, 0.047, 0.0515], [0.14, 0.0445, 0.048], [0.2, 0.0395, 0.0425], [0.25, 0.037, 0.0395], [0.285, 0.038, 0.041], [0.325, 0.0395, 0.0445], [0.375, 0.036, 0.0405], [0.43, 0.029, 0.034], [0.475, 0.0235, 0.0295], [0.52, 0.0205, 0.0275]]);
+const ARM = curve([[-0.016, 0.027, 0.04], [0, 0.0325, 0.0445], [0.02, 0.0388, 0.049], [0.045, 0.0435, 0.0525], [0.09, 0.0475, 0.0515], [0.14, 0.0445, 0.048], [0.2, 0.0395, 0.0425], [0.25, 0.037, 0.0395], [0.285, 0.038, 0.041], [0.325, 0.0395, 0.0445], [0.375, 0.036, 0.0405], [0.43, 0.029, 0.034], [0.475, 0.0235, 0.0295], [0.52, 0.0205, 0.0275]]);
 export const ARM_LENGTH = 0.52;
 
 /** Maps the reference body to a person's bind pose. */
@@ -124,8 +128,8 @@ export class Frame {
 
   armWeights(s, d) {
     const n = s < 0 ? 'L' : 'R';
-    const top = 1 - smooth(-0.02, 0.115, d); const f = smooth(0.2, 0.35, d); const mid = 1 - Math.abs(2 * f - 1); const hand = smooth(0.49, 0.535, d) * 0.6;
-    return [B['shld' + n], top, B['arm' + n], (1 - top) * Math.max(0, 1 - 2 * f), B['elbow' + n], (1 - top) * mid, B['fore' + n], Math.max(0, 2 * f - 1) * (1 - hand), B['hand' + n], hand];
+    const top = 1 - smooth(-0.02, 0.115, d); const f = smooth(0.2, 0.335, d); const up = Math.max(0, 1 - 2 * f); const low = Math.max(0, 2 * f - 1); const hand = smooth(0.49, 0.535, d) * 0.6;
+    return [B['shld' + n], top, B['arm' + n], (1 - top) * up, B['elbow' + n], (1 - top) * (1 - up - low), B['fore' + n], low * (1 - hand), B['hand' + n], hand];
   }
 
   /** Point on the leg: reference height `h`, angle `a` as on the trunk. */
@@ -144,8 +148,8 @@ export class Frame {
 
   legWeights(s, h) {
     const n = s < 0 ? 'L' : 'R';
-    const hip = smooth(0.73, 0.89, h); const shin = 1 - smooth(0.405, 0.575, h); const mid = 1 - Math.abs(2 * shin - 1); const foot = (1 - smooth(0.05, 0.12, h)) * 0.55;
-    return [B.hips, hip * 0.25, B['hip' + n], hip * 0.75, B['thigh' + n], (1 - hip) * Math.max(0, 1 - 2 * shin), B['knee' + n], (1 - hip) * mid, B['shin' + n], Math.max(0, 2 * shin - 1) * (1 - foot), B['foot' + n], foot];
+    const hip = smooth(0.73, 0.89, h); const shin = 1 - smooth(0.405, 0.575, h); const up = clamp(1 - shin / JOINT); const low = clamp((shin - 1 + JOINT) / JOINT); const foot = (1 - smooth(0.05, 0.12, h)) * 0.55;
+    return [B.hips, hip * 0.25, B['hip' + n], hip * 0.75, B['thigh' + n], (1 - hip) * up, B['knee' + n], (1 - hip) * (1 - up - low), B['shin' + n], low * (1 - foot), B['foot' + n], foot];
   }
 }
 
@@ -209,7 +213,7 @@ const sharedWeights = (b, v) => [0, 1, 2, 3].flatMap((k) => [b.si[v * 4 + k], b.
  * @param {number} [o.from] lowest height @param {number} [o.end] height at which the last part ends
  * @param {number[]} [o.keys] heights at which there must be a row
  * @param {{ flare?: number, legs?: number }} [o.tail] the garment ends in a free hem at `from`, which may be below the hips
- * @returns {Generator<void, { bottom: object, holes: object }>} the lowest row, and the two openings for the arms
+ * @returns {Generator<void, { bottom: object, holes: object, heights: number[] }>} the lowest row, the two openings for the arms, and the heights of the rows below the neckline
  */
 export function* torso(b, f, { parts, open = null, hidden = null, from = HIPS_LOW, end = TOP, tail = null, keys: more = [] }) {
   const N = b.res.cols; const step = b.res.step; const Q = Math.max(b.low ? 2 : 1, Math.round(N / 12));       // half the opening for an arm, in columns: as deep as the arm is thick
@@ -249,7 +253,7 @@ export function* torso(b, f, { parts, open = null, hidden = null, from = HIPS_LO
         const p = free ? hangPoint(f, h, a, off + wavy, part.drape || 0, tail.flare || 0, 1.04, from) : f.trunk(h, a, off + wavy, part.drape || 0);
         const c = Math.abs(Math.cos(a));
         const under = gauss(h - 1.31, 0.05) * Math.max(0, c - 0.55) * 0.7;
-        const chin = smooth(1.49, 1.56, h) * 0.3 * (0.5 + 0.5 * Math.sin(a));
+        const chin = (part.mat.layer === 'skin' ? 0.5 * smooth(1.35, 1.5, h) : 0.46 * smooth(1.465, 1.535, h)) * (0.35 + 0.65 * Math.max(0, Math.sin(a)));                    // the head keeps the light of the sky off the neck and what lies before it
         const hem = n > 0 && r === 0 ? 0.2 : 0;
         const at = f.trunk(Math.max(h, 0.87), a);                // weights from the skin, so that layers move together
         row.push(b.vertex(p, part.mat, free ? hangWeight(f, h, at[0], tail.legs ?? 0.4) : f.trunkWeights(h, at[0] / f.shoulderX), a * AROUND, along(h) + pull(part.mat, AROUND * Math.acos(Math.min(1, c)), 0.3 * gauss(h - 1.3, 0.16)),
@@ -267,7 +271,8 @@ export function* torso(b, f, { parts, open = null, hidden = null, from = HIPS_LO
     }
     if (last) {                                                 // the edge of the upper layer, turned in
       b.crease(); const skip = hidden ? (j) => hidden(rows[0], frontal(angleOf(j + 0.5, 1.2)), rows[0]) : null;
-      b.strip(last.map((v) => b.again(v, null, 0.45)), made[0].map((v) => b.again(v, parts[n - 1].mat, 0.45)), false, skip);
+      const dark = b.low ? 0.92 : 0.45;                         // on Low the edge is less than a pixel wide: dark, it would be a row of teeth
+      b.strip(last.map((v) => b.again(v, null, dark)), made[0].map((v) => b.again(v, parts[n - 1].mat, dark)), false, skip);
     } else [bottom] = made;
     last = made[made.length - 1];
     if (!above) all.push(...made);
@@ -297,7 +302,7 @@ export function* torso(b, f, { parts, open = null, hidden = null, from = HIPS_LO
     const list = ring.map((v) => ({ v, a: (Math.atan2(m[2] - b.p[v * 3 + 2], ((b.p[v * 3 + 1] - m[1]) * 0.9 + s * (b.p[v * 3] - m[0]) * 0.44) * 1.4) + TAU) % TAU })).sort((x, y) => x.a - y.a); list.push({ v: list[0].v, a: list[0].a + TAU });
     holes[s] = { row: list.map((x) => x.v), angle: list.map((x) => x.a), mat: end2.mat, at: list.map((x) => where.get(x.v)) };
   }
-  return { bottom, holes };
+  return { bottom, holes, heights: all.map((r) => r.h) };
 }
 
 /**
@@ -311,7 +316,7 @@ export function sleeves(b, f, holes, parts) {
   for (const s of [1, -1]) {
     const hole = holes[s]; let prev = hole.row; let prevA = hole.angle; let first = true; let d0 = 0.03;
     // The arm leaves the trunk along a slanting line: over the shoulder at once, in the armpit a hand lower.
-    const start = angles.map((a) => { const k = 0.5 - 0.5 * Math.cos(a); return 0.022 + 0.092 * k ** 1.25; });
+    const start = angles.map((a) => { const k = 0.5 - 0.5 * Math.cos(a); return -0.016 + 0.13 * k ** 1.1; });
     const join = (a, b0) => { if (s > 0) b.strip(b0, a, false); else b.strip([...b0].reverse(), [...a].reverse(), false); };
     for (const part of parts) {
       const to = part.to * ARM_LENGTH;
@@ -322,7 +327,7 @@ export function sleeves(b, f, holes, parts) {
         join(lip, foot); b.crease();
         prev = foot.map((v) => b.again(v));
       } else if (first) prev = prev.map((v, k) => { const n = b.again(v); b.uv[n * 2] = prevA[k] * LIMB; b.uv[n * 2 + 1] = 0.03; b.g[n] = b.g[v]; return n; });      // the pattern starts anew at the sleeve; the surface goes on
-      const rows = spread(d0, to, gap);
+      const rows = spread(d0, to, gap, b.fine ? [0.275] : null); const bare = part.mat.layer === 'skin'; const lu = bare ? SKIN_LIMB : LIMB;      // on skin v ends at one whole repetition at the wrist, where the hand goes on from 0
       if (!first) b.crease();
       const slant = first ? start.map((x) => Math.min(x, to - 0.035)) : null;
       rows.forEach((d1, r) => {
@@ -333,7 +338,7 @@ export function sleeves(b, f, holes, parts) {
           const d = slant ? lerp(slant[k], to, (d1 - d0) / (to - d0)) : d1;
           const p = f.arm3(s, d, a, part.off * (part.gather ? 1 - 0.5 * near : 1) + bunch(d * 1.6, a, part.off * (0.2 + 0.35 * bend + 0.5 * push)), cuff);
           const inner = Math.max(0, -Math.cos(a)) * (1 - smooth(0.1, 0.2, d)) * 0.3; const lip = r === 0 && !first ? 0.3 : 0;
-          return b.vertex(p, part.mat, f.armWeights(s, d), a * LIMB, -d, 1 - inner - lip, 0.4, 0.07 + 0.8 * Math.max(bend, push, 0.35 * gauss(d - 0.07, 0.05)));
+          return b.vertex(p, part.mat, f.armWeights(s, d), a * lu, bare ? 0.05 + ARM_LENGTH - d : -d, 1 - inner - lip, 0.4, 0.07 + 0.8 * Math.max(bend, push, 0.35 * gauss(d - 0.07, 0.05)));
         });
         if (r === 0 && first) b.zip(row, angles, prev, prevA, s < 0); else if (r > 0) join(prev, row); else join(prev.map((v) => b.again(v, null, 0.35)), row.map((v) => b.again(v, parts[parts.indexOf(part) - 1].mat, 0.3)));
         prev = row; prevA = angles;
@@ -343,7 +348,7 @@ export function sleeves(b, f, holes, parts) {
         const edge = a0.map((v) => b.again(v, null, 0.9)); const inn = angles.map((a) => b.vertex(f.arm3(s, to - 0.02, a, 0.001), part.mat, f.armWeights(s, to), 0, 0, 0.25));
         join(edge, inn);
       }
-      first = false; d0 = to;
+      first = false; d0 = to; (b.wrists ||= {})[s] = { group: b.group, mat: part.mat, d: to, off: part.off };
     }
   }
 }
@@ -353,7 +358,7 @@ export function sleeves(b, f, holes, parts) {
  * @param {object} bottom lowest row of `torso` @param {object[]} parts intervals from the crotch down: `{ to, mat, off, cuff, close, plain }`, `to` in reference height; `plain`: under a skirt, a third of the rows
  */
 export function legsOf(b, f, bottom, parts, { front = false } = {}) {
-  const N = b.res.cols; const M = b.res.leg; const gap = (h) => LEG_GAP(h) * b.res.step;
+  const N = b.res.cols; const M = b.res.leg; const gap = (h) => LEG_GAP(h) * (b.res.stepLeg ?? b.res.step);
   const angles = Array.from({ length: M + 1 }, (_, k) => k * TAU / M);
   const crotch = [0.25, 0.5, 0.75].map((t) => {               // from the front to the back
     const z = lerp(b.p[bottom[0] * 3 + 2], b.p[bottom[N / 2] * 3 + 2], t);
@@ -367,7 +372,7 @@ export function legsOf(b, f, bottom, parts, { front = false } = {}) {
     for (const part of parts) {
       if (part.to >= h0) continue;
       if (!first) b.crease();
-      spread(h0, part.to, part.plain ? (h) => gap(h) * 3 : gap).forEach((h, r) => {
+      spread(h0, part.to, part.plain ? (h) => gap(h) * 3 : gap, b.low || part.plain ? null : b.fine ? [0.49] : [0.505, 0.475]).forEach((h, r) => {
         const cuff = part.cuff ? part.cuff * smooth(0.82, 0.45, h) : 0;
         const knee = gauss(h - 0.49, 0.07); const foot = part.close && part.to < 0.1 ? gauss(h - 0.085, 0.05) : 0; const seat = smooth(0.72, 0.82, h);
         const row = angles.map((a) => {

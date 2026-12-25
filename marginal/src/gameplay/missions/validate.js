@@ -62,6 +62,7 @@ export function validate(missions, env) {
     if (!m.start?.at) bad('starts nowhere'); else { spot(m.start.at); if (m.start.who) actor(m.start.who); }
     for (const [k, v] of Object.entries(m.vehicles ?? {})) { if (!own(env.vehicleTypes, v.type)) bad(`${k} is of no known type: ${v.type}`); text(v.name); }
     if (!(m.pay >= 0)) bad(`pay ${m.pay}`);
+    if (![undefined, true, false, 'calm'].includes(m.police)) bad(`police ${m.police}`);
     for (const b of m.bonus ?? []) { text(b.text); if (!(b.money > 0)) bad('a bonus without money'); if (b.clause ? !(b.least > 0) || !m.steps.some((s) => own(s.begin, b.clause)) : !(b.under > 0)) bad(`a bonus nobody can judge: ${b.text}`); }
     for (const u of m.unlocks ?? []) text(`missions.unlock.${u}`);
     if (!m.steps?.length) { bad('no steps'); continue; }
@@ -80,7 +81,7 @@ export function validate(missions, env) {
       for (const h of s.hints ?? []) if (!own(env.hints, h)) bad(`no such hint: ${h}`);
       for (const [k, at] of Object.entries(s.vehicles ?? {})) { vehicle(k); spot(at); }
       for (const [k, d] of Object.entries(s.drivers ?? {})) { vehicle(k); spot(d.at); }
-      for (const [k, a] of Object.entries(s.actors ?? {})) { actor(k); if (a.in) vehicle(a.in); else spot(a.at); }
+      for (const [k, a] of Object.entries(s.actors ?? {})) { actor(k); if (a.in) vehicle(a.in); else spot(a.at); for (const q of Object.keys(a)) if (!['at', 'in', 'seat', 'walk'].includes(q)) bad(`${k} knows no ${q}`); }
       for (const k of s.gone ?? []) actor(k);
       for (const c of Object.values(s.begin ?? {})) { if (!own(CLAUSES, c.do)) bad(`no such clause: ${c.do}`); else args(c, CLAUSES[c.do].args); }
       if (s.next && s.next !== 'end' && !m.steps.some((q) => q.id === s.next)) bad(`leads to no step: ${s.next}`);

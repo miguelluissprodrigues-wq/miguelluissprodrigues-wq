@@ -16,8 +16,10 @@ export const LENS = {
     wide: { distance: 5.2, shoulder: 0.2, height: 1.6, pitch: -0.2, fov: 58 },
     aim: { distance: 1.55, shoulder: 0.55, height: 1.56, fov: 47 },
     first: { height: 1.64, fov: 66 },
-    sprint: { distance: 0.35, fov: 5 },
+    sprint: { distance: 0.05, fov: 5 },
     low: -1.25, high: 0.95,                // pitch
+    arm: 11, armAim: 30,                   // 1/s: how firmly the camera is tied to him: at a steady run it is a third of a metre behind
+    thumb: 38,                             // 1/s: a look by thumb comes in few and uneven bits; this spreads them over the frames
   },
   chase: {
     near: 2.6, perLength: 1.2,             // m behind the middle of a vehicle: the hatchback 7.5, the bus 15.7
@@ -31,7 +33,7 @@ export const LENS = {
     shakeFrom: 28, shakeTo: 65, shake: 0.018,
   },
   hold: 2, back: 2.5,                      // s after a look-drag; rate of the way back
-  blend: 0.55,                             // s from one camera to another
+  blend: 0.7,                              // s from one camera to another
   inwards: 9, outwards: 2.6,               // rates of the reach
   whisker: 0.42, least: 0.55,
   cinema: { fov: 46, tele: 17, seconds: 9, ahead: 30, lose: 62, blind: 0.6 },
@@ -112,6 +114,8 @@ export class CameraRig {
     this.height = NaN; this.dodge = 0; this.trauma = 0; this.time = 0; this.over = 0; this.side = 1; this.roofed = 0;
     this.kind = ''; this.blend = 1; this.from = { p: new Vector3(), q: new Quaternion(), fov: 60, at: new Vector3() };
     this.shot = null; this.at = new Vector3();
+    /** How far the point the camera turns about is behind him, m, and where he was; what is left of a look by thumb, and its share of this frame. */
+    this.lagX = 0; this.lagZ = 0; this.wasX = NaN; this.wasZ = 0; this.owed = { dx: 0, dy: 0 }; this.part = { dx: 0, dy: 0 };
     /** False when the figure must not be drawn: the camera is in his head. */
     this.showFigure = true;
   }
@@ -129,6 +133,7 @@ export class CameraRig {
   cut(yaw) {
     if (yaw !== undefined) { this.yaw = yaw; this.pitch = LENS.foot.near.pitch; }
     this.orbit.reset(); this.reach.reset(); this.blend = 1; this.kind = ''; this.height = NaN; this.slope = 0; this.shot = null; this.dodge = 0; this.trauma = 0;
+    this.lagX = this.lagZ = 0; this.wasX = NaN; this.owed.dx = this.owed.dy = 0;
   }
 
   /** A blow: 0…1. */
@@ -137,13 +142,14 @@ export class CameraRig {
   /**
    * @param {number} dt real seconds
    * @param {object} s subject: `mode` 'foot' | 'vehicle', `x y z` (feet, or origin of the vehicle, as drawn), `heading`, `speed`,
-   *   `look` { dx, dy }, `lookBack`, `aiming`, `sprinting`, `crouching`, `lying`, `swimming`, `size` (his height), `recentre` 0…1
+   *   `look` { dx, dy }, `lookBack`, `aiming`, `armed`, `sprinting`, `crouching`, `lying`, `swimming`, `size` (his height), `recentre` 0…1
    *   (how much the view follows him on foot), and in a vehicle `quaternion`, `spec`, `turn` rad/s, `slide` rad, `seat`
    */
   update(dt, s) {
     this.time += dt;
     this.trauma = Math.max(0, this.trauma - dt * 1.7);
-    const view = s.mode === 'vehicle' ? this.vehicleView : this.footView;
+    // Through his own eyes there are no arms to be seen: with a weapon up the view is that over his shoulder.
+    const view = s.mode === 'vehicle' ? this.vehicleView : s.aiming && s.armed && this.footView === 'first' ? 'near' : this.footView;
     const kind = `${s.mode}.${view}`;
     if (kind !== this.kind) this._change(kind, s);
     if (s.mode === 'vehicle') this.roofed = s.spec.dims.height;
@@ -197,6 +203,7 @@ export class CameraRig {
     pivot.set(s.x, s.y + 1.3, s.z);
     dir.copy(c.position).sub(pivot);
     const l = dir.length();
+    if (s.mode === 'foot' && l < 0.5) this.showFigure = false;                   // still in his head
     if (l > 0.3) { dir.divideScalar(l); const free = this.free(pivot, dir, l, this._ball()); if (free < l) { c.position.copy(pivot).addScaledVector(dir, Math.max(free, 0.2)); if (free < 0.5) this.showFigure = false; } }
   }
 
@@ -242,9 +249,26 @@ export class CameraRig {
     return this.height;
   }
 
+  /** The look of this frame: as it came, or a share of what the thumb has asked for so far. */
+  _eased(dt, s) {
+    const { owed, part } = this; if (!s.thumb || s.aiming) { part.dx = s.look.dx + owed.dx; part.dy = s.look.dy + owed.dy; owed.dx = owed.dy = 0; return part; }
+    const k = share(LENS.foot.thumb, dt); owed.dx += s.look.dx; owed.dy += s.look.dy;
+    if (Math.abs(owed.dx) + Math.abs(owed.dy) < 0.0004) { part.dx = owed.dx; part.dy = owed.dy; } else { part.dx = owed.dx * k; part.dy = owed.dy * k; }
+    owed.dx -= part.dx; owed.dy -= part.dy; return part;
+  }
+
+  /** A damped arm between him and the camera: starts, stops and turns reach it softened. Exact for even movement, so the length of the frames does not show. */
+  _arm(dt, s, rate) {
+    const dx = s.x - this.wasX; const dz = s.z - this.wasZ; this.wasX = s.x; this.wasZ = s.z;
+    if (!(Math.hypot(dx, dz) < 1.2) || !(dt > 0)) { if (dt > 0) this.lagX = this.lagZ = 0; return; }
+    const m = Math.exp(-rate * dt); const g = (1 - m) / (rate * dt);
+    this.lagX = this.lagX * m + dx * g; this.lagZ = this.lagZ * m + dz * g;
+  }
+
   _look(dt, s, low, high) {
-    this.yaw = angleTo(0, this.yaw + s.look.dx);
-    this.pitch = clamp(this.pitch + s.look.dy, low, high);
+    const look = this._eased(dt, s);
+    this.yaw = angleTo(0, this.yaw + look.dx);
+    this.pitch = clamp(this.pitch + look.dy, low, high);
     if (s.look.dx || s.look.dy) this.orbit.idle = 0; else this.orbit.idle += dt;
   }
 
@@ -263,7 +287,8 @@ export class CameraRig {
     }
     const size = s.size / 1.75; const a = this.aim;
     const y = this._steady(dt, s.y, 13);
-    pivot.set(s.x, y + lerp(f.height, F.aim.height, a) * size - this.low, s.z);
+    this._arm(dt, s, lerp(F.arm, F.armAim, a));
+    pivot.set(s.x - this.lagX, y + lerp(f.height, F.aim.height, a) * size - this.low, s.z - this.lagZ);
     right.set(Math.cos(this.yaw), 0, Math.sin(this.yaw));
     // To the shoulder first, as far as there is room beside him.
     const shoulder = lerp(f.shoulder, F.aim.shoulder, a) * (s.lying || s.swimming ? 0 : 1);
@@ -288,7 +313,7 @@ export class CameraRig {
   }
 
   _first(dt, s) {
-    this.dodge = 0;
+    this.dodge = 0; this.wasX = NaN; this.lagX = this.lagZ = 0;
     this._look(dt, s, -1.4, 1.4);
     this.low += ((s.crouching ? 0.5 : 0) - this.low) * share(9, dt);
     const y = this._steady(dt, s.y, 16);
@@ -317,7 +342,8 @@ export class CameraRig {
   _chase(dt, s, close) {
     const C = LENS.chase; const f = chaseOf(s.spec.dims, close); const tall = this.tall();
     this._feel(dt, s);
-    this.orbit.step(dt, s.look, -1.1 - f.pitch, 0.6 - f.pitch);
+    this.wasX = NaN; this.lagX = this.lagZ = 0;
+    this.orbit.step(dt, this._eased(dt, s), -1.1 - f.pitch, 0.6 - f.pitch);
     const pitch = f.pitch + this.slope + C.reversePitch * this.back + (tall ? C.narrowPitch : 0) + this.orbit.pitch;
     let yaw = this.follow + this.bend + this.orbit.yaw + (s.lookBack ? Math.PI : 0);
     const wanted = f.distance * (tall ? C.narrow : 1) * (1 + (close ? 0.5 : 1) * C.draw * this.pace + C.reverse * this.back);

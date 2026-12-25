@@ -3,7 +3,7 @@
  * `cloneMaterial`, `registerMaterial`.
  */
 import {
-  MeshDepthMaterial, MeshLambertMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
+  DoubleSide, MeshDepthMaterial, MeshLambertMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
 } from 'three';
 
 /** Chunks `replace` may target: present in both the Lambert and the Standard shader. */
@@ -158,6 +158,8 @@ export function extensionKeys(material) {
  * without normal maps), Standard otherwise, Physical when a parameter needs it.
  */
 export function litMaterial(low, params = {}) {
+  // Both sides in one draw: three otherwise draws twice, and looks the program up anew for each.
+  if (params.transparent && params.side === DoubleSide && params.forceSinglePass === undefined) params = { ...params, forceSinglePass: true };
   if (!low) {
     const physical = Object.keys(params).some((k) => PHYSICAL_ONLY.test(k));
     return physical ? new MeshPhysicalMaterial(params) : new MeshStandardMaterial(params);

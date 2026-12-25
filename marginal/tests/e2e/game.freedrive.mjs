@@ -220,9 +220,11 @@ await part('vehicles', () => run({ ...page_, viewport: SMALL }, async (session) 
   }
 }));
 
-await part('reload', () => run({ ...page_, viewport: SMALL }, async (session) => {
+await part('reload', () => run({ ...page_, viewport: SMALL, params: { roam: '0' } }, async (session) => {
   const { game, page } = session;
   await play(session);
+  await game.eval(() => { const { missions } = window.__game.ctx.systems; window.__game.cmd['missions.pass']?.('regresso'); missions?.leave(); });       // free roam keeps nothing
+  await game.step(30);
   await game.cmd('freedrive.vehicle', 'van_a');
   await game.step(4);
   await game.teleport(1866, -842, 1.8);

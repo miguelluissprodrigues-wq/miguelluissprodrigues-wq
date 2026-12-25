@@ -25,10 +25,12 @@ export function cornerVelocity(a, b) {
 
 /** Unit direction, inward normal and length of the edge p → q. */
 export function edgeOf(p, q, s = 1) {
-  const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-  const dx = (q[0] - p[0]) / l;
-  const dz = (q[1] - p[1]) / l;
-  return { ox: p[0], oz: p[1], dx, dz, nx: dz, nz: -dx, s, l };
+  const lx = q[0] - p[0];
+  const lz = q[1] - p[1];
+  const l = Math.hypot(lx, lz);                     // to the last bit: which of two equal faces carries the chimney hangs on it
+  const dx = lx / l;
+  const dz = lz / l;
+  return { ox: p[0], oz: p[1], dx, dz, nx: dz, nz: -dx, s, l, ring: 0, k: 0, from: 0, to: 0, arcs: null };         // the last five are for the skeleton
 }
 
 /** Signed area in (x, z): negative for outer rings. */
@@ -62,7 +64,7 @@ export function finish(steps) {
 export function* skeletonSteps(rings, speeds) {
   const edges = [];
   const nodes = [];
-  let live = [];
+  const live = [];
   const node = (x, z, t) => nodes.push([x, z, t]) - 1;
 
   const corner = (x, z, t, ea, eb, n) => {
@@ -75,15 +77,25 @@ export function* skeletonSteps(rings, speeds) {
   rings.forEach((ring, r) => {
     const first = edges.length;
     const n = ring.length;
-    ring.forEach((p, k) => edges.push({ ...edgeOf(p, ring[(k + 1) % n], speeds[r][k]), ring: r, k, arcs: [] }));
-    const loop = ring.map((p, k) => corner(p[0], p[1], 0, first + ((k + n - 1) % n), first + k, node(p[0], p[1], 0)));
-    loop.forEach((v, k) => {
-      v.prev = loop[(k + n - 1) % n];
-      v.next = loop[(k + 1) % n];
+    for (let k = 0; k < n; k++) {
+      const e = edgeOf(ring[k], ring[(k + 1) % n], speeds[r][k]);
+      e.ring = r;
+      e.k = k;
+      e.arcs = [];                                  // ends of its arcs, two numbers each
+      edges.push(e);
+    }
+    const from = live.length;
+    for (let k = 0; k < n; k++) {
+      const p = ring[k];
+      live.push(corner(p[0], p[1], 0, first + ((k + n - 1) % n), first + k, node(p[0], p[1], 0)));
+    }
+    for (let k = 0; k < n; k++) {
+      const v = live[from + k];
+      v.prev = live[from + ((k + n - 1) % n)];
+      v.next = live[from + ((k + 1) % n)];
       edges[v.eb].from = v.node;
-      edges[v.eb].to = loop[(k + 1) % n].node;
-    });
-    live.push(...loop);
+      edges[v.eb].to = v.next.node;
+    }
   });
   if (!edges.some((e) => e.s > 0)) return null;
 
@@ -91,8 +103,8 @@ export function* skeletonSteps(rings, speeds) {
   const pz = (v, t) => v.z + v.vz * (t - v.t);
   const arc = (a, b, e, f) => {
     if (a === b) return;
-    edges[e].arcs.push([a, b]);
-    edges[f].arcs.push([a, b]);
+    edges[e].arcs.push(a, b);
+    edges[f].arcs.push(a, b);
   };
   let time = 0;
 
@@ -154,12 +166,19 @@ export function* skeletonSteps(rings, speeds) {
 
   const limit = 12 * edges.length + 40;
   for (let step = 0; ; step++) {
-    live = live.filter((v) => !v.dead);
-    if (!live.length) break;
+    let alive = 0;
+    let stuck = null;
+    for (let i = 0; i < live.length; i++) {
+      const v = live[i];
+      if (v.dead) continue;
+      live[alive++] = v;
+      if (v.inf && !stuck) stuck = v;
+    }
+    live.length = alive;
+    if (!alive) break;
     if (step > limit) return null;
     if (step % 4 === 3) yield;
 
-    const stuck = live.find((v) => v.inf);
     if (stuck) {                                    // both its edges lie on one line: a ridge runs to the nearer corner
       const { prev, next } = stuck;
       const x = px(stuck, time);
@@ -226,7 +245,8 @@ function assemble(rings, edges, nodes) {
   const id = new Int32Array(nodes.length);
   for (let i = 0; i < nodes.length; i++) {
     id[i] = i;
-    const [x, z] = nodes[i];
+    const x = nodes[i][0];
+    const z = nodes[i][1];
     for (let j = 0; j < i; j++) {
       const dx = x - nodes[j][0];
       const dz = z - nodes[j][1];
@@ -239,31 +259,39 @@ function assemble(rings, edges, nodes) {
   const faces = [];
   let area = 0;
   let depth = 0;
+  // The two nodes that follow a node along the arcs of the edge in hand, and how many it has.
+  const one = new Int32Array(nodes.length);
+  const two = new Int32Array(nodes.length);
+  const many = new Uint8Array(nodes.length);
   for (const e of edges) {
     if (!(e.s > 0)) continue;
-    const near = new Map();
-    const join = (a, b) => {
-      if (!near.has(a)) near.set(a, []);
-      near.get(a).push(b);
-    };
-    for (const [a, b] of e.arcs) {
-      if (id[a] === id[b]) continue;
-      join(id[a], id[b]);
-      join(id[b], id[a]);
+    const { arcs } = e;
+    for (let k = 0; k < arcs.length; k += 2) {
+      const a = id[arcs[k]];
+      const c = id[arcs[k + 1]];
+      if (a === c) continue;
+      if (many[a] === 0) one[a] = c;
+      else if (many[a] === 1) two[a] = c;
+      if (many[a] < 3) many[a]++;
+      if (many[c] === 0) one[c] = a;
+      else if (many[c] === 1) two[c] = a;
+      if (many[c] < 3) many[c]++;
     }
     const start = id[e.from];
     let at = id[e.to];
     let from = start;
     const points = [nodes[start], nodes[at]];
     for (let guard = 0; at !== start; guard++) {
-      const options = near.get(at);
-      if (!options || guard > e.arcs.length) return null;
-      const k = options.findIndex((o) => o !== from || options.length === 1);
-      if (k < 0 || options.length > 2) return null;
+      const n = many[at];
+      if (!n || n > 2 || guard > arcs.length / 2) return null;
+      let next = one[at];
+      if (n === 2 && next === from) next = two[at];
+      if (n === 2 && next === from) return null;
       from = at;
-      at = options[k];
+      at = next;
       if (at !== start) points.push(nodes[at]);
     }
+    for (let k = 0; k < arcs.length; k++) many[id[arcs[k]]] = 0;
     if (points.length < 3) {
       if (e.l > 0.05) return null;
       continue;
@@ -272,8 +300,14 @@ function assemble(rings, edges, nodes) {
     if (a > 1e-3) return null;
     area += a;
     // Heights from the plane of the face: a corner between two edges at rest never moved, but the roof is not at 0 there.
-    const lifted = points.map(([x, z], k) => [x, z, k < 2 ? 0 : Math.max(0, (x - e.ox) * e.nx + (z - e.oz) * e.nz)]);
-    for (const q of lifted) depth = Math.max(depth, q[2]);
+    const lifted = [];
+    for (let k = 0; k < points.length; k++) {
+      const x = points[k][0];
+      const z = points[k][1];
+      const t = k < 2 ? 0 : Math.max(0, (x - e.ox) * e.nx + (z - e.oz) * e.nz);
+      if (t > depth) depth = t;
+      lifted.push([x, z, t]);
+    }
     faces.push({ edge: [e.ring, e.k], points: lifted });
   }
   const whole = rings.reduce((sum, r) => sum + ringArea(r), 0);

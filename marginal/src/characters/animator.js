@@ -4,6 +4,7 @@
  * calls the second one as often as the distance deserves.
  */
 import { CLIPS, CLIP_NAMES, ENTER, GAITS, PACE, SEAT } from './clips.js';
+import { Footwork } from './footwork.js';
 import { Hold } from './hold.js';
 import { LIMBS, collapse, handGone } from './injury.js';
 import { Rest } from './rest.js';
@@ -80,6 +81,7 @@ const CLAV = pair('clav'); const SHLD = pair('shld'); const ELBOW = pair('elbow'
 const HOLDING = [B.armR, B.foreR, B.handR, B.fingR];
 /** How the way of the head is shared out: bone, part of the yaw, part of the pitch. */
 const LOOK = [[B.chest, 0.14, 0.05], [B.neck, 0.33, 0.35], [B.head, 0.45, 0.5]];
+const LEAN = 9;                                              // 1/s
 const TOP_SPEED = 12; const TOP_TURN = 12;                 // m/s, rad/s
 const acc = identityPose(); const accHips = [0, 0, 0]; const over = identityPose(); const overHips = [0, 0, 0];
 
@@ -90,6 +92,23 @@ function sample(tr, t, q, h) {
   for (let o = 0; o < N4; o += 4) nlerp(s, a + o, s, b + o, k, q, o);
   for (let o = N4; o < N4 + 12; o++) q[o] = s[a + o] * (1 - k) + s[b + o] * k;
   for (let j = 0; j < 3; j++) h[j] = tr.hips[i * 3 + j] * (1 - k) + tr.hips[i * 3 + 3 + j] * k;
+}
+const near4 = new Float32Array(4);
+/** The same for whoever is looked at closely: through four frames of the track, so that no joint changes its speed from one of them to the next. */
+function sampleFine(tr, t, q, h) {
+  const f = clamp(t * tr.fps, 0, tr.frames - 1); const i = Math.min(tr.frames - 2, Math.floor(f)); const k = f - i; const last = tr.frames - 1;
+  const i0 = i > 0 ? i - 1 : tr.loop ? last - 1 : 0; const i3 = i < last - 1 ? i + 2 : tr.loop ? 1 : last;
+  const k2 = k * k; const k3 = k2 * k; const w0 = (-k3 + 2 * k2 - k) / 2; const w1 = (3 * k3 - 5 * k2 + 2) / 2; const w2 = (-3 * k3 + 4 * k2 + k) / 2; const w3 = (k3 - k2) / 2;
+  const n = BONE_COUNT * 4; const s = tr.q; const a = i0 * n; const b = i * n; const c = (i + 1) * n; const d = i3 * n;
+  for (let o = 0; o < N4; o += 4) {
+    // Two frames in a row have the same sign; the ends of a loop may not.
+    const x = s[b + o]; const y = s[b + o + 1]; const z = s[b + o + 2]; const w = s[b + o + 3];
+    const m0 = s[a + o] * x + s[a + o + 1] * y + s[a + o + 2] * z + s[a + o + 3] * w < 0 ? -w0 : w0; const m2 = s[c + o] * x + s[c + o + 1] * y + s[c + o + 2] * z + s[c + o + 3] * w < 0 ? -w2 : w2; const m3 = s[d + o] * x + s[d + o + 1] * y + s[d + o + 2] * z + s[d + o + 3] * w < 0 ? -w3 : w3;
+    let l = 0; for (let j = 0; j < 4; j++) { const r = s[a + o + j] * m0 + s[b + o + j] * w1 + s[c + o + j] * m2 + s[d + o + j] * m3; near4[j] = r; l += r * r; }
+    l = 1 / Math.sqrt(l); for (let j = 0; j < 4; j++) q[o + j] = near4[j] * l;
+  }
+  for (let o = N4; o < N4 + 12; o++) q[o] = s[b + o] * (1 - k) + s[c + o] * k;
+  const p = tr.hips; for (let j = 0; j < 3; j++) h[j] = p[i0 * 3 + j] * w0 + p[i * 3 + j] * w1 + p[i * 3 + 3 + j] * w2 + p[i3 * 3 + j] * w3;
 }
 /** Add a pose with weight w to a running sum that started with `begin`. */
 function addPose(q, h, w, first) {
@@ -127,7 +146,11 @@ export class Animator {
     this.skin = new Float32Array(BONE_COUNT * 12);
     this.speed = 0; this.turn = 0; this.wantSpeed = 0; this.wantTurn = 0;
     this.phase = person.manner.phase; this.idleTime = person.manner.phase * 7; this.turnPhase = 0;
-    this.weights = [1, 0, 0, 0]; this.turnWeight = 0; this.lean = 0;
+    this.weights = [1, 0, 0, 0]; this.turnWeight = 0;
+    // Leaning into a turn and into a start, rad, and how fast that changes. Which way he goes, seen from where he faces: `way` as told, the part the pelvis turns to, 1 forward … −1 backward.
+    this.roll = 0; this.rollV = 0; this.tip = 0; this.tipV = 0; this.wantWay = 0; this.pelvis = 0; this.ahead = 1; this.lively = 0; this.stillFor = 0;
+    /** Keeps his feet where he puts them: see `stand`. */
+    this.feet = null;
     this.clip = null; this.upper = null; this.frozen = false;
     this.fade = null; this.fadeQ = new Float32Array(N4); this.fadeH = [0, 0, 0]; this.fadeR = new Float32Array(4);
     this.rest = new Rest(person, skel); this.shift = [0, 0, 0]; this.shiftW = 0;
@@ -155,6 +178,7 @@ export class Animator {
    * of a pose is kept out of it, or it would count twice.
    */
   _startFade(seconds, origin) {
+    if (this.feet) this.feet.cut = seconds > 0;
     if (!(seconds > 0)) { this.fade = null; return; }
     this.fade = { t: 0, d: seconds, fresh: true, freshRoot: true, same: origin === this.origin };
     this.fadeQ.set(this.baseQ); this.fadeR.set(this.root); this.rest.hold();
@@ -193,7 +217,7 @@ export class Animator {
     if (!upper) { this._startFade(fade, tr.origin); this.origin = tr.origin; this.frozen = false; if (name !== 'knockdown' && name !== 'collapse' && name !== 'getUp') this.fall = null; }
     const c = {
       name, tr, t: clamp(time, 0, tr.duration), speed, loop: loop ?? tr.loop, ended: false, resolve: null, weight: upper && fade > 0 ? 0 : 1, fade: Math.max(1e-3, fade),
-      yaw, tilt, seat, release: spec.release, leaving: false, floor: floor ?? spec.floor, wheel: spec.wheel ? { ...SEAT.wheel, ...wheel } : null, spec,
+      yaw, tilt, seat, release: spec.release, leaving: false, floor: floor ?? spec.floor, wheel: spec.wheel || (spec.enter && wheel) ? { ...SEAT.wheel, ...wheel } : null, spec,
     };
     this[slot] = c;
     if (!upper && !(fade > 0)) this.holding = this._holds() ? 1 : 0;
@@ -238,29 +262,41 @@ export class Animator {
   }
 
   /** Beyond what a person can do is clamped; what is not a number counts as 0. */
-  setLocomotion(speed, turn = 0) {
-    this.wantSpeed = clamp(speed, 0, TOP_SPEED) || 0; this.wantTurn = clamp(turn, -TOP_TURN, TOP_TURN) || 0;
+  setLocomotion(speed, turn = 0, way = 0) {
+    this.wantWay = way || 0; this.wantSpeed = clamp(speed, 0, TOP_SPEED) || 0; this.wantTurn = clamp(turn, -TOP_TURN, TOP_TURN) || 0;
     const c = this.clip;
     if (!c) return;
     const moving = this.wantSpeed > 0.05 || Math.abs(this.wantTurn) > 0.05;
     if ((c.release === 'end' && (this.frozen ? moving : c.ended)) || (c.release === 'move' && moving && (c.loop || c.ended))) this.stop(0.22);
   }
 
+  /** Where he is drawn in this frame, m and rad, so that his feet stay in the world; NaN: nobody looks that closely, or he does not stand on the ground. */
+  stand(x, z, heading) { if (!(x === x)) { this.feet = null; return; } (this.feet ||= new Footwork(this)).stand(x, z, heading); }
+
   /** Advance time. @returns {boolean} whether the pose changes */
   advance(dt) {
     if (this.frozen) return this.dirty;
     if (dt <= 0) return this.dirty;
+    if (this.feet && this.speed < 0.08 && this.wantSpeed > 0.12) this.phase = this.feet.next();
     this.speed = approach(this.speed, this.wantSpeed, 9, dt); if (Math.abs(this.speed - this.wantSpeed) < 0.01) this.speed = this.wantSpeed;
     this.turn = approach(this.turn, this.wantTurn, 7, dt);
     const m = this.person.manner;
     gaitWeights(this.speed, this.weights);
     this.crouch = approach(this.crouch, this.wantCrouch, 11, dt); if (Math.abs(this.crouch - this.wantCrouch) < 0.004) this.crouch = this.wantCrouch;
-    let steps = gaitRate(this.speed, this.skel.legScale); if (this.crouch > 0) steps += (this.speed / (GAITS.sneak.stride * this.skel.legScale) - steps) * this.crouch;
+    let steps = gaitRate(this.speed, this.skel.legScale); if (this.speed > 0.15) steps *= clamp(this.wantSpeed / this.speed, 0.25, 1.7);   // the pose follows the speed a little late, the steps do not
+    if (this.crouch > 0) steps += (this.wantSpeed / (GAITS.sneak.stride * this.skel.legScale) - steps) * this.crouch;
     this.phase = (this.phase + dt * steps) % 1;
     this.idleTime += dt * m.tempo * (1 - 0.15 * m.drift);
     const still = 1 - smooth(0.1, 0.7, this.speed);
     this.turnWeight = approach(this.turnWeight, still * smooth(0.25, 1.1, Math.abs(this.turn)), 10, dt);
     this.turnPhase = (this.turnPhase + dt * clamp(Math.abs(this.turn) * 0.6, 0.7, 1.9) / CLIPS.turn.duration) % 1;
+    // Leaning: a spring that does not swing over, so that a sharp turn does not whip the head to the side.
+    const bank = clamp(Math.atan(this.speed * this.wantTurn / 9.81) * 0.5, -0.2, 0.2); const tip = clamp((this.wantSpeed - this.speed) * 0.35, -0.13, 0.15) * Math.cos(this.wantWay);
+    const o = LEAN * dt; const x = Math.exp(-o);
+    let d = this.roll - bank; let j = (this.rollV + LEAN * d) * dt; this.rollV = (this.rollV - LEAN * j) * x; this.roll = bank + (d + j) * x;
+    d = this.tip - tip; j = (this.tipV + LEAN * d) * dt; this.tipV = (this.tipV - LEAN * j) * x; this.tip = tip + (d + j) * x;
+    this._ways(dt); if (this.feet) this.feet.dt += dt;
+    this.stillFor = this.wantSpeed < 0.05 && Math.abs(this.wantTurn) < 0.05 && !this.clip ? this.stillFor + dt : 0; this.lively = approach(this.lively, this.feet && this.stillFor > 0 ? 1 : 0, 4, dt);
     this._run('clip', dt); this._run('upper', dt); this.hold?.advance(dt);
     if (this.fade) { this.fade.t += dt; if (this.fade.t >= this.fade.d) this.fade = null; }
     const k = this.look; const rate = 1 - Math.exp(-6.5 * dt);
@@ -274,6 +310,14 @@ export class Animator {
     if ((this.blink -= dt) < -0.17) { this.blinks = (this.blinks * 31 + 17) % 101; this.blink = this.blinks < 14 ? 0.12 : 1.8 + this.blinks * 0.042; }
     this.dirty = true;
     return true;
+  }
+
+  /** Sideways and backwards: the pelvis turns to where he goes, or away from it when he goes back; the feet do the rest. */
+  _ways(dt) {
+    const w = this.wantSpeed > 0.2 ? this.wantWay : 0; let to = w; let ahead = 1;
+    if (Math.abs(w) > (this.ahead < 0 ? 1.66 : 1.85)) { to = w - Math.sign(w) * Math.PI; ahead = -1; }
+    this.pelvis = approach(this.pelvis, to, 9, dt); this.ahead = approach(this.ahead, ahead, 9, dt);
+    if (Math.abs(this.pelvis - to) < 0.003) this.pelvis = to; if (Math.abs(this.ahead - ahead) < 0.003) this.ahead = ahead;
   }
 
   /** Time of one clip, and the end of it. */
@@ -314,9 +358,9 @@ export class Animator {
   /** Compute positions, rotations and skin matrices. */
   evaluate() {
     const { q, hips, skel } = this; const c = this.clip; const m = this.person.manner;
-    const leg = skel.legScale;
+    const leg = skel.legScale; const pick = this.feet ? sampleFine : sample;
     if (c) {
-      sample(c.tr, c.t, q, hips);
+      pick(c.tr, c.t, q, hips);
     } else {
       const low = smooth(0, 1, this.crouch); const { i, k } = pace(this.speed, mix); parts[0] = (1 - k) * (1 - low); parts[1] = k * (1 - low);
       let first = true;
@@ -324,14 +368,14 @@ export class Animator {
         const g = i + n; let w = parts[n];
         if (w <= 0.001) continue;
         const tr = track(PACE[g][0]);
-        sample(tr, g === 0 ? this.idleTime % tr.duration : this.phase * tr.duration, over, overHips);
-        if (g === 0 && this.turnWeight > 0.01) { addPose(over, overHips, w * (1 - this.turnWeight), first); first = false; const tt = track('turn', this.turn > 0 ? 'R' : 'L'); sample(tt, this.turnPhase * tt.duration, over, overHips); w *= this.turnWeight; }
+        pick(tr, g === 0 ? this.idleTime % tr.duration : this.phase * tr.duration, over, overHips);
+        if (g === 0 && this.turnWeight > 0.01) { addPose(over, overHips, w * (1 - this.turnWeight), first); first = false; const tt = track('turn', this.turn > 0 ? 'R' : 'L'); pick(tt, this.turnPhase * tt.duration, over, overHips); w *= this.turnWeight; }
         addPose(over, overHips, w, first); first = false;
       }
       if (low > 0.001) {                                       // bent low: still, or stealing along
         const go = smooth(0.05, 0.7, this.speed);
-        if (go < 0.999) { const tr = track('crouch'); sample(tr, this.idleTime % tr.duration, over, overHips); addPose(over, overHips, low * (1 - go), first); first = false; }
-        if (go > 0.001) { const tr = track('sneak'); sample(tr, this.phase * tr.duration, over, overHips); addPose(over, overHips, low * go, first); }
+        if (go < 0.999) { const tr = track('crouch'); pick(tr, this.idleTime % tr.duration, over, overHips); addPose(over, overHips, low * (1 - go), first); first = false; }
+        if (go > 0.001) { const tr = track('sneak'); pick(tr, this.phase * tr.duration, over, overHips); addPose(over, overHips, low * go, first); }
       }
       for (let o = 0; o < N4; o += 4) { const n = 1 / Math.hypot(acc[o], acc[o + 1], acc[o + 2], acc[o + 3]); q[o] = acc[o] * n; q[o + 1] = acc[o + 1] * n; q[o + 2] = acc[o + 2] * n; q[o + 3] = acc[o + 3] * n; }
       for (let i = N4; i < N4 + 12; i++) q[i] = acc[i];
@@ -342,8 +386,11 @@ export class Animator {
     if (c && c.seat && c.spec.enter) this._reachSeat(c);
     if (this.upper) this._blendUpper(this.upper);
     if (this.fade) this._applyFade(this.fade);
+    const aside = !c && (this.pelvis !== 0 || this.ahead !== 1) ? clamp(-this.pelvis * 0.66, -0.95, 0.95) : 0;
+    if (aside) { setAxis(t0, 0, 1, aside); mul(q, 0, q, B.spine * 4, t0, 4); mul(t0, 0, q, 0, q, 0); mulInv(q, 0, t0, 4, q, B.spine * 4); rotate(t0, 0, hips[0], hips[1], hips[2], v3); hips[0] = v3[0]; hips[2] = v3[2]; }
     for (let i = 0; i < N4; i++) this.baseQ[i] = q[i];
     for (let j = 0; j < 3; j++) this.baseH[j] = hips[j];
+    if (this.lively > 0.01 && !c) this._alive(this.lively);
     // From here on: layers that every pose gets anew. They stay out of the pose a fade starts from.
     if (this.held && this.holding > 0.01) for (let j = 0; j < 4; j++) { const b = HOLDING[j] * 4; nlerp(q, b, HOLD[this.held], j * 4, 0.94 * this.holding, q, b); }
     this._look();
@@ -355,7 +402,8 @@ export class Animator {
       const s = c.t / c.tr.duration;
       this.rest.solve(this.P, this.Q, c.tilt, c.spec.rises ? 1 - smooth(0.6, 0.95, s) : c.loop ? 1 : smooth(0, 0.3, s), left, !c.spec.space);
     } else if (left > 0) this.rest.fade(this.P, this.Q, left); else this.rest.clear();
-    if (c) this._limbs(c); else this._ground();
+    if (c) this._limbs(c); else { this._ground(); if (this.pelvis !== 0 || this.ahead !== 1) this._sidle(aside); }
+    if (this.feet) this.feet.solve(Boolean(c));
     if (holds) this.hold.solve();
     if (!(c && (c.spec.lies || c.spec.rises))) for (let i = 0; i < 2; i++) if (this.slack[i] > 0.01) this._hang(i);
     if (this.blink < 0) q[B.lids * 4] = Math.max(q[B.lids * 4], 1 - Math.abs(this.blink + 0.085) / 0.085);
@@ -384,8 +432,22 @@ export class Animator {
     }
   }
 
+  /** Who stands is never quite still: he breathes, the fingers give, now and then he looks round. For the one the camera follows. */
+  _alive(w) {
+    const { q } = this; const t = this.idleTime; const breath = Math.sin(t * 1.75);
+    setAxis(t0, 0, 0, 0.02 * breath * w); mul(q, B.chest * 4, t0, 0, q, B.chest * 4); setAxis(t0, 0, 0, -0.016 * breath * w); mul(q, B.neck * 4, t0, 0, q, B.neck * 4);
+    for (let i = 0; i < 2; i++) {
+      const s = i ? 1 : -1; const a = t * (i ? 0.83 : 0.71) + i * 2.1;
+      setAxis(t0, 0, 2, s * (0.14 * Math.sin(a) + 0.1 * Math.sin(a * 2.7)) * w); mul(q, FING[i] * 4, t0, 0, q, FING[i] * 4);
+      setEuler(t0, 0, (0.035 * Math.sin(a * 0.9) + 0.012 * breath) * w, 0, s * 0.014 * (1 + breath) * w); mul(q, FORE[i] * 4, t0, 0, q, FORE[i] * 4);
+    }
+    const n = Math.floor(t / 9); const u = t - n * 9; if (this.stillFor < 3 || u > 3.4) return;
+    const way = ((n * 37) % 11) / 5.5 - 1; const g = smooth(0, 0.7, u) * (1 - smooth(2.4, 3.4, u)) * w * way;
+    setEuler(t0, 0, 0, -0.16 * g, 0); mul(q, B.chest * 4, t0, 0, q, B.chest * 4); setEuler(t0, 0, -0.05 * Math.abs(g), -0.5 * g, 0); mul(q, B.head * 4, t0, 0, q, B.head * 4);
+  }
+
   _blendUpper(u) {
-    sample(u.tr, u.t, over, overHips);
+    (this.feet ? sampleFine : sample)(u.tr, u.t, over, overHips);
     const { q } = this;
     // The trunk keeps its own sway; the pelvis of the clip is folded into the spine, so that arms keep their aim.
     mul(over, 0, over, B.spine * 4, over, B.spine * 4);
@@ -423,7 +485,7 @@ export class Animator {
   _turnRoot(c) {
     const { root, fadeR, fade: f } = this;
     root[0] = root[1] = root[2] = 0; root[3] = 1;
-    if (!c) setAxis(root, 0, 2, -clamp(Math.atan(this.speed * this.turn / 9.81) * 0.6, -0.3, 0.3));
+    if (!c) setEuler(root, 0, -this.tip, 0, -this.roll);
     else if (c.yaw || c.tilt) this._fallen(c, root);
     if (f) {                                                  // goes over from the turn that was shown, like the pose
       if (f.freshRoot) { f.freshRoot = false; mulInv(root, 0, fadeR, 0, fadeR, 0); }
@@ -464,8 +526,13 @@ export class Animator {
       for (let side = LEFT; side <= RIGHT; side++) {
         const f = FOOT[side] * 3; const from = (side ? 0.09 : -0.09) * k; const x = P[f] - this.shiftW * this.shift[0];
         const w = clamp(Math.abs(x - from) / reach, 0, 1);
-        this._leg(side, P[f] + (w - this.shiftW) * this.shift[0], P[f + 1] + (w - this.shiftW) * this.shift[1], P[f + 2] + (w - this.shiftW) * this.shift[2]);
+        let y = P[f + 1] + (w - this.shiftW) * this.shift[1]; let z = P[f + 2] + (w - this.shiftW) * this.shift[2];
+        if (c.floor !== undefined && w > 0) {                  // inside they come to the floor of this car, where `drive` has them
+          const m = smooth(0.75, 1, w); const lift = -c.floor + SEAT.floor * k; y += lift * m; z += (c.seat.z + (z - c.seat.z) * lerpFloor(c.floor) - z) * m;
+        }
+        this._leg(side, P[f] + (w - this.shiftW) * this.shift[0], y, z);
       }
+      if (c.wheel) this._rim(c.wheel, smooth(0.8, 1, this.shiftW) * smooth(0.7, 1, c.tr.spec.reverse ? 1 - c.t / c.tr.duration : c.t / c.tr.duration), P[0], P[1], P[2]);
       return;
     }
     if (c.floor !== undefined && c.spec.floor !== undefined) {
@@ -478,12 +545,18 @@ export class Animator {
         this._leg(side, P[f], y + (want - y) * fade, P[f + 2] + (z - P[f + 2]) * fade);
       }
     }
-    if (c.wheel) {
-      const { x, y, z, radius, tilt } = c.wheel;
+    if (c.wheel) this._rim(c.wheel, this.fade ? smooth(0, this.fade.d, this.fade.t) : 1, 0, 0, 0);
+  }
+
+  /** Both hands on a wheel, the hip point of the seat at `hx hy hz`; `w`: how far they have come to it. */
+  _rim({ x, y, z, radius, tilt }, w, hx, hy, hz) {
+    if (w > 0.001) {
+      const { P } = this;
       for (let side = LEFT; side <= RIGHT; side++) {
         const s = side ? 1 : -1; const a = s * 1.2 + clamp(this.steer, -1.6, 1.6);       // clockwise from the top, as the driver sees it
         const u = Math.cos(a) * radius;
         e3[0] = x + Math.sin(a) * radius + s * 0.02; e3[1] = y + u * Math.cos(tilt) - 0.025; e3[2] = z - u * Math.sin(tilt) + 0.075;
+        e3[0] += hx; e3[1] += hy; e3[2] += hz; const h = HAND[side] * 3; for (let j = 0; j < 3; j++) e3[j] = P[h + j] + (e3[j] - P[h + j]) * w;
         pole[0] = s * 0.75; pole[1] = -1; pole[2] = 0.25;
         this._arm(side, e3, pole);
       }
@@ -506,10 +579,22 @@ export class Animator {
     }
   }
 
+  /** The feet go the way he goes, not the way he faces: their travel is turned by what the pelvis has not turned, and reversed when he steps back. `yaw`: of the pelvis. */
+  _sidle(yaw) {
+    const { P, Q } = this; const rem = this.pelvis + yaw; const c = Math.cos(yaw); const s = Math.sin(yaw); const back = (1 - this.ahead) / 2;
+    for (let side = LEFT; side <= RIGHT; side++) {
+      const f = FOOT[side] * 3; const x = c * P[f] - s * P[f + 2]; const go = (s * P[f] + c * P[f + 2]) * this.ahead;
+      const nx = x - go * Math.sin(rem); const nz = go * Math.cos(rem);
+      this._leg(side, c * nx + s * nz, P[f + 1], c * nz - s * nx);
+      if (back > 0.01) { const b = FOOT[side] * 4; const y = Math.atan2(2 * (Q[b + 3] * Q[b + 1] + Q[b] * Q[b + 2]), 1 - 2 * (Q[b + 1] * Q[b + 1] + Q[b] * Q[b])); setAxis(t0, 0, 1, y); nlerp(Q, b, t0, 0, 0.6 * back, Q, b); this._place(TOE[side], FOOT[side], true); }
+    }
+  }
+
   _leg(side, x, y, z) {
     const { P, Q, skel } = this; const t = THIGH[side]; const s = SHIN[side]; const f = FOOT[side]; const toe = TOE[side];
     // The knee stays on the side where it is.
     const i = s * 3; for (let j = 0; j < 3; j++) { v3[j] = P[t * 3 + j]; pole[j] = P[i + j] - (P[t * 3 + j] + P[f * 3 + j]) / 2; }
+    if (!this.clip) { rotate(Q, 0, 0, 0, -0.06, e3); for (let j = 0; j < 3; j++) pole[j] += e3[j]; }   // a leg that is nearly straight bends to the front, always
     e3[0] = x; e3[1] = y; e3[2] = z;
     twoBone(v3, e3, -skel.offset[s * 3 + 1], -skel.offset[f * 3 + 1], pole, -1, Q, t * 4, s * 4);
     this._place(s, t); this._place(f, s, true); this._place(toe, f, true);

@@ -44,6 +44,7 @@ const KEEP = 90;                            // m: a vehicle he has left is part 
 
 const at = { x: 0, y: 0, z: 0 }; const vel = { x: 0, y: 0, z: 0 }; const loc = { x: 0, y: 0, z: 0 }; const foot = { x: 0, y: 0, z: 0 }; const tmp = { x: 0, y: 0, z: 0 };
 const quat = new Quaternion(); const quat2 = { x: 0, y: 0, z: 0, w: 1 };
+const PERSON = 0.58;                        // m between the middles of two people
 const LOW_ROOF = 1.75;                      // m: over a vehicle no higher than this the camera looks
 /** A number, or an error that names the method. */
 function number(method, value, what = 'amount') { if (!Number.isFinite(value)) throw new TypeError(`player.${method}: ${what} is ${value}`); }
@@ -76,7 +77,7 @@ export default function create(ctx) {
   const command = { dx: 0, dz: 0, push: 0, sprint: false, crouch: false, jump: false, face: null, strafe: undefined, glide: null, pushX: 0, pushZ: 0 };
   const position = { x: 0, y: 0, z: 0 };
   const interactables = new Interactables();
-  const subject = { mode: 'foot', x: 0, y: 0, z: 0, heading: 0, speed: 0, look: NO_LOOK, lookBack: false, aiming: false, sprinting: false, crouching: false, lying: false, swimming: false, size: 1.75, recentre: 0, quaternion: quat, spec: null, turn: 0, slide: 0, seat: null };
+  const subject = { mode: 'foot', x: 0, y: 0, z: 0, heading: 0, speed: 0, look: NO_LOOK, lookBack: false, aiming: false, armed: false, sprinting: false, crouching: false, lying: false, swimming: false, size: 1.75, recentre: 0, quaternion: quat, spec: null, turn: 0, slide: 0, seat: null };
   const casts = { balls: new Map(), sight: {}, thin: {} };
 
   const emit = (type, payload) => events.emit(type, payload);
@@ -508,6 +509,23 @@ export default function create(ctx) {
     }
   }
 
+  /**
+   * People: nobody walks through anybody. The nearer he comes, the less of his way towards them is left to him; round them it stays free, and
+   * who is walked into is not pushed. Not on his way to a door.
+   */
+  function meets() {
+    command.meet = null; const { characters } = ctx.systems; if (!characters?.list || cabin.busy || walker.phase !== 'ground') return;
+    let bx = 0; let bz = 0; let k = 0;
+    for (const c of characters.list) {
+      const o = c.object3D; if (c === who || o.parent !== characters.root || !o.visible || c.alpha < 0.5 || c.anim?.origin !== 'ground' || c.anim.clip?.spec.lies) continue;
+      const dx = walker.x - o.position.x; const dz = walker.z - o.position.z; if (dx > PERSON || dx < -PERSON || dz > PERSON || dz < -PERSON || Math.abs(o.position.y - walker.y) > 1.2) continue;
+      const d = Math.hypot(dx, dz); if (d >= PERSON) continue;
+      const near = Math.min(1, (PERSON - d) / 0.16); if (near > k) { k = near; bx = d > 0.01 ? dx / d : 1; bz = d > 0.01 ? dz / d : 0; }
+    }
+    if (k > 0) { MEET.x = bx; MEET.z = bz; MEET.k = k; command.meet = MEET; }
+  }
+  const MEET = { x: 0, z: 0, k: 0 };
+
   function runDown(vehicle, closing, v, n, tag = null) {
     hitBy = vehicle; hitAge = 0;
     const damage = HARM.carPer * (closing - HARM.carFrom) ** HARM.carPower;
@@ -551,7 +569,7 @@ export default function create(ctx) {
   }
 
   function walking(h) {
-    if (down) { struck(h); if (down) lying(h); command.push = 0; command.glide = null; command.jump = false; command.face = null; command.strafe = undefined; walker.tick(h, command); heard(); return; }
+    if (down) { struck(h); if (down) lying(h); command.push = 0; command.glide = null; command.jump = command.crouch = false; command.face = null; command.strafe = undefined; walker.tick(h, command); heard(); return; }
     let c = null;
     if (cabin.busy) {
       if (active() && (cabin.phase === 'walk' || cabin.phase === 'squeeze') && cabin.t > 0.45 && Math.hypot(input.axis('moveX'), input.axis('moveY')) > 0.6 && steered) cabin.cancel();
@@ -559,7 +577,7 @@ export default function create(ctx) {
       if (!walker.body) return;
     }
     if (!c) { wishes(); c = command; } else { command.pushX = command.pushZ = 0; }
-    struck(h);
+    struck(h); meets();
     if (c !== command) { if (cabin.phase !== 'walk') { c.pushX = c.pushZ = 0; } else { c.pushX = command.pushX * 0.5; c.pushZ = command.pushZ * 0.5; } }
     if (!walker.body) return;
     const { xMin, xMax, zMin, zMax } = world.bounds;
@@ -595,6 +613,16 @@ export default function create(ctx) {
   }
   let afloat = false; let stroke = '';
 
+  const crouches = () => Boolean(walker?.low) && walker.phase === 'ground' && !car && !down && !cabin.busy;
+  const CROUCH = [{ label: 'core.touch.crouch', on: false }, { label: 'core.touch.stand', icon: 'stand', on: true }];
+  let stoops = -1;
+  /** The button for it on touch: only where it does something, and named by what it does. */
+  function stoop() {
+    const now = started && !car && !down && !cabin.busy && !locked() && walker.phase === 'ground' ? (walker.low ? 1 : 0) : -1;
+    if (now === stoops) return;
+    stoops = now; input.setPrompt('crouch', now >= 0, CROUCH[now] ?? null);
+  }
+
   function animate() {
     if (!who || !walker.body || car || cabin.inside || cabin.phase === 'pull') return;
     const o = who.object3D;
@@ -605,8 +633,8 @@ export default function create(ctx) {
       o.position.y += clip === 'swim' ? GAIT.float - 0.16 : GAIT.float - 0.52;
     } else {
       stroke = '';
-      if (walker.phase === 'ground' && !down) who.setLocomotion(walker.speed, walker.turn);
-      who.setCrouch?.(command.crouch && walker.phase === 'ground' && !down && !cabin.busy ? 1 : 0);
+      if (walker.phase === 'ground' && !down) who.setLocomotion(walker.speed, walker.turn, walker.way);
+      who.setCrouch?.(crouches() ? 1 : 0);
       o.position.y += walker.liftBefore + (walker.lift - walker.liftBefore) * ctx.time.alpha;
     }
     if (armed && subject.aiming !== gun) { gun = subject.aiming; if (gun) who.play('aim', { layer: 'upper', fade: 0.15 }); else who.stop({ layer: 'upper', fade: 0.2 }); }
@@ -730,7 +758,7 @@ export default function create(ctx) {
     const s = subject;
     const look = active() ? input.look : NO_LOOK;
     const v = car || (cabin.phase === 'board' || cabin.phase === 'slide' || cabin.phase === 'move' ? cabin.vehicle : null);
-    s.look = look;
+    s.look = look; s.thumb = input.device === 'touch';
     if (v) {
       const o = v.object3D;
       s.mode = 'vehicle'; s.x = o.position.x; s.y = o.position.y; s.z = o.position.z; s.quaternion = o.quaternion; s.spec = v.spec; s.seat = v.seats[0];
@@ -745,8 +773,8 @@ export default function create(ctx) {
         const o = who.object3D; s.x = o.position.x; s.z = o.position.z;
         s.y = o.position.y - (stroke ? (stroke === 'swim' ? GAIT.float - 0.16 : GAIT.float - 0.52) : 0);
       } else { s.x = walker.x; s.y = walker.y; s.z = walker.z; }
-      s.heading = walker.heading; s.speed = walker.speed; s.lookBack = false;
-      s.crouching = command.crouch; s.lying = Boolean(down); s.swimming = walker.phase === 'swim';
+      s.heading = who && !cabin.inside && cabin.phase !== 'pull' ? headingOfQuat(who.object3D.quaternion) : walker.heading; s.speed = walker.speed; s.lookBack = false;
+      s.crouching = crouches(); s.armed = Boolean(armed); s.lying = Boolean(down); s.swimming = walker.phase === 'swim';
       s.sprinting = walker.speed > 5; s.size = who?.height ?? 1.75;
       s.recentre = input.device === 'touch' ? 1 : input.device === 'gamepad' ? 0.7 : input.pointerLocked ? 0 : 0.8;
     }
@@ -781,7 +809,8 @@ export default function create(ctx) {
     /** What `setArmed` was given, or null. */
     get armed() { return armed; },
     get aiming() { return subject.aiming; },
-    get crouching() { return command.crouch; },
+    /** Bent low: on foot, on the ground and in control of himself; also while there is no room to stand up. */
+    get crouching() { return crouches(); },
     /** What is on offer: `{ action, key, vars, also }` or null; `player:prompt` tells of changes. */
     prompt: null,
     interactables,
@@ -934,7 +963,7 @@ export default function create(ctx) {
       const on = active();
       subject.aiming = on && !car && !down && !cabin.busy && walker.phase === 'ground' && input.down('aim');
       if (input.device !== device) { device = input.device; promptKey = '?'; }
-      offer();
+      offer(); stoop();
       if (on) {
         if (input.pressed('cameraNext')) rig.next(Boolean(car));
         if (input.pressed('enterExit')) { enterExit(); steered = false; }
@@ -945,7 +974,7 @@ export default function create(ctx) {
       if (Math.hypot(input.axis('moveX'), input.axis('moveY')) < 0.3) steered = true;
       animate();
       if (car && who) who.setSteer(car.state.steerAngle * (car.spec.wheels === 4 ? 4 : 1));
-      cabin.show();
+      cabin.show(ctx.time.alpha);
       evicted.update(dt);
       const p = where();
       places.update(dt, p.x, p.z);
@@ -989,7 +1018,7 @@ export default function create(ctx) {
       if (ctx.game?.cameraOwner === 'player') ctx.game.setCameraOwner('debugcam');
       page?.remove();
       for (const l of [speedLine, placeLine, promptLine]) l?.remove();
-      input.setPrompt('enterExit', false); input.setPrompt('interact', false);
+      input.setPrompt('enterExit', false); input.setPrompt('interact', false); input.setPrompt('crouch', false);
       input.setVehicleSpeed?.(0);
       input.offer?.('map', true);
       input.setBase('foot');

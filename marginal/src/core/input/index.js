@@ -186,10 +186,10 @@ export class Input {
   }
 
   /**
-   * Announce that a prompt for `interact` or `enterExit` is on screen: touch shows the
-   * button only then.
-   * @param {{ icon?: string, label?: string }} [look] of that button while the prompt lasts: `icon` 'road' or 'car',
-   *   `label` an i18n key
+   * Announce that a prompt for `interact` or `enterExit` is on screen, or that `crouch` would do something now: touch
+   * shows the button only then.
+   * @param {{ icon?: string, label?: string, on?: boolean }} [look] of that button while the prompt lasts: `icon` 'road', 'car' or
+   *   'stand', `label` an i18n key, `on` whether it is shown as switched on
    */
   setPrompt(action, active, look = null) {
     if (active) this._prompts.set(action, look);

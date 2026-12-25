@@ -351,3 +351,17 @@ test('beyond the reach nothing is solid but the ground, and it comes and goes wi
   assert.ok(n >= some);
   r.done();
 });
+
+test('a short jump without a frame in between: colliders that were out of reach are asked for, nobody waits for ever', async () => {
+  const r = await rig({ at: [-160, 160], lod0: 350, settings: { 'physics.reach': 80 } });
+  const { ctx, physics } = r;
+  await r.go(-160, 160);
+  assert.equal(await physics.ensureAround(-160, 160, 60), true);
+  await r.go(60, -60);                                 // its quadrants were at LOD0 already, but without colliders
+  let told = null;
+  const wait = physics.ensureAround(60, -60, 60).then((v) => { told = v; });
+  for (let i = 0; i < 50 && told === null; i++) { ctx.scheduler.flush(); await new Promise((resolve) => { setTimeout(resolve, 0); }); }
+  assert.equal(told, true);
+  await wait;
+  r.done();
+});

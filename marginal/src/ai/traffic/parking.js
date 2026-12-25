@@ -49,6 +49,9 @@ export class Parking {
     const { parking, bld } = tile;
     const kinds = world.classes.parkingKind;
     const sand = world.ids.surface.sand;
+    const c = world.ids.roadClass;
+    const near = { maxDist: 5, classMask: (1 << c.primary) | (1 << c.secondary) | (1 << c.tertiary) | (1 << c.residential) | (1 << c.unclassified) | (1 << c.livingStreet) };
+    const hit = {};
     list = [];
     const shops = 1 << world.ids.bldFlag.shop;
     let shop = 0;
@@ -56,6 +59,7 @@ export class Parking {
     for (let i = 0; i < parking.count; i++) {
       const x = parking.xz[2 * i]; const z = parking.xz[2 * i + 1];
       const kind = kinds[parking.kind[i]];
+      if (kind.name === 'private' && world.roads.nearestEdge(x, z, near, hit) && Math.abs(hit.offset) < world.roads.edges.width[hit.edge] / 2 + 0.6) continue;      // in the middle of a street
       let beach = false;
       if (kind.name === 'bay') for (let a = 0; a < 8 && !beach; a++) beach = world.coverAt(x + 90 * Math.cos(a * 0.785), z + 90 * Math.sin(a * 0.785)) === sand;
       list.push({ id: hash32(Math.round(x * 10), Math.round(z * 10), 5), x, z, y: parking.y[i], heading: parking.heading[i], kind, beach, town: shop > 4, edge: null });

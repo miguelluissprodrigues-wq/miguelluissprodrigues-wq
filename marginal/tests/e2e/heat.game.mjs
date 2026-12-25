@@ -106,7 +106,7 @@ if (['stop', 'flee', 'hide', 'escape', 'arrest', 'killed', 'foot', 'respray', 'b
     await page.keyboard.up('Space');
     s = await game.eval(() => window.__t.state());
     assert.ok(out, `the word ends it: ${JSON.stringify([s.told, s.police.officers])}`);
-    assert.equal(s.owed, 60); assert.ok(s.told.some((t) => t[2] === 'warning')); assert.ok(!s.told.some((t) => t[1] === 2), 'no level 2');
+    assert.equal(s.owed, 0, 'the first time only a word'); assert.ok(s.told.some((t) => t[2] === 'warning')); assert.ok(!s.told.some((t) => t[1] === 2), 'no level 2');
     console.log('stop: ok', JSON.stringify(s.told.map((t) => t.slice(0, 2).join(' '))));
   });
 

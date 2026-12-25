@@ -2,7 +2,7 @@
  * Everything that is not a wall: roof coverings, eaves, ridge tiles, parapets, balconies,
  * awnings, chimneys, clutter on flat roofs, canopies. Writes "solid" vertices.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { SOLID } from './shaders.js';
 import { ACCENTS, accentOf } from './palette.js';
 import { centre, minAreaRect, planeAt, roofHeight, shrinkRings, triangulate } from './roofs.js';
@@ -40,10 +40,26 @@ export const frameAt = (x, z, r) => ({ x, z, ux: r.ux, uz: r.uz });
 
 /** Upright sheet seen from both faces: `p` its lower left corner, `[ux, uz]` along it, l long, h high. */
 export function sheet(out, p, [ux, uz], l, h, look, tint) {
-  const at = (a, y) => [p[0] + ux * a, p[1] + y, p[2] + uz * a];
-  const uv = [[0, 0], [l, 0], [l, h], [0, h]];
-  solidPoly(out, [at(0, 0), at(l, 0), at(l, h), at(0, h)], [-uz, 0, ux], uv, look, tint, false);
-  solidPoly(out, [at(l, 0), at(0, 0), at(0, h), at(l, h)], [uz, 0, -ux], [uv[1], uv[0], uv[3], uv[2]], look, tint, false);
+  put(0, p[0], p[1], p[2]);
+  put(1, p[0] + ux * l, p[1], p[2] + uz * l);
+  put(2, p[0] + ux * l, p[1] + h, p[2] + uz * l);
+  put(3, p[0], p[1] + h, p[2]);
+  bothFaces(out, -uz, ux, l, h, look, tint);
+}
+
+/** The upright sheet over the corners 0 to 3, l by h, seen from the side of its normal and from the other, with the picture the same way round in space. */
+function bothFaces(out, nx, nz, l, h, look, tint) {
+  side(out, 0, 1, 2, 3, nx, 0, nz, l, h, look, tint, false);
+  FACE[0] = CORNERS[1];
+  FACE[1] = CORNERS[0];
+  FACE[2] = CORNERS[3];
+  FACE[3] = CORNERS[2];
+  ACROSS[0] = -nx;
+  ACROSS[1] = 0;
+  ACROSS[2] = -nz;
+  BACK[0][0] = BACK[3][0] = l;
+  BACK[2][1] = BACK[3][1] = h;
+  solidPoly(out, FACE, ACROSS, BACK, look, tint, false);
 }
 
 /**
@@ -52,23 +68,45 @@ export function sheet(out, p, [ux, uz], l, h, look, tint) {
  * `skip` leaves out faces: b(ottom) t(op) f(ront, at c1) k (back, at c0) l r.
  */
 export function box(out, f, a0, a1, y0, y1, c0, c1, look, tint, skip = '', shadow = true) {
-  const at = (a, y, c) => [f.x + f.ux * a - f.uz * c, y, f.z + f.uz * a + f.ux * c];
   const la = a1 - a0;
   const lc = c1 - c0;
   const h = y1 - y0;
-  // The eight corners, named by low and high along a, y and c.
-  const [lll, hll, lhl, hhl] = [at(a0, y0, c0), at(a1, y0, c0), at(a0, y1, c0), at(a1, y1, c0)];
-  const [llh, hlh, lhh, hhh] = [at(a0, y0, c1), at(a1, y0, c1), at(a0, y1, c1), at(a1, y1, c1)];
-  const uvs = (w, hh) => [[0, 0], [w, 0], [w, hh], [0, hh]];
-  const front = uvs(la, h);
-  const side = uvs(lc, h);
-  if (!skip.includes('f')) solidPoly(out, [llh, hlh, hhh, lhh], [-f.uz, 0, f.ux], front, look, tint, shadow);
-  if (!skip.includes('k')) solidPoly(out, [hll, lll, lhl, hhl], [f.uz, 0, -f.ux], front, look, tint, shadow);
-  if (!skip.includes('r')) solidPoly(out, [hlh, hll, hhl, hhh], [f.ux, 0, f.uz], side, look, tint, shadow);
-  if (!skip.includes('l')) solidPoly(out, [lll, llh, lhh, lhl], [-f.ux, 0, -f.uz], side, look, tint, shadow);
-  const flat = uvs(la, lc);
-  if (!skip.includes('t')) solidPoly(out, [lhh, hhh, hhl, lhl], [0, 1, 0], flat, look, tint, shadow);
-  if (!skip.includes('b')) solidPoly(out, [lll, hll, hlh, llh], [0, -1, 0], flat, look, tint, shadow);
+  // The eight corners: bit 0 the far end along a, bit 1 the top, bit 2 the far side along c.
+  for (let k = 0; k < 8; k++) {
+    const a = k & 1 ? a1 : a0;
+    const c = k & 4 ? c1 : c0;
+    const p = CORNERS[k];
+    p[0] = f.x + f.ux * a - f.uz * c;
+    p[1] = k & 2 ? y1 : y0;
+    p[2] = f.z + f.uz * a + f.ux * c;
+  }
+  if (!skip.includes('f')) side(out, 4, 5, 7, 6, -f.uz, 0, f.ux, la, h, look, tint, shadow);
+  if (!skip.includes('k')) side(out, 1, 0, 2, 3, f.uz, 0, -f.ux, la, h, look, tint, shadow);
+  if (!skip.includes('r')) side(out, 5, 1, 3, 7, f.ux, 0, f.uz, lc, h, look, tint, shadow);
+  if (!skip.includes('l')) side(out, 0, 4, 6, 2, -f.ux, 0, -f.uz, lc, h, look, tint, shadow);
+  if (!skip.includes('t')) side(out, 6, 7, 3, 2, 0, 1, 0, la, lc, look, tint, shadow);
+  if (!skip.includes('b')) side(out, 0, 1, 5, 4, 0, -1, 0, la, lc, look, tint, shadow);
+}
+
+/** Memory of `box`: corners, and one face with its normal and coordinates. */
+const CORNERS = Array.from({ length: 8 }, () => [0.5, 0.5, 0.5]);
+const FACE = [null, null, null, null];
+const ACROSS = [0.5, 0.5, 0.5];
+const PLACE = [[0, 0], [0.5, 0], [0.5, 0.5], [0, 0.5]];
+const BACK = [[0.5, 0], [0, 0], [0, 0.5], [0.5, 0.5]];
+
+/** The face of a box over four of its corners, w by h metres. */
+function side(out, a, b, c, d, nx, ny, nz, w, h, look, tint, shadow) {
+  FACE[0] = CORNERS[a];
+  FACE[1] = CORNERS[b];
+  FACE[2] = CORNERS[c];
+  FACE[3] = CORNERS[d];
+  ACROSS[0] = nx;
+  ACROSS[1] = ny;
+  ACROSS[2] = nz;
+  PLACE[1][0] = PLACE[2][0] = w;
+  PLACE[2][1] = PLACE[3][1] = h;
+  solidPoly(out, FACE, ACROSS, PLACE, look, tint, shadow);
 }
 
 /** What covers a roof: `{ type, tint, p }`. */
@@ -89,21 +127,22 @@ export function covering(b, roof, roofColour) {
 export function roofFaces(out, b, roof, cover) {
   const look = [cover.type, b.seed & 255, cover.p, 0];
   const tint = rgba(cover.tint);
+  const { solid, shadow } = out;
   for (const f of roof.faces) {
     const k = f.slope;
     const s = Math.hypot(1, k);
     const normal = [(-k * f.uz) / s, 1 / s, (k * f.ux) / s];
-    const ids = [];
-    const sh = [];
+    const v = solid.n;                              // the vertices of a writer follow each other
+    const w = shadow ? shadow.n : 0;
     for (const p of f.points) {
       const along = (p[0] - f.ox) * f.ux + (p[2] - f.oz) * f.uz;
       const inward = (p[0] - f.ox) * f.uz - (p[2] - f.oz) * f.ux;
-      ids.push(out.solid.vertex(p[0], p[1], p[2], normal, along, inward * s, look, tint));
-      if (out.shadow) sh.push(out.shadow.vertex(p[0], p[1], p[2]));
+      solid.vertex(p[0], p[1], p[2], normal, along, inward * s, look, tint);
+      if (shadow) shadow.vertex(p[0], p[1], p[2]);
     }
-    for (const [a, c, d] of f.tris) {
-      out.solid.triangle(ids[a], ids[c], ids[d]);
-      if (out.shadow) out.shadow.triangle(sh[a], sh[c], sh[d]);
+    for (const t of f.tris) {
+      solid.triangle(v + t[0], v + t[1], v + t[2]);
+      if (shadow) shadow.triangle(w + t[0], w + t[1], w + t[2]);
     }
   }
 }
@@ -138,25 +177,32 @@ export function sawtoothRisers(out, b, roof) {
 export function eaves(out, b, roof) {
   const look = [SOLID.PLAIN, b.seed & 255, 0, 0];
   const tint = rgba(WHITE);
+  const meets = (q, p) => (Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]) < 0.03 ? 1 : 0);
   const open = (p) => {
     let n = 0;
-    for (const o of roof.lines) for (const q of [o.a, o.b]) if (Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]) < 0.03) n++;
+    for (const o of roof.lines) n += meets(o.a, p) + meets(o.b, p);
     return n < 2;
   };
   for (const { a, b: c, wall, rake, y } of roof.lines) {
-    const l = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    const lx = c[0] - a[0];
+    const lz = c[1] - a[1];
+    const l = Math.sqrt(lx * lx + lz * lz);
     if (l < 0.02) continue;
-    const ux = (c[0] - a[0]) / l;
-    const uz = (c[1] - a[1]) / l;
-    const tops = rake ? roof.top(a, c).map(([t, h]) => [t, h]) : [[0, y], [1, y]];
+    const ux = lx / l;
+    const uz = lz / l;
+    const tops = rake ? roof.top(a, c) : [[0, y], [1, y]];
     if (rake) {                                     // the outline of the roof itself, not clamped to the eave
       for (const p of tops) {
         const h = roofHeight(roof.faces, a[0] + ux * l * mid(p[0]) + uz * 0.02, a[1] + uz * l * mid(p[0]) - ux * 0.02);
         if (!Number.isNaN(h)) p[1] = h;
       }
     }
-    for (const [p, w, s, h] of [[a, wall[0], -1, tops[0][1]], [c, wall[1], 1, tops[tops.length - 1][1]]]) {
-      const d = Math.hypot(p[0] - w[0], p[1] - w[1]);
+    for (let j = 0; j < 2; j++) {
+      const p = j ? c : a;
+      const w = wall[j];
+      const s = j ? 1 : -1;
+      const h = tops[j ? tops.length - 1 : 0][1];
+      const d = Math.sqrt((p[0] - w[0]) * (p[0] - w[0]) + (p[1] - w[1]) * (p[1] - w[1]));
       if (d < 0.03 || !open(p)) continue;
       const end = [[w[0], h - FASCIA, w[1]], [p[0], h - FASCIA, p[1]], [p[0], h + 0.02, p[1]], [w[0], rake ? h : b.eave, w[1]]];
       // Outwards is along the eave, square to the end itself, which lies on the party line.
@@ -164,20 +210,35 @@ export function eaves(out, b, roof) {
       if ((n[0] * ux + n[2] * uz) * s < 0) n = [-n[0], 0, -n[2]];
       solidPoly(out, s > 0 ? end.reverse() : end, n, [[0, 0], [d, 0], [d, FASCIA], [0, FASCIA]], look, tint, false);
     }
+    const ax = wall[0][0];
+    const az = wall[0][1];
+    const wx = wall[1][0] - ax;
+    const wz = wall[1][1] - az;
     for (let k = 1; k < tops.length; k++) {
-      const [t0, y0] = tops[k - 1];
-      const [t1, y1] = tops[k];
-      const at = (t, h) => [a[0] + (c[0] - a[0]) * t, h, a[1] + (c[1] - a[1]) * t];
-      const on = (t, h) => [wall[0][0] + (wall[1][0] - wall[0][0]) * t, h, wall[0][1] + (wall[1][1] - wall[0][1]) * t];
+      const t0 = tops[k - 1][0];
+      const y0 = tops[k - 1][1];
+      const t1 = tops[k][0];
+      const y1 = tops[k][1];
       const w = l * (t1 - t0);
-      solidPoly(out, [at(t0, y0 - FASCIA), at(t1, y1 - FASCIA), at(t1, y1 + 0.02), at(t0, y0 + 0.02)], [-uz, 0, ux],
-        [[0, 0], [w, 0], [w, FASCIA], [0, FASCIA]], look, tint, false);
+      put(0, a[0] + lx * t0, y0 - FASCIA, a[1] + lz * t0);
+      put(1, a[0] + lx * t1, y1 - FASCIA, a[1] + lz * t1);
+      put(2, a[0] + lx * t1, y1 + 0.02, a[1] + lz * t1);
+      put(3, a[0] + lx * t0, y0 + 0.02, a[1] + lz * t0);
+      side(out, 0, 1, 2, 3, -uz, 0, ux, w, FASCIA, look, tint, false);
       const tilt = (y1 - y0) / w;
       const down = Math.hypot(1, tilt);
-      solidPoly(out, [on(t0, y0 - FASCIA), on(t1, y1 - FASCIA), at(t1, y1 - FASCIA), at(t0, y0 - FASCIA)], [(ux * tilt) / down, -1 / down, (uz * tilt) / down],
-        [[0, 0], [w, 0], [w, 0.4], [0, 0.4]], look, tint);
+      put(4, ax + wx * t0, y0 - FASCIA, az + wz * t0);
+      put(5, ax + wx * t1, y1 - FASCIA, az + wz * t1);
+      side(out, 4, 5, 1, 0, (ux * tilt) / down, -1 / down, (uz * tilt) / down, w, 0.4, look, tint, true);
     }
   }
+}
+
+function put(k, x, y, z) {
+  const p = CORNERS[k];
+  p[0] = x;
+  p[1] = y;
+  p[2] = z;
 }
 
 const mid = (t) => Math.min(0.998, Math.max(0.002, t));
@@ -185,17 +246,22 @@ const mid = (t) => Math.min(0.998, Math.max(0.002, t));
 /** Half-round tiles along ridges and hips, as a low tent. */
 export function ridgeTiles(out, b, roof, tint) {
   const look = [SOLID.RIDGE, b.seed & 255, 0, 0];
+  const colour = rgba(tint);
   for (const [p, q] of roof.ridges) {
-    const l = Math.hypot(q[0] - p[0], q[2] - p[2]);
+    const lx = q[0] - p[0];
+    const lz = q[2] - p[2];
+    const l = Math.sqrt(lx * lx + lz * lz);
     const len = Math.hypot(l, q[1] - p[1]);
-    const nx = -(q[2] - p[2]) / l;
-    const nz = (q[0] - p[0]) / l;
-    for (const s of [1, -1]) {
-      const side = (v) => [v[0] + nx * s * 0.15, v[1] - 0.05, v[2] + nz * s * 0.15];
-      const top = (v) => [v[0], v[1] + 0.08, v[2]];
-      const n = [nx * s * 0.6, 0.8, nz * s * 0.6];
-      const [a, c] = s > 0 ? [p, q] : [q, p];
-      solidPoly(out, [side(c), side(a), top(a), top(c)].reverse(), n, [[len, 0.2], [0, 0.2], [0, 0], [len, 0]], look, rgba(tint), false);
+    const nx = -lz / l;
+    const nz = lx / l;
+    for (let s = 1; s > -2; s -= 2) {
+      const a = s > 0 ? p : q;
+      const c = s > 0 ? q : p;
+      put(0, c[0], c[1] + 0.08, c[2]);
+      put(1, a[0], a[1] + 0.08, a[2]);
+      put(2, a[0] + nx * s * 0.15, a[1] - 0.05, a[2] + nz * s * 0.15);
+      put(3, c[0] + nx * s * 0.15, c[1] - 0.05, c[2] + nz * s * 0.15);
+      solidPoly(out, [CORNERS[0], CORNERS[1], CORNERS[2], CORNERS[3]], [nx * s * 0.6, 0.8, nz * s * 0.6], [[len, 0.2], [0, 0.2], [0, 0], [len, 0]], look, colour, false);
     }
   }
 }
@@ -302,17 +368,19 @@ export function balconyGeometry(out, b, w, other = () => NaN) {
 
 /** Upright rail on three sides of a slab, seen from both faces. */
 function rail(out, f, a0, a1, y, depth, look, tint) {
-  const at = (a, c, h) => [f.x + f.ux * a - f.uz * c, y + h, f.z + f.uz * a + f.ux * c];
-  const n = [-f.uz, 0, f.ux];
-  const u = [f.ux, 0, f.uz];
-  const sheet = (p, q, normal, l) => {
-    const uv = [[0, 0], [l, 0], [l, 1], [0, 1]];
-    solidPoly(out, [at(...p, 0), at(...q, 0), at(...q, 1), at(...p, 1)], normal, uv, look, tint, false);
-    solidPoly(out, [at(...q, 0), at(...p, 0), at(...p, 1), at(...q, 1)], normal.map((v) => -v), [uv[1], uv[0], uv[3], uv[2]], look, tint, false);
+  const from = (k, a, c) => {
+    put(k, f.x + f.ux * a - f.uz * c, y, f.z + f.uz * a + f.ux * c);
+    put(3 - k, f.x + f.ux * a - f.uz * c, y + 1, f.z + f.uz * a + f.ux * c);
   };
-  sheet([a0, depth], [a1, depth], n, a1 - a0);
-  sheet([a1, depth], [a1, 0], u, depth);
-  sheet([a0, 0], [a0, depth], u.map((v) => -v), depth);
+  from(0, a0, depth);
+  from(1, a1, depth);
+  bothFaces(out, -f.uz, f.ux, a1 - a0, 1, look, tint);
+  from(0, a1, depth);
+  from(1, a1, 0);
+  bothFaces(out, f.ux, f.uz, depth, 1, look, tint);
+  from(0, a0, 0);
+  from(1, a0, depth);
+  bothFaces(out, -f.ux, -f.uz, depth, 1, look, tint);
 }
 
 /** Moulded cornice of a flat-roofed old building, and the coping that sticks out over the wall. */

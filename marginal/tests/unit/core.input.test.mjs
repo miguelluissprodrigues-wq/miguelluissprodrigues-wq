@@ -252,3 +252,13 @@ test('glyphs follow device, context and language key', () => {
   assert.equal(g('jump', 'touch', 'foot'), 'core.touch.jump');
   assert.equal(g('sprint', 'touch', 'foot'), 'core.touch.tap');
 });
+
+test('at the wheel: fire, weapon out and the next weapon by mouse, key and pad, and none of them is taken by anything else there', () => {
+  const k = keyboard(); k.input.setBase('vehicle'); k.kbm.locked = true;
+  k.fire(k.canvas, 'mousedown', { button: 0 }); k.fire(k.canvas, 'mousedown', { button: 2 }); k.key('down', 'KeyX'); k.input.poll(DT); assert.ok(k.input.pressed('attack') && k.input.down('aim') && k.input.pressed('weaponNext'));
+  k.fire(k.target, 'mouseup', { button: 0 }); k.fire(k.target, 'mouseup', { button: 2 }); k.key('up', 'KeyX'); k.input.poll(DT); assert.ok(!k.input.down('attack') && !k.input.down('aim') && !k.input.down('weaponNext'));
+  for (const code of ['Pad1', 'Touch:attack']) { k.input.press(code); k.input.poll(DT); assert.ok(k.input.pressed('attack'), code); k.input.release(code); k.input.poll(DT); } k.input.press('Pad15'); k.input.poll(DT); assert.ok(k.input.pressed('weaponNext')); k.input.release('Pad15');
+  for (const table of [KEYS.vehicle, PAD.vehicle]) { const seen = new Map(); for (const [action, codes] of Object.entries(table)) for (const code of codes) { assert.ok(!seen.has(code), `${code}: ${action} and ${seen.get(code)}`); seen.set(code, action); } }
+  // Held through the door it counts for nothing until it is pressed anew.
+  k.input.setBase('foot'); k.fire(k.canvas, 'mousedown', { button: 0 }); k.input.poll(DT); assert.ok(k.input.down('attack')); k.input.setBase('vehicle'); k.input.poll(DT); assert.ok(!k.input.down('attack'));
+});

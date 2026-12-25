@@ -33,6 +33,13 @@ function flat(cls, height = 20) {
   return { scatter: createScatter(w, plants, 42), grid };
 }
 
+/** Calls `fn(x, y, z, scale, turn, kind, tint)` for what `plant(cell)` has written. */
+function each(plant, fn) {
+  const c = { n: 0, a: new Float32Array(4 * 256), b: new Float32Array(4 * 256) };
+  plant(c);
+  for (let i = 0; i < c.n; i++) fn(...c.a.subarray(4 * i, 4 * i + 4), ...c.b.subarray(4 * i, 4 * i + 3));
+}
+
 test('the same tile gives the same plants, another seed gives others', async () => {
   const data = await world.loadTile(0, 0);
   const rect = quadRect(data, 0);
@@ -64,7 +71,7 @@ test('nothing grows on hard, wet or sandy ground, nor close to it', () => {
     const rect = { x0: 0, z0: 0, x1: 250, z1: 250 };
     const wild = all(scatter.wild(g, rect, 1));
     const cover = [];
-    for (let i = 0; i < 6; i++) scatter.cover(() => g, i, 3, 10, 100, true, (x, y, z) => cover.push([x, z]));
+    for (let i = 0; i < 6; i++) each((c) => scatter.cover(() => g, i, 3, 10, 100, true, c), (x, y, z) => cover.push([x, z]));
     const { n } = wild;
     assert.ok(n > 300 && cover.length > 10, s.name);
     for (const [x, z] of [...points(wild), ...cover]) {
@@ -116,7 +123,7 @@ test('nothing grows under or close beside a deck, though the class grid says for
   const rect = { x0: 0, z0: 0, x1: 250, z1: 250 };
   const near = (grid) => {
     const cover = [];
-    for (let i = 0; i < 25; i++) for (let j = 5; j < 17; j++) scatter.cover(() => grid, i, j, 10, 100, true, (x, y, z) => cover.push([x, z]));
+    for (let i = 0; i < 25; i++) for (let j = 5; j < 17; j++) each((c) => scatter.cover(() => grid, i, j, 10, 100, true, c), (x, y, z) => cover.push([x, z]));
     const least = (list) => Math.min(...list.map(([x, z]) => lineDistance(xz, 0, 3, x, z)));
     return { wild: least(points(all(scatter.wild(grid, rect, 1)))), canopy: least(points(scatter.canopy(grid, rect, 1))), cover: least(cover) };
   };
@@ -186,7 +193,7 @@ test('real world: no wild plant, clump or tuft on a carriageway, a footpath or a
       for (let i = 0; i < decks.count; i++) {
         const v = (decks.vertStart[i] + decks.vertStart[i + 1]) >> 1;
         const inside = (x, z) => (x >= data.x0 && x < data.x1 && z >= data.z0 && z < data.z1 ? grid : null);
-        scatter.cover(inside, Math.floor(decks.xz[2 * v] / 10), Math.floor(decks.xz[2 * v + 1] / 10), 10, 100, true, (x, y, z) => {
+        each((c) => scatter.cover(inside, Math.floor(decks.xz[2 * v] / 10), Math.floor(decks.xz[2 * v + 1] / 10), 10, 100, true, c), (x, y, z) => {
           assert.ok(!onDeck(x, z), `tuft on a deck at ${x}, ${z}`);
         });
       }
@@ -293,7 +300,7 @@ test('grass: only on its classes, never across an edge, every beginning of a cel
   const { scatter, grid } = flat((x, z) => (hard(x, z) ? S.pavement : S.lawn));
   const g = grid(0, 0, 100);
   const got = [];
-  for (let i = 0; i < 33; i++) for (let j = 0; j < 10; j++) scatter.grass(() => g, i, j, 3, 216, (x, y, z, scale, turn, kind) => got.push([x, z, kind]));
+  for (let i = 0; i < 33; i++) for (let j = 0; j < 10; j++) each((c) => scatter.grass(() => g, i, j, 3, 216, c), (x, y, z, scale, turn, kind) => got.push([x, z, kind]));
   assert.ok(got.length > 10000);
   let over = 0;
   for (const [x, z, kind] of got) {
@@ -302,7 +309,7 @@ test('grass: only on its classes, never across an edge, every beginning of a cel
   }
   assert.ok(over < 0.35, `a blade ${over} m into the pavement`);
   const cell = [];
-  scatter.grass(() => g, 2, 2, 3, 216, (x, y, z) => cell.push([x, z]));
+  each((c) => scatter.grass(() => g, 2, 2, 3, 216, c), (x, y, z) => cell.push([x, z]));
   for (const n of [24, 60, 216]) {
     const quarters = [0, 0, 0, 0];
     for (const [x, z] of cell.slice(0, n)) quarters[(x > 7.5 ? 1 : 0) + (z > 7.5 ? 2 : 0)]++;
@@ -311,7 +318,7 @@ test('grass: only on its classes, never across an edge, every beginning of a cel
   assert.deepEqual(grassShare(0, 18), 1);
   assert.ok(grassShare(18, 18) < 0.4 && grassShare(10, 18) < 1);
   const bare = flat(() => S.asphalt);
-  bare.scatter.grass(() => bare.grid(0, 0, 100), 3, 3, 3, 216, () => assert.fail('grass on asphalt'));
+  each((c) => bare.scatter.grass(() => bare.grid(0, 0, 100), 3, 3, 3, 216, c), () => assert.fail('grass on asphalt'));
 });
 
 test('dressing: hedges are covered from end to end, creepers lie on the tops of garden walls, beds in gardens only', async () => {

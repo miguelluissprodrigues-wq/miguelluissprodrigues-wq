@@ -2,7 +2,7 @@
 import {
   BatchedMesh, BufferAttribute, BufferGeometry, Group, Matrix4, ShaderMaterial,
 } from 'three';
-import { cullPieces } from '../buildings/culling.js';
+import { cullPieces, stay } from '../buildings/culling.js';
 import { buildBasins } from './basins.js';
 import { RIPPLE_RANGE } from './textures.js';
 import { lightGlsl } from './seashader.js';
@@ -124,6 +124,7 @@ void main() {
     this.basins.receiveShadow = true;
     this.water = this._batch('water', this.waterMaterial, gfx.layers.WATER);
     ctx.scene.add(this.group);
+    stay(this.group);
   }
 
   _batch(name, material, order) {
@@ -154,7 +155,8 @@ void main() {
 
   /** Once a frame. */
   settle(camera) {
-    for (const batch of [this.basins, this.water]) batch.visible = batch.instanceCount > 0 && batch.userData.culled.inView(camera);
+    this.basins.visible = this.basins.instanceCount > 0 && this.basins.userData.culled.inView(camera);
+    this.water.visible = this.water.instanceCount > 0 && this.water.userData.culled.inView(camera);
   }
 
   exit(tile) {

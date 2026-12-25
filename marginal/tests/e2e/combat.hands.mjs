@@ -1,7 +1,7 @@
 /**
  * What he holds, in the game itself: a rifle carried, run with, raised and loaded; a pistol out of the window of a car, on Low too; the crouch; a fighter who bends down
  * behind his cover; a weapon whose hand comes off. Checks where hands and barrel are, and takes pictures from the player's camera and from two metres.
- * COMBAT_HANDS=foot,car,fall; COMBAT_TIER=high|low. Pictures: tests/out/combat/hands-*.png.
+ * COMBAT_HANDS=foot,car,cars,first,fall; COMBAT_TIER=high|low. Pictures: tests/out/combat/hands-*.png.
  */
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
@@ -53,14 +53,31 @@ await run({ task: 'combat.hands', page: 'index', world: 'data', quality, manifes
     for (const [id, side, want] of [['pistol', -9, 'handL'], ['smg', 9, 'handR']]) {
       await game.eval(async ([w, r]) => {
         const g = window.__game; const S = g.ctx.systems; if (S.player.vehicle) { const v = S.player.vehicle; S.player.leave(); g.step(90); v.despawn(); } window.t?.despawn?.(); g.cmd['player.place'](T.X, T.Z, T.h); g.step(5); S.combat.disarm(S.player, { all: true }); S.combat.give(S.player, w, 90);
-        const v = S.vehicles.spawn('sedan_a', { ...T.at(0, 0), heading: T.h }); S.player.enter(v, { now: true }); g.step(20); window.t = S.combat.targets.add({ position: { ...T.at(3, r), y: S.player.position.y }, threat: true, height: 1.7, hurt() { return false; } });
+        const v = S.vehicles.spawn('sedan_a', { ...T.at(0, 0), heading: T.h }); S.player.enter(v, { now: true }); g.step(20); window.tAt = { ...T.at(3, r), y: S.player.position.y }; window.t = S.combat.targets.add({ position: window.tAt, threat: true, height: 1.7, hurt() { return false; } });
         g.ctx.config.set('combat.assist', true); g.cmd['player.look'](T.h + Math.sign(r) * 1.2, -0.05); g.step(5);
       }, [id, side]);
       await page.mouse.move(320, 240); await page.mouse.down(); await game.step(26); const got = await game.eval((w) => ({ hold: T.hold(window.__game.ctx.systems.player.character, w), context: window.__game.ctx.input.context }), id);
       assert.ok(got.hold?.seen, id + ' is seen at the wheel ' + JSON.stringify(got)); assert.equal(got.hold.hand, 'anchor.' + want);
+      const aim = await game.eval(() => { const p = window.tAt; return [p.x, p.y + 1.7 * 0.66, p.z]; }); const to = aim.map((v, i) => v - got.hold.place[i]); const wide = Math.acos(Math.min(1, to.reduce((n, v, i) => n + v * got.hold.d[i], 0) / Math.hypot(...to)));
+      assert.ok(wide < 0.12, `${id} points ${wide.toFixed(2)} rad beside the target: ${JSON.stringify([got.hold, aim])}`);
       await picture(`6-car-${id}`); await picture(`6-car-${id}-2m`, side < 0 ? [2.2, -2.3, 1.5, 1.0, 0.2, -0.3] : [2.4, 1.6, 1.6, 1.0, 0, 0]);
+      await picture(`6-car-${id}-beside`, side < 0 ? [-0.6, -2.4, 1.6, 1.0, 0, -0.5] : [-0.4, 2.3, 1.45, 1.05, 0.1, 0]);
       await game.eval(() => { window.t.remove(); }); await page.mouse.up(); await game.step(110); assert.equal(await hold(id), null, 'and is put away');
     }
+  }
+  // Every kind of body: the sleeve comes out of the window beside him, not out of a pillar, the rear window or the panel. The pictures say so, the numbers are in characters.hold.test.mjs.
+  if (part('cars')) for (const type of ['van_a', 'suv_a', 'hatch_a', 'city_a', 'minibus_a', 'pickup_a']) for (const [way, ahead, right] of [['left', 1, -9], ['ahead', 16, -3]]) {
+    await game.eval(async ([kind, f, r]) => {
+      const g = window.__game; const S = g.ctx.systems; if (S.player.vehicle) { const v = S.player.vehicle; S.player.leave(); g.step(90); v.despawn(); } g.cmd['player.place'](T.X, T.Z, T.h); g.step(5); S.combat.disarm(S.player, { all: true }); S.combat.give(S.player, 'pistol', 90);
+      const v = S.vehicles.spawn(kind, { ...T.at(0, 0), heading: T.h }); S.player.enter(v, { now: true }); g.step(20); window.t = S.combat.targets.add({ position: { ...T.at(f, r), y: S.player.position.y }, threat: true, height: 1.7, hurt() { return false; } }); g.ctx.config.set('combat.assist', true); g.cmd['player.look'](T.h - 0.8, -0.05); g.step(5); g.ctx.input.press('Touch:attack'); g.step(28);
+    }, [type, ahead, right]);
+    const got = await hold('pistol'); assert.ok(got?.seen && got.hand === 'anchor.handL', `${type} ${way}: ${JSON.stringify(got)}`); await picture(`8-${type}-${way}-beside`, [0.3, -2.9, 1.5, 1.15, 0.1, -0.5]);
+    await game.eval(() => { window.__game.ctx.input.release('Touch:attack'); window.t.remove(); window.__game.step(110); }); assert.equal(await hold('pistol'), null);
+  }
+  if (part('first')) {
+    await game.eval(() => { const g = window.__game; const S = g.ctx.systems; if (S.player.vehicle) { const v = S.player.vehicle; S.player.leave(); g.step(90); v.despawn(); } g.cmd['player.place'](T.X, T.Z, T.h); g.cmd['player.look'](T.h, -0.06); T.arm('rifle'); S.player.view({ foot: 'first' }); g.step(60); }); assert.equal((await hold('rifle')).seen, false); await picture('9-first-carried');
+    await game.eval(() => { window.__game.ctx.input.press('Touch:aim'); window.__game.step(45); }); assert.equal((await hold('rifle')).seen, true, 'over the shoulder while it is up'); await picture('9-first-aimed');
+    await game.eval(() => { const g = window.__game; g.ctx.input.release('Touch:aim'); g.step(60); g.ctx.systems.player.view({ foot: 'near' }); });
   }
   if (part('fall')) {
     const got = await game.eval(async () => {

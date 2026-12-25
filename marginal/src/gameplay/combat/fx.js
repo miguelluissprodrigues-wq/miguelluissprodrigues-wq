@@ -119,7 +119,7 @@ void main() {
 
   /** What a wound throws: drops that fall, and a mist. `d` the way of the hit, `energy` 0…1. */
   blood(p, d, energy = 0.4) {
-    const R = () => this._random() - 0.5; const n = Math.round(this.tier.drops * (0.35 + 0.65 * energy)); const v0 = 1.2 + 3.6 * energy;
+    const R = () => this._random() - 0.5; const n = Math.round(this.tier.drops * (this.sparing ?? 1) * (0.35 + 0.65 * energy)); const v0 = 1.2 + 3.6 * energy;
     this.bit({ x: p.x, y: p.y, z: p.z, vx: d.x * 1.4, vy: 0.4, vz: d.z * 1.4, size: 0.05 + 0.05 * energy, grow: 0.55 + 0.5 * energy, life: 0.3 + 0.12 * energy, r: 0.26, g: 0.012, b: 0.014, a: 0.62, kind: PUFF, drag: 4 });
     if (energy > 0.3) this.bit({ x: p.x - d.x * 0.1, y: p.y, z: p.z - d.z * 0.1, vx: -d.x * 0.9, vy: 0.5, vz: -d.z * 0.9, size: 0.04, grow: 0.5, life: 0.24, r: 0.3, g: 0.014, b: 0.016, a: 0.5, kind: PUFF, drag: 4 });
     for (let i = 0; i < n; i++) { const k = v0 * (0.3 + this._random()); this.bit({ x: p.x, y: p.y, z: p.z, vx: d.x * k + R() * 1.7, vy: d.y * k + 0.9 + R() * 2.2, vz: d.z * k + R() * 1.7, size: 0.007 + 0.011 * this._random(), life: 0.35 + 0.3 * this._random(), r: 0.24, g: 0.008, b: 0.01, a: 0.95, kind: CHIP, stretch: 0.028, fall: 9.8, drag: 0.6 }); }

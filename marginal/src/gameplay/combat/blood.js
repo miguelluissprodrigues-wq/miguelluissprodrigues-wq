@@ -3,7 +3,7 @@
  * spread, prints of soles and tyres that went through one, the mark on a vehicle; and the way of a limb that came off. Wounds and limbs themselves are drawn by `characters`.
  *
  * One draw call, instanced, `combat.blood`, besides one for each stained vehicle and each limb that lies about.
- * How much: `level`, from the setting `combat.gore` and the knob `combat.blood` of the pace keeper. `off` draws nothing here; `reduced` bursts and spatter only.
+ * What: `level`, the setting `combat.gore`. `off` draws nothing here; `reduced` bursts and spatter only. How much: the tier, and the knob `combat.blood` of the pace keeper (`thin`).
  */
 import {
   BufferAttribute, CanvasTexture, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, PlaneGeometry, Quaternion, Vector3,
@@ -72,7 +72,7 @@ export class Blood {
     
   }
 
-  get level() { return goreLevel(this.sys.ctx.config.get('combat.gore', 'full'), this.shed); }
+  get level() { return goreLevel(this.sys.ctx.config.get('combat.gore', 'full')); }
 
   // ---- what happens ----------------------------------------------------------------------------
 
@@ -123,7 +123,7 @@ export class Blood {
 
   /** @param {number|null} heading of the top of the picture; null: any way round */
   mark(p, n, cell, size, alpha, heading, long = size) {
-    const { tier } = this; const i = tier.pools + this.next; this.next = (this.next + 1) % tier.marks; this.marks.put(i, this.lay(p, n, size, long, heading ?? this.sys.random() * 6.28), cell, alpha, this.now.value);
+    const { tier } = this; const i = tier.pools + this.next; this.next = (this.next + 1) % this.most('marks'); this.marks.put(i, this.lay(p, n, size, long, heading ?? this.sys.random() * 6.28), cell, alpha, this.now.value);
   }
 
   /** Flat on a surface. */
@@ -185,8 +185,8 @@ export class Blood {
       const o = this.coming[i]; if ((o.t -= dt) > 0) continue;
       this.coming.splice(i, 1); const who = bodyOf(o.target); let p; if (who?.alive) p = boneAt(who, 'spine', HIP); else { p = o.target.position ?? o.target; } if (!Number.isFinite(p?.x)) continue;
       FROM.x = p.x; FROM.y = (p.y ?? 0) + 0.5; FROM.z = p.z; const h = physics.raycast(FROM, DOWN, 2.5, STATIC | TERRAIN | KERB, RAY); if (!h || h.normal.y < 0.6 || this.sys.ctx.world.heightAt(p.x, p.z) < 0) continue;
-      const slot = this.pool; this.pool = (this.pool + 1) % this.tier.pools; const old = this.pools.findIndex((q) => q.slot === slot); if (old >= 0) this.pools.splice(old, 1);
-      this.pools.push({ slot, target: o.target, x: h.point.x, y: h.point.y, z: h.point.z, n: { ...h.normal }, r: 0.06, to: o.radius, turn: this.sys.random() * 6, born: this.now.value }); this.wetUntil = this.now.value + BLOOD.dry;
+      const slot = this.pool; this.pool = (this.pool + 1) % this.most('pools'); const old = this.pools.findIndex((q) => q.slot === slot); if (old >= 0) this.pools.splice(old, 1);
+      this.pools.push({ slot, target: o.target, x: h.point.x, y: h.point.y, z: h.point.z, n: { ...h.normal }, r: 0.06, to: o.radius, turn: this.sys.random() * 6, born: this.now.value }); this.wetUntil = this.now.value + this.wet;
     }
     for (const o of this.pools) {
       if (o.r >= o.to - 0.002) continue;
@@ -214,7 +214,7 @@ export class Blood {
   }
 
   /** @returns {object|null} the pool a point lies in */
-  poolAt(x, y, z, more = 0) { for (const o of this.pools) if (o.r > 0.15 && this.now.value - o.born < BLOOD.dry && Math.abs(o.y - y) < 0.5 && (o.x - x) ** 2 + (o.z - z) ** 2 < (o.r * 0.85 + more) ** 2) return o; return null; }
+  poolAt(x, y, z, more = 0) { for (const o of this.pools) if (o.r > 0.15 && this.now.value - o.born < this.wet && Math.abs(o.y - y) < 0.5 && (o.x - x) ** 2 + (o.z - z) ** 2 < (o.r * 0.85 + more) ** 2) return o; return null; }
 
   /** Whoever goes through a pool leaves prints for a while. */
   soles() {
@@ -249,8 +249,14 @@ export class Blood {
     }
   }
 
-  /** A phone is short of time: nothing new of the dear kind; what is there stays. */
-  thin(on) { this.shed = on; }
+  /** A phone is short of time: less of everything from now on (`BLOOD.thin`), but every kind of it. */
+  thin(on) { this.shed = on; if (this.sys.fx) this.sys.fx.sparing = on ? BLOOD.thin.drops : 1; }
+
+  /** How many of the tier's marks or pools are in use. */
+  most(kind) { return this.shed ? Math.max(2, Math.round(this.tier[kind] * BLOOD.thin[kind])) : this.tier[kind]; }
+
+  /** s that a pool stays wet. */
+  get wet() { return BLOOD.dry * (this.shed ? BLOOD.thin.wet : 1); }
 
   /** Pools and limbs go at once: the level has changed. */
   bare() {

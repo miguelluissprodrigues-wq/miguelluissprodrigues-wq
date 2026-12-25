@@ -208,7 +208,7 @@ try {
   page.on('crash', () => say({ kind: 'crash' }));
   const cdp = await context.newCDPSession(page);
   await cdp.send('Performance.enable'); await cdp.send('HeapProfiler.enable');
-  await page.goto(`${server.origin}/index.html?world=data&lang=en${auto ? '' : '&quality=' + TIER}`);
+  await page.goto(`${server.origin}/index.html?world=data&lang=en&roam=1${auto ? '' : '&quality=' + TIER}`);
   await page.waitForFunction(() => window.__game?.ctx.game.phase === 'title', null, { timeout: 600000 });
   started = Date.now(); say({ kind: 'title' });
   await page.locator('#card-menu li:first-child button').click();

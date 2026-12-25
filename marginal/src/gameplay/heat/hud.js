@@ -25,6 +25,13 @@ const CSS = `
 #heat-line span{display:inline-block;font:500 max(1.8em,13px)/1.3 "Barlow",system-ui,sans-serif;color:#fff;background:rgba(27,27,29,.68);padding:.2em .7em;border-radius:2px}
 #heat-line b{color:#E08A62;font-weight:600;margin-right:.5em;text-transform:uppercase;font-size:.72em;letter-spacing:.04em}
 #heat-line:empty{display:none}
+#heat-box{position:absolute;left:50%;top:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:4px;width:max-content;max-width:min(340px,92cqw);color:#fff;text-align:center;font:500 14px/1.25 "Barlow",system-ui,sans-serif}
+#heat-why{background:rgba(27,27,29,.74);padding:3px 9px;border-radius:2px}#heat-why:empty{display:none}
+#heat-note{box-sizing:border-box;width:min(270px,88cqw);background:rgba(27,27,29,.88);border-top:3px solid #3B82F6;padding:6px 10px 8px}#heat-note[hidden]{display:none}
+#heat-note b{display:block;font:700 19px/1.15 "Barlow Condensed","Arial Narrow",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.04em}
+#heat-note .fill{height:9px;margin:5px 0 4px;background:rgba(255,255,255,.22)}#heat-note .fill i{display:block;height:100%;background:#6FB0FF;transform-origin:0 50%}
+#heat-note.flight{border-color:#F0A03C}#heat-note.flight .fill i{background:#F0A03C}
+#heat-note.arrest{border-color:#E0452B}#heat-note.arrest .fill i{background:#E0452B}
 #heat-slip{position:absolute;inset:0;display:none;pointer-events:auto;touch-action:none;cursor:pointer;background:transparent}
 #heat-slip.on{display:block}
 #heat-slip .paper{position:absolute;left:50%;top:64%;box-sizing:border-box;width:min(max(32em,264px),88cqw);transform:translate(-50%,-50%) rotate(2deg);background:#F6F1E2;color:#1B1B1D;box-shadow:0 .4em 2em rgba(0,0,0,.45);padding:max(1.3em,12px) max(1.6em,15px);font:max(1.4em,13px)/1.6 ui-monospace,"Courier New",monospace;animation:heat-slip .35s ease-out}
@@ -50,12 +57,13 @@ export class HeatHud {
     this.ctx = ctx;
     const e = this.root = document.createElement('div');
     e.id = 'heat-hud';
-    e.innerHTML = `<style>${CSS}</style><div id="heat-glow"><i></i></div><div id="heat-row"><div class="pips">${PIP.repeat(5)}</div><div class="bar"><i></i></div></div><div id="heat-line"></div><div id="heat-fade"></div><div id="heat-slip"></div>`;
+    e.innerHTML = `<style>${CSS}</style><div id="heat-glow"><i></i></div><div id="heat-row"><div class="pips">${PIP.repeat(5)}</div><div class="bar"><i></i></div></div><div id="heat-line"></div><div id="heat-box"><div id="heat-note" role="status" hidden><b></b><div class="fill"><i></i></div><span></span></div><div id="heat-why"></div></div><div id="heat-fade"></div><div id="heat-slip"></div>`;
     ctx.uiRoot.appendChild(e);
     this.row = e.querySelector('#heat-row'); this.pips = [...e.querySelectorAll('#heat-row svg')]; this.fill = e.querySelector('.bar i');
     this.text = e.querySelector('#heat-line'); this.paper = e.querySelector('#heat-slip'); this.veil = e.querySelector('#heat-fade');
     this.blue = e.querySelector('#heat-glow'); this.lit = '';
     this.shown = ''; this.left = 0; this.confirm = null;
+    this.box = e.querySelector('#heat-box'); this.why = e.querySelector('#heat-why'); this.note = e.querySelector('#heat-note'); [this.noteTitle, this.noteFill, this.noteHint] = [this.note.querySelector('b'), this.note.querySelector('.fill i'), this.note.querySelector('span')]; this.noteKey = ''; this.noteValue = -1; this.whyText = ''; this.placed = 9;
   }
 
   /** @param {{ level: number, state: string, bar: number }} heat @param {boolean} hidden title, menus */
@@ -70,6 +78,30 @@ export class HeatHud {
       this.row.setAttribute('aria-label', level ? this.ctx.t('heat.level', { level }) : '');
     }
     if (state === 'search') { const w = Math.round(heat.bar * 200) / 200; if (w !== this.width) { this.width = w; this.fill.style.transform = `scaleX(${w})`; } }
+  }
+
+  /**
+   * The order, that he counts as fleeing, or the bar before an arrest; null: none. Called every frame. @param {{ kind: 'order'|'flight'|'arrest', value: number, hint: string } | null} o
+   */
+  notice(o) {
+    const key = o ? o.kind + o.hint : '';
+    if (key !== this.noteKey) {
+      this.noteKey = key; this.note.hidden = !o;
+      if (o) { const { t } = this.ctx; this.note.className = o.kind; this.noteTitle.textContent = t('heat.note.' + o.kind); this.noteHint.textContent = t('heat.hint.' + o.hint); this.placed = 9; }
+    }
+    if (o && Math.abs(o.value - this.noteValue) > 0.004) { this.noteValue = o.value; this.noteFill.style.transform = `scaleX(${o.value.toFixed(3)})`; }
+  }
+
+  /** Why they are here, or what ends it. */
+  reason(text) { if (text !== this.whyText) { this.whyText = text; this.why.textContent = text; this.placed = 9; } }
+
+  /** Under the row with the lamps, whoever draws it; twice a second is enough. */
+  place(dt, hidden) {
+    this.box.style.visibility = hidden ? 'hidden' : '';
+    if ((!this.whyText && !this.noteKey) || (this.placed += dt) < 0.5) return;
+    this.placed = 0; const root = this.root.getBoundingClientRect(); const at = (this.ctx.uiRoot.querySelector('#hud [data-hud=heat]') ?? this.row).getBoundingClientRect(); if (!at.height) return;
+    const half = this.box.offsetWidth / 2; const x = Math.min(Math.max(at.left + at.width / 2 - root.left, half + 8), root.width - half - 8);
+    this.box.style.left = x.toFixed(0) + 'px'; this.box.style.top = (at.bottom - root.top + 8).toFixed(0) + 'px';
   }
 
   /** One line under the row. @param {string|null} who speaker @param {string} text @param {number} seconds */

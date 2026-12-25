@@ -3,7 +3,7 @@
  * Walks, runs, sprints, jumps, falls, wades, swims, climbs ledges, is thrown. Knows nothing of input, animation or vehicles:
  * `tick(h, command)` moves it, `phase`, `speed`, `turn` and `lift` say what to show, `events` what happened. No renderer needed.
  *
- * He goes where he faces: the heading turns quickly to the wanted direction and the speed gives way in sharp turns, so the
+ * He goes where he faces: the heading turns to the wanted direction as fast as a body can and the speed gives way in sharp turns, so the
  * feet never slide sideways. Only `strafe` commands (aiming, the last steps to a door) move him without turning.
  */
 import { angleTo, clamp, headingOf, share, toward } from './util.js';
@@ -11,8 +11,11 @@ import { angleTo, clamp, headingOf, share, toward } from './util.js';
 /** Every number of the movement; measured results are in docs/systems/player.md. m, s, rad. */
 export const GAIT = {
   walk: 1.5, run: 3.8, sprint: 6.4, crouch: 1.1, aim: 1.9,
-  accel: 13, brake: 19, air: 3.5,           // m/s²
-  turnSlow: 15, turnFast: 8.5,              // rad/s, standing and at a sprint
+  accel: 11, brake: 12, air: 3.5,           // m/s², at most
+  ease: 11, jerk: 130,                      // 1/s: how gently he comes to his speed; m/s³: how fast the push grows
+  sidle: 13,                                // m/s²: aside and back, while he aims
+  turnSlow: 9.5, turnFast: 5,               // rad/s, standing and at a sprint
+  turnAim: 14, turnEase: 13, turnAccel: 85, // rad/s while he faces what he aims at; 1/s; rad/s²
   gravity: 14,                              // stronger than on Earth: a jump of a person is over in half a second
   jump: 4.3,                                // m/s upwards: 0.66 m
   windUp: 0.085,                            // s from the button to leaving the ground: the legs bend first
@@ -33,6 +36,7 @@ const SEAM = 0.05;                          // m that a move is lifted to get ov
 const STAIR = 0.36;                         // m down that is still a step, not a fall
 const STEEP = 0.68;                         // upward part of the normal of ground that still holds him: 47°
 const STEP = 0.004;                         // m in one tick beside the slope of the ground: a step
+const LOW = 0.78;                           // share of his height that is left of him when he crouches (`crouch` and `sneak` of characters)
 const FADE = 30;                            // 1/s: how fast a step fades into the picture, twice in a row
 
 const P = { x: 0, y: 0, z: 0 };
@@ -70,24 +74,31 @@ export class Walker {
     /** Filled by `tick`, emptied by the owner: `{ type: 'jump' | 'land' | 'fall' | 'splash' | 'climb' | 'climbed' | 'stand', speed? }`. */
     this.events = [];
     this.v = 0;                              // m/s along the heading
+    this.push = 0; this.slip = 0; this.spin = 0; this.aside = false;   // m/s² with which it changes; m/s to the right that are left from walking aside; rad/s
+    /** rad from where he faces to where he goes, + to the right; 0 but while he walks aside or back. */
+    this.way = 0;
     this.vx = 0; this.vz = 0; this.vy = 0;
     this.wish = 0; this.windUp = -1; this.airTime = 0; this.jumped = false; this.step = 0; this.fading = 0; this.sunk = 0; this.idle = 0;
     this.climb = null; this.rest = 0; this.reach = 0; this.gap = 0;
     this.out = { x: 0, y: 0, z: 0, grounded: false };
     this.R = physics.RAPIER;
     this.ball = new this.R.Ball(0.22);
-    this.whole = new this.R.Capsule(Math.max(height / 2 - 0.45, 0.2), 0.3);      // for "can he walk there"
-    this.shape = new this.R.Capsule(Math.max(height / 2 - 0.45, 0.2), 0.27);     // for "is there room": a little smaller than he is
+    // Standing and bent low: `whole` for "can he walk there", `shape` for "is there room": a little smaller than he is.
+    const size = (tall) => ({ height: tall, half: Math.max(tall / 2 - 0.3, 0.01), whole: new this.R.Capsule(Math.max(tall / 2 - 0.45, 0.02), 0.3), shape: new this.R.Capsule(Math.max(tall / 2 - 0.45, 0.02), 0.27) });
+    this.upright = size(height); this.bent = size(height * LOW);
+    /** How high his body is now: `upright` or `bent`. */
+    this.size = this.upright;
   }
 
   /** Put him somewhere, standing, with a body of his own. `y`: his feet. */
   place(x, y, z, heading = this.heading) {
     const { physics } = this;
     if (physics.isAlive(this.body)) physics.setPose(this.body, { x, y: y + OFFSET, z, heading });
-    else this.body = physics.createCharacterBody(this.height, { x, y: y + OFFSET, z, heading, entity: this.entity });
+    else { this.body = physics.createCharacterBody(this.height, { x, y: y + OFFSET, z, heading, entity: this.entity }); this.size = this.upright; }
+    this._be(this.upright);
     this.x = x; this.y = y; this.z = z; this.heading = heading;
     this.phase = 'ground'; this.grounded = true; this.climb = null;
-    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.step = this.fading = this.sunk = this.lift = this.liftBefore = 0;
+    this.v = this.vx = this.vz = this.vy = this.speed = this.turn = this.push = this.slip = this.spin = this.way = this.step = this.fading = this.sunk = this.lift = this.liftBefore = 0;
     this.windUp = -1; this.wish = 0; this.airTime = 0; this.jumped = false; this.idle = 0; this.wet = 0;
     this.events.length = 0;
     return this.body;
@@ -99,12 +110,29 @@ export class Walker {
     this.body = null;
   }
 
-  /** Is there room for him with his feet at this point? `exclude`: a body that does not count. */
-  room(x, y, z, exclude) {
+  /** Bent low, with a body that goes under things: because it is asked of him, or because there is no room to stand up. */
+  get low() { return this.size === this.bent; }
+
+  /** Take the height of `size`, the feet where they are. */
+  _be(size) {
+    if (size === this.size) return;
+    this.size = size;
+    const c = this.body.collider(0);
+    c.setHalfHeight(size.half); A.x = 0; A.y = size.half + 0.3; A.z = 0; c.setTranslationWrtParent(A);
+  }
+
+  /** Bends down when asked, on the ground; stands up again as soon as it is not asked and there is room over him. */
+  _bend(low) {
+    if (low && this.phase === 'ground') this._be(this.bent);
+    else if (this.low && this.phase !== 'climb' && this.room(this.x, this.y, this.z, undefined, this.upright)) this._be(this.upright);
+  }
+
+  /** Is there room for him, as high as he is now or of another `size`, with his feet at this point? `exclude`: a body that does not count. */
+  room(x, y, z, exclude, size = this.size) {
     const { physics } = this;
     const { STATIC, TERRAIN, VEHICLE, PROP } = physics.GROUPS;
-    A.x = x; A.y = y + this.height / 2 + 0.14; A.z = z;                         // feet 0.3 m up: a kerb or slope does not count
-    return !physics.shapeCast(this.shape, A, null, UP, 0.02, STATIC | TERRAIN | VEHICLE | PROP, exclude ? { exclude } : undefined);
+    A.x = x; A.y = y + size.height / 2 + 0.14; A.z = z;                         // feet 0.3 m up: a kerb or slope does not count
+    return !physics.shapeCast(size.shape, A, null, UP, 0.02, STATIC | TERRAIN | VEHICLE | PROP, exclude ? { exclude } : undefined);
   }
 
   /** Is the straight way between two places on the ground free for him to walk? Vehicles, walls and posts count, loose things do not. */
@@ -113,8 +141,8 @@ export class Walker {
     const { STATIC, VEHICLE } = physics.GROUPS;
     const dx = b.x - a.x; const dy = b.y - a.y; const dz = b.z - a.z; const l = Math.hypot(dx, dy, dz);
     if (l < 0.02) return true;
-    A.x = a.x; A.y = a.y + this.height / 2 + 0.14; A.z = a.z;
-    return !physics.shapeCast(this.whole, A, null, { x: dx / l, y: dy / l, z: dz / l }, l, STATIC | VEHICLE, exclude ? { exclude } : undefined);
+    A.x = a.x; A.y = a.y + this.size.height / 2 + 0.14; A.z = a.z;
+    return !physics.shapeCast(this.size.whole, A, null, { x: dx / l, y: dy / l, z: dz / l }, l, STATIC | VEHICLE, exclude ? { exclude } : undefined);
   }
 
   /** Throw him: velocity in m/s. He slides to a stop; `events` gets `rest` once he lies still. */
@@ -132,14 +160,16 @@ export class Walker {
    * @param {{ dx: number, dz: number, push: number, sprint?: boolean, crouch?: boolean, jump?: boolean, face?: number|null,
    *   strafe?: number, pushX?: number, pushZ?: number, glide?: { x, y, z }|null }} c `dx`, `dz`: wanted direction, unit; `push` 0…1 of the stick; `face`: heading to hold;
    *   `strafe`: m/s straight in that direction without turning first; `pushX`, `pushZ`: m by which something solid moves him in this tick;
+   *   `meet`: a person in his way, `{ x, z, k }`: unit vector away from them, 0…1 of the way towards them that is taken from him;
    *   `glide`: where his feet are after this tick, whatever stands there (sideways between two parked cars)
    */
   tick(h, c) {
     this.liftBefore = this.lift;
     this.body.translation(P);
     this.x = P.x; this.y = P.y - OFFSET; this.z = P.z;
-    const before = this.heading;
-    this.wish = c.jump ? GAIT.buffer : this.wish - h;
+    const before = this.heading; this.faced = false;
+    this._bend(Boolean(c.crouch));
+    this.wish = c.jump && !this.low ? GAIT.buffer : this.wish - h;       // no jump from under a beam: he has to come up first
     if (c.glide) this._glide(h, c);
     else if (this.phase === 'climb') this._climb(h);
     else {
@@ -147,6 +177,9 @@ export class Walker {
       if (this.phase === 'swim') this._swim(h, c);
       else if (this.phase === 'thrown') this._slide(h, c);
       else this._walk(h, c);
+    }
+    if (!this.faced && this.spin) {                                               // a turn that nobody asks for any more runs out
+      this.spin = this.phase === 'ground' ? toward(this.spin, 0, GAIT.turnAccel * h) : 0; this.heading = angleTo(0, this.heading + this.spin * h);
     }
     this.turn += (angleTo(before, this.heading) / h - this.turn) * 0.35;
     // Steps fade out of the picture; a pool takes him in.
@@ -162,8 +195,8 @@ export class Walker {
     const { out } = this; const { glide: g } = c;
     out.x = g.x - P.x; out.y = g.y + OFFSET - P.y; out.z = g.z - P.z;
     this.phase = 'ground'; this.grounded = true; this.jumped = false; this.airTime = 0; this.idle = 0; this.wish = 0; this.windUp = -1;
-    this.v = this.vx = this.vz = this.vy = 0;
-    if (Number.isFinite(c.face)) this._face(c.face, h);
+    this.v = this.vx = this.vz = this.vy = 0; this.push = this.slip = 0; this.aside = false;
+    if (Number.isFinite(c.face)) this._face(c.face, h, true);
     A.x = g.x; A.y = g.y + OFFSET; A.z = g.z;
     this.body.setNextKinematicTranslation(A);
     this._stepped();
@@ -203,20 +236,31 @@ export class Walker {
   _wanted(c) {
     if (!(c.push > 0.05)) return 0;
     let v;
-    if (c.crouch) v = GAIT.crouch * Math.min(1, c.push * 1.4);
+    if (this.low) v = GAIT.crouch * Math.min(1, c.push * 1.4);
     else if (c.push < 0.55) v = GAIT.walk * Math.max(0.5, c.push / 0.55);
     else v = GAIT.walk + (GAIT.run - GAIT.walk) * Math.min(1, (c.push - 0.55) / 0.35);
-    if (c.sprint && !c.crouch && c.push > 0.5) v = GAIT.sprint;
+    if (c.sprint && !this.low && c.push > 0.5) v = GAIT.sprint;
     if (this._pool) v = Math.min(v, GAIT.wade);
     else if (this.wet > 0) v *= 1 - 0.68 * this.wet;
     return v;
   }
 
-  _face(want, h) {
-    const d = angleTo(this.heading, want);
-    const most = GAIT.turnSlow + (GAIT.turnFast - GAIT.turnSlow) * clamp(this.v / GAIT.sprint, 0, 1);
-    this.heading = angleTo(0, this.heading + clamp(d * share(16, h), -most * h, most * h));
+  /** Turn towards a heading: quicker and quicker, then slower before he is there. `aims`: he follows a view, not a stick. @returns {number} rad that were missing */
+  _face(want, h, aims = false) {
+    const d = angleTo(this.heading, want); const G = GAIT; const accel = G.turnAccel * (aims ? 2.4 : 1);
+    const most = aims ? G.turnAim : G.turnSlow + (G.turnFast - G.turnSlow) * clamp(Math.abs(this.v) / G.sprint, 0, 1);
+    const goal = Math.sign(d) * Math.min(most, Math.abs(d) * G.turnEase, Math.sqrt(1.5 * accel * Math.abs(d)));
+    this.spin = toward(this.spin, goal, accel * h); this.faced = true;
+    if (Math.abs(d) < 0.004 && Math.abs(this.spin) < 0.4) { this.heading = angleTo(0, want); this.spin = 0; } else this.heading = angleTo(0, this.heading + this.spin * h);
     return d;
+  }
+
+  /** Come to a speed: the push grows and fades, it is never there at once. */
+  _pace(want, h) {
+    const d = want - this.v;
+    this.push = toward(this.push, clamp(d * GAIT.ease, -GAIT.brake, GAIT.accel), GAIT.jerk * h);
+    const dv = this.push * h;
+    if (Math.abs(d) < 0.02 || (dv > 0 === d > 0 && Math.abs(dv) > Math.abs(d))) { this.v = want; this.push = 0; } else this.v += dv;
   }
 
   _walk(h, c) {
@@ -224,26 +268,28 @@ export class Walker {
     const moves = c.push > 0.05;
     let want = this._wanted(c);
     if (c.strafe !== undefined || Number.isFinite(c.face)) {                     // sideways and backwards too
-      if (Number.isFinite(c.face)) this._face(c.face, h);
+      if (Number.isFinite(c.face)) this._face(c.face, h, true);
       want = c.strafe !== undefined ? c.strafe : Math.min(want, GAIT.aim);
-      const k = (wasGround ? GAIT.accel * 1.6 : GAIT.air) * h;
+      const k = (!wasGround ? GAIT.air : c.strafe !== undefined ? 21 : GAIT.sidle) * h;
       this.vx = toward(this.vx, moves ? c.dx * want : 0, k); this.vz = toward(this.vz, moves ? c.dz * want : 0, k);
-      this.v = Math.hypot(this.vx, this.vz);
+      this.v = Math.hypot(this.vx, this.vz); this.aside = true; this.push = 0;
     } else if (wasGround) {
-      let d = 0;
+      let d = 0; const fx = Math.sin(this.heading); const fz = -Math.cos(this.heading);
+      if (this.aside) { this.aside = false; this.v = this.vx * fx + this.vz * fz; this.slip = this.vz * fx - this.vx * fz; }
       if (moves) d = this._face(headingOf(c.dx, c.dz), h);
       // Round first, then go: at a right angle he keeps a third of the speed, backwards he stops.
       const give = clamp(0.35 + 0.65 * Math.cos(d) + (Math.abs(d) < 0.6 ? 0.15 : 0), 0, 1);
       if (want > 0) want *= give;
-      this.v = toward(this.v, want, (want > this.v ? GAIT.accel : GAIT.brake) * h);
-      this.vx = Math.sin(this.heading) * this.v; this.vz = -Math.cos(this.heading) * this.v;
+      this._pace(want, h); this.slip = toward(this.slip, 0, GAIT.sidle * h);
+      const s = Math.sin(this.heading); const k = Math.cos(this.heading);
+      this.vx = s * this.v + k * this.slip; this.vz = s * this.slip - k * this.v;
     } else {
       if (moves) {
         this.vx = toward(this.vx, c.dx * Math.max(want, 1.5), GAIT.air * h); this.vz = toward(this.vz, c.dz * Math.max(want, 1.5), GAIT.air * h);
         const d = angleTo(this.heading, headingOf(c.dx, c.dz));
-        this.heading += d * share(3, h);
+        this.heading += d * share(3, h); this.faced = true; this.spin = 0;
       }
-      this.v = Math.hypot(this.vx, this.vz);
+      this.v = Math.hypot(this.vx, this.vz); this.push = 0;
     }
 
     // ---- up and down
@@ -259,7 +305,7 @@ export class Walker {
     }
     const up = this.vy > 0;
     const shoved = c.pushX || c.pushZ;
-    if (this.grounded && !up && this.v < 0.02 && !shoved) {
+    if (this.grounded && !up && Math.abs(this.v) < 0.02 && Math.abs(this.slip) < 0.02 && !shoved) {
       // Nobody creeps down a slope on which he stands. Now and then: is the ground still there?
       this.idle += 1;
       if (this.idle % 10 !== 1) { this._settle(0, h); this.body.setNextKinematicTranslation(P); return; }
@@ -268,6 +314,10 @@ export class Walker {
     } else this.idle = 0;
     if (!this.grounded) this.vy = Math.max(this.vy - GAIT.gravity * h, -GAIT.terminal);
     else if (!up) this.vy = 0;
+    if (c.meet) {                                                                 // somebody stands in his way: towards them he goes no further, and gently back from too near
+      const { x, z, k } = c.meet; const into = Math.min(0, this.vx * x + this.vz * z) * k; const back = Math.max(0, k - 1 + 0.4) * 0.5 - into;
+      this.vx += x * back; this.vz += z * back; this.held = true;
+    } else this.held = false;
     D.x = this.vx * h + (c.pushX || 0); D.z = this.vz * h + (c.pushZ || 0);
     D.y = this.grounded && !up ? -Math.max(0.02, this.v * h * 0.6, Math.min(this.gap, 0.075)) : this.vy * h;
     this.gap = 0;
@@ -280,7 +330,7 @@ export class Walker {
     if (this.grounded && !up) this._stepped();
     const real = went / h;
     if (!shoved && real < this.v - 0.4) {                                        // a wall: he does not run against it
-      this.v += (Math.max(real, 0.5 * GAIT.walk * (moves ? 1 : 0)) - this.v) * 0.2;
+      this.v += (Math.max(real, 0.5 * GAIT.walk * (moves ? 1 : 0)) - this.v) * 0.2; this.push = Math.min(this.push, 0);
       if (!this.grounded) { this.vx = out.x / h; this.vz = out.z / h; }
     }
     this._settle(shoved ? this.v : real, h);
@@ -290,11 +340,12 @@ export class Walker {
       const gap = y - this.physics.groundAt(A.x, A.z, y + 0.25);
       if (gap > -0.25 && gap < STAIR && (y - gap > this.world.heightAt(A.x, A.z) + 0.05 || this.world.normalAt(A.x, A.z, N)[1] > STEEP)) { this.gap = Math.max(gap, 0); out.grounded = true; }
     }
+    if (real > 0.25) { const way = this.aside || this.slip ? angleTo(this.heading, headingOf(out.x, out.z)) : 0; this.way = Math.abs(way) < 0.12 ? 0 : way; }
     if (out.grounded && !up) {
       if (!this.grounded) {
         const speed = -this.vy;
         if (this.phase === 'air' || speed > 3) this.events.push({ type: 'land', speed });
-        this.v = Math.max(0, this.vx * Math.sin(this.heading) - this.vz * Math.cos(this.heading));
+        this.v = Math.max(0, this.vx * Math.sin(this.heading) - this.vz * Math.cos(this.heading)); this.slip = 0;
       }
       this.grounded = true; this.jumped = false; this.airTime = 0; this.vy = 0; this.phase = 'ground';
     } else {

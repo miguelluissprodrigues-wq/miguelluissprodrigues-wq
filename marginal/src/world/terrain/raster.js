@@ -31,6 +31,7 @@ export class Raster {
     this.sum = new Float32Array((size + 2) * size);
     this.words = (size + 2 + 31) >> 5;
     this.marks = new Int32Array(this.words * size);  // a bit for each number of `sum` that is not 0
+    this.edge = new Float64Array(4);
     this.top = size;
     this.bottom = -1;
     this.runs = { from: new Int32Array(size + 2), to: new Int32Array(size + 2), share: new Float32Array(size + 2) };
@@ -43,7 +44,40 @@ export class Raster {
 
   /** One edge, in texels. */
   line(ax, ay, bx, by) {
+    const e = this.edge;
+    e[0] = ax;
+    e[1] = ay;
+    e[2] = bx;
+    e[3] = by;
+    this._line();
+  }
+
+  /** The edges of a closed ring: corners `from`…`end` − 1 of the pairs in `xz`, less (wx, wz), times k. */
+  ring(xz, from, end, wx, wz, k) {
+    const e = this.edge;
+    let ax = (xz[2 * end - 2] - wx) * k;
+    let az = (xz[2 * end - 1] - wz) * k;
+    for (let v = from; v < end; v++) {
+      const bx = (xz[2 * v] - wx) * k;
+      const bz = (xz[2 * v + 1] - wz) * k;
+      e[0] = ax;
+      e[1] = az;
+      e[2] = bx;
+      e[3] = bz;
+      this._line();
+      ax = bx;
+      az = bz;
+    }
+  }
+
+  /** The edge in `edge`: four numbers handed over as arguments would be four objects on the heap, for every corner of a map. */
+  _line() {
     const { size, sum, marks, words, most } = this;
+    const { edge } = this;
+    const ax = edge[0];
+    const ay = edge[1];
+    const bx = edge[2];
+    const by = edge[3];
     if (ay === by) return;
     const down = by > ay ? 1 : -1;
     let x = ax;

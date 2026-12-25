@@ -9,6 +9,9 @@ import { drive, measure } from './wheelman.js';
 const REPLAN = 1.6;                    // s between two looks at a moving target
 const ASIDE = [-0.6, 0.5, -1.2, -1.8, -2.6, -3.4];          // m beside his line that he tries, + right
 const SIGHT = 32;                      // m within which he steers straight for it
+const ROOM = 1.6;                      // m behind him without which he does not back up
+const FACE = 8;                        // s that somebody has stood nose to nose with him before he makes space
+const LEAVE = 0.7;                     // m he leaves to whoever stands behind him
 const P = { x: 0, y: 0, z: 0 };
 const D = [0, 0, 0, 0];
 const POSE = {};
@@ -100,6 +103,8 @@ export class Driver {
     this.shut = 0;
     this.aside = -Infinity;
     this._done = null;
+    /** m that he is still beside the way he is led along on rails; see `_rails`. */
+    this.off = { x: 0, y: 0, z: 0 }; this.fresh = false;
     const { dims } = vehicle.spec;
     this.a = {
       X: 0, v: 0, a: 0, segs: [], front: 0, L: dims.length, hw: dims.width / 2, over: dims.overhangF, wb: dims.wheelbase, lat: 0, latTo: 0, latRate: 0,
@@ -195,6 +200,7 @@ export class Driver {
     if (!way) return false;
     this.way = way;
     this.aside = -Infinity;                              // X starts anew
+    this.fresh = true;
     this.fast = limit;
     const { a } = this;
     a.segs = [{ seg: { track: way.track, len: way.track.len }, x0: 0 }];
@@ -288,7 +294,9 @@ export class Driver {
       const here = free(0);
       if (here === Infinity) { if (hot || a.X > this.aside) a.latTo = 0; } else if (!hot) {
         // Parked, broken down, left standing: round it, slowly, on the side that needs the least room. Who drives is followed.
-        const still = !blocker.agent && !blocker.person && Math.hypot(blocker.vx, blocker.vz) < 0.5;
+        // So is somebody who has come the other way and waits for him to make space.
+        const facing = blocker.agent && blocker.agent.still > FACE && Math.cos(blocker.heading - a.body.heading) < -0.5;
+        const still = (!blocker.agent || facing) && !blocker.person && Math.hypot(blocker.vx, blocker.vz) < 0.5;
         const side = still ? ASIDE.find((l) => free(l) === Infinity) : undefined;
         if (side !== undefined) {
           a.latTo = side; this.aside = a.X + a.L + 4;
@@ -296,7 +304,7 @@ export class Driver {
         } else {
           stop(here - 1.5);
           if (still && here < 7 && a.v < 0.3) this.shut += h; else if (a.v > 1) this.shut = 0;
-          if (this.shut > 4) { this.shut = -6; this.backing = 2.2; this.turn = 0.001; }      // too close to turn out
+          if (this.shut > 4) { if (this._behind() > ROOM) { this.shut = -6; this.backing = 2.2; this.turn = 0.001; } else this.shut = 3; }      // too close to turn out; those behind him have to make the space
         }
       } else {
         let best = here; let lat = 0;
@@ -330,14 +338,35 @@ export class Driver {
   _backOut(h) {
     const { a, vehicle } = this;
     if (this.backing > 0) {
-      this.backing -= h;
-      vehicle.setInput({ throttle: -0.7, brake: 0, steer: this.turn, handbrake: 0 });
+      const back = Math.max(0, -vehicle.state.speed);
+      const slow = this._behind() < LEAVE + back * 0.15 + (back * back) / 6;
+      this.backing = slow && back < 0.15 ? 0 : this.backing - (slow ? 0 : h);
+      if (slow) vehicle.setInput({ throttle: 0, brake: 0.8, steer: this.turn, handbrake: 0 }); else vehicle.setInput({ throttle: -0.7, brake: 0, steer: this.turn, handbrake: 0 });
       if (this.backing <= 0) { this.way = null; this.since = Infinity; this.aside = -Infinity; }
       return true;
     }
     this.stuck = Math.abs(vehicle.state.speed) < 0.5 && vehicle.input.throttle > 0.2 ? this.stuck + h : Math.max(0, this.stuck - h);
-    if (this.stuck > 1.6 && vehicle.spec.reverse !== 0) { this.stuck = 0; this.backing = 1.5; this.turn = a.yaw > 0 ? -0.8 : 0.8; }
+    if (this.stuck > 1.6 && vehicle.spec.reverse !== 0) { this.stuck = 0; if (this._behind() > ROOM) { this.backing = 1.5; this.turn = a.yaw > 0 ? -0.8 : 0.8; } }
     return false;
+  }
+
+  /** Metres of free road behind his rear bumper, less what those who come up will use of it within a second. */
+  _behind() {
+    const { a, sys } = this;
+    const b = a.body;
+    const s = Math.sin(b.heading); const c = Math.cos(b.heading);
+    const tail = a.L - a.over - a.wb / 2;
+    let room = Infinity;
+    for (const o of sys.boxes(b.x, b.z, 16, this.vehicle)) {
+      const dx = o.x - b.x; const dz = o.z - b.z;
+      const back = c * dz - s * dx;                      // + behind him
+      if (back <= 0) continue;
+      const turn = o.heading - b.heading;
+      const along = Math.abs(Math.cos(turn)); const across = Math.abs(Math.sin(turn));
+      if (Math.abs(c * dx + s * dz) > a.hw + 0.3 + o.hw * along + o.hl * across) continue;
+      room = Math.min(room, back - tail - o.hl * along - o.hw * across - Math.max(0, s * o.vx - c * o.vz));
+    }
+    return room;
   }
 
   _rails(h) {
@@ -350,7 +379,12 @@ export class Driver {
     const p = sys.sim.pose(a, a.X, POSE);
     const y = (s) => way.ys[clamp(Math.round(s / way.track.step), 0, way.track.n)];
     const f = y(a.X - a.over); const r = y(a.X - a.over - a.wb);
-    vehicle.rail(p.x, (f + r) / 2, p.z, p.heading, Math.atan2(f - r, a.wb), a.v, p.steer);
+    // The way may begin beside him (he left the street in a pursuit): over to it no faster than he drives, not in one step.
+    const { off } = this; const b = a.body; let py = (f + r) / 2;
+    if (this.fresh) { this.fresh = false; off.x = b.x - p.x; off.y = Number.isFinite(b.y) ? b.y - py : 0; off.z = b.z - p.z; }
+    const l = Math.hypot(off.x, off.z);
+    if (l > 0) { const k = Math.max(0, 1 - (Math.max(a.v, 4) * h) / l); off.x *= k; off.y *= k; off.z *= k; p.x += off.x; p.z += off.z; py += off.y; }
+    vehicle.rail(p.x, py, p.z, p.heading, Math.atan2(f - r, a.wb), a.v, p.steer);
     this.heading = p.heading;
     const s = Math.sin(p.heading) * 8; const c = Math.cos(p.heading) * 8;
     if (sys.vehicles.solidAt(p.x, p.z) && sys.vehicles.solidAt(p.x + s, p.z - c) && sys.vehicles.solidAt(p.x - s, p.z + c)) vehicle.setRails(false);

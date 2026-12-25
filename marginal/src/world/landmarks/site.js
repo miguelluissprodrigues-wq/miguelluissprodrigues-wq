@@ -1,7 +1,7 @@
 /** From the data to what a builder gets: frames, footprints, ground, the points of a venue. No three, runs in Node. */
 import { hash32 } from '../../core/hash.js';
 import { EXTRAS, VENUE, VENUES, frontOf, landmarkBuilder } from './registry.js';
-import { edge, fitFrame, inside, on, ringsOf, toLocal, toWorld } from './shape.js';
+import { edge, fitFrame, frontEdge, inside, on, ringsOf, toLocal, toWorld } from './shape.js';
 
 /** Bit masks of the building flags of a world. */
 export const flagsOf = (world) => ({ landmark: 1 << world.ids.bldFlag.landmark, venue: 1 << world.ids.bldFlag.venue });
@@ -71,9 +71,26 @@ function groundOf(world, frame, ring) {
     x0 = Math.min(x0, e.p[0]); x1 = Math.max(x1, e.p[0]);
     z0 = Math.min(z0, e.p[1]); z1 = Math.max(z1, e.p[1]);
   }
-  const step = Math.max(5, Math.sqrt(((x1 - x0) * (z1 - z0)) / 400));
+  const step = Math.max(5, Math.sqrt(((x1 - x0) * (z1 - z0)) / 200));
   for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) if (inside(ring, x, z)) see(x, z);
   return { at, min, max };
+}
+
+/** Is a point outside every carriageway and in no other building of its tile? */
+function freeAt(world, bld, own, x, z) {
+  const hit = world.roads.nearestEdge(x, z, { maxDist: 20 });
+  if (hit && hit.dist < world.roads.edges.width[hit.edge] / 2 + 0.4) return false;
+  for (let i = 0; i < bld.count; i++) {
+    if (i === own) continue;
+    const r = bld.ringStart[i];
+    let within = false;
+    for (let v = bld.vertStart[r], w = bld.vertStart[r + 1] - 1; v < bld.vertStart[r + 1]; w = v++) {
+      const [az, bz] = [bld.xz[2 * v + 1], bld.xz[2 * w + 1]];
+      if ((az > z) !== (bz > z) && x < ((bld.xz[2 * w] - bld.xz[2 * v]) * (z - az)) / (bz - az) + bld.xz[2 * v]) within = !within;
+    }
+    if (within) return false;
+  }
+  return true;
 }
 
 /** The part of a site that every builder may use. */
@@ -81,6 +98,12 @@ function common(world, frame, rings, party) {
   const lights = [];
   return {
     frame, rings, party, base: frame.y, lights,
+    door: null,
+    /** The way in is in the middle of this edge: a point `out` metres before it, open to who walks up. */
+    enter(e, out = 1.6) {
+      const [x, z] = on(e, e.l / 2, out);
+      this.door = { x, z, turn: Math.atan2(e.nx, -e.nz) };
+    },
     ground: groundOf(world, frame, rings[0]),
     world: (x, z) => world.heightAt(x, z) - frame.y,
     landmark(id) {
@@ -128,7 +151,7 @@ export function siteOf(world, data, item) {
   const { classes } = world;
   const site = {
     ...common(world, frame, local, party), w: fit.w, d: fit.d, H: bld.eave[item.i] - bld.base[item.i],
-    floors: bld.floors[item.i], palette: classes.palette[bld.palette[item.i]].name,
+    free: (x, z) => freeAt(world, bld, item.i, ...toWorld(frame, x, z)), floors: bld.floors[item.i], palette: classes.palette[bld.palette[item.i]].name,
     seed: hash32(Math.round(rings[0][0][0] * 10), Math.round(rings[0][0][1] * 10)) % 251, tables: [],
   };
   if (venue) {
@@ -177,23 +200,18 @@ export function venueOf(world, id) {
   };
 }
 
-/** Box and entrance of one landmark record in the world. */
+/** Box and entrance of one landmark record in the world, after its model is built (the builder says where the door is; without one, the middle of the front). */
 export function recordBox(site) {
   const { frame, rings } = site;
+  if (!site.door) site.enter(edge(rings[0], frontEdge(rings[0])));
+  const { door } = site;
   const corners = rings[0].map(([x, z]) => toWorld(frame, x, z));
-  let foremost = 0;
-  let best = -Infinity;
-  for (let k = 0; k < rings[0].length; k++) {
-    const e = edge(rings[0], k);
-    const s = -e.nz * e.l - (e.nz > -0.6 ? 1e3 : 0);
-    if (s > best) { best = s; foremost = k; }
-  }
-  const e = edge(rings[0], foremost);
-  const [x, z] = toWorld(frame, ...on(e, e.l / 2, 1.5));
+  const [x, z] = toWorld(frame, door.x, door.z);
   return {
     bounds: boundsOf(corners, frame.y, frame.y + site.H),
-    entrance: { x, z, y: frame.y + site.ground.at(...on(e, e.l / 2, 1.5)), heading: wrap(frame.heading + Math.atan2(e.nx, -e.nz) + Math.PI) },
+    entrance: { x, z, y: frame.y + site.ground.at(door.x, door.z), heading: wrap(frame.heading + door.turn + Math.PI) },
     area: site.w * site.d,
+    gate: !!site.gate,
   };
 }
 

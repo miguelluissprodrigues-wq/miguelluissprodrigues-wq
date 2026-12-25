@@ -199,8 +199,8 @@ export function crimeOf({ gun, down, stay, officer, felled, foe, def }) {
 
 // ---- being hit -------------------------------------------------------------------------------
 
-/** 'full' | 'reduced' | 'off': what the player has chosen, and what a phone that is short of time still draws. */
-export function goreLevel(setting, shed = false) { return setting === 'off' ? 'off' : setting === 'reduced' || shed ? 'reduced' : 'full'; }
+/** 'full' | 'reduced' | 'off': what the player has chosen, and nothing else: a phone that is short of time draws less of each kind (`BLOOD.thin`), never a kind less. */
+export function goreLevel(setting) { return setting === 'off' || setting === 'reduced' ? setting : 'full'; }
 
 /** 0…1: how hard a hit of so many points is. */
 export const energyOf = (amount) => clamp(amount / 70, 0.08, 1);

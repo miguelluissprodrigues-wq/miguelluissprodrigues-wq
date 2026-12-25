@@ -10,7 +10,8 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { run } from './lib/browser.mjs';
 import { loadFromDisk } from '../lib/node-world.mjs';
-import { itemsOf, siteOf } from '../../src/world/landmarks/site.js';
+import { itemsOf, recordBox, siteOf } from '../../src/world/landmarks/site.js';
+import { Kit } from '../../src/world/landmarks/kit.js';
 import { inside, ringsOf, toWorld } from '../../src/world/landmarks/shape.js';
 
 const DATA = fileURLToPath(new URL('../../data/', import.meta.url));
@@ -31,16 +32,23 @@ const stops = new Map();
 for (const key of world.tileSet) {
   const data = await world.loadTile(...key.split('_').map(Number));
   for (const item of itemsOf(world, data)) {
-    const { site, pose } = siteOf(world, data, item);
+    const { build, site, pose } = siteOf(world, data, item);
     const s = item.kind === 'boat' ? { id: item.id, frame: { ...pose, heading: pose.heading - 2.2 }, w: 12, d: 4, H: 4, ground: 0 }
       : { id: item.id, frame: site.frame, w: site.w, d: site.d, H: site.H, ground: site.ground.max };
+    if (item.kind === 'landmark') {                  // the front with the way in, for the picture from near by
+      for (const _ of build(new Kit(site.frame, { detail: 0 }), site)) { /* for the door alone */ }
+      const { entrance: e, gate } = recordBox(site);
+      if (item.id !== 'farol_de_santa_marta') s.front = { ...s, w: 0, d: 0, frame: { ...site.frame, x: e.x, z: e.z, heading: e.heading + Math.PI - 0.35 } };
+      if (gate) s.weight = 100;                      // of several houses the one people come to
+    }
     const old = stops.get(item.id);
-    if (!old || s.w * s.d > old.w * old.d) stops.set(item.id, s);
+    s.weight = (s.weight || 1) * s.w * s.d;
+    if (!old || s.weight > old.weight) stops.set(item.id, s);
   }
 }
 const raso = world.places.landmarks.index.get('farol_do_cabo_raso');
 const cape = stops.get('forte_de_sao_bras');
-stops.set('farol_do_cabo_raso', { ...cape, id: 'farol_do_cabo_raso', H: 19, frame: { ...cape.frame, x: world.places.landmarks.xz[2 * raso], z: world.places.landmarks.xz[2 * raso + 1] } });
+stops.set('farol_do_cabo_raso', { ...cape, front: null, id: 'farol_do_cabo_raso', H: 19, frame: { ...cape.frame, x: world.places.landmarks.xz[2 * raso], z: world.places.landmarks.xz[2 * raso + 1] } });
 
 /** Footprints near a place, to stand between them and to see past them. */
 async function footprints(x, z, r) {
@@ -50,14 +58,18 @@ async function footprints(x, z, r) {
     const x0 = world.bounds.xMin + ix * world.tileSize;
     const z0 = world.bounds.zMin + iz * world.tileSize;
     if (x < x0 - r || x > x0 + world.tileSize + r || z < z0 - r || z > z0 + world.tileSize + r) continue;
-    const { bld } = await world.loadTile(ix, iz);
+    const { bld, trees } = await world.loadTile(ix, iz);
+    for (let i = 0; i < trees.count; i++) {          // a trunk or a bush in front of the lens
+      const [tx, tz] = [trees.xz[2 * i], trees.xz[2 * i + 1]];
+      out.push({ ring: [[tx - 1.6, tz - 1.6], [tx - 1.6, tz + 1.6], [tx + 1.6, tz + 1.6], [tx + 1.6, tz - 1.6]], top: 1e3, tree: true });
+    }
     for (let i = 0; i < bld.count; i++) out.push({ ring: ringsOf(bld, i).rings[0], top: bld.eave[i] + 2 });
   }
   return out;
 }
 
 /** Where to stand: the bearing nearest to the front and the distance nearest to the wish from which the thing can be seen. */
-async function stand(s, wish, eye) {
+async function stand(s, wish, eye, sea = false) {
   const { frame, w, d, H } = s;
   const near = await footprints(frame.x, frame.z, wish + 60);
   const goal = frame.y + Math.max(H * 0.75, 2);
@@ -71,15 +83,17 @@ async function stand(s, wish, eye) {
       const g = Math.max(world.heightAt(x, z), 0);
       if (world.heightAt(x, z) < -0.3 && s.id !== 'venue.nigel_boat' && wish < 100) continue;
       if (near.some((b) => inside(b.ring, x, z))) continue;
+      if (sea && world.heightAt(x, z) > -0.3) continue;                                // seen from a boat: nothing stands between
       const y = g + eye;
       let hidden = 0;
       const seen = reach - Math.min(w, d) / 2 - 1;
       for (let t = 1; t < seen; t += Math.max(1, seen / 80)) {
         const [px, pz] = [x + (frame.x - x) * (t / reach), z + (frame.z - z) * (t / reach)];
         const py = y + (goal - y) * (t / reach);
-        if (world.heightAt(px, pz) > py || near.some((b) => b.top > py && inside(b.ring, px, pz))) hidden++;
+        const wood = /forest|wood|pine/i.test(world.classes.surface[world.coverAt(px, pz)].name) ? 12 : 0;
+        if (world.heightAt(px, pz) + wood > py || near.some((b) => b.top > py && inside(b.ring, px, pz))) hidden++;
       }
-      const cost = hidden * 25 + Math.abs(a) * 0.6 + Math.abs(f - 1) * 20;
+      const cost = hidden * 25 + Math.abs(a) * (wish > 100 ? 0.05 : 0.6) + Math.abs(f - 1) * 20;
       if (!best || cost < best.cost) best = { cost, x, y, z };
     }
   }
@@ -91,8 +105,9 @@ const list = [];
 for (const s of wanted) {
   const size = Math.max(s.w, s.d);
   const lamp = LIGHTHOUSES.includes(s.id);
-  const near = { s, name: s.id.replace('venue.', 'v-') + '-near', ...(await stand(s, Math.min(Math.max(size * 0.45, s.H * 1.15, 9), 60), 1.7)), look: Math.max(s.H * 0.5, 1.6) };
-  const far = { s, name: s.id.replace('venue.', 'v-') + '-far', ...(await stand(s, 300, 8)), look: s.H * 0.4, fov: 30 };
+  const from = s.front ? await stand(s.front, Math.min(Math.max(size * 0.35, s.H * 1.4, 12), 45), 1.7) : await stand(s, Math.min(Math.max(size * 0.45, s.H * 1.15, 9), 60), 1.7);
+  const near = { s: s.front || s, name: s.id.replace('venue.', 'v-') + '-near', ...from, look: Math.max(s.H * 0.5, 1.6) };
+  const far = { s, name: s.id.replace('venue.', 'v-') + '-far', ...((lamp && await stand(s, 300, 8, true)) || await stand(s, 300, 8)), look: s.H * 0.4, fov: 30 };
   if (sets.includes('near')) list.push({ ...near, time: 16.5 });
   if (sets.includes('far')) list.push({ ...far, time: 16.5 });
   if (sets.includes('night') && (lamp || only.length)) {
@@ -103,23 +118,25 @@ for (const s of wanted) {
 
 const first = list[0].s.frame;
 await run({
-  task: 'landmarks.tour', sys: 'physics,environment,post,terrain,ocean,buildings,flora,landmarks', at: `${first.x},${first.z}`, world: 'data', quality,
+  task: 'landmarks.tour', sys: 'physics,environment,post,terrain,ocean,buildings,flora,streets,landmarks', at: `${first.x},${first.z}`, world: 'data', quality,
   viewport: { width, height }, time: 16.5,
 }, async ({ game, shot }) => {
   let time = 16.5;
+  await game.cmd('landmarks.count', true);           // what was built behind the loading screen is not play
   for (const v of list) {
     if (v.time !== time) await game.setTime(time = v.time);
     const [tx, tz] = toWorld(v.s.frame, 0, 0);
     const ty = v.s.frame.y + Math.max(v.look, 0);
     await game.view({ x: v.x, y: v.y, z: v.z, yaw: Math.atan2(tx - v.x, -(tz - v.z)), pitch: Math.atan2(ty - v.y, Math.hypot(tx - v.x, tz - v.z)) });
     await game.settle();
-    if (v.fov) await game.eval((f) => { window.__game.ctx.camera.fov = f; }, v.fov);
     await game.step(1);
+    const lens = (f) => game.eval((fov) => { const { camera } = window.__game.ctx; camera.fov = fov; camera.updateProjectionMatrix(); }, f);
+    if (v.fov) await lens(v.fov);
     await game.render();
     await shot(v.name);
-    if (v.fov) await game.eval(() => { window.__game.ctx.camera.fov = 60; });
+    if (v.fov) await lens(60);
     assert.deepEqual(await game.cmd('landmarks.check'), [], v.name);
-    if (!v.s.id.startsWith('venue.')) {
+    if (!v.s.id.startsWith('venue.') && !v.s.id.endsWith('.light')) {
       const at = await game.cmd('landmarks.get', v.s.id);
       assert.ok(at && (at.exact || v.s.id === 'farol_do_cabo_raso'), v.name + ' is known');
     }

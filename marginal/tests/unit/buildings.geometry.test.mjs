@@ -104,7 +104,7 @@ function triangles(w) {
   const out = [];
   const look = w.columns.aLook;
   for (let t = 0; t < w.indices.length; t += 3) {
-    const v = w.indices.slice(t, t + 3);
+    const v = [...w.indices.view().subarray(t, t + 3)];
     const p = v.map((i) => [0, 1, 2].map((k) => w.data[0][3 * i + k]));
     assert.ok(p.flat().every(Number.isFinite), 'finite coordinates');
     const a = p[1].map((c, k) => c - p[0][k]);

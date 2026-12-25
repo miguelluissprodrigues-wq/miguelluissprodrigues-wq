@@ -27,6 +27,7 @@ const P = { x: 0, y: 0, z: 0 }; const V = { x: 0, y: 0, z: 0 };
 const L = { x: 0, y: 0, z: 0 }; const W = { x: 0, y: 0, z: 0 };
 const qv = new Quaternion(); const qa = new Quaternion(); const qi = new Quaternion();
 const Y = { x: 0, y: 1, z: 0 }; const X = { x: 1, y: 0, z: 0 };
+const H = 1 / 60;                           // s of a tick
 const HIP = 0.93;                           // m, of somebody who stands
 const AIR = 0.36;                           // m between the vehicle and the middle of him on his way round it
 const TALL = 1.45;                          // m: up to here he is as wide as he is
@@ -125,7 +126,6 @@ export class Cabin {
     this.tight = false;                       // is he in there?
     this.close = false;                       // a step from the door: the vehicle no longer pushes him away
     this.tried = new WeakMap(); this.looks = 0;
-    this.from = { x: 0, y: 0, z: 0, heading: 0 };
   }
 
   get busy() { return this.phase !== null && this.phase !== 'seated'; }
@@ -419,11 +419,7 @@ export class Cabin {
     return c;
   }
 
-  _begin() {
-    const { walker: w } = this;
-    this.from.x = w.x; this.from.y = w.y; this.from.z = w.z; this.from.heading = w.heading;
-    this._go('align');
-  }
+  _begin() { this._go('align'); }
 
   _align() {
     if (this.t < CABIN.align) return this._stand();
@@ -471,8 +467,8 @@ export class Cabin {
     this.heading = Number.isFinite(h) ? h : this.walker.heading;
     this.shift = { x: 0, y: 0, z: 0, heading: 0 };
     if (this.walker.body) {                                                      // from where he really stands, not from where he should
-      const { from } = this;
-      toLocal(P, qv, from.x, from.y, from.z, L);
+      const from = this.walker.body.translation(V);
+      toLocal(P, qv, from.x, from.y - 0.02, from.z, L);
       this.shift.x = L.x - local.x; this.shift.y = L.y - local.y; this.shift.z = L.z - local.z; this.shift.heading = angleTo(this.heading, this.walker.heading);
     }
     this.walker.remove(); this.tight = false;
@@ -493,7 +489,7 @@ export class Cabin {
     if (bike) this._drive(who, vehicle, this.time * 0.9);                        // the legs go from standing to riding while the hip goes over
     else {
       who.play('enterCar', {
-        side: door.side > 0 ? 'R' : 'L', fade: 0.12, speed: CLIP_IN / this.time, seat: { x: seat.x - local.x, y: seat.y - local.y, z: seat.z - local.z },
+        side: door.side > 0 ? 'R' : 'L', fade: 0.12, speed: CLIP_IN / this.time, seat: { x: seat.x - local.x, y: seat.y - local.y, z: seat.z - local.z }, ...(door.seat ? null : this._cockpit(vehicle)),
       });
     }
   }
@@ -509,12 +505,16 @@ export class Cabin {
     this.on('seated');
   }
 
-  _drive(who, vehicle, fade) {
+  /** Floor and wheel of a vehicle as his hip has them on the seat: `{ floor, wheel }` for the clips. */
+  _cockpit(vehicle) {
     const pit = this.cockpitOf(vehicle.type);
     const { hip, floor, wheel } = pit || { hip: vehicle.seats[0], floor: vehicle.seats[0].y - 0.33, wheel: null };
     this.hip = hip;
-    const reach = wheel && { x: wheel.x - hip.x, y: wheel.y - hip.y, z: wheel.z - hip.z, radius: wheel.radius, tilt: wheel.tilt };
-    let depth = hip.y - floor;
+    return { floor: hip.y - floor, ...(wheel ? { wheel: { x: wheel.x - hip.x, y: wheel.y - hip.y, z: wheel.z - hip.z, radius: wheel.radius, tilt: wheel.tilt } } : null) };
+  }
+
+  _drive(who, vehicle, fade) {
+    const pit = this._cockpit(vehicle); const { hip } = this; const reach = pit.wheel; let depth = pit.floor;
     if (vehicle.spec.wheels === 2) {
       // The clip leans back as in a car; `show` leans him forward about the hip. Grips and foot rests as he sees them from there.
       const { lean, y, z, foot, back } = RIDE;
@@ -593,7 +593,7 @@ export class Cabin {
     if (!who) return;
     const { local } = this; const seat = vehicle.seats[door.seat];
     if (bike) who.stop({ fade: this.time * 0.8 });
-    else who.play('exitCar', { side: door.side > 0 ? 'R' : 'L', fade: 0.1, speed: CLIP_OUT / this.time, seat: { x: seat.x - local.x, y: seat.y - local.y, z: seat.z - local.z } });
+    else who.play('exitCar', { side: door.side > 0 ? 'R' : 'L', fade: 0.1, speed: CLIP_OUT / this.time, seat: { x: seat.x - local.x, y: seat.y - local.y, z: seat.z - local.z }, ...(door.seat ? null : this._cockpit(vehicle)) });
   }
 
   /** On his feet beside it. */
@@ -646,16 +646,16 @@ export class Cabin {
 
   // ---- picture ----------------------------------------------------------------------------
 
-  /** Once a frame, after the characters have been animated: where he is in the vehicle. */
-  show() {
+  /** Once a frame, after the characters have been animated: where he is in the vehicle. `alpha`: the share between the last two ticks that is drawn, as `ctx.time.alpha`. */
+  show(alpha = 1) {
     const who = this.who();
     if (!who || !this.vehicle?.object3D || !who.object3D.parent || !this.inside && this.phase !== 'pull') return;
     const { position: p, quaternion: q } = who.object3D;
-    const { local, vehicle } = this;
+    const { local, vehicle } = this; const t = Math.max(0, this.t - (1 - alpha) * H);
     if (this.phase === 'seated') { p.set(this.hip.x, this.hip.y, this.hip.z); if (vehicle.spec.wheels === 2) q.setFromAxisAngle(X, -RIDE.lean); else q.identity(); return; }
     if (this.phase === 'slide' || this.phase === 'move') {
       const a = vehicle.seats[this.door.seat]; const b = this.hip || vehicle.seats[0];
-      let k = smooth(0, CABIN.slide, this.t);
+      let k = smooth(0, CABIN.slide, t);
       if (this.phase === 'move') k = 1 - k;
       if (this.phase === 'slide' && !this.sliding) { this.sliding = true; this._drive(who, vehicle, 0); }
       p.set(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k); q.identity();
@@ -663,10 +663,10 @@ export class Cabin {
     }
     this.sliding = false;
     const bike = vehicle.spec.wheels === 2;
-    const k = this.phase === 'pull' ? 0 : clamp(this.t / (this.time || 1), 0, 1);
+    const k = this.phase === 'pull' ? 0 : clamp(t / (this.time || 1), 0, 1);
     const inwards = this.phase === 'leave' ? 1 - k : k;
     // The rest of the way to the door's place goes in the first tenths.
-    const s = this.phase === 'leave' ? 0 : 1 - smooth(0, 0.22, this.phase === 'pull' ? this.t : this.t + 0.02);
+    const s = this.phase === 'leave' ? 0 : 1 - smooth(0, 0.22, t);
     p.set(local.x + this.shift.x * s, local.y + this.shift.y * s, local.z + this.shift.z * s);
     q.copy(this.tilt);
     if (s > 0) q.multiply(qa.setFromAxisAngle(Y, -this.shift.heading * s));

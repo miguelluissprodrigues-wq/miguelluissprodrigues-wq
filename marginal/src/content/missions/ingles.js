@@ -1,7 +1,9 @@
 /** 3. O Inglês. A car that is not Nigel's, a gentleman who is not to be stared at, and two cars that are not friendly. */
-const BOAT = { shore: 'venue.nigel_boat', ahead: -5 };
-const HERE = { shore: 'venue.nigel_boat', ahead: -8 };
-const CAR = { kerb: 'venue.nigel_boat', reach: 70 };
+/** On the quay at the head of a pontoon, the marina behind him. His own boat's pontoon cannot be left on foot (docs/systems/missions.md, "Known limits"). */
+const BOAT = { anchor: 'venue.nigel_boat', right: 90.5, ahead: 36.8, face: Math.PI / 2 };
+const HERE = { anchor: 'venue.nigel_boat', right: 93.4, ahead: 37, face: -Math.PI / 2 };
+const CAR = { kerb: 'venue.nigel_boat', right: 98, ahead: 47 };
+const DOOR = { anchor: 'venue.nigel_boat', right: 95, ahead: 42 };
 const VIEW = { lane: 'meet.monte_view' };
 
 export default {
@@ -15,7 +17,7 @@ export default {
   steps: [
     { id: 'pontoon', do: 'talk', with: 'nigel', caption: 'missions.ingles.when', checkpoint: { at: HERE, time: 16, weather: 'clear', vehicles: { classic: CAR } }, actors: { nigel: { at: BOAT } },
       lines: ['nigel.mare', 'tico.aunt', 'nigel.trade', 'tico.whose', 'nigel.friend', 'nigel.scratch'] },
-    { id: 'car', do: 'enter', vehicle: 'classic', say: ['nigel.left'] },
+    { id: 'car', do: 'enter', vehicle: 'classic', actors: { nigel: { at: DOOR, walk: true } }, say: ['nigel.left'] },
     { id: 'drive', do: 'go', vehicle: 'classic', to: VIEW, r: 26, checkpoint: { in: 'classic', vehicles: { classic: CAR } }, actors: { nigel: { in: 'classic', seat: 1 } },
       begin: { paint: { do: 'care', vehicle: 'classic', kind: 'paint', label: 'missions.meter.paint', fail: 'missions.fail.paint', hurts: 'nigel.wince' } },
       say: ['nigel.breeze', 'tico.gears', 'nigel.grandfather', 'tico.spies', 'nigel.ledger', 'tico.gold', 'nigel.gold', 'nigel.father', 'tico.father', 'nigel.turn'] },

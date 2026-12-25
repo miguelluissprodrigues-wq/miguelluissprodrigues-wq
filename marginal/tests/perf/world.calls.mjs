@@ -30,9 +30,14 @@ try {
       const calls = {};
       const direct = renderer.renderBufferDirect;
       let on = true;
+      const names = {};                                // what is sent while an object is drawn: `tex name`, `buf name`
+      let now_ = null;
+      const note = (what) => { const k = what + ' ' + (now_ ? now_.name || now_.parent?.name || now_.type : 'between draws'); names[k] = (names[k] || 0) + 1; };
       renderer.renderBufferDirect = function direct_(camera, scene, geometry, material, object, group) {
         const t = now();
+        now_ = object;
         direct.call(this, camera, scene, geometry, material, object, group);
+        now_ = null;
         if (!on) return;
         const pass = material.isMeshDepthMaterial || material.userData.shadow || camera.isShadowCamera || /shadow/i.test(renderer.getRenderTarget()?.texture?.name || '') ? 'shadow' : object.type === 'Mesh' && camera.isOrthographicCamera ? 'post' : 'main';
         const o = calls[pass + ' ' + (object.name || object.parent?.name || material.name || '?')] ||= [0, 0];
@@ -48,9 +53,9 @@ try {
       const P = WebGL2RenderingContext.prototype;
       const up = {};
       const real = P.bufferSubData;
-      P.bufferSubData = function sub(...a) { up.n = (up.n || 0) + 1; up.bytes = (up.bytes || 0) + (a[4] ? a[4] * a[2].BYTES_PER_ELEMENT : a[2]?.byteLength || 0); return real.apply(this, a); };
+      P.bufferSubData = function sub(...a) { note('buf'); up.n = (up.n || 0) + 1; up.bytes = (up.bytes || 0) + (a[4] ? a[4] * a[2].BYTES_PER_ELEMENT : a[2]?.byteLength || 0); return real.apply(this, a); };
       const tex = P.texSubImage2D;
-      P.texSubImage2D = function sub2(...a) { up.tex = (up.tex || 0) + 1; return tex.apply(this, a); };
+      P.texSubImage2D = function sub2(...a) { note('tex'); up.tex = (up.tex || 0) + 1; return tex.apply(this, a); };
       const N = 30;
       /** Times every buffer in the scene has been written so far, by object. */
       const versions = () => {
@@ -61,7 +66,23 @@ try {
         });
         return out;
       };
+      /** Objects of each system that three walks for their matrices in a frame, and those whose own matrix it works out: of all in the scene. */
+      const walked = () => {
+        let proto = Object.getPrototypeOf(ctx.scene);
+        while (!Object.hasOwn(proto, 'updateMatrixWorld') || Object.getPrototypeOf(proto).updateMatrixWorld) proto = Object.getPrototypeOf(proto);
+        const { updateMatrixWorld, updateMatrix } = proto;
+        const list = {};
+        const systemOf = (o) => { let p = o; while (p.parent && p.parent !== ctx.scene) p = p.parent; return p.name || p.type; };
+        const of = (o) => list[systemOf(o)] ||= [0, 0, 0];
+        proto.updateMatrixWorld = function walk(...a) { of(this)[1]++; return updateMatrixWorld.apply(this, a); };
+        proto.updateMatrix = function own(...a) { if (this.parent) of(this)[2]++; return updateMatrix.apply(this, a); };
+        g.step(1); g.render();
+        proto.updateMatrixWorld = updateMatrixWorld; proto.updateMatrix = updateMatrix;
+        ctx.scene.traverse((o) => { of(o)[0]++; });
+        return list;
+      };
       const out = {};
+      const objects = walked();
       for (const mode of ['still', 'turning']) {
         for (const k in hooks) hooks[k] = 0;
         for (const k in calls) delete calls[k];
@@ -71,21 +92,25 @@ try {
         on = true;
         for (const k in hooks) hooks[k] = 0;
         for (const k in up) up[k] = 0;
+        for (const k in names) delete names[k];
         const before = versions();
         const t0 = now();
         for (let i = 0; i < N; i++) { if (mode === 'turning') g.cmd['player.look']?.(-0.6 + 0.02 * i); g.step(1); g.render(); }
         const all = (now() - t0) / N;
         const after = versions();
         const sent = Object.entries(after).map(([k, v]) => [k, (v - (before[k] || 0)) / N]).filter(([, v]) => v > 0.05).sort((a, b) => b[1] - a[1]);
-        out[mode] = { ms: all, sent, hooks: Object.fromEntries(Object.entries(hooks).map(([k, v]) => [k, v / N])), up: { ...up }, calls: Object.fromEntries(Object.entries(calls).map(([k, [n, ms]]) => [k, [n / N, ms / N]])) };
+        out[mode] = { ms: all, sent, hooks: Object.fromEntries(Object.entries(hooks).map(([k, v]) => [k, v / N])), up: { ...up }, names: { ...names }, calls: Object.fromEntries(Object.entries(calls).map(([k, [n, ms]]) => [k, [n / N, ms / N]])) };
       }
       on = false;
       renderer.renderBufferDirect = direct;
       P.bufferSubData = real; P.texSubImage2D = tex;
       for (const id in ctx.systems) if (ctx.systems[id].__own) { ctx.systems[id].preRender = ctx.systems[id].__own; delete ctx.systems[id].__own; }
       sp.draw = true;
-      return { out, N };
+      return { out, N, objects };
     });
+    const all = Object.values(r.objects).reduce((a, b) => a.map((v, i) => v + b[i]), [0, 0, 0]);
+    console.log(`\n${name}, ${tier}: ${all[0]} objects in the scene, ${all[1]} walked for their matrices, ${all[2]} matrices worked out a frame`);
+    console.log('  ' + Object.entries(r.objects).sort((a, b) => b[1][1] - a[1][1]).map(([k, v]) => `${k} ${v.join('/')}`).join(', '));
     for (const [mode, o] of Object.entries(r.out)) {
       const sum = { main: [0, 0], shadow: [0, 0], post: [0, 0] };
       const by = {};
@@ -98,6 +123,7 @@ try {
       console.log('  preRender ' + Object.entries(o.hooks).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', '));
       console.log('  ' + Object.entries(by).sort((a, b) => b[1][0] - a[1][0]).map(([k, [n, ms]]) => `${k} ${n.toFixed(1)} (${ms.toFixed(2)})`).join(', '));
       console.log('  buffers sent a frame: ' + o.sent.slice(0, 40).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', '));
+      console.log('  sent while drawing: ' + Object.entries(o.names).sort((a, b) => b[1] - a[1]).slice(0, 30).map(([k, v]) => `${k} ${(v / r.N).toFixed(1)}`).join(', '));
       if (process.argv.includes('--list') && mode === 'still') console.log(Object.entries(o.calls).sort().map(([k, [n, ms]]) => `    ${k} ${n.toFixed(2)} ${ms.toFixed(3)}`).join('\n'));
     }
   }

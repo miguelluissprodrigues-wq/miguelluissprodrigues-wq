@@ -11,7 +11,7 @@
  * Tier knobs: `KNOBS` below, plus core's ring radii, `shadowDistance` and `pointLights`.
  */
 import { Group } from 'three';
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { Batch } from '../buildings/batch.js';
 import { onlyShadow, stay } from '../buildings/culling.js';
 import { quadRect, rectDistance } from '../stream.js';
@@ -209,7 +209,7 @@ export default function create(ctx) {
     for (const [name, w] of Object.entries(out)) {
       if (!w || w.n <= least) continue;
       yield;
-      const piece = yield* w.takeSteps();
+      const piece = yield* w.takeSteps(true);
       yield;
       const id = yield* batches[name].addSteps(piece);
       if (id !== null) into[name].push(id);

@@ -127,12 +127,21 @@ export default function create(ctx) {
     east.parts = { box, needle: styler(needle, 'transform'), zone, street, none: toggler(street.p, 'none'), clock: texter(hour), money: texter(sum), long: toggler(row, 'long'), sum };
   }
 
+  /** A long name of a district: two lines upright; on its side, where there is no room below, the letters stand closer. */
+  function fit({ p, span }) {
+    span.classList.remove('tight'); span.style.transform = '';
+    if (mode === 'tall' || span.scrollWidth <= span.clientWidth + 1) return;
+    span.classList.add('tight');
+    const pad = parseFloat(getComputedStyle(p).paddingLeft) || 0;
+    span.style.transform = `scaleX(${Math.max(0.68, Math.min(1, (p.clientWidth - 2 * pad) / span.scrollWidth)).toFixed(3)})`;
+  }
+
   /** A plate cross-fades to its new words. */
   function write(plate, text) {
     if (plate.text === text) return;
     const first = !plate.text;
     plate.text = text;
-    if (first || !text) { if (text) plate.span.textContent = text; return; }
+    if (first || !text) { if (text) { plate.span.textContent = text; if (plate === east.parts.zone) fit(plate); } return; }
     plate.p.classList.add('swap');
     plate.timer = 0.2;
   }
@@ -178,6 +187,7 @@ export default function create(ctx) {
     notes.room = a.notes;
     talk.relabel();                                 // another width: other pages
     map.resize(a.em * a.chart);
+    if (east.parts.zone.text) fit(east.parts.zone);
   }
 
   // --- markers -----------------------------------------------------------------------------
@@ -294,7 +304,7 @@ export default function create(ctx) {
       if (paper.asking && !off && !unseen) paper.drive((action) => input.pressed(action));
       writers.off(off);
       unseen = off;
-      if (!inPlay) return;
+      if (!inPlay) { if (game.phase === 'title') primed(rdt); return; }
       if (using !== input.prompted('interact')) { using = !using; dirty = true; }
       if (armed !== Boolean(app?.classList.contains('armed-ride'))) { armed = !armed; dirty = true; }       // the buttons of `combat`
       if (dirty) lay();
@@ -367,6 +377,16 @@ export default function create(ctx) {
     if (p?.position) { names.zone ??= ctx.world.zoneAt(p.position.x, p.position.z); names.street ??= ctx.world.streetAt(p.position.x, p.position.z); }
   }
 
+  let priming = false;
+  /** Behind the title: the tile map is painted before anybody looks at it, not in the first seconds of play. */
+  function primed(rdt) {
+    if (map.sheet) return;
+    if (dirty) lay();
+    if (!priming) { priming = true; painter.load().then(() => map.touch(), () => {}); }
+    const s = ctx.game.subject();
+    map.frame(rdt, { x: s.x, z: s.z, heading: s.heading || 0, up: 0, driving: false, speed: 0, markers: drawn, units: fed.police, zone: null, stamp });
+  }
+
   /** Bearing of the camera. */
   function lookingAt() {
     const { elements: e } = ctx.camera.matrixWorld;
@@ -386,7 +406,7 @@ export default function create(ctx) {
   let lookIn = 0;
   function plates(dt) {
     for (const plate of [east.parts.zone, east.parts.street]) {
-      if (plate.timer > 0 && (plate.timer -= dt) <= 0) { plate.span.textContent = plate.text; plate.p.classList.remove('swap'); }
+      if (plate.timer > 0 && (plate.timer -= dt) <= 0) { plate.span.textContent = plate.text; plate.p.classList.remove('swap'); if (plate === east.parts.zone) fit(plate); }
     }
     if (!playerOf() && (lookIn -= dt) <= 0) {       // without `player` nobody tells
       lookIn = 0.5;
@@ -459,6 +479,7 @@ export default function create(ctx) {
     events.on('player:zone', ({ name }) => { names.zone = name; });
     events.on('player:street', ({ name }) => { names.street = name; });
     events.on('game:teleport', () => { map.jump(); talk.hush(); });
+    events.on('core:play', () => notes.clear());          // from the title: what waited there is of another game
     events.on('heat:change', ({ level }) => system.setHeat({ level, ...(level === 0 ? { seen: true, progress: 1 } : {}) }));
     events.on('ui:notify', (n) => notes.add(n));
     events.on('radio:station', ({ name }) => { station.set({ station: name }); station.open(3); });

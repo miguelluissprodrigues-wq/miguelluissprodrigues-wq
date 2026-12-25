@@ -42,6 +42,7 @@ export const KEYS = {
     'steer+': ['KeyD', 'ArrowRight'], 'steer-': ['KeyA', 'ArrowLeft'],
     handbrake: ['Space'], enterExit: ['KeyF'], interact: ['KeyE'], horn: ['KeyH'], headlights: ['KeyL'],
     lookBack: ['KeyC'], radioNext: ['KeyR'], radioPrev: ['KeyQ'],
+    attack: ['Mouse0'], aim: ['Mouse2'], weaponNext: ['KeyX'],
   },
   menu: MENU, map: MENU, phone: MENU, dialog: MENU,
   photo: {
@@ -66,6 +67,7 @@ export const PAD = {
   vehicle: {
     ...PAD_BOTH, handbrake: ['Pad0'], interact: ['Pad2'], enterExit: ['Pad3'], radioPrev: ['Pad4'],
     radioNext: ['Pad5'], horn: ['Pad10'], lookBack: ['Pad11'], headlights: ['Pad14'],
+    attack: ['Pad1'], weaponNext: ['Pad15'],                 // no button is left for `aim` there: `attack` raises the weapon too
     'throttle+': ['Pad7'], 'brake+': ['Pad6'],
   },
   menu: PAD_MENU, map: PAD_MENU, phone: PAD_MENU, dialog: PAD_MENU,

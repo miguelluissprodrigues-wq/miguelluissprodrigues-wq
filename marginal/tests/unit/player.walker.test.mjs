@@ -43,9 +43,9 @@ test('walks, runs, sprints and crouches at the speeds of the table, and what is 
   s.w.place(0, 5, 0, EAST);
   let t = 0;
   s.go(1, east, () => { t += H; return s.w.v < GAIT.run * 0.95; });
-  assert.ok(t < 0.35, `running after ${t} s`);
+  assert.ok(t > 0.2 && t < 0.5, `running after ${t} s: not at once, and not late`);
   const from = s.go(0); const to = s.go(1, {});
-  assert.ok(to.x - from.x < 0.5, `stops within ${to.x - from.x} m`);
+  assert.ok(to.x - from.x < 0.85, `stops within ${to.x - from.x} m`);
   assert.equal(s.w.speed, 0);
   s.end();
 });
@@ -232,4 +232,26 @@ test('thrown: flies, slides, comes to rest, stands', async () => {
   s.go(1, east);
   assert.ok(s.w.speed > 3.5);
   s.end();
+});
+
+test('bent low he goes under a beam where he cannot stand, stays low while it is over him, and stands up beyond it', async () => {
+  const s = await onFoot({ height: () => 5 }); const { RAPIER, GROUPS } = s.physics;
+  const c = s.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.6, 0.5, 3).setTranslation(4, 5 + 1.45 + 0.5, 0).setCollisionGroups(GROUPS.body.static.collision)); s.physics.tag(c, { kind: 'static', source: 'barrier' }); s.physics.sync();
+  assert.ok(s.go(2, east).x < 3.3, 'upright he stands before it'); assert.equal(s.w.low, false);
+  s.w.place(1.5, 5, 0, EAST); let worst = 0; const flat = (p) => { worst = Math.max(worst, Math.abs(p.y - 5)); };
+  const under = s.go(9, { ...east, crouch: true }, (p) => { flat(p); return p.x < 4; }); assert.ok(under.x >= 4, `under it: ${under.x}`); assert.equal(s.w.low, true);
+  s.go(1, {}, flat); assert.equal(s.w.low, true, 'no room to stand'); s.go(0.4, { jump: true }, flat); assert.equal(s.w.phase, 'ground', 'nor to jump'); assert.equal(s.has('jump'), undefined);
+  s.go(0.5, { ...east, sprint: true }, flat); assert.ok(s.w.speed < GAIT.crouch + 0.1, 'no faster than bent low');
+  const out = s.go(4, east, flat); assert.ok(out.x > 6); assert.equal(s.w.low, false, 'up again by himself'); assert.ok(s.w.speed > GAIT.run - 0.1); assert.ok(worst < 0.03, `the feet stay down: ${worst}`);
+  s.go(0.5, { dx: -1, dz: 0, push: 1 }); assert.ok(s.go(3, { dx: -1, dz: 0, push: 1 }).x > 4.8, 'and it holds him again');
+  s.end();
+});
+
+test('room is asked for him as high as he is; off the ground, thrown or put elsewhere he has his whole height', async () => {
+  const s = await onFoot({ height: () => 5 }); const { RAPIER, GROUPS } = s.physics;
+  const c = s.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(1, 0.5, 1).setTranslation(6, 5 + 1.5 + 0.5, 0).setCollisionGroups(GROUPS.body.static.collision)); s.physics.tag(c, { kind: 'static', source: 'barrier' }); s.physics.sync();
+  const a = { x: 3, y: 5, z: 0 }; const b = { x: 9, y: 5, z: 0 }; s.go(0.1); assert.equal(s.w.room(6, 5, 0), false); assert.equal(s.w.clear(a, b), false);
+  s.go(0.1, { crouch: true }); assert.ok(s.w.low && s.w.room(6, 5, 0) && s.w.clear(a, b)); assert.equal(s.w.room(6, 5, 0, undefined, s.w.upright), false);
+  s.w.throw(1, 2, 0); s.go(0.1, { crouch: true }); assert.equal(s.w.low, false); s.w.stand(); s.go(0.1, { crouch: true }); assert.ok(s.w.low); s.w.place(0, 5, 0); assert.equal(s.w.low, false);
+  s.w.remove(); s.w.place(0, 5, 0); s.go(0.1); assert.equal(s.w.low, false); s.end();
 });

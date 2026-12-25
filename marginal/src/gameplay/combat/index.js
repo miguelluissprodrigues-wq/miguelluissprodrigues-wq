@@ -3,7 +3,7 @@
  *
  * Public: `give`, `disarm`, `select`, `armed`, `owned`, `reload`, `fire`, `strike`, `damage`, `flatten`, `ignite`, `drop`, `enemies`, `gunner`, `targets`, `pickups`, `stats`.
  * Emits `combat:shot { x, y, z, loudness, by, weapon }`, `combat:hit { target, amount, by, kind, zone, limb, weapon, point, normal, dir, energy, x, y, z }`, `combat:down { target, by, kind, stay, limb, x, y, z }`, `crime`, `ui:notify`.
- * Consumes `game:ready`, `game:teleport`, `player:attack`, `player:hurt`, `player:down`, `heat:change`, `vehicle:despawn`, `input:key`.
+ * Consumes `game:ready`, `game:teleport`, `player:attack`, `player:hurt`, `player:down`, `heat:change`, `vehicle:despawn`.
  * Needs `physics player`; null-checked: `vehicles characters traffic peds police heat ui audio environment fx`. Tier knobs: `TIERS` in fx.js.
  */
 import { Group, Mesh, Quaternion, Vector3 } from 'three';
@@ -11,11 +11,12 @@ import { AIM, CAR, ENEMY, HARM, PEOPLE, PICKUP, SLOTS, WEAPONS, WOUND, ZONES } f
 import { HEAT } from '../../content/police.js';
 import { bodyOf, isLeg, isRight, limbAt, limbOf } from './anatomy.js';
 import { BLOOD_TIERS, Blood } from './blood.js';
-import { Cars, toLocal, toWorld } from './cars.js';
+import { Cars, toLocal, toWorld, windowOf } from './cars.js';
 import { Effects } from './fx.js';
 import { Fighter } from './fighter.js';
 import { Hero } from './hero.js';
 import { CombatHud } from './hud.js';
+import { due } from './lesson.js';
 import { CARRIED, GRIP } from '../../characters/hold.js';
 import { handGone } from '../../characters/injury.js';
 import { anatomy, gripOf, roundGeometry, weaponGeometry } from './models.js';
@@ -82,7 +83,7 @@ export default function create(ctx) {
   function choose(actor, id) {
     const h = holder(actor); if (id !== null && !h.arms.has(id)) return false;
     const changed = h.now !== id; if (changed && h.arms.has(h.now)) h.arms.get(h.now).loading = 0;
-    h.now = id;
+    h.now = id; if (id && WEAPONS[id].kind === 'gun') h.last = id;
     if (changed && id) { const a = h.arms.get(id); a.cool = Math.max(a.cool, AIM.draw); }
     dress(actor, h);
     if (isPlayer(actor)) { player().setArmed(id ? h.arms.get(id) : null); tell(changed); if (changed) sound('cloth', player().position); }
@@ -488,15 +489,15 @@ export default function create(ctx) {
     h.up = clamp((h.up ?? 0) + (up ? dt : -dt) * 6.5, 0, 1);
     if (!gun || !h.who.aimAt) return;
     loading(h, arm.id, loads && (!ride || h.up < 0.1) ? clamp(1 - arm.loading / arm.def.reload, 0, 1) : -1);
-    let d = h.dir; let pane = 0; let side = 'R';
+    let d = h.dir; let pane = 0; let opening = null; let side = 'R';
     if (ride) {
-      d = hero.way; const f = ride.forward; const x = -d.x * f.z + d.z * f.x; const seat = ride.seats[0]; const left = sideOf(seat, x + (h.hand === 'handL' ? -0.1 : 0.1)) < 0; side = left && !loads ? 'L' : 'R';
+      d = hero.way; ride.body.rotation(rot); const x = d.x * (1 - 2 * (rot.y * rot.y + rot.z * rot.z)) + d.z * 2 * (rot.x * rot.z - rot.w * rot.y); const seat = ride.seats[0]; const left = sideOf(seat, x + (h.hand === 'handL' ? -0.1 : 0.1)) < 0; side = left && !loads ? 'L' : 'R';
       if (loads && h.up > 0) side = h.hand === 'handL' ? 'L' : 'R';                  // first back in, then it changes hands
       const hand = 'hand' + side; if (h.hand !== hand) { h.hand = hand; h.who.attach(h.group, hand); }
-      if (ride.spec.wheels > 3 && seat.x * (left ? -1 : 1) > 0) pane = ride.spec.dims.width * 0.46 - Math.abs(seat.x);
+      if (ride.spec.wheels > 3) { pane = ride.spec.dims.width * 0.46 + (left ? seat.x : -seat.x); opening = windowOf(ride.type, ride.spec.dims, seat); }     // the far one is out of reach: he leans over to it
     } else if (mine && hero.point) { const o = eyes(p, 0, spot0); d = line; d.x = hero.point.x - o.x; d.y = hero.point.y - o.y; d.z = hero.point.z - o.z; if (Math.hypot(d.x, d.y, d.z) < 1) d = p.aim(sight).dir; } else if (!mine && actor.sees && actor.last) { const o = eyes(actor, 0, spot0); d = line; d.x = actor.last.x - o.x; d.y = target().y + 1.1 - o.y; d.z = actor.last.z - o.z; }
     if (!d) { d = line; d.x = Math.sin(actor.heading ?? 0); d.y = 0; d.z = -Math.cos(actor.heading ?? 0); }
-    h.who.aimAt(h.up, d.x, d.y, d.z, h.back * Math.min(1, arm.def.kick[0] / 2.2), side, pane);
+    h.who.aimAt(h.up, d.x, d.y, d.z, h.back * Math.min(1, arm.def.kick[0] / 2.2), side, pane, opening?.sill, opening?.front, opening?.rear);
   }
   const line = { x: 0, y: 0, z: 0 };
 
@@ -543,6 +544,8 @@ export default function create(ctx) {
       if (!isPlayer(actor)) { choose(actor, id); arm.cool = 0; } else tell();
       return true;
     },
+    /** Every firearm for the player, with all the rounds he can carry; his hands stay as they are. What free roam begins with. */
+    arsenal() { const p = player(); for (const id of SLOTS) if (WEAPONS[id].kind === 'gun') combat.give(p, id, WEAPONS[id].clip + WEAPONS[id].reserve); tell(); },
     /** Take weapons away: `{ id }` one, `{ all: true }` all, else the one in the hand. @returns {boolean} whether there was any */
     disarm(actor, { id = null, all = false } = {}) {
       const h = holders.get(actor); const had = Boolean(h?.arms.size);
@@ -626,11 +629,11 @@ export default function create(ctx) {
       cars = new Cars({ physics, others: () => Boolean(systems.fx), mended: (v) => { fx?.mend(v); blood?.clean(v); }, burning(v, h, by) { const p = player(); if (p.vehicle === v && !v.state.wrecked) p.hurt(CAR.heat * h, { cause: 'fire', by }); } });
       if (ctx.gfx) { root = new Group(); root.name = 'combat'; ctx.scene.add(root); material = ctx.gfx.registerMaterial(ctx.gfx.litMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.25 })); fx = new Effects(ctx, root); blood = new Blood({ ctx, physics, root, fx, random, fighters }); knob(); }
       pickups = new Pickups({ ctx, physics, geometry, material, root, take, landed: (o) => sound('impact.light', o, { gain: 0.25, pitch: 1.4 }), owns: (id) => WEAPONS[id]?.kind === 'gun' && Boolean(holders.get(player())?.arms.has(id)) });
-      const shared = { ctx, combat, player, arms: sorted, threats, fresh, clear, aimPoint, eyes, random, reload, sound, blow, tell, threaten, onScreen, hud: null, loose, none() { if (clock - noneAt > 3) { noneAt = clock; note('combat.dry', {}, 'warning'); } } };
+      const shared = { ctx, combat, player, arms: sorted, threats, fresh, clear, aimPoint, eyes, random, reload, sound, blow, tell, threaten, onScreen, hud: null, loose, last: (p) => { const h = holders.get(p); const id = h?.arms.has(h.last) ? h.last : sorted(p).find((a) => a.def.kind === 'gun')?.id; if (id) choose(p, id); }, none() { if (clock - noneAt > 3) { noneAt = clock; note('combat.dry', {}, 'warning'); } } };
       hero = new Hero(shared);
       if (ctx.uiRoot && typeof document !== 'undefined') hud = shared.hud = new CombatHud(ctx, {
-        aim: () => { hero.aimOn = !hero.aimOn; if (!hero.aimOn) hero.keep = 0; }, weapon: () => hero.cycle(1), holster: () => { if (!player().vehicle) combat.select(player(), null); }, reload: () => reload(player()),
-        fire: (on) => hero.press(on), drag: (dx, dy, t) => hero.drag(dx, dy, t), lift: () => hero.lift(),
+        aim: () => { hero.aimOn = !hero.aimOn; if (!hero.aimOn) hero.keep = 0; }, row: rowOf, pick: (id) => combat.select(player(), id), reload: () => reload(player()),
+        fire: (on) => { if (on) ctx.input.press('Touch:attack'); else ctx.input.release('Touch:attack'); }, drag: (dx, dy, t) => hero.drag(dx, dy, t), lift: () => hero.lift(),
       });
       const on = (type, fn) => offs.push(events.on(type, fn));
       on('game:ready', () => { started = true; if (saved) apply(); marksAt = -1; });
@@ -642,8 +645,6 @@ export default function create(ctx) {
       on('player:hurt', ({ amount, by }) => { let angle = null; const p = player(); if (by && by !== p) { const s = where(by); if (Number.isFinite(s.x)) angle = wrap(bearing(s.x - p.position.x, s.z - p.position.z) - p.aim().yaw); } hud?.wound(amount, angle); });
       on('heat:change', ({ level, prev, reason }) => { was = reason === 'down' ? prev : level; });
       on('vehicle:despawn', ({ vehicle }) => { if (holders.has(vehicle)) combat.disarm(vehicle, { all: true }); fx?.mend(vehicle); blood?.clean(vehicle); });
-      on('input:key', ({ code }) => { if (code === 'KeyX' && ctx.input.context === 'vehicle' && !player().locked) hero.cycle(1); });
-      wheelInput();
       const { shell } = ctx.game ?? {}; if (shell?.page) page = shell.page('combat', { title: 'combat.title', rows });
       commands();
     },
@@ -665,7 +666,7 @@ export default function create(ctx) {
 
     update(dt) {
       if (!started) return;
-      padInput(); hero.update(dt); lying(dt);
+      hero.update(dt); teach(dt); lying(dt);
       pickups.update(dt, player().position); hud?.frame(dt, player().health);
       if (fx) { cars.update(dt, systems.vehicles?.list ?? [], ctx.camera.position, fx); blood.update(dt); fx.update(dt); }
     },
@@ -696,21 +697,6 @@ export default function create(ctx) {
     choose(p, h.arms.has(data.now) ? data.now : null); tell();
   }
 
-  // ---- fire at the wheel: core binds nothing to it yet ------------------------------------------------------------------
-
-  let pad = 0;
-  function wheelInput() {
-    if (typeof window === 'undefined' || !ctx.canvas) return;
-    const listen = (type, fn) => { window.addEventListener(type, fn); offs.push(() => window.removeEventListener(type, fn)); };
-    listen('mousedown', (e) => { const { input } = ctx; if (e.button === 0 && input.context === 'vehicle' && (input.pointerLocked || (input.pointer?.refused && e.target === ctx.canvas))) hero.press(true); });
-    listen('mouseup', (e) => { if (e.button === 0 && ctx.input.device !== 'touch') hero.wheelFire = false; });
-  }
-  function padInput() {
-    if (ctx.input.device !== 'gamepad' || !player().vehicle || typeof navigator === 'undefined') return;
-    let now = 0; try { for (const g of navigator.getGamepads?.() ?? []) if (g?.mapping === 'standard') now |= (g.buttons[1]?.pressed ? 1 : 0) | (g.buttons[15]?.pressed ? 2 : 0); } catch { return; }
-    if ((now & 1) !== (pad & 1)) hero.press(Boolean(now & 1)); if ((now & 2) && !(pad & 2)) hero.cycle(1); pad = now;
-  }
-
   /** What the pace keeper may take away on a phone: pools and lost limbs. */
   let unknob = null;
   function knob() {
@@ -722,6 +708,27 @@ export default function create(ctx) {
 
   // ---- pause menu and commands -----------------------------------------------------------------------------------------
 
+  /** What the row on a touch screen offers: his fists, too, on foot; at the wheel what can be fired from there. */
+  function rowOf() {
+    const p = player(); const list = sorted(p).filter((a) => !p.vehicle || a.def.drive).map((a) => (a.def.kind === 'gun' ? { id: a.id, clip: a.clip, reserve: a.reserve } : { id: a.id }));
+    return p.vehicle ? { list, now: hero.driveArm()?.id } : { list: [{ id: 'fists' }, ...list], now: armOf(p)?.id ?? 'fists' };
+  }
+
+  /** The card that says how, the first time he has a firearm, by mode and place; and what of it he has done. */
+  let taughtAt = 0; let first = null;
+  function teach(dt) {
+    if (!hud) return; const p = player(); const { lesson } = hud; const { context } = ctx.input; const ride = Boolean(p.vehicle);
+    const where = p.locked || p.health <= 0 || (context !== 'foot' && context !== 'vehicle') ? null : ride ? 'ride' : 'foot';
+    if (where && !lesson.open && (taughtAt -= dt) <= 0) {                        // twice a second
+      taughtAt = 0.5; const old = ctx.config.get('combat.taught', []); const taught = Array.isArray(old) ? old : []; const id = due(taught, Boolean(ctx.game?.roaming), ride);
+      if (id && sorted(p).some((a) => a.def.kind === 'gun' && (!ride || a.def.drive))) { ctx.config.set('combat.taught', [...taught, id]); lesson.show(where); first = ride ? hero.driveArm()?.id : null; }
+    }
+    if (!lesson.open) return;
+    const a = ride ? hero.driveArm() : armOf(p); if (a?.def.kind === 'gun' && a.id !== first) lesson.tick('draw');
+    if (p.aiming) lesson.tick('aim'); if (clock - (holders.get(p)?.fired ?? -9) < 0.5) lesson.tick('fire'); if (a?.loading > 0) lesson.tick('reload');
+    lesson.frame(dt, where);
+  }
+
   const kit = () => { for (const id of SLOTS) if (id !== 'fists') combat.give(player(), id, WEAPONS[id].give ? WEAPONS[id].give * 2 : 0); if (!player().vehicle) choose(player(), 'pistol'); tell(true); };
   function spar(n = 2, o = {}) {
     const p = player(); const list = [];
@@ -729,11 +736,12 @@ export default function create(ctx) {
     return list.filter(Boolean);
   }
   function rows() {
-    const free = systems.freedrive && !systems.missions;
+    const free = Boolean(ctx.game?.roaming) || (systems.freedrive && !systems.missions);
     return [
       { type: 'toggle', key: 'combat.assist', note: 'combat.assistNote', get: () => ctx.config.get('combat.assist', true) !== false, set: (v) => ctx.config.set('combat.assist', v) },
       { type: 'choice', id: 'gore', key: 'combat.gore', note: 'combat.goreNote', options: () => ['full', 'reduced', 'off'].map((value) => ({ value, key: 'combat.goreLevel.' + value })), get: () => ctx.config.get('combat.gore', 'full'), set: (v) => combat.setGore(v) },
-      ...(free ? [{ type: 'action', key: 'combat.kit', note: 'combat.kitNote', close: true, run: kit }, { type: 'action', key: 'combat.spar', note: 'combat.kitNote', close: true, run: () => { spar(); } }] : []),
+      ...(player() && sorted(player()).some((a) => a.def.kind === 'gun') ? [{ type: 'action', key: 'combat.how', note: 'combat.howNote', close: true, run() { const ride = Boolean(player().vehicle); first = ride ? hero.driveArm()?.id : null; hud?.lesson.show(ride ? 'ride' : 'foot'); } }] : []),
+      ...(free ? [{ type: 'action', key: 'combat.kit', note: 'combat.kitNote', close: true, run: () => combat.arsenal() }, { type: 'action', key: 'combat.spar', note: 'combat.kitNote', close: true, run: () => { spar(); } }] : []),
     ];
   }
   function commands() {

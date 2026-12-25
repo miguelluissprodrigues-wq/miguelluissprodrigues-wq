@@ -51,7 +51,7 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
 | `roofs.js` | roof surfaces of every type, eave lines, wall tops |
 | `walls.js`, `details.js`, `furnish.js` | vertices of walls; of roofs, balconies, trim; of doors of sheds, paving, signs, aerials, machines, washing |
 | `builder.js` | `layoutRecord(site, bld, i)`: a record without geometry; `buildRecord(out, site, bld, i, detail)`: one record, runs in Node; `recordSteps` is the same as a generator that yields between its parts |
-| `writer.js`, `batch.js` | packed vertices; `BatchedMesh` with reuse of freed ranges, `Batch.addSteps(piece)` is a generator |
+| `writer.js`, `batch.js` | packed vertices, from writers that are kept (`borrow(layout)`, `giveBack(writer)`) and lend their memory to the batch (`takeSteps(packed, lent)`: the arrays are true until something is written again); `BatchedMesh` with reuse of freed ranges, `Batch.addSteps(piece)` is a generator |
 | `kit.js` | surrounds, sills, shutters, roller boxes as instances near the camera |
 | `wallshader.js`, `shaders.js` | the façade shader; the other materials |
 | `layers.js`, `pictures.js` | texture array of tile designs and rooms; the drawings, trades and sign atlas |
@@ -66,14 +66,16 @@ streets and landmarks. A piece for a `Batch` may carry `origin` and `unit` (posi
   Positions are 16-bit numbers around the middle of a piece (8 bytes a vertex, 2 mm in 130 m), scaled by the matrix of its instance. LOD1 is one piece per quadrant, hidden while that quadrant shows LOD0. A removed piece leaves its range
   to the next that fits; when nothing fits the buffers are compacted, a few pieces per slice, then grown (one
   slice). When the tier goes up every batch is asked to have the first size of the new tier (`Batch.want`) and grows to it once: one batch a frame (`grow`, in `preRender`), or when a piece finds no room before that. Both happen inside a build job; between two slices the batch is whole and can be drawn and changed. First capacities are `KNOBS.room` (on a phone `ultra` has nearly those of `high`, because it has its rings), vertices per footprint vertex of the fullest quadrant or tile (`manifest.max`): what the fullest place of the real world needs, with a little for tiles that leave late.
-- **Choosing pieces.** `cullPieces` takes the place of three's own walk over the pieces of a batch: spheres in world space are kept instead of being worked out from matrices for every camera, and the list of what is drawn goes to the
-  GPU only when it is another one. `Batch.settle(camera)` in `preRender` hides a batch with nothing in view. `stay(root)` takes the static groups out of the walk for matrices.
+- **Choosing pieces.** `cullPieces` takes the place of three's own walk over the pieces of a batch: spheres in world space are kept instead of being worked out from matrices for every camera. Every camera
+  that looks (the picture, each cascade of the shadow; at most seven, then the one that has waited longest gives its place) has a list of its own, with its own small texture: a camera that has not moved, over pieces that have not
+  changed, costs a comparison and sends nothing, and a cascade does not overwrite the list of the picture. A list is sent only when it is another one. A second argument, `less(camera)`, names cameras that draw only the first `core` indices of a piece
+  (`_geometryInfo[id].core`). `Batch` fills its ranges itself (`_reserve`, `_fill`): `BatchedMesh.setGeometryAt` copies indices number by number and writes zeros over the rest of the range, up to 10 ms for one piece. `Batch.settle(camera)` in `preRender` hides a batch with nothing in view. `stay(root)` takes the static groups out of the walk for matrices.
 - **What the two levels share.** Layout and roof of a house are the same at LOD1 and LOD0. When the LOD1 of a tile is built behind a loading screen or in the pause of a jump and a quadrant of it waits for its LOD0, they are kept for that (`rec.memo`) and taken out again as it is built.
 - **Shadows.** `nearShadow` is a batch of bare positions that draws in the shadow pass only (outside it, its material is one that is not drawn: `onlyShadow`): walls, roof planes with soffits, balcony slabs. It takes the place of the proxy index
   range of DESIGN 4.4, which `setDrawRange` cannot select inside a `BatchedMesh`. Shown for LOD0 quadrants within
   `shadowDistance` + 100 m of the focus. LOD1 and far never cast.
   Into the last cascade (65 m and more away on High, 35 m on Medium; texels of 30 to 40 cm) only walls and roofs are drawn: the small things (balconies, soffits, chimneys, insides of parapets) come last
-  in the index of a piece (`Writer.fine`, `core` of a piece), and the batch shortens its ranges while that cascade is drawn (`distant`).
+  in the index of a piece (`Writer.fine`, `core` of a piece), and that cascade's list has the shorter ranges (`distant`).
 - **Façades** are drawn by one shader from bytes in the vertices. Storeys hang from the eave; the rest down to the
   ground is a closed base. Storeys inside a slope have no openings. Bays keep 0.4 m from both ends of a wall.
   Terraces, townhouses and houses with walls over 14 m are cut into houses of about 7.2 m with their own tint.
@@ -267,6 +269,8 @@ At the size of the reference phone's picture, the system alone, worst of the sam
 Building in Node on the loaded build machine: 0.5 ms a record at LOD0 of High on average; in the five fullest tiles no step between two yields takes 0.5 ms
 (best of four passes; wall clock on a machine with twice as many processes as cores is another matter). In Chromium with software GL beside a dozen processes the fullest tile (`12_14`) takes 280 to 520 ms of job time, the longest slice was 14 to 18 ms.
 No frame time has been measured on a GPU.
+What the builders leave for the garbage collector was halved on 25 December, with the same vertices to the last bit: walls, roofs and small things are written through memory that is kept, not through lists of corners. New code of a builder follows that:
+no array or closure for a vertex, `box`, `sheet` and `rail` of `details.js` for flat things.
 
 ## Tests
 

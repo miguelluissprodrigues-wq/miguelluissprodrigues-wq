@@ -5,6 +5,7 @@
 import { hyp } from './track.js';
 
 const G = 9.81;
+const AROUND = 1.2;                    // rad between him and his way
 const P = { x: 0, y: 0, z: 0 };
 const R = { x: 0, y: 0, z: 0, w: 1 };
 const HIT = [0, 0];
@@ -119,6 +120,10 @@ export function drive(agent, sim, lights) {
   if (v < 0.8 && a > 0.1 && !(agent.reverse > -Infinity)) {      // downhill too: a standing body does not roll off by itself
     input.throttle = Math.max(input.throttle, 0.16);
     input.brake = 0;
+  }
+  if (Math.abs(agent.yaw) > AROUND && !(agent.reverse > -Infinity)) {      // spun round: turn at walking pace, not at full throttle against his own lane
+    phys.trim = 0; phys.want = v;
+    if (v > 1.2) { input.throttle = 0; input.brake = Math.max(input.brake, 0.3); } else input.throttle = Math.min(input.throttle, 0.3);
   }
   input.horn = agent.horn > 0;
   input.lights = lamps(agent, lights);

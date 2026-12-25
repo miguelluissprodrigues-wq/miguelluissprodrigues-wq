@@ -124,6 +124,9 @@ Marginal, the densest markings, the most lamps.
 
 `preRender` takes 0.05 to 2 ms on a busy machine with software GL, up to 9 ms in the first frame after a jump.
 
+Uploads: one `InstancedInterleavedBuffer` a model for `aProp` and `aHue`, sent only when something in it has changed, and the matrices apart; the glow of the lamps is one buffer, too. Standing still in town the streets send nothing unless a light changes. The writers
+are kept and lend their memory to the batches (`takeSteps(true)`).
+
 Build jobs in Node over the whole map. Every step of the builders on its own, best of three runs: none over 1.5 ms. Whole slices in one run
 beside a dozen other processes: 98 % under 2 ms, 99 % under 3 ms, the longest 14 ms; the long ones are not the same from run to run.
 

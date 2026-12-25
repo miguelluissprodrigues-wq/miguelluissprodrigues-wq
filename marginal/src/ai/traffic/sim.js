@@ -19,6 +19,7 @@ import { boxesOverlap, hyp } from './track.js';
 import { around, backUp, behindHim, block, blockAhead, cleared, laneFree, latAt, lineInto, profile, slideSpeed, slopeAt, unblock } from './passing.js';
 
 export const THINK = 3;                // ticks between two decisions of a driver
+const TOWARDS = 35;                    // m before a stretch for one direction at a time within which somebody who drives up to it counts as in it
 const HEADWAY = 1.15;                  // s
 const STAND = 1.9;                     // m between standing vehicles
 const LINE = 0.35;                     // m between a stopping front bumper and the line
@@ -36,6 +37,7 @@ const O = -0;                          // zero, but no integer to the engine
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const P = [O, O, O, O];
 const Q = [O, O, O, O];
+const E = [O, O, O, O];                // for `_oncoming` alone
 const PATIENT = 4;                     // s that a vehicle stands before others drive round it
 const SIGNED = 10;                     // s, where it may be waiting for its turn at a junction
 const RETRY = 0.7;                     // s between two attempts
@@ -854,12 +856,33 @@ export class Sim {
   _refuseZone(a, g) {
     g.by = 0;
     for (const h of g.zone.holders) if (h.gate.dir !== g.dir) { g.by = h.agent.id; return 'zone'; }
+    if (g.seg.kind === 'lane' && this._oncoming(g)) return 'zone';
     for (const w of g.zone.waiting) {
       if (w.dir === g.dir || w.ok || w.came < 0) continue;
       if ((w.deny === 'busy' || w.deny === 'zone') && w.by === a.id && w.agent.v < 0.3) continue;         // he waits for me to be gone: from a junction, or a stretch that I still hold
       if (this.time - w.came > 5 && (g.came < 0 || w.came < g.came) && shut(w.agent) === w && w.deny !== 'room') return 'zone';
     }
     return '';
+  }
+
+  /** Does somebody who is none of ours, the player above all, come through this stretch the other way, or drive up to its far end? */
+  _oncoming(g) {
+    const { track, len } = g.seg;
+    let u0 = 0;
+    for (const p of g.agent.segs) if (p.seg === g.seg) u0 = g.x0 - p.x0;
+    const u1 = Math.min(len, u0 + g.end - g.x0);
+    for (const o of this.obstacles) {
+      if (o.agent || o.person || !o.vehicle?.driver) continue;
+      const fx = Math.sin(o.heading); const fz = -Math.cos(o.heading);
+      track.at(u1, E);
+      const dx = E[0] - o.x; const dz = E[1] - o.z;
+      const d = hyp(dx, dz);
+      if (d > u1 - u0 + TOWARDS) continue;
+      if (d < TOWARDS && !o.still && dx * fx + dz * fz > 0.85 * d && E[2] * fx + E[3] * fz < 0.5) return true;
+      track.project(o.x, o.z, (u0 + u1) / 2, len, E);
+      if (E[0] > u0 && E[0] < u1 && Math.abs(E[1]) < g.agent.hw + o.hw + 0.3 && E[2] * fx + E[3] * fz < -0.3) return true;
+    }
+    return false;
   }
 
   /** Is there space to stand behind `end` (X), given who is on his way there? */

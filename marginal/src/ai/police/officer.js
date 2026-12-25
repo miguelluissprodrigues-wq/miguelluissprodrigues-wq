@@ -27,7 +27,7 @@ export class Officer {
     this.goal = null; this.pace = 0; this.near = 0.4; this.face = null;
     this.fall = 0; this.out = { x: 0, y: 0, z: 0, grounded: false };
     this.bias = 0; this.feel = 0; this.stuck = 0; this.age = 0; this.idle = 0;
-    this.sees = false; this.clear = false; this.swing = 0; this.hold = 0; this.shot = 1.5; this.aim = 0; this.hits = 0; this.rested = 0; this.pause = 0; this.jam = { x: 0, z: 0, n: 0 };
+    this.sees = false; this.clear = false; this.swing = 0; this.reel = 0; this.ran = 0; this.shot = 1.5; this.aim = 0; this.hits = 0; this.rested = 0; this.pause = 0; this.jam = { x: 0, z: 0, n: 0 };
     this.d = Infinity; this.seat = -1; this.post = null; this.armed = false; this.rising = 0; this.lies = 0; this.slide = { x: 0, z: 0 };
     this.who = person(ctx, this.def, seed);
     const height = this.who?.height ?? POLICE.officer.height;
@@ -56,6 +56,9 @@ export class Officer {
 
   play(clip, o) { this.who?.play(clip, o); }
 
+  /** Pushed away: he staggers back and holds nobody meanwhile. @param {{ x, z }} dir unit @param {number} seconds */
+  stagger(dir, seconds) { if (this.state === 'down') return; this.reel = seconds; this.slide.x = dir.x * 3.2; this.slide.z = dir.z * 3.2; this.who?.play('hit', { fade: 0.06 }); }
+
   /** Struck or shot. @returns {boolean} whether he fell */
   hurt(amount, dir = null, speed = 2.5) {
     if (this.state === 'down') return false;
@@ -75,7 +78,7 @@ export class Officer {
     const { physics } = this.sys;
     if (!physics.isAlive(this.body)) return;
     // Who stands on firm ground stays there: it is felt for three times a second. The controller costs a phone more than all the rest of him.
-    const idle = this.out.grounded && this.speed < 0.02 && (this.state === 'go' ? this.pause > 0 : this.state === 'stand' && (this.face === null || Math.abs(wrap(this.face - this.heading)) < 0.01));
+    const idle = this.reel <= 0 && this.out.grounded && this.speed < 0.02 && (this.state === 'go' ? this.pause > 0 : this.state === 'stand' && (this.face === null || Math.abs(wrap(this.face - this.heading)) < 0.01));
     this.pause = Math.max(0, this.pause - h);
     if (idle && ++this.rested % 20) {
       this.age += h; this.swing = Math.max(0, this.swing - h); this.shot = Math.max(0, this.shot - h); this.aim = Math.max(0, this.aim - h);
@@ -90,6 +93,8 @@ export class Officer {
       const k = Math.exp(-3.5 * h); this.slide.x *= k; this.slide.z *= k; dx = this.slide.x * h; dz = this.slide.z * h;
       this.speed = 0;
       if (this.rising > 0) { if ((this.rising -= h) <= 0) { this.state = 'stand'; this.who?.stop({ fade: 0.25 }); } } else if (this.age > this.lies) { this.rising = 1.9; this.who?.play('getUp', { fade: 0.1 }); }
+    } else if (this.reel > 0) {
+      this.reel -= h; const k = Math.exp(-4 * h); this.slide.x *= k; this.slide.z *= k; dx = this.slide.x * h; dz = this.slide.z * h; this.speed = 0; this.who?.setLocomotion(0, 0);
     } else {
       let want = 0; let to = this.face ?? this.heading;
       if (this.state === 'go') {
@@ -101,6 +106,9 @@ export class Officer {
           want = this.pause > 0 ? 0 : l < 1.6 ? Math.min(this.pace, Math.max(1, l * 2.2)) : this.pace;
         }
       }
+      // Nobody runs like that for long.
+      const { officer: O } = POLICE; this.ran = this.speed > O.spent ? Math.min(O.wind + O.tires, this.ran + h) : Math.max(0, this.ran - (this.speed < 1 ? 2 : 0.4) * h);
+      if (want > O.spent && this.ran > O.wind) want = Math.max(O.spent, want - (O.run - O.spent) * ((this.ran - O.wind) / O.tires));
       const off = wrap(to - this.heading);
       turn = clamp(off * 9, -8, 8);
       this.heading = wrap(this.heading + clamp(off, -8 * h, 8 * h) * Math.min(1, Math.abs(turn) / 2 + 0.3));

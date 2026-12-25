@@ -2,10 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Color } from 'three';
-import { SMAABlendShader, SMAAEdgesShader } from 'three/addons/shaders/SMAAShader.js';
+import { SMAAEdgesShader } from 'three/addons/shaders/SMAAShader.js';
 import { PictureParams } from '../../src/gfx/params.js';
 import { TIERS, bloomSize } from '../../src/gfx/tiers.js';
-import { patchBlend, patchEdges } from '../../src/gfx/smaa.js';
+import { sharpFor } from '../../src/gfx/resolve.js';
+import { patch, patchEdges } from '../../src/gfx/smaa.js';
 import { TIER_KNOBS } from '../../src/core/config.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} is not ${b}`);
@@ -132,6 +133,10 @@ test('a colour alone is a colour at full amount; what is no colour is refused', 
   assert.deepEqual([p.now.blur, p.now.tint.amount, p.layers], [0, 0, []]);
 });
 
+test('all full rows of smoothing are one: its programs are compiled once', () => {
+  assert.deepEqual(TIERS.high.smaa, TIERS.ultra.smaa);
+});
+
 test('every tier has a row; low has none; no tier above is cheaper than the one below', () => {
   assert.deepEqual(Object.keys(TIERS), Object.keys(TIER_KNOBS));
   assert.equal(TIERS.low, null);
@@ -139,26 +144,36 @@ test('every tier has a row; low has none; no tier above is cheaper than the one 
   for (const { ao, bloom, smaa } of rows) {
     assert.ok(ao.fade[0] < ao.fade[1] && ao.radius <= ao.maxRadius && ao.directions >= 1 && ao.steps >= 1);
     assert.ok(bloom.lines > 0 && bloom.day <= bloom.night);
-    assert.ok(smaa.threshold > 0 && Number.isInteger(smaa.searchSteps));
+    assert.ok(smaa.quick === true || (smaa.threshold > 0 && Number.isInteger(smaa.searchSteps)));
   }
   const cost = ({ ao }) => ao.directions * ao.steps;
   assert.ok(cost(rows[0]) < cost(rows[1]) && cost(rows[1]) < cost(rows[2]));
 });
 
-test('the glow image keeps its height, between a quarter and a half of the picture', () => {
-  assert.deepEqual(bloomSize(1920, 1080, 270), { w: 480, h: 270 });
-  assert.deepEqual(bloomSize(1280, 720, 270), { w: 480, h: 270 });
-  assert.deepEqual(bloomSize(640, 360, 270), { w: 320, h: 180 });
-  assert.deepEqual(bloomSize(2732, 1536, 270), { w: 683, h: 384 });
-  assert.deepEqual(bloomSize(2, 2, 270), { w: 1, h: 1 });
+test('the glow image keeps its height, about a quarter to a half of the picture, in sides that halve evenly', () => {
+  assert.deepEqual(bloomSize(1920, 1080, 256), { w: 512, h: 256 });
+  assert.deepEqual(bloomSize(2233, 1030, 256), { w: 576, h: 256 });
+  assert.deepEqual(bloomSize(1030, 2233, 256), { w: 256, h: 576 });
+  assert.deepEqual(bloomSize(2732, 1536, 256), { w: 704, h: 384 });
+  for (const [w, h] of [[2233, 1030], [932, 430], [1500, 692], [640, 360]]) {
+    const s = bloomSize(w, h, 256);
+    assert.ok(s.w % 64 === 0 && s.h % 64 === 0 && Math.abs(s.w / s.h / (w / h) - 1) < 0.15, `${w} x ${h}: ${s.w} x ${s.h}`);
+  }
+  assert.deepEqual(bloomSize(96, 54, 256), { w: 48, h: 27 });
+  assert.deepEqual(bloomSize(2, 2, 256), { w: 1, h: 1 });
 });
 
-test('the SMAA patches find every place in the installed library', () => {
+test('the SMAA patch finds every place in the installed library', () => {
   const edges = patchEdges(SMAAEdgesShader.fragmentShader);
   assert.equal(edges.match(/= seen\( texture2D/g).length, 7);
   assert.equal(edges.match(/texture2D\( colorTex/g).length, 7);
-  assert.ok(!patchBlend(SMAABlendShader.fragmentShader).includes('pow('));
-  assert.throws(() => patchBlend('void main() {}'), /not found/);
+  assert.throws(() => patch('void main() {}', 'nothing', ''), /not found/);
   assert.throws(() => patchEdges('void main() {}'), /0 colour reads/);
   assert.throws(() => patchEdges(SMAAEdgesShader.fragmentShader.replace('= texture2D( colorTex', '= texture( colorTex')), /6 colour reads/);
+});
+
+test('sharpness comes with a smaller picture and stays bounded', () => {
+  assert.equal(sharpFor(1), 0);
+  assert.ok(sharpFor(0.95) > 0 && sharpFor(0.95) < sharpFor(0.8));
+  assert.equal(sharpFor(0.65), sharpFor(0.75));
 });

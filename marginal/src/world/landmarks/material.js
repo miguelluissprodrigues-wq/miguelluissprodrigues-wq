@@ -108,14 +108,15 @@ ${NOISE}`,
     lRough = 0.75;
   } else if (${is('GLASS')}) {
     c *= 0.22; lRough = 0.12; lShine = 0.85;
-    lGlow = vec3(1.0, 0.72, 0.42) * uNight * lA / 64.0;
+    // A lit room: warm, brighter towards the ceiling, never white in an exposure made for the night.
+    lGlow = vec3(1.0, 0.62, 0.30) * uNight * lA / 64.0 * (0.24 + 0.14 * lNoise(vU * 1.7));
   } else if (${is('AWNING')}) {
     float w = max(lA * 0.01, 0.1);
     float s = smoothstep(-0.5, 0.5, (abs(fract(vU.x / (2.0 * w)) - 0.5) - 0.25) / max(lPx.x / (2.0 * w), 0.02));
     c = mix(vec3(0.80, 0.78, 0.72), c, s);
     lGlow = c * uNight * lB / 128.0;
   } else if (${is('GLOW')}) {
-    lGlow = c * lA / 16.0 * (lB > 0.5 ? 1.0 : smoothstep(0.05, 0.5, uNight));
+    lGlow = c * lA / 32.0 * (lB > 0.5 ? 1.0 : smoothstep(0.05, 0.5, uNight));
     c = mix(c, vec3(0.75), 0.4);
   } else if (${is('MESH')}) {                        // wire mesh (rhombs), or a fishing net
     float s = lB > 0.5 ? 0.09 : 0.07, t = lB > 0.5 ? 0.012 : 0.006;
@@ -160,7 +161,7 @@ ${NOISE}`,
     c *= 0.85 + 0.55 * net * smoothstep(0.25, 0.05, lWide);
     lBend = vec3(w1 - 0.5, 0.0, w2 - 0.5) * 0.12;
     lRough = 0.08; lShine = 0.9;
-    lGlow = c * uNight * 0.9;
+    lGlow = c * uNight * 0.45;
   } else if (${is('PAVE')}) {
     vec2 f = abs(fract(vU / 0.5) - 0.5) * 2.0;
     c *= (1.0 - 0.2 * smoothstep(0.93, 0.98, max(f.x, f.y)) * smoothstep(0.08, 0.02, lWide)) * (0.86 + 0.24 * lNoise(lP.xz * 0.7 + lSeed));
@@ -169,7 +170,7 @@ ${NOISE}`,
     vec4 s = texture2D(uSigns, vU * 0.01);
     if (s.a < 0.4) discard;
     c = s.rgb;
-    lGlow = c * uNight * lA / 64.0;
+    lGlow = c * uNight * lA / 170.0;
     lRough = 0.6;
   }
   float lPane = 0.0, lLit = 0.0;                      // window glass: share of the pixel, lamp behind it
@@ -239,33 +240,35 @@ ${NOISE}`,
     diffuseColor.rgb *= 1.0 - f;
     totalEmissiveRadiance += sky * f * 0.85;
   }
-  totalEmissiveRadiance += lGlow + mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.86, 0.66), lHash(floor(vU) + 21.0)) * lLit * lPane * 0.9;`,
+  totalEmissiveRadiance += lGlow + mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.86, 0.66), lHash(floor(vU) + 21.0)) * lLit * lPane * 0.42;`,
   });
 }
 
 
 /**
  * Additive light: instanced quads, either a glow facing the camera or a beam from a lamp.
- * Instance attributes: `aPos` (xyz, size or length), `aCol` (rgb, day), `aDir` (heading of the beam or, for a glow, the
- * heading of the lamp's beams; kind 0 glow, 1 beam, 2 glow of a turning lamp; number of beams; half angle).
+ * Instance attributes: `aPos` (xyz, size or length), `aCol` (rgb, day), `aDir` (heading of the beam at time 0 or, for a glow, of
+ * the lamp's beams; `day` < 0: −1 − number of the lighthouse, whose heading of now is in `uTurn`; kind 0 glow, 1 beam, 2 glow of a turning lamp; number of beams; half angle).
  */
 export function lightMaterial(ctx) {
   const { glsl, uniforms: u } = ctx.gfx;
   return new ShaderMaterial({
     name: 'landmarks.light', transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide,
-    uniforms: { uCamPos: u.uCamPos, uFogDensity: u.uFogDensity, uFogColor: u.uFogColor, uNight: u.uNight, uHaze: { value: 0 } },
+    uniforms: { uCamPos: u.uCamPos, uFogDensity: u.uFogDensity, uFogColor: u.uFogColor, uNight: u.uNight, uHaze: { value: 0 }, uTurn: { value: new Vector4() } },
     vertexShader: `
 attribute vec4 aPos; attribute vec4 aCol; attribute vec4 aDir;
-uniform vec3 uCamPos; uniform float uNight; uniform float uHaze;
+uniform vec3 uCamPos; uniform float uNight; uniform float uHaze; uniform vec4 uTurn;
 varying vec2 vP; varying vec4 vC; varying float vKind; varying vec3 worldPos; varying float vNear;
 void main() {
   vKind = aDir.y; vP = position.xy; vNear = 1.0;
   vec3 at = aPos.xyz;
+  int tower = int(-aCol.a - 0.5);                    // lighthouses: which of the headings turns this one
+  float heading = aDir.x + (tower == 0 ? uTurn.x : tower == 1 ? uTurn.y : tower == 2 ? uTurn.z : uTurn.w);
   vec3 look = at - uCamPos;
   float dist = length(look);
-  float power = mix(smoothstep(0.05, 0.6, uNight), 1.0, aCol.a);
+  float power = mix(smoothstep(0.05, 0.6, uNight), 1.0, max(aCol.a, 0.0));
   if (aDir.y > 0.5 && aDir.y < 1.5) {                 // beam: a long blade turned towards the camera round its axis
-    vec3 axis = vec3(sin(aDir.x), -0.006, -cos(aDir.x));
+    vec3 axis = vec3(sin(heading), -0.006, -cos(heading));
     float s = position.x * 0.5 + 0.5;
     vec3 p = at + axis * s * aPos.w;
     vec3 side = normalize(cross(axis, p - uCamPos) + vec3(0.0, 1e-4, 0.0));
@@ -276,7 +279,7 @@ void main() {
   } else {
     if (aDir.y > 1.5) {                              // flares while a beam sweeps over the camera
       float bearing = atan(-look.x, look.z);
-      float turn = abs(fract((bearing - aDir.x) / 6.2831853 * aDir.z + 0.5) - 0.5) / aDir.z * 6.2831853;
+      float turn = abs(fract((bearing - heading) / 6.2831853 * aDir.z + 0.5) - 0.5) / aDir.z * 6.2831853;
       power *= 0.12 + 2.4 * exp(-turn * turn / 0.006);
     }
     float size = max(aPos.w, dist * (aDir.y > 1.5 ? 0.012 : 0.0035));
@@ -284,7 +287,8 @@ void main() {
     vec3 right = normalize(vec3(-f.z, 0.0, f.x) + vec3(1e-5, 0.0, 0.0));
     vec3 up = cross(right, f);
     worldPos = at + (right * position.x + up * position.y) * size - f * min(0.5, dist * 0.3);
-    power *= smoothstep(0.4, 3.0, dist);
+    // The eye is used to the night: from near a wide glow would burn out half the picture.
+    power *= smoothstep(0.4, 3.0, dist) * (aDir.y > 1.5 ? 1.0 : mix(0.05, 0.30, smoothstep(aPos.w * 2.0, aPos.w * 16.0, dist)));
   }
   vC = vec4(aCol.rgb * power, 1.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);

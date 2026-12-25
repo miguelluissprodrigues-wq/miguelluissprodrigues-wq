@@ -2,7 +2,7 @@
  * Street lamps as sources of light: where their heads are, what they light on the ground (draped pools), what falls on
  * the walls beside them (stored per vertex), and which of them get a real light. Three-free.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 
 /**
  * Lamp models: heads as `[forward, height]` in the frame of the prop, radius of the pool, height that counts for the

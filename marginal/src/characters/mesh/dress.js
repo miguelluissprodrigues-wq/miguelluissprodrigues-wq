@@ -105,8 +105,9 @@ export function* personSteps(person, skel, detail = 1) {
   // --- from the waist to the neck
   const collar = ['shirt', 'polo', 'blouse'].includes(top.kind) && !top.high;
   const deep = (depth, w, base = 1.484, p = 2) => (a) => base - depth * frontal(a, w, p) - 0.012 * Math.abs(Math.cos(a)) ** 4;
+  const openNeck = top.open || (top.sleeve < 0.7 && !has('tie'));
   const necks = {
-    tee: deep(0.038, 58, 1.497, 1.7), polo: deep(0.03, 40), shirt: deep(top.open || (top.sleeve < 0.7 && !has('tie')) ? 0.075 : 0.022, 34, 1.49), blouse: deep(0.085, 48), knit: deep(0.0, 60, top.high ? 1.522 : 1.5), dressTop: deep(0.075, 72, 1.475, 3),
+    tee: deep(0.038, 58, 1.497, 1.7), polo: deep(0.042, 45, 1.484, 1.15), shirt: deep(openNeck ? 0.08 : 0.022, 45, 1.49, 1.1), blouse: deep(0.095, 60, 1.484, 1.1), knit: deep(0.0, 60, top.high ? 1.522 : 1.5), dressTop: deep(0.075, 72, 1.475, 3),
     tank: (a) => 1.478 - 0.115 * frontal(a, 62, 3) - 0.07 * behind(a, 62, 3),
   };
   const wrap = (fn) => (a) => { const d = ((a / RAD) % 360 + 360) % 360; return fn((d > 270 ? d - 360 : d) * RAD); };
@@ -195,7 +196,7 @@ export function* personSteps(person, skel, detail = 1) {
   }
   yield;
   if (over) overParts(b, f, over, overMat, { edge, off: main.off, drape: main.drape });
-  if (collar && !has('nocollar') && !(outer && top.kind === 'blouse')) collarOf(b, f, topMat, neck, top.open || top.kind === 'blouse' ? 26 : 12, loose, coat ? 0.7 : 1);
+  if (collar && !has('nocollar') && !(outer && top.kind === 'blouse')) collarOf(b, f, topMat, neck, top.kind === 'blouse' ? { open: 40, point: 0.042, splay: 14 } : top.kind === 'polo' ? { open: 22, point: 0.042, splay: 16 } : has('tie') || !openNeck ? { open: 9, point: 0.05, splay: 22 } : { open: 28, point: 0.05, splay: 17 }, loose, coat ? 0.7 : 1);
   yield;
   if (bottom.kind === 'dungarees') dungarees(b, f, botMat, loose);
   if (top.badge || over?.badge) badge(b, f, main.off + 0.004, main.drape);
@@ -209,7 +210,7 @@ export function* personSteps(person, skel, detail = 1) {
   yield;
   if (o.apron) apron(b, f, o.apron, loose, dress || bottom.kind === 'skirt' ? (bottom.flare || 0) * 0.6 : 0.022);
   yield;
-  for (const item of o.items) { accessory(b, f, h, person, item, { loose: main.off, drape: main.drape, skin, topMat, sleeveMat: arms[0].mat, sleeveOff: arms[0].off, waist, below, belted, shirt: { off: loose, drape, top: neck(90 * RAD), low: closed || waist + 0.03 } }); yield; }
+  for (const item of o.items) { accessory(b, f, h, person, item, { loose: main.off, drape: main.drape, skin, topMat, sleeveMat: arms[0].mat, sleeveOff: arms[0].off, waist, below, belted, shirt: { off: loose, drape, top: neck(90 * RAD), low: closed || waist + 0.03, heights: body.heights } }); yield; }
   // A telephone for the `phone` clip; the animator scales the bone to 0 otherwise.
   if (!has('trolley') && !has('stick')) box(b, [0, 0.1, 0], [0.005, 0.07, 0.035], plain(0x17181B, 0.3), [B.prop, 1]);
   yield;
@@ -242,9 +243,9 @@ function stitching(b, f, { bottom, botMat, below, top, topMat, tucked, coat, ves
   if (coat || vest) return;
   const T = darker(topMat, 0.2);
   if (top.kind === 'shirt') {
-    ribbon(b, f, Array.from({ length: 7 }, (_, i) => [1.385 - 0.006 * Math.abs(i - 3), 222 + i * 16, loose + 0.0012]), 0.005, T, { drape });
+    if (b.fine) ribbon(b, f, Array.from({ length: 7 }, (_, i) => [1.385 - 0.006 * Math.abs(i - 3), 222 + i * 16, loose + 0.0035]), 0.005, T, { drape });
     if (b.fine) ribbon(b, f, [[1.38, 270, loose + 0.001], [1.2, 270, loose + 0.001], [1.02, 270, loose + 0.001]], 0.012, T, { drape });
-    shell(b, f, { top: 1.355, bottom: 1.265, mat: darker(topMat, 0.06), off: loose + 0.003, drape, span: [118, 143], rows: 2, cols: 40, inside: false, legs: 0 });
+    if (bottom.kind !== 'dungarees') shell(b, f, { top: 1.355, bottom: 1.265, mat: darker(topMat, 0.06), off: loose + 0.003, drape, span: [118, 143], rows: 2, cols: 40, inside: false, legs: 0 });
   }
 }
 
@@ -321,21 +322,31 @@ function sash(b, f, mat) {
 }
 
 /**
- * A turned-down collar: a stand that grows out of the neckline and a leaf that falls over it, lying on the cloth. It follows the neckline, so that it stays on the
- * shirt when that is open. `open`: degrees between its two ends in front.
+ * A turned-down collar: a stand round the neck and a leaf that falls over it from a fold 9 mm off the cloth to two points in front. It follows the neckline, so that it stays
+ * on the shirt when that is open. `open`: degrees between its two ends at the fold; `point`: length of the leaf there; `thin` < 1: pressed down under a coat.
+ * The strip below the edge of the leaf is its shadow on the shirt: the same cloth, from dark to as it is.
  */
-function collarOf(b, f, cloth, neck, open, loose, thin) {
-  const mat = flat(cloth);
-  const n = b.fine ? 26 : b.low ? 10 : 16; const near = (i) => { const t = 2 * i / n - 1; return 0.5 + 0.5 * Math.sign(t) * (1 - (1 - Math.abs(t)) ** 1.5); };    // closer together towards the ends
-  const at = Array.from({ length: n + 1 }, (_, i) => { const d = 90 + open / 2 + (360 - open) * near(i); const a = d * RAD; return { a, h: neck(a), front: frontal((d > 270 ? d - 360 : d) * RAD, 62) }; });
+function collarOf(b, f, cloth, neck, { open, point, splay }, loose, thin) {
+  const mat = flat(cloth); const under = like(mat, { layer: null });
+  const n = b.fine ? 28 : b.low ? 12 : 16; const near = (i) => { const t = 2 * i / n - 1; return 0.5 + 0.5 * Math.sign(t) * (1 - (1 - Math.abs(t)) ** 1.7); };    // closer together towards the ends
+  const at = Array.from({ length: n + 1 }, (_, i) => { const d = 90 + open / 2 + (360 - open) * near(i); const from = Math.min(d - 90 - open / 2, 450 - open / 2 - d); return { d, side: d < 270 ? 1 : -1, end: (1 - clamp(from / 58)) ** 1.35, h: neck(d * RAD), front: frontal((d > 270 ? d - 360 : d) * RAD, 75) }; });
   const on = (h) => loose * (1 - smooth(1.42, 1.5, h) * 0.5);
-  const row = (fn) => at.map((q) => { const [h, off, shade] = fn(q); return b.vertex(f.trunk(h, q.a, off), mat, f.trunkWeights(Math.min(h, 1.47), f.trunk(Math.min(h, 1.5), q.a)[0] / f.shoulderX), q.a * 0.134, h, shade ?? 1); });
-  const stand = (q) => 0.021 - 0.009 * q.front; const leaf = (q) => 0.006 + 0.03 * q.front ** 1.5;
-  const rows = [(q) => [q.h - 0.004, on(q.h) + 0.0005, 0.8], (q) => [q.h + stand(q), 0.005, 0.85], (q) => [q.h + stand(q) - 0.001, 0.0105 * thin, 1], (q) => [q.h + stand(q) * 0.3, on(q.h) + 0.0085 * thin, 1], (q) => [q.h - leaf(q), on(q.h - leaf(q)) + 0.005 * thin, 0.96]];
-  b.crease(); let prev = null;
-  // From the edge of the leaf up to the fold, then down on the inside.
-  for (const fn of [rows[4], rows[3], rows[2], rows[1]]) { const r = row(fn); if (prev) b.strip(prev, r, false); prev = r; }
-  b.crease(); b.strip(prev.map((v) => b.again(v, null, 0.7)), row((q) => [q.h - 0.012, 0.001, 0.45]), false);
+  /** `fn` gives height, distance from the skin and shade; `lean`: share of the way to the points, which lie further out than the ends of the fold. */
+  const row = (lean, fn, m = mat) => at.map((q) => { const a = (q.d + q.side * splay * lean * q.end) * RAD; const [h, off, shade] = fn(q); return b.vertex(f.trunk(h, a, off), m, f.trunkWeights(Math.min(h, 1.47), f.trunk(Math.min(h, 1.5), a)[0] / f.shoulderX), a * 0.134, h, shade); });
+  const stand = (q) => 0.022 - 0.007 * q.front; const low = (q) => q.h - 0.011 - (point - 0.011) * q.end;
+  const lift = (q) => 1 - 0.3 * q.end ** 4;                       // the ends lie down: standing off they would show past the chest from the other side as a line of dots
+  const edge = row(1, (q) => [low(q), on(low(q)) + 0.0068 * thin * lift(q), 1]);
+  const mid = row(0.35, (q) => [lerp(q.h + stand(q), low(q), 0.42), on(q.h) + 0.0118 * thin * lift(q), 0.98]);
+  const fold = row(0, (q) => [q.h + stand(q), 0.0125 * thin, 1]);
+  b.crease(); const all = [edge, mid, fold]; b.strip(edge, mid, false); b.strip(mid, fold, false);
+  b.crease(); b.strip(all[2].map((v) => b.again(v, null, 0.9)), row(0, (q) => [q.h - 0.012, 0.001, 0.6]), false);
+  if (thin < 1 && !b.fine) return;                             // under a coat nobody sees it
+  const spot = (q, h, d, off, shade, m) => { const a = d * RAD; return b.vertex(f.trunk(h, a, on(h) + off), m, f.trunkWeights(Math.min(h, 1.47), f.trunk(Math.min(h, 1.5), a)[0] / f.shoulderX), a * 0.134, h, shade); };
+  for (const q of [at[0], at[n]]) {                             // and beside its two ends
+    const line = [[1, low(q)], [0.35, lerp(q.h + stand(q), low(q), 0.42)], [0.1, q.h + 0.002]]; const dark = line.map(([t, h]) => spot(q, h, q.d + q.side * (splay * t + 0.5), 0.0042, 0.3, under)); const free = line.map(([t, h]) => spot(q, h - 0.003, q.d + q.side * (splay * t - 5), 0.0026, 1, cloth));
+    b.crease(); if (q.side > 0) b.strip(dark, free, false); else b.strip(free, dark, false);
+  }
+  b.crease(); b.strip(row(1.12, (q) => [low(q) - 0.011, on(low(q)) + 0.004, 1], cloth), row(1, (q) => [low(q) - 0.0005, on(low(q)) + 0.0052 * lift(q), 0.3], under), false);
 }
 
 /** Strip with the buttons, from the neckline down. */
@@ -347,29 +358,30 @@ function placket(b, f, mat, from, to, loose, drape) {
 }
 
 /** A tie: a knot between the points of the collar and a blade that widens, arched across and lying on the shirt; it ends where the coat closes or in a point over the belt. */
-function tieOf(b, f, mat, { off, drape, top, low }) {
+function tieOf(b, f, mat, { off, drape, top, low, heights }) {
   const dark = darker(mat, 0.18); const end = low > 1.1 ? low - 0.025 : 1.035; const tip = low <= 1.1;
   const cross = (h, w, up, m, shade = 1) => { const [rx] = f.trunk(h, 0, off); return [-1, -0.45, 0.45, 1].map((k) => { const p = f.trunk(h, (90 + k * w / 2 / Math.max(0.05, rx) * 57.3) * RAD, off + up + (Math.abs(k) < 1 ? 0.0045 : 0), drape); return b.vertex(p, m, f.trunkWeights(h, 0), k * w / 2, -h, Math.abs(k) < 1 ? shade : shade * 0.86); }); };
   const lay = (list, m) => { b.crease(); let prev = null; for (const [h, w, up, shade] of list) { const r = cross(h, w, up, m, shade); if (prev) b.strip(r, prev, false); prev = r; } return prev; };
   lay([[top + 0.012, 0.03, 0.003], [top + 0.004, 0.036, 0.0085], [top - 0.018, 0.027, 0.007], [top - 0.024, 0.02, 0.002, 0.7]], dark);
-  const n = b.low ? 2 : b.fine ? 7 : 4; const from = top - 0.021; const list = [];
-  for (let i = 0; i <= n; i++) { const t = i / n; const h = lerp(from, end, t); list.push([h, lerp(0.027, 0.076, clamp((from - h) / 0.38) ** 0.8), 0.0025 + 0.003 * gauss(t, 0.12), 1]); }
+  // Its steps are the rows of the shirt: it bends where that bends, and neither cuts into it nor stands off.
+  const from = top - 0.021; const list = []; const at = [from, ...heights.filter((h) => h < from - 0.012 && h > end + 0.012).sort((p, q) => q - p), end];
+  for (const h of at) list.push([h, lerp(0.027, 0.076, clamp((from - h) / 0.38) ** 0.8), 0.0016 + 0.0035 * gauss((from - h) / 0.42, 0.12), 1]);
   const last = lay(list, mat); if (tip) { const p = f.trunk(end - 0.032, 90 * RAD, off + 0.006, drape); const v = b.vertex(p, mat, f.trunkWeights(end, 0), 0, 0); for (let i = 0; i < 3; i++) b.tri(last[i + 1], last[i], v); }
 }
 
 function dungarees(b, f, mat, loose) {
-  const off = loose + 0.006;
+  const off = loose + 0.006; const up = b.low ? 0.012 : 0.003;                  // fewer points along the strap: further off the shoulder
   shell(b, f, { top: 1.33, bottom: 1.03, mat, off, drape: 0.75, span: [38, 142], rows: 4, cols: 24, inside: false, legs: 0 });
   shell(b, f, { top: 1.2, bottom: 1.03, mat, off, drape: 0.75, span: [218, 322], rows: 3, cols: 24, inside: false, legs: 0 });
   for (const s of [1, -1]) {
-    ribbon(b, f, [[1.32, 90 - s * 40, off + 0.002], [1.4, 90 - s * 48, off], [1.462, 90 - s * 72, off - 0.002], [1.475, 90 - s * 95, off - 0.002], [1.44, 90 - s * 128, off], [1.3, 90 - s * 150, off + 0.002], [1.18, 90 - s * 165, off + 0.004]], 0.036, darker(mat, 0.15), { drape: 0.6 });
+    ribbon(b, f, [[1.32, 90 - s * 40, off + 0.002], [1.4, 90 - s * 48, off + up], [1.462, 90 - s * 72, off + up], [1.475, 90 - s * 95, off + up], [1.44, 90 - s * 128, off + up], [1.3, 90 - s * 150, off + 0.002], [1.18, 90 - s * 165, off + 0.004]], 0.036, darker(mat, 0.15), { drape: 0.6 });
     const p = f.trunk(1.31, (90 - s * 40) * RAD, off + 0.005, 0.7); ball(b, p, [0.011, 0.011, 0.006], plain(0xD8C27A, 0.3), f.trunkWeights(1.31, p[0]), 6, 4);
   }
 }
 
 function overParts(b, f, over, mat, { edge, off: on, drape }) {
   const off = on + 0.0024;                                      // clear of the ripples of the cloth
-  const L = flat(darker(mat, 0.1)); const seam = darker(mat, 0.32); const zip = plain(0xB9BDC2, 0.3);
+  const L = flat(darker(mat, 0.1)); const seam = like(darker(mat, 0.32), { layer: null, hang: 0, crease: 0 }); const zip = plain(0xB9BDC2, 0.3);
   switch (over.kind) {
     case 'blazer': case 'overshirt': case 'cardigan': {
       const blazer = over.kind === 'blazer'; const at = (s, h, extra) => [h, 90 - s * (edge(h) + extra), off + 0.0055];
@@ -389,10 +401,10 @@ function overParts(b, f, over, mat, { edge, off: on, drape }) {
         }
       }
       if (!b.low) {                                            // the back: seam, yoke, vent or pleat
-        ribbon(b, f, [1.45, 1.36, 1.24, 1.12, 1.0, 0.92, 0.85].filter((h) => over.kind === 'blazer' || h > 0.9).map((h) => [h, 270, off + 0.0032]), over.kind === 'overshirt' ? 0.011 : 0.0045, over.kind === 'overshirt' ? darker(mat, 0.12) : seam, { drape });
+        ribbon(b, f, [1.45, 1.36, 1.24, 1.12, 1.0, 0.92, 0.85].filter((h) => over.kind === 'blazer' || (h > 0.9 && (h < 1.4 || over.kind !== 'overshirt'))).map((h) => [h, 270, off + 0.0065]), over.kind === 'overshirt' ? 0.011 : 0.0045, over.kind === 'overshirt' ? like(darker(mat, 0.14), { layer: null, hang: 0, crease: 0 }) : seam, { drape });
         if (over.kind === 'overshirt') {
-          ribbon(b, f, Array.from({ length: 9 }, (_, i) => [1.378 - 0.005 * Math.abs(i - 4), 218 + i * 13, off + 0.0028]), 0.0065, seam, { drape });
-          if (b.fine) for (const s of [1, -1]) ribbon(b, f, [[1.36, 270 + s * 60, off + 0.001], [1.2, 270 + s * 64, off + 0.001], [1.02, 270 + s * 62, off + 0.001], [0.9, 270 + s * 62, off + 0.001]], 0.004, seam, { drape });
+          ribbon(b, f, Array.from({ length: 9 }, (_, i) => [1.378 - 0.005 * Math.abs(i - 4), 218 + i * 13, off + 0.0065]), 0.0065, seam, { drape });
+          if (b.fine) for (const s of [1, -1]) ribbon(b, f, [[1.33, 270 + s * 58, off + 0.005], [1.2, 270 + s * 58, off + 0.005], [1.02, 270 + s * 57, off + 0.005], [0.9, 270 + s * 57, off + 0.005]], 0.004, seam, { drape });
         }
       }
       neckBand(b, f, L, off + 0.004, blazer ? 1.505 : over.kind === 'overshirt' ? 1.518 : 1.492);
@@ -484,7 +496,8 @@ function neckBand(b, f, mat, off, top = 1.505) {
   b.crease();
   const n = 14; let prev = null;
   for (const [h, o] of [[1.47, off + 0.002], [top - 0.008, off * 0.7 + 0.008], [top, off * 0.4 + 0.006], [1.48, 0.004]]) {
-    const row = Array.from({ length: n + 1 }, (_, i) => { const d = 116 + 308 * i / n; const y = h - 0.022 * frontal((d > 270 ? d - 360 : d) * RAD, 75); return b.vertex(f.trunk(y, d * RAD, o), mat, f.trunkWeights(Math.min(y, 1.475), f.trunk(y, d * RAD)[0] / f.shoulderX), d * 0.002, h, h === 1.48 ? 0.5 : 1); });
+    const row = Array.from({ length: n + 1 }, (_, i) => { const d = 116 + 308 * i / n; const y = h - 0.022 * frontal((d > 270 ? d - 360 : d) * RAD, 75) - (h === 1.47 ? 0.014 * Math.cos(d * RAD) ** 4 : 0);      // down to the rim of the coat, which lies lower over the shoulders
+      return b.vertex(f.trunk(y, d * RAD, o), mat, f.trunkWeights(Math.min(y, 1.475), f.trunk(y, d * RAD)[0] / f.shoulderX), d * 0.002, h, h === 1.48 ? 0.5 : 1); });
     if (prev) b.strip(prev, row, false);
     prev = row;
   }
@@ -499,10 +512,10 @@ function badge(b, f, off, drape) {
 
 function apron(b, f, a, loose, flare) {
   const mat = { ...plain(a.color, 0.9, 'poplin'), hang: 0.5, crease: 0.4 }; const trim = plain(a.trim ?? mixHex(a.color, 0x101010, 0.25), 0.9); const off = loose + 0.016;
-  shell(b, f, { top: 1.06, bottom: a.length, mat, off, drape: 0.5, span: [8, 172], rows: 7, cols: 36, flare, legs: 0.95, folds: 0.006 });
+  shell(b, f, { top: 1.06, bottom: a.length, mat, off, drape: 0.5, span: [8, 172], rows: b.fine ? 5 : 7, cols: b.fine ? 20 : 36, flare, legs: 0.95, folds: 0.006 });
   ribbon(b, f, Array.from({ length: 13 }, (_, i) => [1.055, i * 30, off + 0.003]), 0.032, trim, { drape: 0.5 });
   if (!a.bib) return;
-  shell(b, f, { top: 1.36, bottom: 1.05, mat, off, drape: 0.6, span: [46, 134], rows: 5, cols: 28, legs: 0, inside: false });
+  shell(b, f, { top: 1.36, bottom: 1.05, mat, off, drape: 0.6, span: [46, 134], rows: b.fine ? 3 : 5, cols: b.fine ? 22 : 28, legs: 0, inside: false });
   for (const s of [1, -1]) ribbon(b, f, [[1.355, 90 - s * 42, off + 0.002], [1.44, 90 - s * 50, off - 0.002], [1.482, 90 - s * 85, off - 0.006], [1.488, 90 - s * 150, off - 0.006], [1.49, 90 - s * 180, off - 0.006]], 0.02, trim, { drape: 0.4 });
 }
 
@@ -519,9 +532,9 @@ function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, 
   const W = (hh, d) => f.trunkWeights(hh, f.trunk(hh, d * RAD)[0] / f.shoulderX);
   switch (item.kind) {
     case 'camera': {
-      for (const s of [1, -1]) ribbon(b, f, [[1.19, 90 - s * 10, loose + 0.03], [1.3, 90 - s * 26, loose + 0.012], [1.43, 90 - s * 48, loose + 0.004], [1.483, 90 - s * 85, 0.01], [1.49, 90 - s * 150, 0.008], [1.49, 90 - s * 180, 0.008]], 0.015, plain(0x1A1A1C), { drape });
+      for (const s of [1, -1]) ribbon(b, f, [[1.19, 90 - s * 10, loose + 0.03], [1.3, 90 - s * 26, loose + 0.012], [1.43, 90 - s * 48, loose + 0.011], [1.483, 90 - s * 85, 0.021], [1.49, 90 - s * 150, 0.02], [1.49, 90 - s * 180, 0.02]], 0.015, plain(0x1A1A1C), { drape });
       const c = on(1.165, 90, loose + 0.034); box(b, c, [0.056, 0.036, 0.022], plain(0x1C1C1F, 0.5), W(1.18, 90));
-      tube(b, [[c[0], c[1], c[2] - 0.02], [c[0], c[1], c[2] - 0.07]], [0.029, 0.027], plain(0x141416, 0.4), W(1.18, 90), 10);
+      tube(b, [[c[0], c[1], c[2] - 0.02], [c[0], c[1], c[2] - 0.07]], [0.029, 0.027], plain(0x141416, 0.4), W(1.18, 90), 8);
       box(b, [c[0], c[1] + 0.041, c[2]], [0.02, 0.01, 0.016], plain(0x9A9C9F, 0.4), W(1.18, 90));
       break;
     }
@@ -531,7 +544,8 @@ function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, 
         ribbon(b, f, [[1.12, 14, loose + 0.05], [1.3, 26, loose + 0.03], [1.44, 32, loose + 0.012], [1.462, 0, loose + 0.012], [1.44, -30, loose + 0.012], [1.3, -24, loose + 0.03], [1.12, -14, loose + 0.05]], 0.022, mat, { drape });
         const c = on(0.99, 0, loose + 0.075); ballBox(b, c, [0.042, 0.155, 0.17], mat, [B.hips, 0.4, B.spine, 0.6]);
       } else {
-        ribbon(b, f, [[1.02, 4, loose + 0.03], [1.12, 40, loose + 0.012], [1.28, 88, loose + 0.012], [1.42, 128, loose + 0.006], [1.468, 172, loose + 0.004], [1.42, 226, loose + 0.006], [1.25, 285, loose + 0.012], [1.1, 330, loose + 0.012], [1.02, 356, loose + 0.03]], 0.017, darker(mat, 0.2), { drape });
+        const o = loose + (b.low ? 0.013 : 0.0045);              // on the cloth; on Low clear of its few corners
+        ribbon(b, f, [[1.02, 4, loose + 0.03], [1.12, 40, o + 0.0015], [1.27, 88, o], [1.38, 122, o], [1.448, 160, o + 0.001], [1.453, 188, o + 0.001], [1.4, 228, o], [1.25, 285, o], [1.1, 330, o + 0.0015], [1.02, 356, loose + 0.03]], 0.017, darker(mat, 0.2), { drape });
         const c = on(0.955, 2, loose + 0.05); ballBox(b, c, [0.038, 0.08, 0.108], mat, [B.hips, 1]);
         ballBox(b, [c[0] + 0.006, c[1] + 0.028, c[2]], [0.038, 0.048, 0.104], darker(mat, 0.15), [B.hips, 1]);
       }
@@ -578,10 +592,10 @@ function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, 
       break;
     case 'balaclava': case 'nocollar': break;                  // drawn with the head
     case 'patch':                                              // a plain shield on both sleeves
-      for (const s of [1, -1]) { b.crease(); const m = plain(item.color ?? 0xE8603C, 0.7); const P = [[0.1, -0.35], [0.1, 0.35], [0.14, 0.35], [0.158, 0], [0.14, -0.35]].map(([d, a]) => b.vertex(f.arm3(s, d, a, sleeveOff + 0.009, person.outfit.top?.sleeve < 0.7 && !person.outfit.over ? 0.068 : 0.05), m, f.armWeights(s, d))); for (let i = 1; i < 4; i++) { b.tri(P[0], P[i], P[i + 1]); b.tri(P[0], P[i + 1], P[i]); } }
+      for (const s of [1, -1]) { b.crease(); const m = plain(item.color ?? 0xE8603C, 0.7); const P = [[0.1, -0.35], [0.1, 0.35], [0.14, 0.35], [0.158, 0], [0.14, -0.35]].map(([d, a]) => b.vertex(f.arm3(s, d, a, sleeveOff + 0.0055, person.outfit.top?.sleeve < 0.7 && !person.outfit.over ? 0.0635 : 0.0465), m, f.armWeights(s, d))); for (let i = 1; i < 4; i++) { b.tri(P[0], P[i], P[i + 1]); b.tri(P[0], P[i + 1], P[i]); } }
       break;
     case 'epaulettes':
-      for (const s of [1, -1]) ribbon(b, f, [[1.462, 90 - s * 86, loose + 0.004], [1.447, 90 - s * 91, loose + 0.0055], [1.425, 90 - s * 92, loose + 0.004]], 0.036, plain(item.color ?? 0x1B2F5C, 0.8, 'poplin'), { drape, thick: 0.004 });
+      for (const s of [1, -1]) ribbon(b, f, [[1.472, 90 - s * 82, loose + 0.004], [1.458, 90 - s * 89, loose + 0.008], [1.443, 90 - s * 91, loose + 0.012]], 0.036, plain(item.color ?? 0x1B2F5C, 0.8, 'poplin'), { drape, thick: 0.004 });
       break;
     case 'sash': ribbon(b, f, [[1.03, 100, loose + 0.012], [1.16, 74, loose + 0.006], [1.32, 50, loose + 0.005], [1.44, 28, loose + 0.004], [1.462, 0, loose + 0.004], [1.42, -32, loose + 0.004], [1.25, -62, loose + 0.006], [1.05, -80, loose + 0.012]], 0.05, plain(item.color ?? 0xF1EEE4, 0.7, 'webbing'), { drape }); break;
     case 'radio': {
@@ -595,7 +609,7 @@ function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, 
       box(b, on(1.177, 90, loose + 0.0148), [0.018, 0.014, 0.001], plain(0xD8B24A, 0.3), W(1.17, 90));
       break;
     case 'tie': {
-      const mat = { ...plain(item.color ?? [0x8E3B34, 0x24508C, 0x2E5A5A, 0x55595F][person.seed % 4], 0.6), pattern: PATTERNS.pinstripe, tint: 0xD8D0C0, scale: 0.02 };
+      const color = item.color ?? [0x8E3B34, 0x24508C, 0x2E5A5A, 0x55595F][person.seed % 4]; const mat = { ...plain(color, 0.6), pattern: PATTERNS.pinstripe, tint: mixHex(color, 0xD8D0C0, 0.55), scale: 0.02 };
       tieOf(b, f, mat, shirt);
       break;
     }
@@ -625,7 +639,7 @@ function accessory(b, f, h, person, item, { loose, drape, sleeveMat, sleeveOff, 
 
 function ballBox(b, c, r, mat, w, turn = 0) {
   b.crease(); const cs = Math.cos(turn); const sn = Math.sin(turn);
-  const n = b.fine ? 16 : 8; let prev = null; const rows = b.fine ? [-1, -0.94, -0.75, 0, 0.6, 0.88, 1] : [-1, -0.9, 0.86, 1];
+  const large = b.fine && Math.max(...r) > 0.07; const n = large ? 16 : b.fine ? 10 : 8; let prev = null; const rows = large ? [-1, -0.94, -0.75, 0, 0.6, 0.88, 1] : [-1, -0.9, 0.86, 1];
   for (const y of rows) {
     const k = Math.abs(y) > 0.99 ? 0.72 : Math.abs(y) > 0.9 ? 0.88 : y === -0.9 ? 0.94 : 1;
     const row = Array.from({ length: n }, (_, i) => { const a = i / n * 2 * Math.PI; const e = 0.45; const x = Math.sign(Math.cos(a)) * Math.abs(Math.cos(a)) ** e; const z = Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** e; const X = x * r[0] * k; const Z = -z * r[2] * k; return b.vertex([c[0] + X * cs + Z * sn, c[1] + y * r[1], c[2] - X * sn + Z * cs], mat, w, a * 0.05, y * r[1]); });

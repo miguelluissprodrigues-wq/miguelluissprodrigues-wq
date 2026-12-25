@@ -29,7 +29,7 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
   const flags = {};                      // '<mission>.<flag>' → answer
   let run = null; let stage; let marks; let screen; let archive; let page = null;
   let pending = null;                    // a checkpoint from a save, until the game is played
-  let started = false; let asking = false;
+  let started = false; let asking = false; let gone = false;
   let wait = 0; let shown = false; let quiet = null; let density = null; let floor = false;
   const offers = new Map();              // id → { spot, item, actor, marker }
   let home = null;
@@ -50,17 +50,39 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
     const mission = byId.get(id); if (!mission) throw new RangeError('no such mission: ' + id);
     if (step !== undefined && !mission.steps.some((s) => s.id === step)) throw new RangeError(`${id} has no step ${step}`);
     if (run) end();
-    withdraw();
+    withdraw(); pending = null;
     stage.mission = mission;
     const mine = run = new Run(mission, stage, { emit });
     ctx.systems.heat?.clear?.('mission');
-    if (mission.police === false) quiet = ctx.systems.police?.suspend?.('mission') ?? null;
+    patrols();
     ctx.events.emit('mission:start', { id, step: step ?? mission.steps[0].id });
-    try { await mine.start(step, bag ?? null, { exact }); } catch (error) { ctx.debug.error('missions', error, 'start ' + id); if (run === mine) leave(); throw error; }
+    try { await mine.start(step, bag ?? null, { exact }); } catch (error) { ctx.debug.error('missions', error, 'start ' + id); if (run === mine) { if (exact) leave(); else unloaded(); } throw error; }
+  }
+
+  /** `police: false`: nobody of them for the whole mission. `'calm'`: none that only drive about, for a delivery against the clock has no time for one that blocks a narrow road; at an alert they come as ever. */
+  function patrols() {
+    const p = run?.mission.police; const away = p === false || (p === 'calm' && !(ctx.systems.heat?.level > 0));
+    if (away && !quiet) quiet = ctx.systems.police?.suspend?.('mission') ?? null; else if (!away && quiet) { quiet(); quiet = null; }
   }
 
   /** Again from the last checkpoint. */
-  function retry() { if (!run) return Promise.resolve(); const { kept, mission } = run; ctx.systems.heat?.clear?.('mission'); return run.start(kept?.step ?? mission.steps[0].id, kept?.bag ?? null); }
+  async function retry() {
+    if (!run) return; const mine = run; const { kept, mission } = run; ctx.systems.heat?.clear?.('mission');
+    // A place that cannot be loaded must not leave him in the dark.
+    try { await mine.start(kept?.step ?? mission.steps[0].id, kept?.bag ?? null); } catch (error) { ctx.debug.error('missions', error, 'retry ' + mission.id); if (run === mine) unloaded(); }
+  }
+
+  /** The place of a checkpoint could not be loaded: nothing is under way, the checkpoint is kept, also in a save, and he is asked whether to try again. */
+  function unloaded() {
+    const { mission, kept } = run; const mine = pending = { id: mission.id, step: kept.step, bag: kept.bag }; leave();
+    const { ui } = ctx.systems; const reason = 'missions.fail.place'; const title = `missions.${mission.id}.title`;
+    const ask = ui ? ui.postcard({ title, picture: mission.picture, place: place(), failed: true, reason }) : screen.choose(reason, [{ id: 'retry', text: 'missions.retry' }, { id: 'leave', text: 'missions.leaveIt' }]);
+    void ask.then((answer) => {
+      if (pending !== mine || gone) return;
+      if (answer === 'retry') { begin(); return; }
+      pending = null; ctx.game.autosave?.(); page?.refresh();
+    });
+  }
 
   /** Nothing is under way any more; what the town gave up for it comes back. */
   function end() {
@@ -116,8 +138,11 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
     ctx.events.emit('mission:pass', { id, seconds, money: pay, bonus: met.map((b) => b.text), unlocks: fresh });
     ctx.systems.audio?.play?.('ui.passed');
     const mm = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-    const lines = [met.length ? met[0].text : null, fresh.length ? `missions.unlock.${fresh[0]}` : null].filter(Boolean);
-    void ui?.postcard({ title: `missions.${id}.title`, picture: mission.picture, place: place(), money: pay, lines: lines.length ? lines : ['missions.time'], vars: { time: mm } });
+    // Three lines, the money one of them: the time, what was asked beside it and whether it was met, what is open now.
+    const missed = (mission.bonus ?? []).filter((b) => !met.includes(b)); const names = (list) => list.map((b) => ctx.t(b.text)).join(', ');
+    const bonus = [met.length ? ctx.t('missions.card.met', { what: names(met) }) : '', missed.length ? ctx.t('missions.card.missed', { what: names(missed) }) : ''].filter(Boolean).join(' · ');
+    const lines = fresh.length ? [bonus ? 'missions.card.both' : 'missions.time', `missions.unlock.${fresh[0]}`] : bonus ? ['missions.time', 'missions.card.bonus'] : ['missions.time'];
+    void ui?.postcard({ title: `missions.${id}.title`, picture: mission.picture, place: place(), money: pay, lines, vars: { time: mm, bonus } });
     if (chapter) say('missions.unlockFull.chapter');
     ctx.game.autosave?.(); page?.refresh();
   }
@@ -145,7 +170,7 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
     let near = null; let least = 60;
     for (const [id, o] of offers) {
       const { who } = byId.get(id).start; const d = Math.hypot(o.spot.x - me.x, o.spot.z - me.z);
-      if (d < GIVER && !o.solid && stage.solid(o.spot)) { o.solid = true; o.spot = stage.spot(byId.get(id).start.at); o.position.x = o.spot.x; o.position.z = o.spot.z; o.position.y = ctx.systems.physics.groundAt(o.spot.x, o.spot.z, (o.spot.y ?? ctx.world.heightAt(o.spot.x, o.spot.z)) + 1.5); }
+      if (d < GIVER && !o.solid && stage.solid(o.spot) && stage.known(o.spot)) { o.solid = true; o.spot = stage.spot(byId.get(id).start.at); o.position.x = o.spot.x; o.position.z = o.spot.z; o.position.y = ctx.systems.physics.groundAt(o.spot.x, o.spot.z, (o.spot.y ?? ctx.world.heightAt(o.spot.x, o.spot.z)) + 1.5); }
       if (who) { if (d < GIVER && !o.actor && o.solid) o.actor = new Actor(ctx, who, o.spot); else if (d > GIVER + 30 && o.actor) { o.actor.dispose(); o.actor = null; } }
       if (o.actor) o.actor.tick(dt, me);
       if (d < least) { least = d; near = o; }
@@ -158,7 +183,7 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
   function safehouse() {
     if (home || !ctx.world.anchor(HOME.anchor) || !unlocked().has('safehouse')) return;
     const at = stage.spot(HOME); const position = { x: at.x, y: at.y ?? ctx.world.heightAt(at.x, at.z), z: at.z };
-    const item = ctx.systems.player.interactables.add({ position, radius: 2, height: 4, prompt: 'missions.save', enabled: () => !run && !(ctx.systems.heat?.level > 0), onUse: () => { ctx.systems.player.heal(100); const kept = ctx.game.autosave?.(); ctx.systems.audio?.play?.(kept ? 'ui.save' : 'ui.error'); say(kept ? 'missions.saved' : 'missions.unsaved', kept ? 'info' : 'warning'); } });
+    const item = ctx.systems.player.interactables.add({ position, radius: 2, height: 4, prompt: 'missions.save', enabled: () => !run && !(ctx.systems.heat?.level > 0), onUse: () => { ctx.systems.player.heal(100); if (ctx.systems.save) { ctx.systems.save.save(); return; } const kept = ctx.game.autosave?.(); ctx.systems.audio?.play?.(kept ? 'ui.save' : 'ui.error'); say(kept ? 'missions.saved' : 'missions.unsaved', kept ? 'info' : 'warning'); } });
     ctx.systems.ui?.setMarker('home', { kind: 'home', x: at.x, z: at.z });
     home = { remove() { item.remove(); ctx.systems.ui?.setMarker('home', null); } };
   }
@@ -175,7 +200,7 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
       out.push({ type: 'text', head: true, key: `missions.${run.mission.id}.title`, id: 'now' }, { type: 'text', key: `missions.${run.mission.id}.told`, id: 'told' });
       out.push({ type: 'action', key: 'missions.fromCheckpoint', id: 'checkpoint', close: true, run: () => { if (!asking && run) void retry(); } }, { type: 'action', key: 'missions.leaveIt', id: 'leave', close: true, run: () => { if (!asking) leave(); } });
     }
-    for (const m of missions) {
+    for (const m of ctx.game.roaming ? [] : missions) {
       const state = stateOf(m); if (state === 'now') continue; if (state === 'later') continue;
       out.push({ type: 'text', head: true, key: `missions.${m.id}.title`, id: `${m.id}-title` }, { type: 'text', key: state === 'done' ? `missions.${m.id}.told` : 'missions.state.open', id: `${m.id}-state` });
       if (!run) out.push(state === 'done' ? { type: 'action', key: 'missions.again', id: `${m.id}-again`, close: true, run: () => { void start(m.id).catch(() => {}); } } : { type: 'action', key: 'missions.way', id: `${m.id}-way`, close: true, run: () => point(m.id) });
@@ -194,14 +219,15 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
   /** The game is played: what was under way goes on, or the story begins. */
   function begin() {
     if (!started || ctx.game.phase !== 'play') return;
-    if (pending) { const p = pending; pending = null; void start(p.id, p).catch(() => {}); return; }
-    if (run) return;
+    if (run || ctx.game.roaming) return;                             // free roam: the town without a story
+    if (pending) { void start(pending.id, pending).catch(() => {}); return; }
     const first = missions.find((m) => m.start.auto && ready(m)); if (!first) return;
     const at = stage.spot(first.start.at); const me = ctx.systems.player.position;
     if (Math.hypot(me.x - at.x, me.z - at.z) < NEAR_START) void start(first.id).catch(() => {});
   }
 
   function look() {
+    patrols();
     const goal = run ? run.target() : pointing ? { ...offers.get(pointing)?.spot, r: 2 } : null; const { ui } = ctx.systems;
     const card = run?.hud() ?? null;
     if (card || shown) ui?.setObjective(card); shown = Boolean(card);
@@ -247,16 +273,17 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
       command('validate', () => check());
       command('volumes', (id = run?.mission.id) => { const m = byId.get(id); marks.volumes(m ? placesOf(m) : null); return m ? placesOf(m).length : 0; });
       command('tile', (id) => { void archive.read(id); });
-      command('offers', () => [...offers].map(([id, o]) => ({ id, x: o.position.x, z: o.position.z, there: Boolean(o.actor) })));
+      command('offers', () => [...offers].map(([id, o]) => ({ id, x: o.position.x, y: o.position.y, z: o.position.z, there: Boolean(o.actor) })));
       command('way', () => { const { line, i } = stage.guide; return line ? line.slice(2 * i) : null; });
+      command('heads', () => stage.shot.heads());
       command('spots', () => Object.fromEntries([...archive.spots].map(([id, s]) => [id, { ...s }])));
     },
 
     update(dt) {
       if (!(dt > 0) || !started || ctx.game.phase !== 'play') return;
       stage.tick(dt); run?.tick(dt);
-      if (run) stage.teach.tick(dt, stage.me());
-      if (!run && !pending) { givers(dt); safehouse(); }
+      if (run?.state === 'play' && ctx.input.context !== 'dialog') stage.teach.tick(dt, stage.me());
+      if (!run && !pending && !ctx.game.roaming) { givers(dt); safehouse(); }
       if ((wait -= dt) <= 0) { wait = LOOK; look(); } else if (run && marks.goal?.over) { const g = run.target(); if (g) marks.show(g, g.top ?? 2.2); }
       stage.update(dt); for (const o of offers.values()) o.actor?.pose();
     },
@@ -264,11 +291,13 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
     frame() { screen.frame(); },
 
     serialize() {
-      const now = run?.kept && !run.over ? { id: run.mission.id, ...run.kept } : run?.state === 'failed' && run.kept ? { id: run.mission.id, ...run.kept } : pending;
+      const now = run?.kept && run.state !== 'passed' ? { id: run.mission.id, ...run.kept } : pending;
       return { v: 1, done: Object.fromEntries(done), flags: { ...flags }, tiles: [...archive.done], hints: [...stage.teach.known], ...(now ? { now } : {}) };
     },
     deserialize(data) {
       if (data.v !== 1) throw new Error('missions: unknown save version ' + data.v);
+      // Another save in the same page: nothing of the present game stays.
+      if (run) end(); withdraw(); home?.remove(); home = null; pointing = null; stage.guide.clear(); marks.show(null); stage.teach.known.clear();
       done.clear(); for (const [id, d] of Object.entries(data.done ?? {})) if (byId.has(id)) done.set(id, { seconds: Number(d?.seconds) || 0, money: Number(d?.money) || 0 });
       for (const k of Object.keys(flags)) delete flags[k]; Object.assign(flags, data.flags);
       archive.done.clear(); for (const id of data.tiles ?? []) archive.done.add(id);
@@ -276,7 +305,7 @@ export default function create(ctx, { missions = MISSIONS } = {}) {
       const { now } = data; const m = now && byId.get(now.id);
       pending = m && m.steps.some((s) => s.id === now.step) ? { id: now.id, step: now.step, bag: now.bag ?? null } : null;
     },
-    dispose() { withdraw(); if (run) end(); home?.remove(); home = null; page?.remove(); archive?.dispose(); stage?.dispose(); marks?.dispose(); screen?.dispose(); },
+    dispose() { gone = true; withdraw(); if (run) end(); home?.remove(); home = null; page?.remove(); archive?.dispose(); stage?.dispose(); marks?.dispose(); screen?.dispose(); },
   };
 
   /** Every fixed place of a mission, for the overlay. */

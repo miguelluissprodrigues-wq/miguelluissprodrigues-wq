@@ -180,10 +180,12 @@ Patches of three's `ShaderChunk`, applied before the first program; a changed th
 
 - Cascades side by side in one 16-bit depth map; `gfx.setShadow({ mapSize, splits, every })`. The shader takes the finest cascade that *holds the point* and blends over its border.
 - The near cascade is drawn in every frame, the others in turns with their matrix held; all are drawn when the light steps, and one at once when the view leaves it. A thing that moves 18 to 65 m away has its shadow one frame late.
+- In a pause nothing moves: while the view stands, too, no cascade is drawn, but for one drawing in thirty for what is still being built. In play the near cascade cannot be left out: the player, whose idle figure breathes, always throws a shadow into it, and the batches of cars and
+  people are written anew in every frame, so that "no caster moved" is never true.
 - The size of a cascade follows the view in steps, because the cameras open with speed: too small, it grows 7 % beyond what is needed, and it shrinks (to 3 % above) only when
   16 % too large. A swing of the field of view by ±8° twice in ten seconds gives 12 sizes of texel and no cascade off its turn. So a texel is up to 16 % larger than the table below while driving.
 - The start-up probe (`probe.js`, `compare`) draws and compares the same formats: 16-bit depth beside one byte of colour.
-- Filter: a 3 × 3 tent from four comparisons, no noise; `soft` cascades have it, the others a single comparison with the hardware's own filtering. Offset along the normal in texels of
+- Filter: a 3 × 3 tent from four comparisons, no noise; `soft` cascades have it, the others a single comparison with the hardware's own filtering. In the band before a border two cascades are read, with the filter only when both have it, else once each: so the border costs Medium nothing. Offset along the normal in texels of
   the cascade, depth bias 5 cm. A pixel reads one cascade, two in the last tenth before a border, never three.
 - A device with textures under 3072 px gets smaller cascades.
 
@@ -211,13 +213,13 @@ Texture reads, each shadow comparison counted; before = the build of 24 December
 | share of the light in every lit material | before, medium to ultra | ultra, high | medium | low |
 |---|---|---|---|---|
 | shadow map, one cascade | 9 | 4 | 4 to 35 m, then 1 | 0 |
-| shadow map, in the band before a border | 18, up to 27 | 8 | 5 | 0 |
+| shadow map, in the band before a border | 18, up to 27 | 8 | 2 | 0 |
 | surface looks away from the sun | 9 to 27 | 0 | 0 | 0 |
-| three's lobe table | 1 | 1 | 1 | 0 |
+| three's lobe table | 1 | 1 | 0: a formula | 0 |
 | light of the sky | 1 | 1 | 1 | 0 |
 | mirror image (with a clearcoat one more) | 1 | 1, matt 0 | 1, matt 0 | 0 |
-| **matt, in the open** | 12 | 6 | 6, then 3 | 0 |
-| **worst** | 30 | 11 | 8 | 0 |
+| **matt, in the open** | 12 | 6 | 5, then 2 | 0 |
+| **worst** | 30 | 11 | 6 (7 with a clearcoat) | 0 |
 | vertex shader: cloud shade | 1 | 1 | 1 | 0 |
 
 | the sky | before, medium to ultra | before, low | ultra, high | medium | low |
@@ -282,7 +284,7 @@ The ultra column is worked out from the sizes; the other three are read from the
 - While the cover of the clouds changes (over a minute), their edges move on in steps of one to two seconds, a picture at a time.
   Each new picture is a small step while driving, too: 0.4 of 255 on average over the sky against 0.1 between ordinary frames, up to 78 in single pixels of the edges.
 - The cascades share one texture, so a phone's GPU, which draws in tiles, has to load and store the held ones, too, whenever one is drawn. A layer for each would spare that; three's sun light cannot draw into layers.
-- Medium pays 8 reads for light at its worst where High pays 11 (73 %), 3 against 6 on matt ground beyond 35 m; in the sky 8 against 13. With its smaller picture a frame of Medium comes to about half of one of High.
+- Medium pays 6 reads for light at its worst where High pays 11 (55 %), 2 against 6 on matt ground beyond 35 m; in the sky 8 against 13. The formula for the mirror image (`gfxDfg` in `lightchunks.js`, `uGfxPlain`) is a pair of polynomials fitted to three's table: on what is no metal the mirror image is off by 0.006 of what it shows on average, 0.023 at most; a change between Medium and High takes effect at once, without a new program. With its smaller picture a frame of Medium comes to about half of one of High.
 - Two evaluations of the light run per frame (`update`, `preRender`), about 3 µs each. They create no objects; the JavaScript engine still
   boxes some numbers (about 250 bytes each).
 - `stats().ms.environment` is a running mean: for some frames after `setTime` or `setWeather` it shows the capture.

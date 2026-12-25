@@ -14,16 +14,20 @@ import { initialTier, pixelRatio } from '../config.js';
 import { glsl, patchFogChunks } from './glsl.js';
 import { cloneMaterial, extendMaterial, extensionKeys, litMaterial, wetnessExtension } from './materials.js';
 import { plainSkyLight } from './env.js';
-import { plainHaze } from './haze.js';
-import { cloudPicture } from './lightchunks.js';
+import { hazeUniform, plainHaze } from './haze.js';
+import { cloudPicture, cloudUniforms } from './lightchunks.js';
 import { EnvironmentCube } from './envcube.js';
+import { FrameBlock } from './frameblock.js';
 import { Lights } from './lights.js';
 import { Counter } from './counter.js';
 import { Knobs } from './knobs.js';
+import { Newcomers } from './newcomers.js';
 import { Pace, heldRung } from './pace.js';
 import { DeviceReport } from './report.js';
 import { missingCard } from '../hostcheck.js';
+import { castersOf, shareDepthMaterials } from './casters.js';
 import { capabilities, missingFor, probeTargets, tierFor } from './probe.js';
+import { calmScene, still } from './still.js';
 import { TileMask } from './tilemask.js';
 import { KNOB_STRINGS, wireKnobs } from './wiring.js';
 
@@ -81,6 +85,7 @@ export class Gfx {
   constructor(ctx) {
     this.ctx = ctx;
     patchFogChunks();
+    shareDepthMaterials();
     const { canvas, flags } = ctx;
     const renderer = new WebGLRenderer({
       canvas, antialias: flags.mobile && startsLow(ctx), alpha: false, stencil: false,
@@ -104,6 +109,7 @@ export class Gfx {
 
     this.scene = new Scene();
     this.scene.name = 'world';
+    calmScene(this.scene);
     this.camera = new PerspectiveCamera(60, 16 / 9, 0.3, 60000);
     this.camera.name = 'main';
     this.scene.fog = new FogExp2(0xffffff, 0);
@@ -135,6 +141,8 @@ export class Gfx {
     this.knobs = new Knobs(ctx);
     ctx.i18n.register('knobs', KNOB_STRINGS);
     wireKnobs(ctx, this, this.knobs);
+    /** Things that come later; see `newcomers.js`. */
+    this.newcomers = new Newcomers(this);
     this.pace = new Pace(ctx, this.knobs);
     this.counter = new Counter(ctx);
     this.report = new DeviceReport(ctx);
@@ -155,6 +163,11 @@ export class Gfx {
       uAmbientColor: u(new Color()), uCamPos: u(new Vector3()), uEnvMap: u(this._cube.texture),
       uTileMask: u(null), uWorldMin: u(new Vector2()), uTileSize: u(500),
     };
+    /** What every program shares, sent once for each camera; see `frameblock.js`. */
+    this.block = new FrameBlock(renderer, {
+      uniforms: this.uniforms, scene: this.scene, fog: this.scene.fog, lights: this.lights, haze: hazeUniform, cloud: cloudUniforms.uGfxCloud,
+    });
+    this.lights.sun.shadow.onFace = (camera) => this.block.use(camera);
     this._wet = wetnessExtension(this.uniforms);
     this._tracked = new Map();
     this._pipeline = null;
@@ -263,6 +276,14 @@ export class Gfx {
     this._requests.push(o);
   }
 
+  /**
+   * Nothing below this object moves by itself: the matrix walk of every frame stops there. What is added below is seen by itself.
+   * @param {import('three').Object3D} root a system's root of things that stand @returns {() => void} call it after moving something below
+   */
+  still(root) {
+    return still(root);
+  }
+
   /** Announce a texture or render target larger than 256 × 256. */
   track(label, bytes) {
     this._tracked.set(label, bytes);
@@ -357,6 +378,7 @@ export class Gfx {
     }
     const knobs = this.ctx.config.knobs;
     const { sun } = this.lights;
+    this.block.plain = this.ctx.config.quality === 'medium';
     this.camera.near = this._low || !this.reversedDepth ? 0.5 : 0.3;
     this._aspect = 0;                              // forces a projection update
     if (knobs.shadowMapSize) {
@@ -458,6 +480,7 @@ export class Gfx {
   contextRestored() {
     this.renderer.info.autoReset = false;
     this._countShadowPass();
+    this.block.restore();
     this._cube.dispose();
     this._cube = new EnvironmentCube(this.renderer);
     if (this._output) {
@@ -584,20 +607,71 @@ export class Gfx {
   renderScene() {
     const { renderer } = this;
     const { sun } = this.lights;
-    if (sun.castShadow) sun.shadow.prepare(this.uniforms.uKeyDir.value, this.camera, this.reversedDepth);
+    const { time, game } = this.ctx;
+    const still = time.paused && !this.ctx.flags.test && !!game && !game.isPausedFor('loading');
+    if (sun.castShadow) sun.shadow.prepare(this.uniforms.uKeyDir.value, this.camera, this.reversedDepth, still);
     renderer.shadowMap.needsUpdate = true;
     renderer.setRenderTarget(this.sceneRT);
     renderer.render(this.scene, this.camera);
     renderer.setRenderTarget(null);
   }
 
-  /** Compile the programs of the current scene for the main render path. */
+  /**
+   * Everything the scene holds is made ready behind the loading screen: its programs, those of the shadow maps, too, all at once in the
+   * driver's own time; and then each thing is drawn once into a corner of a few pixels, hidden ones and those out of view as well, because
+   * a program is finished, and a buffer or a picture sent, only when something is drawn with it.
+   */
   async compile() {
-    const { renderer } = this;
+    const { renderer, scene, camera } = this;
+    const { sun } = this.lights;
     renderer.setRenderTarget(this.sceneRT);
-    const done = renderer.compileAsync(this.scene, this.camera);
+    const done = [renderer.compileAsync(scene, camera)];
+    if (sun.castShadow && sun.shadow.map) {
+      renderer.setRenderTarget(sun.shadow.map);
+      done.push(renderer.compileAsync(castersOf(scene), camera, scene));
+    }
     renderer.setRenderTarget(null);
-    await done;
+    await Promise.all(done);
+    if (this.ctx.flags.test) return;                   // what a test adds is there at once
+    // Not in the middle of play, where a system may ask for its new programs.
+    if (this.ctx.game.phase !== 'play' || this.ctx.game.isPausedFor('loading')) this._drawAll();
+    this.newcomers.watch();
+  }
+
+  _drawAll() {
+    if (this.width < 2 || this.height < 2) return;
+    const { scene, sceneRT, renderer } = this;
+    const { shadow } = this.lights.sun;
+    const undo = [];                                   // object, property, value it had
+    const set = [];                                    // and what it gets
+    scene.traverse((o) => {
+      if (o === scene || o.isLight) return;
+      const { geometry: g } = o;
+      // Places kept free for something that is not there yet have no corners, or no bones.
+      const empty = g !== undefined && (!g.attributes?.position || (o.isSkinnedMesh && !(g.attributes.skinIndex && g.attributes.skinWeight && o.skeleton)));
+      if (o.visible === empty) set.push([o, 'visible', !empty]);
+      if (o.frustumCulled) set.push([o, 'frustumCulled', false]);
+    });
+    const { sortObjects } = renderer;
+    renderer.sortObjects = false;
+    this.syncCamera();
+    this.refresh();
+    for (const [o, key, value] of set) {
+      undo.push([o, key, o[key]]);
+      o[key] = value;
+    }
+    shadow.refresh();                                  // all cascades
+    if (sceneRT) sceneRT.viewport.set(0, 0, 16, 16);
+    else renderer.setViewport(0, 0, 16, 16);
+    try {
+      this.renderScene();
+    } finally {
+      if (sceneRT) sceneRT.viewport.set(0, 0, sceneRT.width, sceneRT.height);
+      else renderer.setViewport(0, 0, this.width, this.height);
+      renderer.sortObjects = sortObjects;
+      for (const [o, key, value] of undo) o[key] = value;
+      shadow.refresh();                                // drawn anew without what is hidden
+    }
   }
 
   _drawOutput() {
@@ -618,6 +692,7 @@ export class Gfx {
       shadow.begin();
       original.call(shadowMap, lights, scene, camera);
       shadow.end();
+      this.block.use(camera);                          // the scene comes next
       this._shadow.calls += info.render.calls - c;
       this._shadow.triangles += info.render.triangles - t;
     };

@@ -241,11 +241,12 @@ export class Network {
     if (!tile) return null;
     const map = new Map();
     const { parking } = tile;
-    const kerb = world.ids.parkingKind.kerb;
+    const { kerb, taxi, moto } = world.ids.parkingKind;   // ranks of taxis and motorcycles lie on the carriageway, too
     const hit = {};
     const near = { maxDist: 7, classMask: this.kerbClasses };
     for (let i = 0; i < parking.count; i++) {
-      if (parking.kind[i] !== kerb || !roads.nearestEdge(parking.xz[2 * i], parking.xz[2 * i + 1], near, hit)) continue;
+      const kind = parking.kind[i];
+      if ((kind !== kerb && kind !== taxi && kind !== moto) || !roads.nearestEdge(parking.xz[2 * i], parking.xz[2 * i + 1], near, hit)) continue;
       const half = roads.edges.width[hit.edge] / 2;
       const inner = Math.abs(hit.offset) - PARKED;
       if (inner > half - 0.2) continue;                 // beside the carriageway

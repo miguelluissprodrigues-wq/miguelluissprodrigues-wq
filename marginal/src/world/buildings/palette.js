@@ -3,7 +3,7 @@
  * the palette, the trim, the roof, and an accent for doors, shutters and awnings.
  * Bytes are sRGB; the shaders decode them.
  */
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 
 /** Doors, shutters, awnings: bottle green, sea blue, ox blood, dark brown, white, grey, sand, slate blue. */
 export const ACCENTS = ['#24493a', '#2f5a86', '#6b2a26', '#4a3426', '#e6e2d8', '#6d7276', '#b59a6a', '#3d4a5c'];

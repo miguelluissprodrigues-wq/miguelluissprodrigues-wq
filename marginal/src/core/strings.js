@@ -9,7 +9,7 @@ export const CORE_STRINGS = {
     touch: {
       throttle: 'Accelerate', brake: 'Brake', handbrake: 'Handbrake', horn: 'Horn', cameraNext: 'Camera',
       steerL: 'Steer left', steerR: 'Steer right',
-      enterExit: 'Get in or out', interact: 'Interact', jump: 'Jump', attack: 'Attack', pause: 'Pause', map: 'Map',
+      enterExit: 'Get in or out', interact: 'Interact', jump: 'Jump', crouch: 'Crouch', stand: 'Stand up', attack: 'Attack', pause: 'Pause', map: 'Map',
       tap: 'Tap',
     },
     hint: { landscape: 'Turn the phone on its side for a wider view.' },
@@ -48,7 +48,7 @@ export const CORE_STRINGS = {
     touch: {
       throttle: 'Acelerar', brake: 'Travar', handbrake: 'Travão de mão', horn: 'Buzina', cameraNext: 'Câmara',
       steerL: 'Virar à esquerda', steerR: 'Virar à direita',
-      enterExit: 'Entrar ou sair', interact: 'Interagir', jump: 'Saltar', attack: 'Atacar', pause: 'Pausa', map: 'Mapa',
+      enterExit: 'Entrar ou sair', interact: 'Interagir', jump: 'Saltar', crouch: 'Agachar', stand: 'Levantar', attack: 'Atacar', pause: 'Pausa', map: 'Mapa',
       tap: 'Toca',
     },
     hint: { landscape: 'Roda o telemóvel para veres mais.' },

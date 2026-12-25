@@ -45,6 +45,7 @@ export const station = (name) => function* (k, s) {
   const wall = look(KIND.PLAIN, '#f4efe2', { seed: s.seed });
   const f = frontEdge(ring, 10);
   const e = edge(ring, f);
+  s.enter(e);
   const y0 = Math.max(Math.min(s.ground.max, H - 4), 0);
   facades(k, ring, s.party[0], { y0, n: 1, h: Math.min(H - y0 - 0.5, 4.2), top: H, pattern: 'arched', bay: 3.3, margin: 0.8, wall, seed: s.seed });
   yield;
@@ -80,9 +81,11 @@ export const station = (name) => function* (k, s) {
   }
   const sign = SIGNS[name];
   const bw = Math.min(w * 0.94, 5.6);
-  k.board(sign, 0, e.l > 9 ? H + 0.55 : H - 0.75, -0.2, bw, bw / sign.ratio, { light: 55, back: L.iron });
   const g = levelAt(s, e);
-  if (g < H - 3.4) {
+  const canopy = g < H - 3.4;
+  const onIt = e.l <= 9 && canopy;                   // a small front has its name on the edge of the canopy, clear of the eaves
+  k.board(sign, 0, e.l > 9 ? H + 0.55 : onIt ? g + Math.min(3.1, H - g - 0.9) + 0.11 : H - 0.75, onIt ? -2.02 : -0.2, bw, bw / sign.ratio, { light: 55, back: L.iron });
+  if (canopy) {
     k.pushFrame(0, g, 0, 0);
     porch(k, Math.min(e.l * 0.6, 8), 1.9, Math.min(3.1, H - g - 0.9), { roof: look(KIND.PAINT, '#e9e6dc') });
     k.popFrame();
@@ -126,12 +129,15 @@ export function* market(k, s) {
   tiledRoof(k, [strip], top, { pitch: 0.3, over: 0.6, maxRise: 3, wall });
   yield;
   const e = edge(ring, frontEdge(ring));
+  s.enter(e);
   const p = on(e, e.l / 2, 0.02);
   const g = levelAt(s, e);
   k.pushFrame(p[0], 0, p[1], facing(e));
   k.prism(wall, rect(0, 0.4, 11, 1), g - 0.6, eave + 1.6, { cap: L.trim });
   k.gable(L.tile, 0, eave + 1.6, 0.4, 11, 1, 1.8, { over: 0.3, wall });
-  for (const x of [-3.4, 0, 3.4]) door(k, x, g, 2.4, 3.7, { arch: true, leaf: L.glass, f: 0.28, out: 0.22 });
+  k.pushFrame(0, 0, -0.1, 0);                        // on the face of the front, not in it
+  for (const x of [-3.4, 0, 3.4]) door(k, x, g, 2.4, 3.7, { arch: true, leaf: L.glass, f: 0.28, out: 0.16 });
+  k.popFrame();
   k.board(SIGNS.market, 0, Math.min(eave + 0.55, g + 5.3), -0.2, 6.6, 6.6 / SIGNS.market.ratio, { light: 30 });
   if (k.detail) for (const x of [-1.7, 1.7]) lantern(k, x, g + 2.7, -0.42);
   k.popFrame();
@@ -229,14 +235,17 @@ export const slab = ({
   }
   yield;
   const e = edge(outer, f);
+  s.enter(e);
   const m = on(e, e.l / 2, 0.02);
   const g = levelAt(s, e);
   k.pushFrame(m[0], 0, m[1], facing(e));
   k.pushFrame(0, g, 0, 0);
   const ph = Math.min(3.4, Math.max(2.8, y0 - g - 0.4));
-  porch(k, Math.min(e.l * 0.6, 12), 4, ph);
+  const pw = Math.min(e.l * 0.6, 12);
+  const pd = room(s, e, pw, 4);
+  porch(k, pw, pd, ph);
   k.box(look(KIND.GLASS, C.glass, { a: 60 }), 0, 0, 0.02, Math.min(e.l * 0.5, 6), ph - 0.2, 0.1);
-  if (second) k.board(second, 0, ph + 0.7, -4.05, second.ratio * 0.9, 0.9, { light: 90, back: L.iron });
+  if (second) k.board(second, 0, ph + 0.7, -pd - 0.05, second.ratio * 0.9, 0.9, { light: 90, back: L.iron });
   if (k.detail > 1) for (const x of [-1, 1]) pot(k, x * Math.min(e.l * 0.28, 3.6), 0, -0.7, { r: 0.36, h: 0.6 });
   k.popFrame();
   if (sign) {
@@ -257,6 +266,7 @@ export function* casino(k, s) {
   const white = look(KIND.PLAIN, '#eeece5', { seed: 2 });
   const dark = look(KIND.PLAIN, '#5b5a56', { seed: 2 });
   const e = edge(ring, f);
+  s.enter(e);
   const g = levelAt(s, e);
   const n = 2;
   const deck = Math.max(H - 3.6, g + 7.6);
@@ -302,6 +312,13 @@ export function* casino(k, s) {
   k.popFrame();
 }
 
+/** How deep a porch `w` wide may be before the middle of an edge: up to `deep` metres, less where a street or a house is in the way. */
+function room(s, e, w, deep) {
+  let d = deep;
+  while (d > 1.2 && ![-0.5, 0, 0.5].every((t) => s.free(...on(e, e.l / 2 + t * w, d + 0.4)))) d -= 0.4;
+  return d;
+}
+
 /** Shopping centre: big blank panels, a glazed corner entrance, plant on the roof. Its record comes in pieces joined by party walls. */
 export function* shopping(k, s) {
   const { H } = s;
@@ -325,7 +342,7 @@ export function* shopping(k, s) {
     if (e.l > 8) {
       const stripe = look(KIND.PLAIN, i % 3 ? '#b9b4a8' : '#a9583c', { seed: 5 });
       quiet(k, () => k.wall(stripe, on(e, 0, 0.05), on(e, e.l, 0.05), H - 1.9, H - 0.7));
-      if (e.l > 25 && g < H - 6 && (best < 0 || e.l > edge(ring, best).l)) best = i;
+      if (e.l > 25 && g < H - 6 && room(s, e, 16, 4.5) > 4 && (best < 0 || e.l > edge(ring, best).l)) best = i;
     }
     yield;
   }
@@ -333,6 +350,8 @@ export function* shopping(k, s) {
   yield;
   if (best >= 0) {
     const e = edge(ring, best);
+    s.enter(e, 3);
+    s.gate = true;
     const m = on(e, e.l / 2, 0.03);
     k.pushFrame(m[0], levelAt(s, e), m[1], facing(e));
     k.box(look(KIND.GLASS, '#8fa9b0', { a: 60 }), 0, 0, 0, 14, 7.2, 1.4);

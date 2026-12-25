@@ -22,6 +22,7 @@ function template(name) {
   return t;
 }
 
+const byte = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
 const clampMm = (v) => Math.max(-32768, Math.min(32767, Math.round(v * 1000)));
 
 /**
@@ -35,27 +36,36 @@ export function stand(w, name, x, y, z, heading, { seed = 0, light = 0, tint = 0
   const t = template(name);
   const s = Math.sin(heading);
   const c = Math.cos(heading);
-  const [seed8, light8, tint8] = [seed, light, tint].map((v) => Math.max(0, Math.min(255, Math.round(v * 255))));
-  const dye = hue && hue.map((v) => v ** (1 / 2.2));
+  const [seed8, light8, tint8] = [byte(seed), byte(light), byte(tint)];
+  const r = hue ? hue[0] ** (1 / 2.2) : 1;
+  const g = hue ? hue[1] ** (1 / 2.2) : 1;
+  const b = hue ? hue[2] ** (1 / 2.2) : 1;
   const first = w.n;
-  for (let v = 0; v < t.n; v++) {
-    const [px, py, pz] = [t.p[3 * v], t.p[3 * v + 1], t.p[3 * v + 2]];
+  while (first + t.n > w.capacity) w._grow();
+  const position = w.data[0]; const normal = w.data[1]; const colour = w.data[2]; const prop = w.data[3]; const uv = w.data[4]; const foot = w.data[5];
+  for (let v = 0, i = first; v < t.n; v++, i++) {
+    const px = t.p[3 * v];
+    const py = t.p[3 * v + 1];
+    const pz = t.p[3 * v + 2];
     // Heading h: rotation about y by −h, as the instances.
     const dx = c * px - s * pz;
     const dz = s * px + c * pz;
-    const i = w.n;
-    if (i === w.capacity) w._grow();
-    const [position, normal, colour, prop, uv, foot] = w.data;
     position[3 * i] = x + dx; position[3 * i + 1] = y + py; position[3 * i + 2] = z + dz;
-    const [nx, nz] = [t.normal[3 * v], t.normal[3 * v + 2]];
-    normal[4 * i] = Math.round((c * nx - s * nz) * 127); normal[4 * i + 1] = Math.round(t.normal[3 * v + 1] * 127); normal[4 * i + 2] = Math.round((s * nx + c * nz) * 127);
+    const nx = t.normal[3 * v];
+    const nz = t.normal[3 * v + 2];
+    const o = 4 * i;
+    normal[o] = Math.round((c * nx - s * nz) * 127); normal[o + 1] = Math.round(t.normal[3 * v + 1] * 127); normal[o + 2] = Math.round((s * nx + c * nz) * 127);
     const code = t.k[4 * v];
-    for (let q = 0; q < 3; q++) colour[4 * i + q] = dye && code === P.HUE ? Math.min(255, Math.round(t.c[4 * v + q] * dye[q])) : t.c[4 * v + q];
-    colour[4 * i + 3] = code;
-    prop[4 * i] = seed8; prop[4 * i + 1] = 0; prop[4 * i + 2] = light8; prop[4 * i + 3] = tint8;
+    const dyed = hue !== null && code === P.HUE;
+    colour[o] = dyed ? Math.min(255, Math.round(t.c[4 * v] * r)) : t.c[4 * v];
+    colour[o + 1] = dyed ? Math.min(255, Math.round(t.c[4 * v + 1] * g)) : t.c[4 * v + 1];
+    colour[o + 2] = dyed ? Math.min(255, Math.round(t.c[4 * v + 2] * b)) : t.c[4 * v + 2];
+    colour[o + 3] = code;
+    prop[o] = seed8; prop[o + 1] = 0; prop[o + 2] = light8; prop[o + 3] = tint8;
     uv[2 * i] = Math.round(t.uv[2 * v] * 65535); uv[2 * i + 1] = Math.round(t.uv[2 * v + 1] * 65535);
-    foot[4 * i] = clampMm(-dx); foot[4 * i + 1] = clampMm(t.middle - py); foot[4 * i + 2] = clampMm(-dz); foot[4 * i + 3] = t.range;
-    w.n++;
+    foot[o] = clampMm(-dx); foot[o + 1] = clampMm(t.middle - py); foot[o + 2] = clampMm(-dz); foot[o + 3] = t.range;
   }
-  for (const i of t.i) w.indices.push(first + i);
+  w.n = first + t.n;
+  const { i: index } = t;
+  for (let k = 0; k < index.length; k += 3) w.indices.push(first + index[k], first + index[k + 1], first + index[k + 2]);
 }

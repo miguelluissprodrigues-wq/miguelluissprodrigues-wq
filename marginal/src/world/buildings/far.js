@@ -5,7 +5,7 @@
  */
 import { Color, Group } from 'three';
 import { Batch } from './batch.js';
-import { hash32 } from '../../core/hash.js';
+import { hash32 } from '../data/hashes.js';
 import { minAreaRect, triangulate } from './roofs.js';
 import { weathered } from './palette.js';
 import { pacer } from './writer.js';

@@ -32,6 +32,7 @@ export default function create(ctx) {
   const machine = new HeatState({
     onChange(level, prev, reason) {
       events.emit('heat:change', { level, prev, reason });
+      if (level > prev && CRIMES[reason]) { why = reason; whyFor = 6; } else if (!level) whyFor = 0;
       if (!level && prev && reason !== 'arrest' && reason !== 'down' && reason !== 'warning') heat.say(null, reason === 'escaped' ? 'heat.escaped' : 'heat.cleared', 3);
       if (!level) { reports.clear(); blows = []; duty = null; recent = []; watch.quiet.clear(); }
     },
@@ -239,6 +240,9 @@ export default function create(ctx) {
       return amount;
     },
 
+    /** For `police`: what he sees of an order and of the bar before an arrest, see `HeatHud.notice`; null: nothing. */
+    notice(o) { hud?.notice(o); },
+
     /** Blue light behind the camera. @param {number} strength 0…1 @param {number} side −1…1 */
     glow(strength, side) { hud?.glow(strength, side); },
 
@@ -313,12 +317,18 @@ export default function create(ctx) {
       hud.set(machine, Boolean(ui?.setHeat) || ctx.time.paused || ctx.game.phase === 'title');
       if (ctx.time.paused) hud.glow(0, 0);
       hud.tick(rdt);
+      if (!ctx.time.paused) whyFor = Math.max(0, whyFor - rdt);
+      const { level, state } = machine; const { t } = ctx; let line = '';
+      if (level && whyFor > 0) line = t('heat.whyLine', { level, why: t('heat.why.' + why) });
+      else if (level && state === 'search' && machine.locked === null && !machine.floor) { const rate = HEAT.search[level] / (machine.hidden ? HEAT.hidden : HEAT.inside); const s = Math.max(1, Math.ceil(machine.bar * rate)); if (s !== secs || key !== level) { secs = s; key = level; ends = t(level > 2 ? 'heat.leave' : 'heat.hidden', { s }); } line = ends; } else if (level > 1 && state === 'seen') line = t('heat.seen');
+      hud.reason(line); hud.place(rdt, ctx.time.paused || ctx.game.phase === 'title' || Boolean(systems.police?.arresting) || Boolean(ctx.game.cameraOwner === 'missions'));
       if (hud.confirm && ctx.input.pressed('confirm')) hud.confirm();
       if (faded && (fading -= rdt) <= 0) { const f = faded; faded = null; f(); }
     },
 
     dispose() { started = false; faded?.(); faded = null; hud?.dispose(); hud = null; if (ctx.canvas) ctx.canvas.style.filter = ''; past.clear(); },
   };
+  let why = ''; let whyFor = 0; let secs = 0; let key = 0; let ends = '';
   let fading = 0; let faded = null; let since = 0; let fed = '';
   return heat;
 }

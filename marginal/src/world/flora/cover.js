@@ -86,9 +86,7 @@ export class GroundCover {
       for (let e = rings.head[r]; e >= 0; e = rings.next[e]) {
         const c = cells[this.slots[e]];
         const m = Math.min(c.n, pool.capacity - pool.n);
-        copy(c.a, pool.a, 4 * pool.n, 4 * m);
-        copy(c.b, pool.b, 4 * pool.n, 4 * m);
-        pool.n += m;
+        pool.copy(c.a, c.b, 0, m);
       }
     }
     pool.end();
@@ -102,7 +100,9 @@ export class GroundCover {
   }
 
   _plant(c) {
-    fillCell(c, (put) => this.scatter.cover((x, z) => this.gridAt(x, z) || null, c.i, c.j, SIDE, this.per, this.grass, put));
+    c.n = 0;
+    this.scatter.cover(this.gridAt, c.i, c.j, SIDE, this.per, this.grass, c);
+    measured(c);
   }
 
   dispose() {
@@ -110,19 +110,17 @@ export class GroundCover {
   }
 }
 
-/** Let `scatter` put its instances into a cell, and mark it as planted. */
-function fillCell(c, scatter) {
-  let n = 0;
+/** The cell is planted: how high its plants stand. */
+function measured(c) {
   let y0 = Infinity;
   let y1 = -Infinity;
-  scatter((x, y, z, scale, turn, kind, tint) => {
-    const o = 4 * n++;
-    c.a[o] = x; c.a[o + 1] = y; c.a[o + 2] = z; c.a[o + 3] = scale;
-    c.b[o] = turn; c.b[o + 1] = kind; c.b[o + 2] = tint; c.b[o + 3] = 0;
-    if (y < y0) y0 = y;
-    if (y > y1) y1 = y;
-  });
-  Object.assign(c, { n, y0: n ? y0 : 0, y1: n ? y1 : 0, ready: true });
+  for (let o = 1; o < 4 * c.n; o += 4) {
+    if (c.a[o] < y0) y0 = c.a[o];
+    if (c.a[o] > y1) y1 = c.a[o];
+  }
+  c.y0 = c.n ? y0 : 0;
+  c.y1 = c.n ? y1 : 0;
+  c.ready = true;
 }
 
 /** Is the ball of radius `r` round `scratch` in view? */
@@ -212,23 +210,19 @@ export class GrassField {
       const m = Math.min(shown[k], pool.capacity - pool.n);
       if (m <= 0) continue;
       const c = cells[k];
-      copy(c.a, pool.a, 4 * pool.n, 4 * m);
-      copy(c.b, pool.b, 4 * pool.n, 4 * m);
-      pool.n += m;
+      pool.copy(c.a, c.b, 0, m);
     }
     pool.end();
   }
 
   _plant(c) {
-    fillCell(c, (put) => this.scatter.grass(this.gridAt, c.i, c.j, PATCH, this.per, put));
+    c.n = 0;
+    this.scatter.grass(this.gridAt, c.i, c.j, PATCH, this.per, c);
+    measured(c);
     this.planted++;
   }
 
   dispose() {
     this.pool.dispose();
   }
-}
-
-function copy(from, to, at, n) {
-  for (let k = 0; k < n; k++) to[at + k] = from[k];
 }

@@ -76,6 +76,8 @@ export class Run {
     const turn = ++this.turn;
     this.clean();
     this.state = 'wait'; this.reason = null;
+    // From here on a save goes on where this start leads to, also while the place is still loading.
+    this.kept = { step: checkpointFor(this.mission, id), bag };
     const { actors, clauses } = stateAt(this.mission, at);
     const step = this.mission.steps.find((s) => s.id === at);
     const put = step.checkpoint || (exact ? this.mission.steps.find((s) => s.id === checkpointFor(this.mission, id)).checkpoint : null);
@@ -130,17 +132,13 @@ export class Run {
     this.talk?.tick(h);
     if (this.talk?.done) this.talk = null;
     for (const c of this.clauses.values()) { c.tick(h); if (this.over) return; }
-    for (const key of this.vital()) {
-      const v = this.stage.vehicle(key);
-      if (v && (!v.alive || v.state.wrecked || v.state.stalled)) { this.fail('missions.fail.wrecked', this.names(key)); return; }
-    }
+    // The vehicle that the present step names: its loss ends the mission.
+    const key = this.step?.vehicle; const v = key && this.stage.vehicle(key);
+    if (v && (!v.alive || v.state.wrecked || v.state.stalled)) { this.fail('missions.fail.wrecked', this.names(key)); return; }
     const done = this.verb.tick(h);
     if (this.over) return;
     if (done) this.advance();
   }
-
-  /** Vehicles whose loss ends the mission: those that the present step names. */
-  vital() { const k = this.step?.vehicle; return k ? [k] : []; }
 
   advance() {
     if (!this.verb || this.over) return;
@@ -202,7 +200,8 @@ export class Run {
     const turn = this.turn;
     await this.stage.cover(true, o.caption, o.seconds ?? 1.6);
     if (turn !== this.turn || this.over) return;
-    await this.stage.arrange(o.to);
+    // If the place cannot be loaded he goes on where he is: anything is better than the dark for ever.
+    try { await this.stage.arrange(o.to); } catch (error) { this.stage.ctx?.debug.error('missions', error, 'cut'); }
     if (turn !== this.turn || this.over) return;
     this.stage.cover(false);
   }

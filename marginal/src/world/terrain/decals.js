@@ -154,28 +154,39 @@ export class Pavements {
     for (let k = top.start; k < top.start + top.count; k += 3) {
       const u = (uvs[2 * indices[k]] + uvs[2 * indices[k + 1]] + uvs[2 * indices[k + 2]]) / 3;
       if (u < u0 || u > u1) continue;
-      const [a, b, c] = [3 * indices[k], 3 * indices[k + 1], 3 * indices[k + 2]];
-      const xz = [p[a], p[a + 2], p[b], p[b + 2], p[c], p[c + 2]];
-      const [ux, uz, vx, vz] = [xz[2] - xz[0], xz[3] - xz[1], xz[4] - xz[0], xz[5] - xz[1]];
+      const a = 3 * indices[k];
+      const b = 3 * indices[k + 1];
+      const c = 3 * indices[k + 2];
+      const ux = p[b] - p[a];
+      const uz = p[b + 2] - p[a + 2];
+      const vx = p[c] - p[a];
+      const vz = p[c + 2] - p[a + 2];
       const det = ux * vz - vx * uz;
       if (Math.abs(det) < 1e-5) continue;
-      const [uy, vy] = [p[b + 1] - p[a + 1], p[c + 1] - p[a + 1]];
-      const [sx, sz] = [(uy * vz - vy * uz) / det, (ux * vy - vx * uy) / det];
-      const turned = det < 0 ? xz : [xz[0], xz[1], xz[4], xz[5], xz[2], xz[3]];
-      const sides = [];                             // a·x + b·z ≤ c inside
-      for (let e = 0; e < 3; e++) {
-        const [px, pz, qx, qz] = [turned[2 * e], turned[2 * e + 1], turned[(2 * e + 2) % 6], turned[(2 * e + 3) % 6]];
-        const l = Math.hypot(qx - px, qz - pz) || 1;
-        const [nx, nz] = [-(qz - pz) / l, (qx - px) / l];
-        sides.push([nx, nz, nx * px + nz * pz]);
-      }
+      const uy = p[b + 1] - p[a + 1];
+      const vy = p[c + 1] - p[a + 1];
+      const sx = (uy * vz - vy * uz) / det;
+      const sz = (ux * vy - vx * uy) / det;
+      const second = det < 0 ? b : c;
+      const third = det < 0 ? c : b;
       out.push({
-        sides, plane: [sx, sz, p[a + 1] - sx * p[a] - sz * p[a + 2]],
-        box: [Math.min(xz[0], xz[2], xz[4]), Math.min(xz[1], xz[3], xz[5]), Math.max(xz[0], xz[2], xz[4]), Math.max(xz[1], xz[3], xz[5])],
+        sides: [sideOf(p, a, second), sideOf(p, second, third), sideOf(p, third, a)],
+        plane: [sx, sz, p[a + 1] - sx * p[a] - sz * p[a + 2]],
+        box: [Math.min(p[a], p[b], p[c]), Math.min(p[a + 2], p[b + 2], p[c + 2]), Math.max(p[a], p[b], p[c]), Math.max(p[a + 2], p[b + 2], p[c + 2])],
       });
     }
     return out;
   }
+}
+
+/** `[a, b, c]` of the line through two corners of a mesh: a·x + b·z ≤ c inside. */
+function sideOf(p, i, j) {
+  const dx = p[j] - p[i];
+  const dz = p[j + 2] - p[i + 2];
+  const l = Math.hypot(dx, dz) || 1;
+  const nx = -dz / l;
+  const nz = dx / l;
+  return [nx, nz, nx * p[i] + nz * p[i + 2]];
 }
 
 const holds = (t, x, z) => t.sides.every(([a, b, c]) => a * x + b * z <= c + 1e-6);
@@ -440,7 +451,8 @@ export function drapeDecal(world, d, emit, poly = outline(d)) {
  * length and width, metres; with `pavements` cut at them. `aKind` = kind, seed, direction of the length (1/255 turn), bits of open ends. Null when empty.
  */
 export function* decalPiece(world, list, kinds, pavements = null) {
-  const corners = [];
+  const corners = [];                               // eight numbers a corner
+  const whose = [];
   const index = [];
   const n = [0, 1, 0];
   const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -448,7 +460,6 @@ export function* decalPiece(world, list, kinds, pavements = null) {
   let k = 0;
   for (const d of list) {
     if (!kinds.includes(d.kind)) continue;
-    const turn = Math.round((((Math.atan2(d.uz, d.ux) / (2 * Math.PI)) % 1) + 1) * 255) % 255;
     /** A part in one plane, seen from above; `plane`: that of a raised pavement, else the ground. */
     const add = (part, plane) => {
       const twice = area2(part);
@@ -464,9 +475,11 @@ export function* decalPiece(world, list, kinds, pavements = null) {
       }
       const first = count;
       for (let i = 0; i < m; i++) {
-        const [x, z] = [part[2 * i], part[2 * i + 1]];
+        const x = part[2 * i];
+        const z = part[2 * i + 1];
         const y = (plane ? planeAt(plane, x, z) : world.heightAt(x, z)) + LIFT;
-        corners.push([x, y, z, n[0], n[1], n[2], (x - d.x) * d.ux + (z - d.z) * d.uz, -(x - d.x) * d.uz + (z - d.z) * d.ux, d, turn]);
+        corners.push(x, y, z, n[0], n[1], n[2], (x - d.x) * d.ux + (z - d.z) * d.uz, -(x - d.x) * d.uz + (z - d.z) * d.ux);
+        whose.push(d);
         box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.min(box[2], z);
         box[3] = Math.max(box[3], x); box[4] = Math.max(box[4], y); box[5] = Math.max(box[5], z);
         count++;
@@ -492,12 +505,19 @@ export function* decalPiece(world, list, kinds, pavements = null) {
   const normal = new Int8Array(4 * count);
   const aBox = new Float32Array(4 * count);
   const aKind = new Uint8Array(4 * count);
+  let last = null;
+  let turn = 0;
   for (let i = 0; i < count; i++) {
     if (i % 512 === 511) yield;
-    const [x, y, z, nx, ny, nz, s, o, d, turn] = corners[i];
-    position[3 * i] = x; position[3 * i + 1] = y; position[3 * i + 2] = z;
-    normal[4 * i] = Math.round(nx * 127); normal[4 * i + 1] = Math.round(ny * 127); normal[4 * i + 2] = Math.round(nz * 127);
-    aBox[4 * i] = s; aBox[4 * i + 1] = o; aBox[4 * i + 2] = d.half; aBox[4 * i + 3] = d.wide;
+    const c = 8 * i;
+    const d = whose[i];
+    if (d !== last) {
+      last = d;
+      turn = Math.round((((Math.atan2(d.uz, d.ux) / (2 * Math.PI)) % 1) + 1) * 255) % 255;
+    }
+    position[3 * i] = corners[c]; position[3 * i + 1] = corners[c + 1]; position[3 * i + 2] = corners[c + 2];
+    for (let q = 0; q < 3; q++) normal[4 * i + q] = Math.round(corners[c + 3 + q] * 127);
+    aBox[4 * i] = corners[c + 6]; aBox[4 * i + 1] = corners[c + 7]; aBox[4 * i + 2] = d.half; aBox[4 * i + 3] = d.wide;
     aKind[4 * i] = d.kind; aKind[4 * i + 1] = Math.floor(d.seed * 255); aKind[4 * i + 2] = turn; aKind[4 * i + 3] = d.open || 0;
   }
   yield;

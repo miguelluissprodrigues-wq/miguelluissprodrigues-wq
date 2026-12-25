@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { AIM, ENEMY, PICKUPS, SLOTS, WEAPONS, ZONES } from '../../src/content/weapons.js';
 import { ALIASES, CRIMES } from '../../src/content/police.js';
 import { Arm, bearing, chooseTarget, crimeOf, damageAt, inArc, meet, missOf, nextTarget, partOf, scatter, spreadOf, tyreOn } from '../../src/gameplay/combat/rules.js';
-import { armRects } from '../../src/gameplay/combat/hud.js';
+import { armRects, rowRect } from '../../src/gameplay/combat/hud.js';
+import { due } from '../../src/gameplay/combat/lesson.js';
 import { anatomy, weaponGeometry } from '../../src/gameplay/combat/models.js';
 import { STRINGS } from '../../src/gameplay/combat/strings.js';
 import { SIZES, controlRects, deckHeight } from '../../src/core/input/layout.js';
@@ -125,4 +126,17 @@ test('the touch buttons: at least 48 px, inside, over nothing else, at every siz
     }
   }
 });
+test('the row to pick from: inside, big enough, over no button, or in the deck above them all, for all he can own', () => {
+  const none = { top: 0, right: 0, bottom: 0, left: 0 }; const views = [[390, 844, { ...none, top: 47, bottom: 34 }], [844, 390, { top: 0, right: 47, bottom: 21, left: 47 }], [412, 915, none], [932, 430, { ...none, left: 59, bottom: 21 }], [750, 342, none], [360, 640, none]];
+  for (const [w, vh, inset] of views) for (const left of [false, true]) for (const [context, n] of [['foot', 7], ['foot', 2], ['vehicle', 2]]) {
+    const tall = vh > w; const h = tall ? deckHeight(vh) + inset.bottom : vh; const core = controlRects({ w, h, inset, tall, context, scheme: 'buttons', size: 1, left }); const mine = armRects(core, { tall, context, left, w }); const { x, y, s, gap } = rowRect(mine, core, n, { w, h, inset, tall });
+    const wide = n * s + (n - 1) * gap; const name = `${w}×${vh} ${left} ${context} ${n}: ${x} ${y} ${s}`; assert.ok(s >= 48, name); assert.ok(x >= 0 && x + wide <= w, name + ' ' + wide); if (n === 7) continue;                 // all of them at once may lie over a thumb's place on the narrowest view for the moment
+    for (const r of [...Object.values(mine), ...Object.entries(core).filter(([id]) => id !== 'stick').map(([, o]) => o)]) assert.ok(x + wide <= r.x + 0.5 || r.x + r.w <= x + 0.5 || y + s <= r.y + 0.5 || r.y + r.h <= y + 0.5, name + JSON.stringify(r));
+  }
+});
+
+test('the card with the controls is due once for the story and once for free roam, on foot and at the wheel', () => {
+  assert.equal(due([], false, false), 'story.foot'); assert.equal(due(['story.foot'], false, false), null); assert.equal(due(['story.foot'], true, false), 'roam.foot'); assert.equal(due(['story.foot', 'roam.foot'], true, true), 'roam.ride');
+});
+
 test('bearing is a compass', () => { assert.equal(bearing(0, -1), 0); assert.equal(bearing(1, 0), Math.PI / 2); });

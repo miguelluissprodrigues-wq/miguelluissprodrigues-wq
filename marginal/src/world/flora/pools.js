@@ -1,6 +1,9 @@
-/** Instanced meshes of the flora. All carry `iA` and `iB` (`scatter.js`); positions are world metres. */
+/**
+ * Instanced meshes of the flora. All carry `iA` and `iB` (`scatter.js`), side by side in one buffer: a pool that has changed is sent in one call.
+ * Positions are world metres.
+ */
 import {
-  BufferAttribute, BufferGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh,
+  BufferAttribute, BufferGeometry, DynamicDrawUsage, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Mesh,
 } from 'three';
 
 /** Metres and repeats that the packed attributes `aCard` and `uv` of a plant can span. */
@@ -12,9 +15,9 @@ function instanced(source, capacity) {
   const g = new InstancedBufferGeometry();
   for (const name in source.attributes) g.setAttribute(name, source.attributes[name]);
   g.setIndex(source.index);
-  for (const name of ['iA', 'iB']) {
-    g.setAttribute(name, new InstancedBufferAttribute(new Float32Array(4 * Math.max(1, capacity)), 4).setUsage(DynamicDrawUsage));
-  }
+  const both = new InstancedInterleavedBuffer(new Float32Array(8 * Math.max(1, capacity)), 8).setUsage(DynamicDrawUsage);
+  g.setAttribute('iA', new InterleavedBufferAttribute(both, 4, 0));
+  g.setAttribute('iB', new InterleavedBufferAttribute(both, 4, 4));
   g.instanceCount = 0;
   return g;
 }
@@ -38,12 +41,13 @@ export class StreamPool {
     this.capacity = capacity;
     this.geometry = instanced(source, capacity);
     this.mesh = meshOf(name, this.geometry, material, receive);
-    this.a = this.geometry.attributes.iA.array;
-    this.b = this.geometry.attributes.iB.array;
+    this.buffer = this.geometry.attributes.iA.data;
+    /** Eight numbers an instance: iA, iB. */
+    this.data = this.buffer.array;
     this.n = 0;
     /** Something has been written that the GPU has not got: while a view stands still its pools are not sent again. */
     this.fresh = true;
-    this.range = { start: 0, count: 0 };           // of both attributes, written every frame
+    this.range = { start: 0, count: 0 };
     /** Set by the owner: the shadow pass sets `instanceCount` for itself. */
     this.shadowOnly = false;
     this.mesh.onAfterRender = () => { this.cold = false; };
@@ -60,8 +64,8 @@ export class StreamPool {
 
   /** Size 0 for the first instance. */
   _still() {
-    if (this.a[3] === 0) return;
-    this.a[3] = 0;
+    if (this.data[3] === 0) return;
+    this.data[3] = 0;
     this.fresh = true;
   }
 
@@ -72,32 +76,41 @@ export class StreamPool {
   /** Copy instance i of a block, with `last` in place of its mode; false when full. */
   push(block, i, last = block.b[4 * i + 3]) {
     if (this.n >= this.capacity) return false;
-    const o = 4 * this.n++;
+    const o = 8 * this.n++;
     const k = 4 * i;
-    const { a, b } = this;
-    const old = b[o + 3];
-    b[o + 3] = last;
+    const { data: d } = this;
+    const { a, b } = block;
+    const old = d[o + 7];
+    d[o + 7] = last;
     // The same plant in the same place of the list as before: only its share in the cross-fade can have changed.
-    if (a[o] === block.a[k] && a[o + 2] === block.a[k + 2] && a[o + 1] === block.a[k + 1] && a[o + 3] === block.a[k + 3]
-      && b[o] === block.b[k] && b[o + 1] === block.b[k + 1] && b[o + 2] === block.b[k + 2] && b[o + 3] === old) return true;
+    if (d[o] === a[k] && d[o + 2] === a[k + 2] && d[o + 1] === a[k + 1] && d[o + 3] === a[k + 3]
+      && d[o + 4] === b[k] && d[o + 5] === b[k + 1] && d[o + 6] === b[k + 2] && d[o + 7] === old) return true;
     this.fresh = true;
-    a[o] = block.a[k]; a[o + 1] = block.a[k + 1]; a[o + 2] = block.a[k + 2]; a[o + 3] = block.a[k + 3];
-    b[o] = block.b[k]; b[o + 1] = block.b[k + 1]; b[o + 2] = block.b[k + 2];
+    d[o] = a[k]; d[o + 1] = a[k + 1]; d[o + 2] = a[k + 2]; d[o + 3] = a[k + 3];
+    d[o + 4] = b[k]; d[o + 5] = b[k + 1]; d[o + 6] = b[k + 2];
     return true;
+  }
+
+  /** Append instances `from`…`from + count` of two lists of four numbers; `mode` in place of the last number unless NaN. The owner sets `fresh`. */
+  copy(a, b, from, count, mode = NaN) {
+    const { data: d } = this;
+    let o = 8 * this.n;
+    const own = Number.isNaN(mode);
+    for (let i = 4 * from, end = i + 4 * count; i < end; i += 4, o += 8) {
+      d[o] = a[i]; d[o + 1] = a[i + 1]; d[o + 2] = a[i + 2]; d[o + 3] = a[i + 3];
+      d[o + 4] = b[i]; d[o + 5] = b[i + 1]; d[o + 6] = b[i + 2]; d[o + 7] = own ? b[i + 3] : mode;
+    }
+    this.n += count;
   }
 
   /** @param {boolean} [show] false: only the shadow pass uses the data and sets `instanceCount` itself */
   end(show = true) {
     if (this.n && this.fresh) {
       this.fresh = false;
-      const { iA, iB } = this.geometry.attributes;
-      this.range.count = 4 * this.n;
-      iA.clearUpdateRanges();
-      iB.clearUpdateRanges();
-      iA.updateRanges.push(this.range);
-      iB.updateRanges.push(this.range);
-      iA.needsUpdate = true;
-      iB.needsUpdate = true;
+      this.range.count = 8 * this.n;
+      this.buffer.clearUpdateRanges();
+      this.buffer.updateRanges.push(this.range);
+      this.buffer.needsUpdate = true;
     }
     if (!this.n && this.cold) this._still();
     this.geometry.instanceCount = show ? this.n || (this.cold ? 1 : 0) : 0;

@@ -200,7 +200,7 @@ export class FrameBlock {
     this._camera = camera;
     if (camera.parent === null && camera.matrixWorldAutoUpdate === true) camera.updateMatrixWorld();
     const { renderer } = this;
-    if (camera.reversedDepth !== true && renderer.state.buffers.depth.getReversed()) {     // three does it at the first draw
+    if (camera.reversedDepth !== true && typeof camera.updateProjectionMatrix === 'function' && renderer.state.buffers.depth.getReversed()) {   // a bare Camera, for a rendering in which nothing is seen, has no projection     // three does it at the first draw
       camera._reversedDepth = true;
       camera.updateProjectionMatrix();
     }

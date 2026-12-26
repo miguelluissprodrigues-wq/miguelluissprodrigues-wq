@@ -22,6 +22,7 @@ await runPhone(PHONES.pro.tall, { task: 'audio.game', page: 'index', manifest: S
   Object.defineProperty(navigator, 'audioSession', { value: { type: 'auto' }, configurable: true });
 } }, async ({ game, touch, page, shot }) => {
   let s = await game.cmd('audio.stats'); assert.equal(s.state, 'waiting', 'no context before a gesture'); assert.deepEqual(s.unknown, []);
+  assert.ok(s.engines.some((k) => k.startsWith('engine.four.')), 'the engine of his car is made when the title is there: ' + s.engines);
   await touch.tap('#card-menu li:first-child button');
   await page.waitForFunction(() => window.__game.ctx.systems.audio.running); assert.equal(await game.eval(() => navigator.audioSession.type), 'playback');
   await game.settle(); await make(game); s = await game.cmd('audio.stats'); assert.ok(s.limit === 40);

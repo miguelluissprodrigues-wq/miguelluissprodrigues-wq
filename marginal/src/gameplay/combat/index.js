@@ -7,11 +7,11 @@
  * Needs `physics player`; null-checked: `vehicles characters traffic peds police heat ui audio environment fx`. Tier knobs: `TIERS` in fx.js.
  */
 import { Group, Mesh, Quaternion, Vector3 } from 'three';
-import { AIM, CAR, ENEMY, HARM, PEOPLE, PICKUP, SLOTS, WEAPONS, WOUND, ZONES } from '../../content/weapons.js';
+import { AIM, CAR, ENEMY, HARM, HITS, PEOPLE, PICKUP, SLOTS, WEAPONS, WOUND, ZONES } from '../../content/weapons.js';
 import { HEAT } from '../../content/police.js';
 import { bodyOf, isLeg, isRight, limbAt, limbOf } from './anatomy.js';
 import { BLOOD_TIERS, Blood } from './blood.js';
-import { Cars, toLocal, toWorld, windowOf } from './cars.js';
+import { Cars, toLocal, toWorld, windowOf, paneOf } from './cars.js';
 import { Effects } from './fx.js';
 import { Fighter } from './fighter.js';
 import { Hero } from './hero.js';
@@ -19,10 +19,15 @@ import { CombatHud } from './hud.js';
 import { due } from './lesson.js';
 import { CARRIED, GRIP } from '../../characters/hold.js';
 import { handGone } from '../../characters/injury.js';
-import { anatomy, gripOf, roundGeometry, weaponGeometry } from './models.js';
+import { Action, TOLD } from './action.js';
+import { gunMaterial } from './forge.js';
+import { anatomy, gripOf, partsOf, roundGeometry, weaponGeometry } from './models.js';
 import { Pickups } from './pickups.js';
 import { Arm, RAD, bearing, clamp, crimeOf, damageAt, energyOf, inArc, meet, missOf, partOf, reactionTo, scatter, severs, tyreOn, wrap } from './rules.js';
+import { Report } from './report.js';
 import { Rider } from './rider.js';
+import { SOUNDS } from '../../audio/bank/index.js';
+import { lend } from './sounds.js';
 import { STRINGS } from './strings.js';
 
 const LOW = 0.72;                               // share of his height that is left of one who crouches
@@ -33,7 +38,7 @@ const isVehicle = (o) => Boolean(o?.spec && o.state && typeof o.damage === 'func
 
 export default function create(ctx) {
   const { events, world, systems } = ctx;
-  let physics = null; let started = false; let hud = null; let fx = null; let root = null; let material = null; let hero = null; let pickups = null; let page = null; let cars = null; let blood = null;
+  let physics = null; let started = false; let hud = null; let fx = null; let root = null; let material = null; let hero = null; let pickups = null; let page = null; let cars = null; let blood = null; let report = null;
   let saved = null; let ticks = 0; let clock = 0; let was = 0; let lastCrime = -9; let busy = false; let said = -99; let noneAt = -99;
   let draw = ctx.rng?.stream?.('combat') ?? null; const random = () => (draw ? draw.next() : Math.random());
   const holders = new Map();                     // actor → { arms: Map, now, group, aimT, dir, back }
@@ -43,23 +48,23 @@ export default function create(ctx) {
   const player = () => systems.player;
   const isOfficer = (o) => Boolean(o && systems.police?.isOfficer?.(o));
   const isPlayer = (o) => Boolean(o) && o === systems.player;
-  const sound = (name, p, o) => { systems.audio?.play?.(name, { x: p.x, y: p.y, z: p.z, ...o }); };
+  const sound = (name, p, o) => systems.audio?.play?.(name, { x: p.x, y: p.y, z: p.z, ...o });
 
   // ---- who holds what ---------------------------------------------------------------------------
 
   function holder(actor) {
     if (!actor || typeof actor !== 'object') throw new TypeError('combat: an actor');
     let h = holders.get(actor);
-    if (!h) holders.set(actor, h = { arms: new Map(), now: null, group: null, mesh: null, round: null, grip: null, who: null, up: 0, out: false, aimT: 0, dir: null, back: 0, again: 0, draw: 0 });
+    if (!h) holders.set(actor, h = { arms: new Map(), now: null, group: null, mesh: null, round: null, grip: null, who: null, act: null, loose: false, parts: null, heat: 0, breath: 0, up: 0, out: false, aimT: 0, dir: null, back: 0, again: 0, draw: 0 });
     return h;
   }
   const armOf = (actor) => { const h = holders.get(actor); return h?.now ? h.arms.get(h.now) ?? null : null; };
   const sorted = (actor) => { const h = holders.get(actor); return h ? SLOTS.filter((id) => h.arms.has(id)).map((id) => h.arms.get(id)) : []; };
 
-  /** @param {''|'bare'|'folded'|'round'} [how] without its magazine, without its stock, or what the left hand brings to it */
-  function geometry(id, how = '') {
-    const key = how ? id + '|' + how : id; let g = geometries.get(key);
-    if (g === undefined) geometries.set(key, g = how === 'round' ? roundGeometry(id) : weaponGeometry(id, { mag: how !== 'bare', stock: how !== 'folded' })); return g;
+  /** @param {''|'folded'|'round'|'body'|'mag'|'stock'|'mover'|'spent'} [how] whole, without its stock, what the left hand brings to it, or one part. `fine`: the player's, and on all tiers but Low everybody's */
+  function geometry(id, how = '', fine = ctx.config.quality !== 'low') {
+    const key = id + '|' + how + (fine ? '|fine' : ''); let g = geometries.get(key);
+    if (g === undefined) geometries.set(key, g = how === 'round' ? roundGeometry(id, fine) : weaponGeometry(id, how === '' || how === 'folded' ? { stock: how === '', fine } : { part: how, fine })); return g;
   }
 
   /** The model in the hand, and what the person knows of it. `id`: the one that is seen, or null. */
@@ -67,17 +72,35 @@ export default function create(ctx) {
     const who = actor.character ?? null;
     if (h.mesh && (h.mesh.userData.id !== id || h.who !== who || h.wheel !== wheel)) strip(h);
     if (!id || h.mesh || !who?.attach || !material || !geometry(id)) return;
-    h.group = new Group(); h.mesh = new Mesh(geometry(id, wheel ? 'folded' : ''), material); h.mesh.userData.id = id; h.mesh.castShadow = ctx.config.quality !== 'low'; h.group.add(h.mesh); h.who = who; h.wheel = wheel; h.hand = 'handR'; h.shown = true;
-    h.grip = gripOf(id, wheel); h.group.quaternion.fromArray(GRIP[h.grip?.long ? 'long' : 'short']); who.attach(h.group, 'handR'); who.setHold?.(h.grip);
+    h.group = new Group(); h.fine = isPlayer(actor) || ctx.config.quality !== 'low'; h.mesh = new Mesh(geometry(id, wheel ? 'folded' : '', h.fine), material); h.mesh.userData.id = id; h.mesh.castShadow = ctx.config.quality !== 'low'; h.group.add(h.mesh); h.who = who; h.wheel = wheel; h.hand = 'handR'; h.shown = true;
+    h.grip = gripOf(id, wheel); if (h.act?.id !== id) h.act = new Action(id); if (h.act.def?.pump) h.grip = { ...h.grip, fore: [...h.grip.fore] }; h.loose = false; h.parts = null; h.group.quaternion.fromArray(GRIP[h.grip?.long ? 'long' : 'short']); who.attach(h.group, 'handR'); who.setHold?.(h.grip);
   }
-  function strip(h) { h.group?.removeFromParent(); h.round?.removeFromParent(); h.who?.setHold?.(null); h.mesh = h.group = h.round = null; }
+  function strip(h) { h.group?.removeFromParent(); h.round?.removeFromParent(); h.who?.setHold?.(null); h.mesh = h.group = h.round = h.parts = null; h.loose = false; h.act?.rest(); }
 
   /** What the hands do while he loads: his left one brings the rounds. `share` of the time, −1: he does not. */
   function loading(h, id, share) {
     h.who.loadAt?.(share); const c = share >= 0 && h.grip ? CARRIED[h.grip.load] : null; const old = Boolean(c) && share > c[0] && share < c[1]; const fresh2 = Boolean(c) && share > c[2] && share < c[3];
-    if ((old || fresh2) && !h.round) { const g = geometry(id, 'round'); if (g) { h.round = new Mesh(g, material); h.round.quaternion.fromArray(GRIP.rounds); h.who.attach(h.round, 'handL'); } }
+    if ((old || fresh2) && !h.round) { const g = geometry(id, 'round', h.fine); if (g) { h.round = new Mesh(g, material); h.round.quaternion.fromArray(GRIP.rounds); h.who.attach(h.round, 'handL'); } }
     if (h.round) h.round.visible = old || fresh2;
-    if (h.grip?.load === 'magazine' && id !== 'pistol') h.mesh.geometry = geometry(id, c && share > c[0] && share < c[3] ? 'bare' : h.wheel ? 'folded' : '');
+    return h.grip?.load === 'magazine' && Boolean(c) && share > c[0] && share < c[3];
+  }
+
+  /** The parts apart while one of them moves; at rest the weapon is one piece and one draw call. */
+  function works(h, id, out) {
+    const { act } = h;
+    if (!act.moving) { if (h.loose) { h.loose = false; h.mesh.geometry = geometry(id, h.wheel ? 'folded' : '', h.fine); for (const n in h.parts) h.parts[n].visible = false; if (h.grip?.fore && act.def.pump) h.grip.fore[2] = gripOf(id).fore[2]; } return; }
+    if (!h.parts) { h.parts = {}; for (const n of partsOf(id)) if (n !== 'body') { const m = h.parts[n] = new Mesh(geometry(id, n, h.fine), material); m.castShadow = h.mesh.castShadow; h.group.add(m); } }
+    const { mag, stock, mover } = h.parts; if (!h.loose) { h.loose = true; h.mesh.geometry = geometry(id, 'body', h.fine); if (stock) stock.visible = !h.wheel; }
+    if (mag) mag.visible = !out; if (!mover) return; mover.visible = true;
+    if (act.def.drum) { const [ax, ay] = anatomy(id).axis; const a = act.swing * 1.5; mover.position.set(ax - 0.028 * Math.sin(a) - 0.01 * act.swing, ay - 0.028 + 0.028 * Math.cos(a), 0); mover.rotation.z = act.turn + a; mover.geometry = geometry(id, act.spent ? 'spent' : 'mover', h.fine); } else mover.position.z = act.slide;
+    if (act.def.pump && h.grip?.fore) h.grip.fore[2] = gripOf(id).fore[2] + act.slide;                // his left hand goes with it
+  }
+
+  /** Where the cases leave the weapon, and what flies out: one of a shot, or all that a drum held. `d`: the way it points */
+  const port = new Vector3(); const beside = { x: 0, y: 0, z: 0 };
+  function cases(h, id, d, n = 1, down = false) {
+    if (!fx || !h.group) return; const a = anatomy(id); const e = a.eject ?? [-0.03, 0.04, 0.0]; h.group.updateWorldMatrix(true, false); port.set(e[0], e[1], e[2]).applyMatrix4(h.group.matrixWorld);
+    const l = Math.hypot(d.x, d.z) || 1; beside.x = -d.z / l; beside.z = d.x / l; for (let i = 0; i < n; i++) if (down) fx.casing(port, beside, d, WEAPONS[id].case, -0.3 + random() * 0.5, -0.2, 0.2 + 0.4 * random()); else fx.casing(port, beside, d, WEAPONS[id].case, id === 'rifle' ? 2.5 : id === 'shotgun' ? 1.6 : 1.9);
   }
 
   function choose(actor, id) {
@@ -86,7 +109,7 @@ export default function create(ctx) {
     h.now = id; if (id && WEAPONS[id].kind === 'gun') h.last = id;
     if (changed && id) { const a = h.arms.get(id); a.cool = Math.max(a.cool, AIM.draw); }
     dress(actor, h);
-    if (isPlayer(actor)) { player().setArmed(id ? h.arms.get(id) : null); tell(changed); if (changed) sound('cloth', player().position); }
+    if (isPlayer(actor)) { player().setArmed(id ? h.arms.get(id) : null); tell(changed); if (changed) sound('cloth', player().position); if (id && WEAPONS[id].kind === 'gun') report?.draw(id); }
     return true;
   }
 
@@ -97,7 +120,7 @@ export default function create(ctx) {
     ui.setWeapons?.([{ id: 'fists' }, ...sorted(p).map((a) => ({ id: a.id }))], row ? (p.vehicle ? hero?.driveArm()?.id : armOf(p)?.id) ?? 'fists' : undefined);
   }
 
-  function reload(actor) { const a = armOf(actor); const arm = isPlayer(actor) && actor.vehicle ? hero.driveArm() : a; if (!arm?.reload()) return false; sound('reload', where(actor), { gain: arm.def.single ? 0.6 : 1 }); return true; }
+  function reload(actor) { const a = armOf(actor); const arm = isPlayer(actor) && actor.vehicle ? hero.driveArm() : a; if (!arm?.reload()) return false; const h = holder(actor); h.wasDry = arm.dry; if (!actor.character?.setHold) sound('reload', where(actor), { gain: arm.def.single ? 0.6 : 1 }); return true; }
 
   // ---- places -------------------------------------------------------------------------------------
 
@@ -223,19 +246,19 @@ export default function create(ctx) {
    */
   function loose(actor, arm, dir, spread, { only = null } = {}) {
     if (!arm.fire()) return null;
-    const { def } = arm; const h = holder(actor); const p = where(actor); const o = eyes(actor, bearing(dir.x, dir.z)); h.dir = { ...dir }; h.aimT = 1.3; h.back = 1; h.fired = clock;
+    const { def } = arm; const h = holder(actor); const p = where(actor); const o = eyes(actor, bearing(dir.x, dir.z)); h.dir ??= { x: 0, y: 0, z: 0 }; h.dir.x = dir.x; h.dir.y = dir.y; h.dir.z = dir.z; h.aimT = 1.3; h.fired = clock;
     const m = muzzle(actor, h, o, dir); const mine = isPlayer(actor); const harm = new Map(); let best = null; const n = def.pellets ?? 1;
     if (def.every >= 0.2 && actor.character && !rideOf(actor) && !h.grip?.long) { actor.character.play('shoot', { layer: 'upper', fade: 0.02 }); h.again = 0.3; }
-    fx?.flash(m, dir, def.pellets || def.kick[0] > 2 ? 1.5 : arm.id === 'smg' ? 0.8 : 1);
-    if (fx && arm.id !== 'revolver') { const s = v1.set(-dir.z, 0, dir.x).normalize(); fx.casing({ x: m.x - dir.x * 0.18, y: m.y, z: m.z - dir.z * 0.18 }, s); }
-    sound(def.sound, m, { wet: 0.3 });
+    if (h.act && h.act.id === arm.id) h.act.fired(random() * 2 - 1); h.heat = Math.min(1.6, h.heat + (def.flash?.heat ?? 0)); fx?.flash(m, dir, def.flash);
+    if (fx && h.act?.def?.cycle && h.group?.visible) cases(h, arm.id, dir); else if (fx && !h.group && def.case) { const l = Math.hypot(dir.x, dir.z) || 1; beside.x = -dir.z / l; beside.z = dir.x / l; fx.casing(m, beside, dir, def.case); }
+    if (report) report.shot(arm.id, def.sound, m, ctx.camera?.position);
     for (let i = 0; i < n; i++) {
       const d = scatter(dir, spread, random(), random(), {}); const t = trace(o, d, def.reach, actor, only); const amount = damageAt(def, t.distance);
-      if (n === 1 || i % 3 === 0) fx?.tracer(m, t);
+      if (n === 1 || i % 3 === 0) fx?.tracer(m, t, mine ? 0 : 0.35);
       if (t.what === 'person') {
         const e = harm.get(t.entity) ?? { amount: 0, zone: t.zone, in: { head: 0, torso: 0, arm: 0, leg: 0 }, t, d }; const k = amount * ZONES[t.zone]; e.amount += k; e.in[t.zone] += k; if (t.zone === 'head' ? e.in.head === k : e.zone !== 'head' && e.in[t.zone] > e.in[e.zone]) { e.zone = t.zone; e.t = t; e.d = d; } harm.set(t.entity, e); if (i < 2 && (!blood || blood.level === 'off')) fx?.impact(t, t.normal, 'cloth');
       } else if (t.what === 'vehicle' || t.what === 'tyre') car(t, d, def, actor, harm, amount, i);
-      else if (t.what === 'solid') { const soft = t.tag.source === 'terrain'; if (n === 1 || i % 2 === 0) fx?.impact(t, t.normal, soft ? 'ground' : 'wall'); if (!soft && t.tag.kind === 'static') fx?.hole(t, t.normal); if (i === 0 && !soft && random() < 0.35) sound('ricochet', t); } else if (t.what === 'water' && i < 3) fx?.impact(t, t.normal, 'water');
+      else if (t.what === 'solid') { const what = matter(t); if (n === 1 || i % 2 === 0) fx?.impact(t, t.normal, what); if (t.tag.kind === 'static') fx?.hole(t, t.normal, what); if (i === 0 && !HITS[what].soft && random() < (what === 'metal' ? 0.6 : what === 'stone' ? 0.35 : 0.12)) sound('ricochet', t, { gain: what === 'metal' ? 1 : 0.7 }); if (i === 0 && (what === 'plaster' || what === 'stone')) sound('gun.plaster', t); else if (i === 0 && what === 'wood') sound('gun.splinter', t); } else if (t.what === 'water' && i < 3) { fx?.impact(t, t.normal, 'water'); if (i === 0) sound('step.water', t, { gain: 1.2, pitch: 1.25 }); }
       if (!best || t.what === 'person') best = t;
     }
     let fell = false; let met = null;
@@ -245,8 +268,20 @@ export default function create(ctx) {
       if (mine) { lastCrime = clock; crime('gunfire', p, 3); } else { h.told = clock; events.emit('crime', { kind: 'gunfire', x: p.x, z: p.z, severity: 3, witnessed: false, by: actor, npc: true }); }
     }
     if (mine) { if (met) hud?.mark(fell); for (const f of fighters) if (f.alive && f.state === 'guard' && Math.hypot(f.x - p.x, f.z - p.z) < (f.hostile ? ENEMY.hear : 10)) f.provoke(p); }
-    if (arm.dry && !mine) arm.reload();
+    if (arm.dry && !mine && arm.reload()) h.wasDry = true;
     return { target: met && !met.seated ? met : best.entity, zone: harm.get(met)?.zone ?? null, distance: best.distance, what: best.what, wheel: best.wheel, fell };
+  }
+
+  /** What somebody has hit, as `HITS` knows it. */
+  let grounds = null; let kinds = null; const WALLS = { fence: 'metal', guardRail: 'metal', hedge: 'leaf' };
+  function groundAt(x, z) {
+    if (!grounds) { grounds = []; const S = world.ids?.surface ?? {}; for (const [name, id] of Object.entries(S)) grounds[id] = /^(sea|water|pool)$/.test(name) ? 'water' : /^(sand|dune)$/.test(name) ? 'sand' : /^(ground|lawn|meadow|scrub|forest|farmland|dirt|garden|golf|bare)$/.test(name) ? 'earth' : 'stone'; }
+    return grounds[world.surfaceAt?.(x, z)] ?? 'earth';
+  }
+  function matter({ tag, x, z }) {
+    if (tag.kind !== 'static') return 'metal'; if (tag.source === 'terrain') { const g = groundAt(x, z); return g === 'water' ? 'earth' : g; }
+    if (tag.source === 'tree') return 'wood'; if (tag.source === 'prop') return 'metal'; if (tag.source === 'deck' || tag.source === 'kerb' || tag.source === 'column') return 'stone';
+    if (tag.source === 'barrier') { if (!kinds) { kinds = []; for (const [name, id] of Object.entries(world.ids?.barrierType ?? {})) kinds[id] = WALLS[name] ?? 'plaster'; } return kinds[tag.type] ?? 'stone'; } return 'plaster';
   }
 
   /** A round in a vehicle. */
@@ -255,10 +290,14 @@ export default function create(ctx) {
     if (!v.state && v.slot) { v = systems.vehicles?.nearest?.(t.x, t.z, 4) ?? null; }           // a parked one that `traffic` draws in its batch
     if (!isVehicle(v)) { fx?.impact(t, t.normal, 'metal'); sound('ricochet', t, { gain: 0.6 }); return; }
     if (isPlayer(by)) v.lastHitByPlayer = ctx.time.now;
-    if (t.what === 'tyre') { if (cars.flatten(v, t.wheel)) { sound('puff', t, { gain: 1.4 }); fx?.impact(t, t.normal, 'ground'); events.emit('combat:hit', { target: v, amount: 0, by, kind: 'shot', zone: 'tyre', limb: null, point: { x: t.x, y: t.y, z: t.z }, normal: t.normal, dir: d, energy: 0.3, x: t.x, y: t.y, z: t.z }); } return; }
+    if (t.what === 'tyre') { if (cars.flatten(v, t.wheel)) { sound('puff', t, { gain: 1.4 }); fx?.impact(t, t.normal, 'tyre'); events.emit('combat:hit', { target: v, amount: 0, by, kind: 'shot', zone: 'tyre', limb: null, point: { x: t.x, y: t.y, z: t.z }, normal: t.normal, dir: d, energy: 0.3, x: t.x, y: t.y, z: t.z }); } return; }
     v.body.translation(at); v.body.rotation(rot); const p = toLocal(at, rot, t.x, t.y, t.z, {}); const n = toLocal(NONE, rot, t.normal.x, t.normal.y, t.normal.z, {}); const part = partOf(v.spec.dims, p, v.spec.wheels);
     fx?.impact(t, t.normal, part === 'glass' ? 'glass' : 'metal');
-    if (part === 'glass') { if ((v.glassAt ?? -9) < clock - 0.4) { v.glassAt = clock; sound('glassbreak', t, { gain: 0.8 }); fx?.crack(v, p, n); } } else if (i < 2) sound(random() < 0.4 ? 'ricochet' : 'impact.light', t, { gain: 0.5 });
+    if (fx) cars.scar(v);
+    if (part === 'glass') {
+      const was = fx && i < 3 ? fx.marks.glass(v, p, n, def.damage > 30 || def.pellets ? 2 : 1, Math.abs(n.x) > 0.6 ? paneOf(v.type, v.spec.dims, p.z) : null) : null; if (was === 'falls') { fx.shards(t, t.normal); sound('glassbreak', t); } else if ((v.glassAt ?? -9) < clock - 0.25) { v.glassAt = clock; sound('glassbreak', t, { gain: 0.35, pitch: 1.5 }); }
+    } else if (i < 4) fx?.marks.body(v, p, n);
+    if (part !== 'glass' && i < 2) sound(random() < 0.4 ? 'ricochet' : 'impact.light', t, { gain: 0.5 });
     const share = def.car * (amount / def.damage) * (part === 'engine' ? CAR.engineTimes : 1);
     if (part !== 'glass' && v.visual?.deform && (v.dentAt ?? -9) < clock - 0.25) { v.dentAt = clock; v.visual.deform(p, { x: -n.x, y: -n.y, z: -n.z }, 0.018); }
     v.damage(share); if (v.state.health < CAR.burn && part === 'engine') cars.ignite(v, by);
@@ -476,7 +515,7 @@ export default function create(ctx) {
 
   /** How far the weapon is up, where it points, how far loading has come: the person of `characters` holds it so (docs/systems/characters.md, `setHold`). */
   function point(actor, h, dt) {
-    const mine = isPlayer(actor); const p = mine ? actor : null; const ride = p?.vehicle ?? null; const { who } = h; h.back = Math.max(0, h.back - dt * 9);
+    const mine = isPlayer(actor); const p = mine ? actor : null; const ride = p?.vehicle ?? null; const { who } = h; if (h.heat > 0) h.heat = Math.max(0, h.heat - dt * 0.22);
     if (h.group && !mine && who?.anim && handGone(who.anim.cuts, 1)) { drop(actor); return; }
     let arm = h.arms.get(h.now) ?? null;
     if (ride) { arm = hero.driveArm(); if (!arm || !(hero.keep > 0 || h.up > 0 || arm.loading > 0)) { if (h.mesh) { h.up = 0; strip(h); } if (h.out) p.leanOut?.(h.out = false); return; } if (!h.out) p.leanOut?.(h.out = true); }
@@ -488,7 +527,8 @@ export default function create(ctx) {
     const up = gun && !loads && (ride ? hero.keep > 0 : mine ? p.aiming || h.aimT > 0.95 : h.aimT > 0 || actor.aiming > 0.05);
     h.up = clamp((h.up ?? 0) + (up ? dt : -dt) * 6.5, 0, 1);
     if (!gun || !h.who.aimAt) return;
-    loading(h, arm.id, loads && (!ride || h.up < 0.1) ? clamp(1 - arm.loading / arm.def.reload, 0, 1) : -1);
+    const share = loads && (!ride || h.up < 0.1) ? clamp(1 - arm.loading / arm.def.reload, 0, 1) : -1; const out = loading(h, arm.id, share); const { act } = h; act.frame(dt, arm.clip, share); works(h, arm.id, out);
+    if (act.told) { const q = where(actor, spot0); q.y += 1.2; report.hands(act.told, q, Boolean(h.grip?.long)); }
     let d = h.dir; let pane = 0; let opening = null; let side = 'R';
     if (ride) {
       d = hero.way; ride.body.rotation(rot); const x = d.x * (1 - 2 * (rot.y * rot.y + rot.z * rot.z)) + d.z * 2 * (rot.x * rot.z - rot.w * rot.y); const seat = ride.seats[0]; const left = sideOf(seat, x + (h.hand === 'handL' ? -0.1 : 0.1)) < 0; side = left && !loads ? 'L' : 'R';
@@ -497,9 +537,12 @@ export default function create(ctx) {
       if (ride.spec.wheels > 3) { pane = ride.spec.dims.width * 0.46 + (left ? seat.x : -seat.x); opening = windowOf(ride.type, ride.spec.dims, seat); }     // the far one is out of reach: he leans over to it
     } else if (mine && hero.point) { const o = eyes(p, 0, spot0); d = line; d.x = hero.point.x - o.x; d.y = hero.point.y - o.y; d.z = hero.point.z - o.z; if (Math.hypot(d.x, d.y, d.z) < 1) d = p.aim(sight).dir; } else if (!mine && actor.sees && actor.last) { const o = eyes(actor, 0, spot0); d = line; d.x = actor.last.x - o.x; d.y = target().y + 1.1 - o.y; d.z = actor.last.z - o.z; }
     if (!d) { d = line; d.x = Math.sin(actor.heading ?? 0); d.y = 0; d.z = -Math.cos(actor.heading ?? 0); }
-    h.who.aimAt(h.up, d.x, d.y, d.z, h.back * Math.min(1, arm.def.kick[0] / 2.2), side, pane, opening?.sill, opening?.front, opening?.rear);
+    if (act.told & (TOLD.back | TOLD.empty)) { if (act.told & TOLD.empty) cases(h, arm.id, d, Math.min(6, arm.def.clip - arm.clip), true); else if (clock - (h.fired ?? -9) < 1) cases(h, arm.id, d); }
+    if (h.heat > 0.4 && act.t > 0.12 && h.group.visible && fx && (h.breath -= dt) <= 0) { h.breath = 0.09; const m = anatomy(arm.id).muzzle; h.group.updateWorldMatrix(true, false); fx.wisp(port.set(m[0], m[1], m[2]).applyMatrix4(h.group.matrixWorld), Math.min(1, h.heat), mine); }
+    if (act.x !== 0) { const rise = act.def.blow[1] * act.x; const climb = rise * Math.hypot(d.x, d.y, d.z); const sway = 0.3 * act.side * rise; blown.x = d.x - d.z * sway; blown.y = d.y + climb; blown.z = d.z + d.x * sway; d = blown; }        // the muzzle climbs, and comes back
+    h.who.aimAt(h.up, d.x, d.y, d.z, clamp(act.x, -0.3, 1.2), side, pane, opening?.sill, opening?.front, opening?.rear);
   }
-  const line = { x: 0, y: 0, z: 0 };
+  const line = { x: 0, y: 0, z: 0 }; const blown = { x: 0, y: 0, z: 0 };
 
   /** Far from him, where nobody will miss it. */
   const away = (o) => { const p = player().position; return Math.hypot(o.x - p.x, o.z - p.z) > PEOPLE.far; };
@@ -625,11 +668,12 @@ export default function create(ctx) {
 
     init() {
       ({ physics } = systems); if (!physics || !systems.player) throw new Error('combat needs physics and player');
-      ctx.i18n?.register('combat', STRINGS);
+      ctx.i18n?.register('combat', STRINGS); lend();
       cars = new Cars({ physics, others: () => Boolean(systems.fx), mended: (v) => { fx?.mend(v); blood?.clean(v); }, burning(v, h, by) { const p = player(); if (p.vehicle === v && !v.state.wrecked) p.hurt(CAR.heat * h, { cause: 'fire', by }); } });
-      if (ctx.gfx) { root = new Group(); root.name = 'combat'; ctx.scene.add(root); material = ctx.gfx.registerMaterial(ctx.gfx.litMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.25 })); fx = new Effects(ctx, root); blood = new Blood({ ctx, physics, root, fx, random, fighters }); knob(); }
+      if (ctx.gfx) { root = new Group(); root.name = 'combat'; ctx.scene.add(root); material = gunMaterial(ctx.gfx); fx = new Effects(ctx, root); fx.ground = groundAt; fx.rings = (c, hard, fast) => report.ring(c, hard, fast); warm(); blood = new Blood({ ctx, physics, root, fx, random, fighters }); knob(); }
+      report = new Report({ ctx, physics, sound, has: (name) => name in SOUNDS, here: () => player().position });
       pickups = new Pickups({ ctx, physics, geometry, material, root, take, landed: (o) => sound('impact.light', o, { gain: 0.25, pitch: 1.4 }), owns: (id) => WEAPONS[id]?.kind === 'gun' && Boolean(holders.get(player())?.arms.has(id)), gun: () => sorted(player()).some((a) => a.def.kind === 'gun'), note });
-      const shared = { ctx, combat, player, arms: sorted, threats, fresh, clear, aimPoint, eyes, random, reload, sound, blow, tell, threaten, onScreen, hud: null, loose, last: (p) => { const h = holders.get(p); const id = h?.arms.has(h.last) ? h.last : sorted(p).find((a) => a.def.kind === 'gun')?.id; if (id) choose(p, id); }, none() { if (clock - noneAt > 3) { noneAt = clock; note('combat.dry', {}, 'warning'); } } };
+      const shared = { ctx, combat, player, arms: sorted, threats, fresh, clear, aimPoint, eyes, random, reload, sound, dry: (p) => report.dry(p), blow, tell, threaten, onScreen, hud: null, loose, last: (p) => { const h = holders.get(p); const id = h?.arms.has(h.last) ? h.last : sorted(p).find((a) => a.def.kind === 'gun')?.id; if (id) choose(p, id); }, none() { if (clock - noneAt > 3) { noneAt = clock; note('combat.dry', {}, 'warning'); } } };
       hero = new Hero(shared);
       if (ctx.uiRoot && typeof document !== 'undefined') hud = shared.hud = new CombatHud(ctx, {
         aim: () => { hero.aimOn = !hero.aimOn; if (!hero.aimOn) hero.keep = 0; }, row: rowOf, pick: (id) => combat.select(player(), id), reload: () => reload(player()),
@@ -654,7 +698,7 @@ export default function create(ctx) {
       ticks++; clock += h;
       for (const [actor, o] of holders) {
         if (actor.alive === false) { strip(o); holders.delete(actor); continue; }
-        for (const a of o.arms.values()) if (a === o.arms.get(o.now) || isPlayer(actor)) { const done = a.tick(h); if (done === 'round') sound('empty', where(actor), { gain: 0.7, pitch: 0.8 }); }
+        for (const a of o.arms.values()) if (a === o.arms.get(o.now) || isPlayer(actor)) { const done = a.tick(h); if (done === 'round' && !o.act) sound('empty', where(actor), { gain: 0.7, pitch: 0.8 }); if (done === 'done' && o.wasDry && a.def.single) o.act?.work(); if (done === 'done') o.wasDry = false; }
         if (o.blow) land(actor, o, h);
         if (o.again > 0 && (o.again -= h) <= 0 && (isPlayer(actor) ? actor.aiming : o.aimT > 0) && !actor.down) actor.character?.play('aim', { layer: 'upper', fade: 0.06 });
         if (o.aimT > 0 && (o.aimT -= h) <= 0 && !isPlayer(actor) && actor.character?.alive && !actor.down && actor.state !== 'yield') actor.character.stop({ layer: 'upper', fade: 0.25 });
@@ -666,7 +710,7 @@ export default function create(ctx) {
 
     update(dt) {
       if (!started) return;
-      hero.update(dt); teach(dt); lying(dt);
+      report.tick(dt); hero.update(dt); teach(dt); lying(dt);
       pickups.update(dt, player().position); hud?.frame(dt, player().health);
       if (fx) { cars.update(dt, systems.vehicles?.list ?? [], ctx.camera.position, fx); blood.update(dt); fx.update(dt); }
     },
@@ -683,7 +727,7 @@ export default function create(ctx) {
       started = false; for (const off of offs.splice(0)) off();
       hero?.rest(); combat.enemies.clear(); for (const g of [...gunners]) g.stop(); cars?.clear();
       for (const h of holders.values()) strip(h); holders.clear();
-      pickups?.dispose(); blood?.dispose(); unknob?.(); fx?.dispose(); hud?.dispose(); page?.remove(); root?.removeFromParent(); material?.dispose(); for (const g of geometries.values()) g?.dispose(); geometries.clear();
+      pickups?.dispose(); blood?.dispose(); unknob?.(); fx?.dispose(); hud?.dispose(); page?.remove(); root?.removeFromParent(); material?.dispose(); material = null; for (const g of geometries.values()) g?.dispose(); geometries.clear();
       systems.ui?.setWeapon?.(undefined);
     },
   };
@@ -697,12 +741,18 @@ export default function create(ctx) {
     choose(p, h.arms.has(data.now) ? data.now : null); tell();
   }
 
+  /** The player's weapons are made and their program compiled before he draws one: a background job, a part at a time. */
+  function warm() {
+    const m = new Mesh(geometry('pistol'), material); m.visible = false; m.name = 'combat.warm'; root.add(m);
+    ctx.scheduler?.add?.(function* () { for (const id of SLOTS) if (WEAPONS[id].kind === 'gun') for (const how of ['', 'round', ...partsOf(id), ...(id === 'revolver' ? ['spent'] : [])]) { yield; if (material) geometry(id, how, true); } }, { priority: 3, label: 'combat.models' })?.catch?.(() => {});
+  }
+
   /** What the pace keeper may thin, never take away (`BLOOD.thin`): drops, marks, pools at once, and how long they stay wet. */
   let unknob = null;
   function knob() {
     unknob = ctx.gfx.knobs?.register?.({
       id: 'combat.blood', system: 'combat', label: 'combat.gore', levels: ['knobs.level.full', 'knobs.level.less'], start: { low: 0, medium: 0, high: 0, ultra: 0 },
-      saves: [null, { reads: 0, triangles: 2000, calls: 3, share: 0.005 }], apply: (level) => blood?.thin(level > 0),
+      saves: [null, { reads: 0, triangles: 2000, calls: 3, share: 0.005 }], apply: (level) => { blood?.thin(level > 0); fx?.thin(level > 0); },
     }) ?? null;
   }
 

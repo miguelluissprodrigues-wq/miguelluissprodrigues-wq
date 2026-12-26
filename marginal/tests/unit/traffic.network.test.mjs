@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { simRig } from '../lib/traffic-rig.mjs';
+import { simRig, specOf } from '../lib/traffic-rig.mjs';
 
 const DATA = fileURLToPath(new URL('../../data/', import.meta.url));
 const r = await simRig();
@@ -104,6 +104,15 @@ test('a junction worked out in slices is the same as one worked out at once, als
   }
   assert.ok(slices > 50);
   assert.deepEqual(known(b), known(a));
+});
+
+test('real map: buses and minibuses stay out of the street whose bend they would cut, near (112, 250); cars drive there; almost no other street is closed to them', { skip: !existsSync(DATA + 'manifest.json') }, async () => {
+  const { net, sim } = await simRig({ root: DATA, at: [112, 235], reach: 200 }); const de = 2326; const lane = net.lane(de, 0); const dims = (t) => specOf(t).dims;
+  assert.ok(net.overrun(lane, dims('bus_a')) > 1.5 && !net.fits(lane, dims('bus_a')) && !net.fits(lane, dims('minibus_a'))); assert.ok(net.fits(lane, dims('sedan_a')) && net.fits(lane, dims('van_a')));
+  const moves = []; for (let d = 0; d < net.alive.length && moves.length < 2; d++) if (net.alive[d] && net.roads.endNode(d) === net.roads.startNode(de)) for (const m of net.movesOf(net.lane(d, 0))) if (m.to === lane) moves.push(m); assert.ok(moves.length, 'streets lead there');
+  for (const m of moves) for (const [type, open] of [['bus_a', false], ['minibus_a', false], ['sedan_a', true]]) { const spec = specOf(type); assert.equal(sim._weight({ spec, large: spec.dims.length > 5.8, big: spec.dims.length > 7, segs: [], rounds: 0 }, m, false) > 0, open, type); }
+  let closed = 0; let n = 0; for (let e = 0; e < net.roads.edges.length.length; e += 3) for (const d of [2 * e, 2 * e + 1]) { if (!net.alive[d] || net.weight[net.roads.edges.cls[e]] < 0.5) continue; const l = net.lane(d, 0); if (!l) continue; n++; if (!net.fits(l, dims('bus_a'))) closed++; }
+  console.log(`${closed} of ${n} lanes closed to a bus`); assert.ok(closed < 0.01 * n);
 });
 
 test('real map: the lanes keep clear of whoever is parked on the carriageway, a taxi rank and motorcycles too', { skip: !existsSync(DATA + 'manifest.json') }, async () => {

@@ -55,8 +55,11 @@ d.follow(vehicle, { gap: 12 }); d.ram(vehicle); d.flee(fromVehicleOrPoint); d.st
 - He drives a real vehicle where `vehicles.solidAt` holds, and the same vehicle in rails mode elsewhere; idle, too, it becomes a real one again as soon as the ground is solid. Stuck: he backs out at a walk
   (1.5 m/s) and plans again. He never backs into anybody, nor into walls, posts and trees (two rays from the corners of his tail): with less than 1.6 m free behind him (1.2 before a wall) he stays, and he
   stops 0.7 m before whoever stands or comes up there, 0.3 m before a wall.
-- **Nose to nose** with another driver under orders for 2 s where neither gets past: one of the two backs up along the street to the next place where both have room (up to 64 m, round one corner,
-  not into a road faster than 45 km/h if the other has a way at all), stands there at the edge and lets the other one by. It is the one with the shorter way back; when that is the same, the younger.
+- **Nose to nose** with another driver under orders for 2 s where neither gets past: one of the two backs up (at most 2.7 m/s) and lets the other one by. It is the one with the shorter way back; when that is the same, the younger.
+  His way back (`wayBack` in `giveway.js`, up to 420 m, over any number of nodes) ends at the first place where the street is wide enough for both, at its edge, or round a corner in a side street that
+  is not on the way of the other one, deep enough to be clear of that way. A side street counts as 10 m more, a sharp corner as 20 m, a road faster than 45 km/h as 70 m. A place he could not get to, or
+  where the other one stood for 6 s all the same, is not tried again; who has something right behind him is not asked for 25 s. No way back for either (0.5 % of the narrow streets: closed at both ends):
+  they back out as from any obstacle, by turns of 12 s. While it is settled who backs up, those older ways out (`shut`, `stuck`) are off.
 - Lawful too, he drives slowly round what stands in his lane (parked, broken down, left): the least of six offsets that is free, 3.4 m to the left at most; too close to turn out,
   he backs up first. Behind somebody who drives, or a person, he stops; when one of the traffic has stood nose to nose with him for 8 s, he makes space, too.
 - He does not take part in the right of way of junctions; ordinary traffic treats him as an obstacle and brakes.
@@ -223,8 +226,25 @@ No contact between two of ours and none with the van in these 14 runs. The stree
 - Near (190, 9) in Cascais a building stands in the carriageway edge: cars brush along it (up to 1.2 m/s, no damage).
 - Vehicles on rails do not bounce: what hits them is what `modes` made real before, within 45 m of any moving foreign vehicle.
 - A driver whose only way on is a reserved street takes it.
+- A bus or minibus does not go where a corner of it would leave the carriageway by more than 0.5 m in a bend (`Network.fits`, `overrun`): the street near (112, 250), by 2.6 and 0.7 m, and four more
+  for the bus. Junction corners are not part of this.
+- Two scripted drivers in a street that is closed at both ends and too narrow for two stay there: edge 2781 near (138, 310) with vans.
+- A scripted driver who has arrived stands in the road. In a street of 3 m nobody gets past him.
 - Buses stop at bus stops but have no lines and no passengers; taxis wait at ranks (`taxi` slots) and do not pick up.
 - The train does not react to anything on the rails.
+
+## Requests of other builders, and what proves them
+
+| Asked for by | Request | Proof |
+|---|---|---|
+| HP1 | a driver who idles on rails goes back to real physics | `traffic.driver.test.mjs`, "idle on rails" |
+| CB1 | a driver who is hit lets go of the wheel (`knockOut`) | `traffic.driver.test.mjs`, "a driver who is hit"; nothing in the game calls it yet |
+| PD1 | `carsNear` uses its entries again | `traffic.driver.test.mjs`, "the list of vehicles near a place" |
+| PD1 | large vehicles cut the bend near (112, 250) | `traffic.network.test.mjs`, "buses and minibuses stay out" |
+| MS1 | he backs into walls at 9 m/s | `traffic.driver.test.mjs`, "backs up at a walk" |
+| MS1 | two scripted drivers nose to nose | `traffic.driver.test.mjs`, "nose to nose" (two places of the request and four streets without room), "there is a way back" |
+| I3p | two of the traffic touch | `TRAFFIC_GAME=meet TRAFFIC_TIER=low node tests/e2e/traffic.game.mjs` |
+| I3a | the lap on High | `TRAFFIC_GAME=lap TRAFFIC_TIER=high node tests/e2e/traffic.game.mjs` |
 
 ## Tests
 

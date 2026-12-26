@@ -20,7 +20,7 @@ export default {
     { id: 'car', do: 'enter', vehicle: 'classic', actors: { nigel: { at: DOOR, walk: true } }, say: ['nigel.left'] },
     { id: 'drive', do: 'go', vehicle: 'classic', to: VIEW, r: 26, checkpoint: { in: 'classic', vehicles: { classic: CAR } }, actors: { nigel: { in: 'classic', seat: 1 } },
       begin: { paint: { do: 'care', vehicle: 'classic', kind: 'paint', label: 'missions.meter.paint', fail: 'missions.fail.paint', hurts: 'nigel.wince' } },
-      say: ['nigel.breeze', 'tico.gears', 'nigel.grandfather', 'tico.spies', 'nigel.ledger', 'tico.gold', 'nigel.gold', 'nigel.father', 'tico.father', 'nigel.turn'] },
+      say: [{ line: 'nigel.breeze', by: 'nevoeiro.paga', is: { suitcase: 'nigel.suitcase', paper: 'nigel.paper' } }, 'tico.gears', 'nigel.grandfather', 'tico.spies', 'nigel.ledger', 'tico.gold', 'nigel.gold', 'nigel.father', 'tico.father', 'nigel.turn'] },
     { id: 'look', do: 'halt', vehicle: 'classic', seconds: 17, show: 'salvaterra', end: ['paint'], actors: { salvaterra: { at: { anchor: 'meet.monte_view', loose: true } } }, say: ['nigel.stare', 'tico.who', 'nigel.banker', 'nigel.his', 'tico.his', 'nigel.drive'] },
     { id: 'lose', do: 'escape', vehicle: 'classic', from: ['grey', 'black'], far: 150, seconds: 6, easier: 60, checkpoint: { in: 'classic', vehicles: { classic: VIEW } }, gone: ['salvaterra'],
       drivers: { grey: { at: { behind: 95 } }, black: { at: { behind: 125 } } }, say: ['nigel.two', 'tico.belt', 'nigel.quintela', 'nigel.corner'] },

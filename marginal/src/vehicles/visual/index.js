@@ -454,7 +454,7 @@ class VehicleVisual {
       // well above the lamps: asphalt sends light back to the driver, a matt surface lit that flat stays black.
       scratch.p.set((right - left) * d.width * 0.36, 1.9, -(d.wheelbase / 2 + d.overhangF) + 1).applyMatrix4(o.matrixWorld);
       scratch.d.set(0, -0.095, -1).transformDirection(o.matrixWorld);
-      SPOT.intensity = this._lib.glare.ask(120 * (left + right) * l.head * night, this.followed, this.ctx.time);
+      SPOT.intensity = this._lib.glare.ask(120 * (left + right) * l.head * night * (1 - 0.55 * this.ctx.gfx.uniforms.uWetness.value), this.followed, this.ctx.time);
       this._spot.set(SPOT);
     }
     if (point) {

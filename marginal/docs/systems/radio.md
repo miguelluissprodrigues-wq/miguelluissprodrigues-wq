@@ -135,7 +135,7 @@ part, pitch or null for drums, 0…1, beat, beats, section) with the marks `c` b
 - `ui`: show `radio:track` and `radio:station` (or `current()`), offer `next`, `prev` and the stations, then `showPlate(false)`.
 - The actions are called `radioNext` and `radioPrev` in core, not `nextStation`, `prevStation`.
 - **The name of the first station** is **Contramaré FM** (GAME_DESIGN C7, `docs/STORY.md` 7.5), with no number on the dial, shown or spoken: a real local station of this town is called almost what C7 first said. The id `marginal98` stays, for saves.
-- `STATION_NAMES` in `src/content/names.js` and the table in GAME_DESIGN 5 still list the four stations of the first design; the names of C7 are in `styles/*.js`.
+- `STATION_NAMES` in `src/content/names.js` repeats the six ids and names of `styles/*.js` (`game.catalogue.test.mjs` compares both with C7). The table in GAME_DESIGN 5 still shows the four stations of the first design; C7 wins over it.
 
 ## Tests
 

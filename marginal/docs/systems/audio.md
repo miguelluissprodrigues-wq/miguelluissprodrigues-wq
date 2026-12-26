@@ -32,7 +32,7 @@ Sounds, engine loops and the notes, pieces and hall of the radio are made in sli
   frame. A slice that took longer than the share is taken off the next frames. When everything is made it costs nothing: nothing is made twice.
 - What is asked for while it still waits moves up (`hurry`): a loop that should sound, the station he turns to.
 - What nobody may miss in the first minute (`BEGIN` in `bank/index.js`: steps, door, starter, horn, rolling and skidding tyres, buttons; rank `BEGINNING`) goes before all else and has 6 ms of a frame while the
-  loading screen shows. On foot the engine of the nearest vehicle within 9 m is made too, so that it is there at the first turn of the key.
+  loading screen shows. With them comes the engine of the car that stands there when a game begins (`FIRST_CAR`, with the loops of the tier: `engineFor`). On foot the engine of the nearest vehicle within 16 m is made too, so that it is there at the first turn of the key.
 - The next list (`FIRST`) is what somebody hears who walks off and takes a car; dear sounds that only some places have (`murmur`, `lap`, `wave`) come after it, or when the
   place asks for them.
 - `tone` reads its sine from a table, and plucked partials end 87 dB down instead of being computed on: `murmur` 265 → 128 ms, `ui.passed` 293 → 25, `ui.failed` 75 → 13, a horn 33 → 14 (Node, busy
@@ -133,7 +133,7 @@ policy, not the microphone).
 | `bus(name)` | `GainNode` of `player vehicles world ambience ui music`, and `master`; null before the start; unknown: `RangeError` |
 | `context`, `now()`, `running`, `start()` | the `AudioContext` or null; its clock; is anything heard; start or wake (inside a gesture) |
 | `nodes`, `room` | counted node factory of this context; input of the street reverb (null on Low) |
-| `names`, `stats()` | all names; `{ state: 'none' \| 'refused' \| 'waiting' \| the context's, unlocked, stuck, way, session, by, error, sources, limit, highest, nodes, made, loops, started, stolen, missed, sounds, pending, making, making_ms, longest, megabytes, ms, unknown }`; `making`: jobs in the workshop, those of the radio included, `making_ms` spent there so far, `longest` its longest slice, ms |
+| `names`, `stats()` | all names; `{ engines: the engines that are made, state: 'none' \| 'refused' \| 'waiting' \| the context's, unlocked, stuck, way, session, by, error, sources, limit, highest, nodes, made, loops, started, stolen, missed, sounds, pending, making, making_ms, longest, megabytes, ms, unknown }`; `making`: jobs in the workshop, those of the radio included, `making_ms` spent there so far, `longest` its longest slice, ms |
 
 **Settings** (`ctx.config`, saved): `audio.master` 0.9, `audio.effects` 0.9, `audio.music` 0.75 (0…1; gain = v^1.7), `audio.on` true (the mute: false silences everything and leaves the volumes as they are), `audio.muteUnfocused` true (computers only: silent while the window has
 no focus), `audio.follow` false (true: silent mode of an iPhone silences the game), `audio.route` `'auto'` (or `'beside'`, `'through'`, `'direct'`: the way out that the player chose). They are on the page "Sound" of core's pause menu (`shell.page('audio')`); `ui` takes the page over as it is.
@@ -424,6 +424,8 @@ feedback, dispose }`; `noiseChannels(seconds, sampleRate, { color, seed, channel
 `tests/unit/audio.{sounds,voices,unlock}.test.mjs` (the second brings its own stand-in for WebAudio); `tests/e2e/audio.render.mjs` (offline renders, `tests/out/audio/renders.json` and `.wav`), `audio.unlock.mjs` (start, ways out, Sound page, on a phone and as hosted), `audio.game.mjs` (phone: tap, pedal, horn, pause, settings, tier change, sound
 refused), `audio.drive.mjs` (three simulated minutes at the pace of the sound; `--high` for High), `audio.town.mjs` (on foot with `player`, `traffic`, `peds`: level where the game begins, steps, landings, water, doors, starter, alarm, bells, siren, thunder).
 **Pace.** Frames stepped faster than the audio clock pile sounds up in the strips; `stolen` and `missed` mean something only when `now()` keeps up with the frames.
+
+`stats().missed` counts a loop that finds no strip once, not in every frame in which it asks again.
 
 **Slices of the synth.** What walks over a whole array does 2,048 samples between two `yield`s, `saturate` 512, `tone` 256 when it has more than three partials; `strike` yields within a partial. The state of a filter
 lives in an array of doubles and each block is a plain function: nothing is allocated per block.

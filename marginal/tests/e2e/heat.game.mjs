@@ -103,7 +103,7 @@ if (['stop', 'flee', 'hide', 'escape', 'arrest', 'killed', 'foot', 'respray', 'b
     let out = false;
     await game.eval(() => window.__t.go(16, () => window.__game.ctx.systems.police.officers.some((o) => o.unit && o.d < 3)));
     await game.eval(() => window.__t.go(1.2)); await game.render(); await shot('level-1-word');
-    out = await game.eval(() => window.__t.go(16, () => window.__game.ctx.systems.heat.level === 0));
+    out = await game.eval(() => window.__t.go(24, () => { const { heat, police } = window.__game.ctx.systems; police.answer('papers'); return heat.level === 0; }));      // the card is answered; each answer has its own test in police.stop.mjs
     await page.keyboard.up('Space');
     s = await game.eval(() => window.__t.state());
     assert.ok(out, `the word ends it: ${JSON.stringify([s.told, s.police.officers])}`);

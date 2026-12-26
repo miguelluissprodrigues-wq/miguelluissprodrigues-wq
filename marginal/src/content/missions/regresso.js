@@ -14,7 +14,7 @@ export default {
     { id: 'walk', do: 'go', to: KIOSK, r: 34, stop: false, by: 'any', caption: 'missions.regresso.when', checkpoint: { at: 'spawn.default', time: 18.5, weather: 'clear' },
       actors: { graca: { at: KIOSK } }, say: ['tico.home', 'tico.boat'], hints: ['move', 'look', 'sprint', 'map'] },
     { id: 'graca', do: 'talk', with: 'graca', lines: ['graca.thin', 'tico.lorry', 'graca.seized', 'tico.how', 'graca.work', 'graca.van'] },
-    { id: 'van', do: 'enter', vehicle: 'van', vehicles: { van: VAN }, checkpoint: { at: TABLE, vehicles: { van: VAN } }, say: ['graca.door'], hints: ['enter'] },
+    { id: 'van', do: 'enter', vehicle: 'van', vehicles: { van: VAN }, checkpoint: { at: TABLE, vehicles: { van: VAN } }, say: ['graca.door', 'graca.mind'], hints: ['enter'] },
     { id: 'quay', do: 'go', vehicle: 'van', to: 'meet.fish_quay', r: 17, actors: { ze: { at: STORE } }, say: ['tico.smell', 'tico.father'], hints: ['throttle', 'brake', 'radio'] },
     { id: 'father', do: 'talk', with: 'ze', checkpoint: { at: YARD, vehicles: { van: QUAY } }, lines: ['ze.look', 'tico.hello', 'ze.four', 'tico.stay', 'ze.crates'] },
     { id: 'load', do: 'load', vehicle: 'van', pile: { anchor: 'venue.mare_store', right: -2, ahead: 9.4 }, count: 3, hints: ['use'] },

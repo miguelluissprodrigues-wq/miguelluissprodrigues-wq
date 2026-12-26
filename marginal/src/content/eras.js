@@ -19,7 +19,7 @@ export const PARTS = [
     part: 1, id: '1987', from: '1987-06-12', to: '1989-06-13', years: '1987–1989', roman: 'I', title: ['High Water', 'Preia-Mar'],
     line: ['Cascais, Friday, 12 June 1987 · the eve of Saint Anthony', 'Cascais, sexta-feira, 12 de junho de 1987 · véspera de Santo António'],
   },
-  { part: 2, id: '1996', from: '1996-06-12', to: '1999-08-06', years: '1996–1999', roman: 'II', title: ['North Wind', 'Nortada'], line: ['Cascais, 1996', 'Cascais, 1996'] },
+  { part: 2, id: '1996', from: '1996-06-12', to: '1999-08-05', years: '1996–1999', roman: 'II', title: ['North Wind', 'Nortada'], line: ['Cascais, 1996', 'Cascais, 1996'] },
   { part: 3, id: '2002', from: '2002-02-01', to: '2008-12-31', years: '2002–2008', roman: 'III', title: ['Undertow', 'Ressaca'], line: ['Cascais, February 2002', 'Cascais, fevereiro de 2002'] },
   { part: 4, id: '2011', from: '2011-06-12', to: '2016-12-31', years: '2011–2016', roman: 'IV', title: ['Fog', 'Nevoeiro'], line: ['Cascais, 2011', 'Cascais, 2011'] },
   // The first day of the game is a 22 June (the postmark of `ui/hud/papers.js`); the year follows from the ages of STORY 8.1.
@@ -99,7 +99,11 @@ export const MASKS = [
     id: 'shopping', until: '1991-05-01',
     region: {
       near: 'shopping_alcabideche', ground: 'meadow',
-      outline: [-203, -76, -190, -98, -100, -152, -60, -196, 60, -240, 135, -205, 150, -256, 275, -272, 322, -178, 176, -130, 154, -100, 158, 0, 146, 50, 128, 66, -70, 106, -80, 108, -92, 48, -135, 26, -168, 0],
+      // With the road round it and its paving, up to the streets that others use.
+      outline: [
+        -214, -86, -213, -114, -206, -125, -100, -152, -60, -196, 60, -240, 135, -205, 150, -256, 275, -272, 322, -178, 176, -130, 174, -117, 170, -108, 170.5, -94, 176, -25, 176.5, -4, 176, 2, 171, 5.5, 166, 9, 162.5, 14, 162.5, 66,
+        162, 70, 136, 81, 106, 87.5, 101, 97, -101, 133, -113, 60, -151, 71, -164, 72, -167, 25, -175, 15, -212, -72,
+      ],
     },
   },
   {

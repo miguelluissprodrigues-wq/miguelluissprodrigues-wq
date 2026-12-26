@@ -8,6 +8,7 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 |---|---|---|---|
 | core | boot, frame loop, input, scheduler, tile stream, shell, saves, shared graphics state, debug camera, test library; not a registry system | `src/main.js` | [systems/core.md](systems/core.md) |
 | world | loader and queries for the world data, road and path graphs, geometry builders; not a registry system (`ctx.world`) | `src/world/data/index.js` | [systems/world.md](systems/world.md) |
+| `era` | which year it is: date, money, figures by part of the story, and the world without what was not built yet | `src/gameplay/era.js` | [systems/era.md](systems/era.md) |
 | `physics` | Rapier world, static colliders, queries, contacts, characters, interpolation | `src/physics/index.js` | [systems/physics.md](systems/physics.md) |
 | `freedrive` | the car that waits for the player; free roam, the sandbox without story: vehicles brought to the kerb, jumps to places, hour, weather, weapons; the word about a slow machine | `src/dev/freedrive.js` | [systems/freedrive.md](systems/freedrive.md) |
 | `environment` | clock, sun, moon, sky, clouds, weather, all light values | `src/env/index.js` | [systems/environment.md](systems/environment.md) |
@@ -42,7 +43,7 @@ Kept by the integrator. The contract is `DESIGN.md`; for what exists, the files 
 | publish | builds and checks the package that is published; not part of the game | `tools/publish` | [systems/publish.md](systems/publish.md) |
 | pipeline | makes `data/` from the map sources; not part of the game | `tools/pipeline/run.py` | [systems/pipeline.md](systems/pipeline.md) |
 
-Manifest (`src/systems.manifest.js`): `physics freedrive environment post terrain ocean buildings flora vehicles characters streets player traffic peds audio ui landmarks heat police combat missions economy save radio`.
+Manifest (`src/systems.manifest.js`): `era physics freedrive environment post terrain ocean buildings flora vehicles characters streets player traffic peds audio ui landmarks heat police combat missions economy save radio`.
 
 Content: `src/content/vehicles.js` (19 vehicles), `src/content/characters.js` (cast, presets, outfits), `src/content/names.js`.
 

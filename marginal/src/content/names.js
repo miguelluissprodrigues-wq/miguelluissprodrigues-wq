@@ -1,5 +1,5 @@
 /**
- * Display names (docs/GAME_DESIGN.md sections 5 and 6). The only file that contains them:
+ * Display names (docs/GAME_DESIGN.md section 6 and C7). The only file that contains them:
  * everything else uses the neutral ids. Proper names, not translated.
  */
 
@@ -26,10 +26,12 @@ export const VEHICLE_NAMES = {
   ambulance_a: 'Mareta',
 };
 
-/** Radio station id → name. */
+/** Radio station id → name, in the order of the dial (GAME_DESIGN C7). The radio's own list is `radio.stations()`; `tests/unit/game.catalogue.test.mjs` holds the two together. */
 export const STATION_NAMES = {
-  paredao: 'Emissora do Paredão',
-  cais7: 'Cais 7',
-  guincho: 'Posto do Guincho',
-  boca: 'Boca do Inferno FM',
+  marginal98: 'Contramaré FM',
+  fadoeletrico: 'Fado Elétrico',
+  baialounge: 'Baía Lounge',
+  linhanoite: 'Linha Noite',
+  ondaatlantica: 'Onda Atlântica',
+  classicadacosta: 'Clássica da Costa',
 };

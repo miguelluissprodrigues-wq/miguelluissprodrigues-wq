@@ -42,6 +42,25 @@ export class Gates {
   get done() { return this.lap >= this.laps; }
 }
 
+/** A talk at the window: the vehicle stands, somebody walks to it, he stays at the wheel. Whoever finds no way within nine seconds is there when the picture of the talk opens. */
+function atWindow(o, run) {
+  const { stage } = run; const s = {}; let scene = null; let sent = false; let t = 0;
+  return {
+    tick(h) {
+      if (scene) return scene.done;
+      const v = needs(o, run, s); if (!v) return false;
+      if (Math.abs(v.state.speed) > STILL) { t = 0; if (sent) { sent = false; stage.send(o.with, null); } return false; }
+      const at = stage.window(o.vehicle, o.side); if (!sent) { sent = true; stage.send(o.with, at, 2.3); }
+      t += h; const who = stage.actor(o.with);
+      if (!who || (dist(who, at) > 0.9 && t < 9) || (run.talking && t < 9)) return false;
+      stage.stand(o.with, at); scene = run.scene(o.lines, o.with, o.vehicle); return false;
+    },
+    target: () => { if (scene) return null; if (s.out) return toVehicle(o, run); const { x, y, z } = stage.actor(o.with); return { x, y, z, r: 1.2, over: true, straight: true }; },
+    hud: () => (scene ? null : s.out ? back(o, run) : { text: t > 0 ? 'missions.do.window' : 'missions.do.still' }),
+    skip() { scene?.stop(); }, end() { scene?.stop(); },
+  };
+}
+
 export const VERBS = {
   /** To a place: `by` foot, any, or in the vehicle `vehicle`; it has to stop there unless `stop: false`. */
   go: {
@@ -72,22 +91,32 @@ export const VERBS = {
   /** Out of the vehicle he sits in. */
   leave: { args: {}, create: (o, run) => ({ tick: () => !run.stage.me().vehicle, skip: () => run.stage.unseat() }) },
 
-  /** Bring the vehicle he drives to a stand, anywhere, for so many seconds; `show`: an arrow over somebody he should look at meanwhile. */
+  /**
+   * Bring the vehicle he drives to a stand, anywhere, for so many seconds; `show`: an arrow over somebody he should look at meanwhile.
+   * `within`, `else`: he has so many seconds to stand; who drives on goes to that step instead.
+   */
   halt: {
-    args: { vehicle: 'vehicle!', seconds: 'number', show: 'actor' },
+    args: { vehicle: 'vehicle!', seconds: 'number', show: 'actor', within: 'number', else: 'step' },
     create(o, run) {
-      const s = {}; let t = 0;
+      const s = {}; let t = 0; let spent = 0;
       return {
-        tick(h) { const v = needs(o, run, s); t = v && Math.abs(v.state.speed) < STILL ? t + h : 0; return t >= (o.seconds ?? 1); },
-        target: () => { if (s.out) return toVehicle(o, run); if (!o.show) return null; const { x, y, z } = run.stage.actor(o.show); return { x, y, z, r: 1.2, over: true, straight: true }; }, hud: () => (s.out ? back(o, run) : null), skip() {},
+        tick(h) {
+          const v = needs(o, run, s); t = v && Math.abs(v.state.speed) < STILL ? t + h : 0; spent += h;
+          if (t >= (o.seconds ?? 1)) return true;
+          // Whoever stands when the time is up has stopped in time.
+          if (o.within && spent >= o.within && t === 0) { run.turnTo(o.else); return true; }
+          return false;
+        },
+        target: () => { if (s.out) return toVehicle(o, run); if (!o.show) return null; const { x, y, z } = run.stage.actor(o.show); return { x, y, z, r: 1.2, over: true, straight: true }; }, hud: () => (s.out ? back(o, run) : o.within ? { timer: Math.max(o.within - spent, 0) } : null), skip() {},
       };
     },
   },
 
-  /** To somebody, and a talk with him. The controls are away while they speak. */
+  /** To somebody, and a talk with him. The controls are away while they speak. `comes`: he walks to the window of the vehicle, on its left or right `side`, and the player stays at the wheel. */
   talk: {
-    args: { with: 'actor!', lines: 'lines!', r: 'number', by: 'by' },
+    args: { with: 'actor!', lines: 'lines!', r: 'number', by: 'by', comes: 'boolean', vehicle: 'vehicle', side: 'side' },
     create(o, run) {
+      if (o.comes) return atWindow(o, run);
       let scene = null; const r = o.r ?? 3.2;
       const near = () => { const a = run.stage.actor(o.with); const me = run.stage.me(); return a && !me.vehicle && !me.busy && dist(me, a) < r; };
       return {
@@ -161,11 +190,11 @@ export const VERBS = {
     },
   },
 
-  /** Get rid of them: of scripted cars (`from`), or of the police (`heat: true`). */
+  /** Get rid of them: of scripted cars (`from`), or of the police (`heat: true`). `mild`: they do not ram, only box in; `until`: after so many seconds they let him go; `signal`: the first of them gives two long flashes and a short one. */
   escape: {
-    args: { from: 'drivers', heat: 'boolean', vehicle: 'vehicle', far: 'number', seconds: 'number', easier: 'number', fail: 'text' },
+    args: { from: 'drivers', heat: 'boolean', vehicle: 'vehicle', far: 'number', seconds: 'number', easier: 'number', fail: 'text', mild: 'boolean', until: 'number', signal: 'boolean' },
     create(o, run) {
-      const { stage } = run; const far = o.far ?? 150; const need = o.seconds ?? 6; let free = 0; let held = 0; let t = 0; const s = {};
+      const { stage } = run; const far = o.far ?? 150; const need = o.seconds ?? 6; let free = 0; let held = 0; let t = 0; let told = false; const s = {};
       let left = o.from ? [...o.from] : [];
       const near = () => { const me = stage.me(); let d = Infinity; for (let i = 0; i < left.length; i++) { const p = stage.whereis(left[i], A); if (p) d = Math.min(d, dist(me, p)); } return d; };
       let gap = 0;
@@ -179,8 +208,10 @@ export const VERBS = {
             const v = stage.vehicle(left[i]); if (!v) continue;
             if (!v.alive || v.state.wrecked) left.splice(i, 1); else if (dist(me, stage.whereis(left[i], A)) > far * 1.8) { stage.dismiss(left[i]); left.splice(i, 1); }
           }
+          if (o.signal && !told && t > 1.2) { told = true; stage.signal?.(o.from[0]); }
+          if (o.until && t > o.until) { for (const k of left) stage.dismiss(k); return true; }
           // They tire: after a while they are a little slower every second.
-          if (left.length) stage.chase(left, me.vehicle ?? me, Math.max(0.6, 1 - Math.max(0, t - (o.easier ?? 75)) / 240));
+          if (left.length) stage.chase(left, me.vehicle ?? me, Math.max(0.6, 1 - Math.max(0, t - (o.easier ?? 75)) / 240), Boolean(o.mild));
           gap = near();
           held = gap < 6.5 && Math.abs(me.speed) < 1.6 ? held + h : Math.max(0, held - h * 2);
           if (held > 4.5) { run.fail(o.fail ?? 'missions.fail.caught'); return false; }
@@ -313,10 +344,10 @@ export const VERBS = {
 
   /** He decides. The id of the answer becomes a flag of the save, `<mission>.<flag>`; an option may lead to another step with `then`. */
   choice: {
-    args: { ask: 'text!', options: 'options!', flag: 'flag!' },
+    args: { ask: 'text!', options: 'options!', flag: 'flag!', look: 'look' },
     create(o, run) {
       let answer = null; let asked = false;
-      return { tick() { if (!asked) { asked = true; run.stage.choose(o.ask, o.options).then((id) => { answer = id; }); } if (answer === null) return false; run.choose(o.flag, answer, o.options.find((q) => q.id === answer)?.then); return true; }, skip() { answer ??= o.options[0].id; } };
+      return { tick() { if (!asked) { asked = true; run.stage.choose(o.ask, o.options, o.look).then((id) => { answer = id; }); } if (answer === null) return false; run.choose(o.flag, answer, o.options.find((q) => q.id === answer)?.then); return true; }, skip() { answer ??= o.options[0].id; run.choose(o.flag, answer, o.options.find((q) => q.id === answer)?.then); } };
     },
   },
 
@@ -329,7 +360,8 @@ export const VERBS = {
     },
   },
 
-  wait: { args: { seconds: 'number!' }, create(o) { let t = 0; return { tick: (h) => (t += h) >= o.seconds, skip() { t = Infinity; } }; } },
+  /** So many seconds; `show`: an arrow over somebody. */
+  wait: { args: { seconds: 'number!', show: 'actor' }, create(o, run) { let t = 0; return { tick: (h) => (t += h) >= o.seconds, target: () => { if (!o.show) return null; const { x, y, z } = run.stage.actor(o.show); return { x, y, z, r: 1.2, over: true, straight: true }; }, skip() { t = Infinity; } }; } },
 };
 
 /**

@@ -115,13 +115,14 @@ export class Voices {
     this.loops.add(h); this.bank.want(name); return h;
   }
 
-  _take(score) {
+  /** A free strip, or that of a lesser voice. @param {boolean} [again] the same loop asked in the frame before: it counts as missed once */
+  _take(score, again = false) {
     const live = this.voices.reduce((n, v) => n + (v.dying ? 0 : 1), 0);
     if (live >= this.open) {
-      const k = weakest(this.voices, score); if (k < 0) { this.missed++; return null; }
+      const k = weakest(this.voices, score); if (k < 0) { if (!again) this.missed++; return null; }
       this.stolen++; this._stop(this.voices[k]);
     }
-    const strip = this.free.pop(); if (!strip) { this.missed++; return null; }
+    const strip = this.free.pop(); if (!strip) { if (!again) this.missed++; return null; }
     const v = new Voice(); v.score = score; v.strip = strip; this.voices.push(v); return v;
   }
 
@@ -171,10 +172,10 @@ export class Voices {
         v.x = h.x; v.y = h.y; v.z = h.z; v.vx = h.vx; v.vz = h.vz; v.gain = h.gain * s.gain; v.rate = h.pitch; v.score = loud * h.priority * 1.25;
       } else if (loud > 0.002) {
         const buffer = this.bank.any(h.name); if (!buffer) continue;
-        const n = this._take(loud * h.priority); if (!n) continue;
+        const n = this._take(loud * h.priority, h.waiting === true); h.waiting = !n; if (!n) continue;
         Object.assign(n, { sound: s, name: h.name, flat, x: h.x, y: h.y, z: h.z, vx: h.vx, vz: h.vz, gain: h.gain * s.gain, far: h.far, handle: h }); h.voice = n; h.quiet = 0;
         this._start(n, buffer, h.pitch, true, h.bus, 0, h.wet);
-      }
+      } else h.waiting = false;
     }
     for (let i = this.voices.length - 1; i >= 0; i--) {
       const v = this.voices[i];

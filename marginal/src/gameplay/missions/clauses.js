@@ -48,14 +48,14 @@ export const CLAUSES = {
     },
   },
 
-  /** Cargo, comfort or paint: goes down with blows and hard driving of one vehicle; empty is the end. */
+  /** Cargo, comfort or paint: goes down with blows and hard driving of one vehicle; empty is the end. `ease`: a factor on every loss, for a drive that is a chase as well. */
   care: {
-    args: { vehicle: 'vehicle!', kind: 'care!', label: 'text!', fail: 'text!', hurts: 'line' },
+    args: { vehicle: 'vehicle!', kind: 'care!', label: 'text!', fail: 'text!', hurts: 'line', ease: 'number' },
     create(o, run) {
       const K = CARE[o.kind];
       let left = 1; const sway = new Sway(); let quiet = 0; let since = 9; let worst = 0;
       const lose = (by) => {
-        left = clamp01(left - by);
+        by *= o.ease ?? 1; left = clamp01(left - by);
         if (by > 0.03 && quiet <= 0 && o.hurts) { quiet = 9; run.say(o.hurts); }
         if (left <= 0) run.fail(o.fail);
       };

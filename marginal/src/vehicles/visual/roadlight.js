@@ -36,7 +36,7 @@ attribute vec4 iLeft; attribute vec4 iInnerL; attribute vec4 iMiddle; attribute 
 varying vec4 vSpot;                                           // metres across, ahead; half the distance of the lamps, fog lamps
 varying vec4 vLamps;
 varying float vAir;
-uniform float uFogDensity;
+uniform float uFogDensity; uniform float uWetness;
 void main() {
   float side = aSpot.x * ${HALF('aSpot.y')}; float d = aSpot.y;
   vec4 h = aSpot.x < -0.7 ? iLeft : aSpot.x < -0.2 ? iInnerL : aSpot.x < 0.2 ? iMiddle : aSpot.x < 0.7 ? iInnerR : iRight;
@@ -47,7 +47,7 @@ void main() {
   vec3 eye = cameraPosition - p; float far = length(eye);
   p += eye / far * min(min(far * 0.12, 2.2), 0.5 * d);
   vSpot = vec4(side, d, iWay.zw); vLamps = iLamps;
-  vAir = exp(-uFogDensity * 1.6 * far);
+  vAir = exp(-uFogDensity * 1.6 * far) * (1.0 - 0.55 * uWetness);   // a wet road throws the light on, away from him
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
@@ -78,7 +78,7 @@ export class RoadLight {
   constructor(ctx, low) {
     this.ctx = ctx;
     this.material = new ShaderMaterial({
-      name: 'vehicles.road', vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uFogDensity: ctx.gfx.uniforms.uFogDensity },
+      name: 'vehicles.road', vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uFogDensity: ctx.gfx.uniforms.uFogDensity, uWetness: ctx.gfx.uniforms.uWetness },
       defines: low ? { LOW: '' } : { GLOW: '0.055', GAIN: '3.0' }, transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false, fog: false,
       blending: CustomBlending, blendSrc: OneFactor, blendDst: low ? OneMinusSrcColorFactor : SrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
     });

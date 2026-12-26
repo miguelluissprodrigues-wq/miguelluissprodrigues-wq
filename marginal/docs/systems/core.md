@@ -347,8 +347,30 @@ Also: `list(tier?)`, `level(id)`, `hand(id)`, `setHand(id, level | null)`, `choi
 
 The renderer's own share: `node tests/perf/gfx.frame.mjs [--tier high] [--places town,avenue] [--list] [--heap] [--check]` counts what a parked frame gives WebGL, by name, and with `--check` fails when a program is looked up, more than 200 uniform calls are made, the block of the frame lies otherwise than WebGL
 says, or a material has a value of its own under a shared name; `node tests/perf/gfx.start.mjs [--throttle 4]` lists every long frame of the first twenty seconds with the programs made and the pictures sent in it (processor time, not time by the clock: it must be repeated on a quiet machine before a frame over the limit is believed).
-Best of the runs of 25 December: at full speed no frame over 50 ms in the first twenty seconds on High (max 41 ms in the first second, then p95 12.6, max 25) and on Low (33, then p95 7.2, max 17); the only programs made after Play were those of a landmark on first sight, before it is shown. Slowed four times two frames
-after the first second passed 120 ms (184 and 258), at 1.8 and 2.3 s, with no program made and 8 ms of uploads in each: figures drawn by `characters.near` jobs, simulation and drawing together. Unit: `core.frameblock`, `core.still`, `core.newcomers`.
+`node tests/perf/gfx.garbage.mjs [--tier high]` names who makes the garbage of a frame.
+At full speed (25 December, evening) no frame of the first twenty seconds on High takes over 50 ms of processor (p50 15, p95 21, max 36 after the first second); on Low in the afternoon p95 7, max 17. No program is made after Play. **Slowed four times the limit of 120 ms is missed**: three frames in the best run of the
+afternoon (184, 258 and 127 ms, at 1.8, 2.3 and 13 s), 13 in its repetition, 6 in the evening (122 to 206 ms) with the main thread waiting for a processor 70 % of the time: figures built by `characters.near`, simulation and drawing together.
+
+**The session of `tests/perf`, slowed four times** (`session.mjs --short --trace`, a tenth of the owner's session: walk, lap, walk, motorway, back; evening of 25 December, processor time; K3 from `stream.drive.mjs`, K4 from `growth.mjs`):
+
+| | wanted | High, keeper off / on | Medium, off / on | Low, off / on | |
+|---|---|---|---|---|---|
+| K1 script a frame, median, ms | 6 | 59 / 40 | 61 / 55 | 33 / 53 | missed |
+| K1 95th percentile, ms | 10 | 100 / 85 | 147 / 156 | 72 / 181 | missed |
+| K1 frames over 50 ms after 5 s | 0 | 69 / 30 % | 65 / 57 % | 20 / 58 % | missed |
+| K2 most fixed steps in a frame | 3 | 3 / 3 | 3 / 3 | 3 / 3 | met |
+| K3 the map is there | | see below | not measured | not measured | town in part, motorway missed |
+| K4 nothing grows | | @K4@ | not measured | not measured | @K4V@ |
+| K5 growth of the heap a frame, kB | 50 | 1118 / 894 | 1001 / 806 | 562 / 636 | missed |
+| K6 Play to control, s | 3 | 1.8 / 4.0 | 2.9 / 2.3 | 1.0 / 1.6 | met but for one run of six |
+
+The machine was shared: the main thread waited 6 to 27 % of its time in the runs of High, about half in both of Medium and 30 and 68 % in those of Low, which spoils their caches, too. So do not compare the tiers or the keeper by the columns; Low with the keeper is no slower than without. The keeper kept the tier in all three.
+- **K1.** Drawing (the scene, its shadows and the post chain, without the driver's work) is 17 of 63 ms on the lap on High. The rest is simulation, three steps in nearly every frame, and jobs: no saving in the renderer alone can reach 6 ms.
+- **K3, High.** Town at 50 km/h: every tile was whole when the player came within 150 m (0 of 6 late) and none was missing within 120 m, but the oldest open job ahead of him was 16 s old and jobs over 2 s old waited in 20 % of the frames. Motorway at 120 km/h: 11 of 16 tiles were not whole within 250 m, and work was open within
+  120 m for 93 % of the time; none was missing altogether.
+- **K5.** The test's own part is small (5 to 8 kB a frame by the engine's allocation samples). While he drives, the game itself makes 1.6 MB a frame on High, 1.6 on Medium and 0.9 on Low: far houses (`buildings/far.js`), figures being built (`characters/mesh`), the radio's instruments, cars, traffic and people; three.js, with all of drawing, 30, 27 and less. Parked, a frame on High makes 38 kB.
+
+Unit: `core.frameblock`, `core.still`, `core.newcomers`.
 
 `node tests/perf/pace.mjs` drives three minutes on a slowed processor with the keeper on and lists what it did and every frame over 250 ms; `tests/e2e/core.pace.mjs` is one minute of it.
 

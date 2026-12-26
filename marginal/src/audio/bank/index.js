@@ -22,7 +22,8 @@ import { BEGINNING, IDLE, NOW, SOON } from '../workshop.js';
 
 export const SOUNDS = { ...ROAD, ...TOWN, ...NATURE, ...INTERFACE };
 
-/** What nobody may miss in the first minute: his steps, the door, the starter, the horn, the tyres, the buttons of the menu. Ready before the loading screen goes. */
+/** What nobody may miss in the first minute: his steps, the door, the starter, the horn, the tyres, the buttons of the menu. Ready before the loading screen goes, with the engine of the car that
+ * stands there (`audio` asks for it at the same rank: it depends on the car and on the tier). */
 export const BEGIN = ['step.hard', 'step.stone', 'door.open', 'door.close', 'starter', 'horn.car', 'roll.asphalt', 'skid.hard', 'ui.confirm', 'ui.move', 'ui.back'];
 
 /** Made after those, in this order. What is dear and heard only in some places (a café, the shore) is not here. */
@@ -115,4 +116,6 @@ export class Bank {
 
   get pending() { return this._wanted.size; }
   get count() { return this._have.size; }
+  /** Engines that are made: `engine.<id>.<redline>.<rpm of the loops>.<sample rate>`. */
+  get engines() { return [...this._have.keys()].filter((k) => k.startsWith('engine.')); }
 }

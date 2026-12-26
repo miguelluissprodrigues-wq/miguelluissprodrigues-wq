@@ -5,14 +5,17 @@
  * Emits `era:change { year, month, day, part, id, before }` when the date was set (not at midnight). Saved. No knobs; per frame one comparison.
  */
 import { EURO_FROM, MASKS, MONEY, NUMBERS, PARTS, RATE } from '../content/eras.js';
-import { TODAY, dateOf, dayOf, partOf, split, toDay } from './era/calendar.js';
+import { TODAY, dateOf, dayOf, partOf, split, toDay, lastOf } from './era/calendar.js';
+import { putBoards } from './era/boards.js';
 import { Card } from './era/card.js';
 import { Dress } from './era/dress.js';
 import { STRINGS } from './era/strings.js';
 
 const EURO = dayOf(EURO_FROM);
+const UNTIL = new Map(MASKS.map((m) => [m.id, dayOf(m.until)]));
+const gone = (id, day) => partOf(day).id !== 'now' && day < UNTIL.get(id);
 /** Ids of what was not built on a day. */
-export const masksOn = (day) => (partOf(day).id === 'now' ? [] : MASKS.filter((m) => day < dayOf(m.until)).map((m) => m.id));
+export const masksOn = (day) => MASKS.filter((m) => gone(m.id, day)).map((m) => m.id);
 const currencyOn = (day) => (day < EURO ? 'PTE' : 'EUR');
 
 /** Another money: whole escudos or whole euros. */
@@ -24,7 +27,7 @@ export function exchange(sum, from, to) {
 /** One for a page: the state, and all that others read. `base` is the ctx that every system's own one inherits from. */
 class Era {
   constructor(base) {
-    this._base = base; this._set = TODAY; this._at = 1; this._shown = { day: NaN }; this._busy = null; this._own = false;
+    this._base = base; this._set = TODAY; this._at = 1; this._shown = { day: NaN, is: null, part: null, lang: undefined, words: '' }; this._busy = null; this._own = false;
     this.dress = new Dress(base.world); this.card = new Card(base);
   }
 
@@ -32,11 +35,16 @@ class Era {
 
   /** Days since 1 January 1970. The calendar goes on with the days of the game and stands still on the last day of a part. */
   get today() {
-    const { to } = partOf(this._set); const day = this._set + Math.max(0, (this._base.time?.day ?? 1) - this._at);
-    return to ? Math.min(day, Math.max(this._set, dayOf(to))) : day;
+    const day = this._set + Math.max(0, (this._base.time?.day ?? 1) - this._at);
+    return Math.min(day, Math.max(this._set, lastOf(partOf(this._set))));
   }
 
-  get _date() { const day = this.today; if (this._shown.day !== day) this._shown = { day, ...{ is: split(day), part: partOf(day) } }; return this._shown; }
+  /** Made anew when the day is another one: reading the year costs a comparison and no memory. */
+  get _date() {
+    const day = this.today; const d = this._shown;
+    if (d.day !== day) { d.day = day; d.is = split(day); d.part = partOf(day); d.lang = undefined; d.words = ''; }
+    return d;
+  }
 
   get year() { return this._date.is.year; }
 
@@ -61,7 +69,7 @@ class Era {
   written() {
     if (this.id === 'now') return '';
     const { t, i18n } = this._base; const d = this._date;
-    if (d.lang !== i18n?.lang) { d.lang = i18n?.lang; d.words = t('era.date', { d: d.is.day, m: t('era.month.' + d.is.month), y: d.is.year }); }
+    if (!d.words || d.lang !== i18n?.lang) { d.lang = i18n?.lang; d.words = t('era.date', { d: d.is.day, m: t('era.month.' + d.is.month), y: d.is.year }); }
     return d.words;
   }
 
@@ -92,7 +100,7 @@ class Era {
   }
 
   /** Was it there already? `'marina' 'motorway' 'ring' 'shopping' 'cabin'` */
-  built(id) { if (!MASKS.some((m) => m.id === id)) throw new RangeError('era: no such mask: ' + id); return !masksOn(this._set).includes(id); }
+  built(id) { if (!UNTIL.has(id)) throw new RangeError('era: no such mask: ' + id); return !gone(id, this._set); }
 
   // ---- change -----------------------------------------------------------------------------------------
 
@@ -112,7 +120,8 @@ class Era {
     const show = card ?? partOf(day).part !== before.part;
     if (show) void this.card.show(partOf(day), true);
     let other = false;
-    try { other = await this._go(day, this._base.time?.day ?? 1); } finally { this.card.let(); }
+    try { other = await this._go(day, this._base.time?.day ?? 1); } catch (error) { this.card.remove(); throw error; }
+    this.card.let();
     const { year, month, part, id } = this;
     this._base.events.emit('era:change', { year, month, day: this.day, part, id, before });
     return other;
@@ -127,10 +136,15 @@ class Era {
   async _go(day, at) {
     const now = () => { this._set = day; this._at = at; this._money(); };
     if (masksOn(day).join(' ') === this.dress.worn) { now(); return false; }
-    const { game } = this._base;
+    const { game, world } = this._base; const at0 = game.subject?.(); const stood = () => Boolean(at0 && this.dress.regionAt(at0.x, at0.z)); const before = stood();
     this._busy = game.reinit(() => { now(); this.dress.wear(masksOn(day)); });
     this._own = true;                                 // what is saved on the way through is the day before
-    try { await this._busy; } finally { this._busy = null; this._own = false; }
+    try {
+      await this._busy;
+      // On a quay that is not there yet, or in a field on which there are houses now: to the station.
+      const to = (before || stood()) && world.anchor('spawn.default');
+      if (to) await game.teleport(to.x, to.z, to.heading, to.y);
+    } finally { this._busy = null; this._own = false; }
     return true;
   }
 
@@ -161,7 +175,7 @@ function asked() {
 export default function create(ctx) {
   const proto = Object.getPrototypeOf(ctx); const base = proto && proto !== Object.prototype ? proto : ctx;
   const era = base.era ??= new Era(base);
-  let late = null;
+  let late = null; let away = null;
   return {
     id: 'era',
     init() {
@@ -172,6 +186,8 @@ export default function create(ctx) {
         if (day !== null) era._begin(day, ctx.time.day); else if (from) era._begin(from.day, from.at); else era._begin(TODAY, 1);
         era.fixed = day !== null;
       } else era._money();
+      const boards = era.dress.boards.filter((b) => b.main === MASKS[0].roads.names[0]);      // the ring has none
+      if (boards.length && ctx.gfx && ctx.scene) away = putBoards(ctx, boards);
       // A save that nobody had announced: once more, with the year it says.
       ctx.events.on('game:ready', () => { if (!late) return; const { day, at } = late; late = null; queueMicrotask(() => { era._go(day, at).catch((error) => ctx.debug.error('era', error, 'late')); }); });
       const { debug } = ctx;
@@ -186,6 +202,6 @@ export default function create(ctx) {
       if (!readable(data)) throw new Error('era: unknown save version or date');
       if (masksOn(data.day).join(' ') === era.dress.worn) { era._set = data.day; era._at = data.at; era._money(); } else late = { day: data.day, at: data.at };
     },
-    dispose() {},
+    dispose() { away?.(); away = null; },
   };
 }

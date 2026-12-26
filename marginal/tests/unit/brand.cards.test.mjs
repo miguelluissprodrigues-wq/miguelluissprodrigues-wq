@@ -1,6 +1,7 @@
 /** Title pictures, stamps, lockup and words: they build at any size, keep to the palette, and the words fit their plates. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { INK } from '../../src/ui/brand/palette.js';
 import { CARDS, LAYERS, cardMarkup, cardStyle, layersOf } from '../../src/ui/brand/cards.js';
 import { lockup } from '../../src/ui/brand/lockup.js';
@@ -92,9 +93,12 @@ test('the lockup: same shape at every size, the small form under 64 px', () => {
 /** Width in em of a text in the widest font of the stacks (a system sans, about 0.56 em a letter, capitals 0.68). */
 const widthOf = (text, capitals) => [...text].reduce((s, ch) => s + (/[ .,“”’:!'iíjlt]/.test(ch) ? 0.33 : capitals || /[A-ZÀ-Ý]/.test(ch) ? 0.71 : 0.57), 0);
 
-test('the words fit the plate in both languages, on the narrowest phone too', () => {
+test('the words fit the plate in both languages, on the narrowest phone too', async () => {
+  // Sizes at 1280 × 720, where 1em of the card is 10 px, from the page itself: `#card .plate b` (the name) and `span` (the line)
+  const page = await readFile(new URL('../../index.html', import.meta.url), 'utf8');
+  const size = (tag) => { const [, em, px] = page.match(new RegExp(`#card \\.plate ${tag}\\{[^}]*font-size:max\\(([\\d.]+)em,(\\d+)px\\)`)); return Math.max(em * 10, +px); };
   // [inner width of the plate, name size, line size] in px at 1280 × 720, 932 × 430 and 360 wide
-  for (const [room, name, line] of [[440 - 44, 24, 18], [46 * 5.97 - 28, 16.1, 13], [360 - 8 * 5 - 20, 16, 13]]) {
+  for (const [room, name, line] of [[440 - 44, size('b'), size('span')], [46 * 5.97 - 28, 16.1, 13], [360 - 8 * 5 - 20, 16, 13]]) {
     for (const lang of ['en', 'pt']) {
       for (const { id } of CARDS) {
         const words = TITLE_STRINGS[lang];

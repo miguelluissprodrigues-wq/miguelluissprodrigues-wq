@@ -19,12 +19,18 @@ export function split(day) {
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), weekday: d.getUTCDay() };
 }
 
+// Worked out once: the year is read in every frame.
+const FIRST = PARTS.map((p) => dayOf(`${p.from.slice(0, 4)}-01-01`));
+const LAST = PARTS.map((p) => (p.to ? dayOf(p.to) : Infinity));
+
 /** The part a day belongs to: the last one that has begun; the years between two parts belong to the earlier. Before the first: the first. */
 export function partOf(day) {
-  let found = PARTS[0];
-  for (const p of PARTS) if (dayOf(`${p.from.slice(0, 4)}-01-01`) <= day) found = p;
-  return found;
+  let i = PARTS.length - 1; while (i > 0 && day < FIRST[i]) i--;
+  return PARTS[i];
 }
+
+/** The last day that the calendar of a part reaches; `Infinity`: it goes on. @param {object} part of `PARTS` */
+export const lastOf = (part) => LAST[part.part - 1];
 
 /**
  * What somebody may say for a date: `'1987-06-12'`, a part (1…5), its id (`'1987'`, `'now'`), or `{ year, month, day }` (the first of the

@@ -6,8 +6,8 @@ import { HEAT } from '../../src/content/police.js';
 import { EventBus } from '../../src/core/events.js';
 import { I18n } from '../../src/core/i18n.js';
 import createEconomy from '../../src/gameplay/economy/index.js';
-import createEra, { exchange } from '../../src/gameplay/era.js';
-import { TODAY, dateOf, dayOf, partOf, split, toDay } from '../../src/gameplay/era/calendar.js';
+import createEra, { exchange, masksOn } from '../../src/gameplay/era.js';
+import { TODAY, dateOf, dayOf, lastOf, partOf, split, toDay } from '../../src/gameplay/era/calendar.js';
 import { STRINGS } from '../../src/gameplay/era/strings.js';
 import { money } from '../../src/ui/format.js';
 import { postmark } from '../../src/ui/hud/papers.js';
@@ -24,7 +24,8 @@ function page(save = null) {
   const parts = () => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(base.systems).map(([id, s]) => [id, s.serialize()]))));
   const apply = (p) => { for (const [id, s] of Object.entries(base.systems)) if (p[id]) s.deserialize(p[id]); };
   base.game = {
-    roaming: false, loadSave: () => save, built: 0,
+    roaming: false, loadSave: () => save, built: 0, held: 0,
+    pause() { let on = true; this.held++; return () => { if (on) { on = false; this.held--; } }; },
     async reinit(change) { const p = parts(); await null; for (const s of Object.values(base.systems)) s.dispose(); base.systems = {}; change(); start(); apply(p); this.built++; events.emit('game:ready', {}); },
   };
   Object.assign(base, { parts, apply });
@@ -132,4 +133,33 @@ test('saving: a page that starts from a save of 1987 is in 1987 before any other
   h.apply({ era: { v: 1, day: dayOf('1996-06-12'), at: 1 } }); h.events.emit('game:ready', {}); await new Promise((r) => { setTimeout(r, 20); });
   assert.equal(h.era.id, '1996'); assert.equal(h.game.built, 4); await h.era.set('now');
   for (const bad of [{ v: 2, day: 1, at: 1 }, { v: 1, day: 'x', at: 1 }, { v: 1, day: -90000, at: 1 }]) assert.throws(() => h.systems.era.deserialize(bad));
+});
+
+test('within the calendar of a part nothing is built and the money is the same: the date shown never says another town than the one that stands', async () => {
+  const g = page();
+  for (const p of PARTS.filter((o) => o.to)) {
+    assert.deepEqual(masksOn(lastOf(p)), masksOn(dayOf(p.from)), p.id);
+    await g.era.set(p.part); const { currency } = g.era; const was = MASKS.map((m) => g.era.built(m.id)); const { day } = g.time; g.time.day = 9000;
+    assert.equal(dateOf(g.era.today), p.to); assert.deepEqual(masksOn(g.era.today).join(' '), g.era.dress.worn, p.id); assert.equal(g.era.convert(1000, currency), 1000); assert.deepEqual(MASKS.map((m) => g.era.built(m.id)), was); g.time.day = day;
+  }
+  await g.era.set('1999-08-06'); assert.equal(g.era.built('marina'), true, 'the story opens the marina'); assert.equal(dateOf(g.era.today), '1999-08-06');
+  await g.era.set('now');
+});
+
+test('reading the year makes nothing new', async () => {
+  const g = page(); const { era } = g; const RealDate = globalThis.Date; let made = 0;
+  for (const year of ['now', '1987', '1996']) {
+    await era.set(year); const read = () => { void era.year; void era.id; void era.part; void era.weekday; void era.currency; era.is(1); era.written(); era.number('peds.density'); era.built('marina'); return era._date; }; const first = read();
+    globalThis.Date = class extends RealDate { constructor(...a) { super(...a); made++; } };
+    try { for (let i = 0; i < 1000; i++) assert.equal(read(), first); assert.equal(made, 0, year); g.time.day++; read(); assert.ok(made <= 1, 'once at midnight'); } finally { globalThis.Date = RealDate; made = 0; }
+  }
+  await era.set('now');
+});
+
+test('the game stands still behind the card, until it begins to fade', async () => {
+  const g = page(); const change = g.era.set('1987'); assert.equal(g.game.held, 1, 'from the first moment'); await change;
+  g.systems.era.frame(3.1); assert.equal(g.game.held, 1); g.systems.era.frame(0.2); assert.equal(g.game.held, 0); g.systems.era.frame(0.6);
+  await g.era.set('1987-10-19'); assert.equal(g.game.held, 0, 'no card within a part');
+  const { reinit } = g.game; g.game.reinit = async () => { throw new Error('no'); }; await assert.rejects(g.era.set('now')); assert.equal(g.game.held, 0, 'nor after a change that failed');
+  g.game.reinit = reinit; const back = g.era.set('now'); assert.equal(g.game.held, 1); await back; g.systems.era.frame(4); assert.equal(g.game.held, 0);
 });

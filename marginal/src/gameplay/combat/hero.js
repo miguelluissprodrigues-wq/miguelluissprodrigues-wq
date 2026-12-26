@@ -90,7 +90,7 @@ export class Hero {
       if (begins && !this.free) { this.lock = this.choose(p); this.waited = 0; }
     } else this.lock = null;
     if (!p.aiming && this.raise === 0 && was > 0) this.lock = null;
-    if (this.lock) { const m = this.sys.fresh(this.lock); if (!m || Math.hypot(m.x - p.position.x, m.z - p.position.z) > AIM.range * 1.15) this.lock = p.aiming ? this.choose(p) : null; else this.lock = m; }
+    if (this.lock) { const m = this.sys.fresh(this.lock); if (!m || Math.hypot(m.x - p.position.x, m.z - p.position.z) > (def.hold ?? AIM.range) * 1.15) this.lock = p.aiming ? this.choose(p) : null; else this.lock = m; }
     this.watch(dt, p, fire, press);
     // ---- the view
     let lx = this.lookX ?? 0; let ly = this.lookY ?? 0; this.lookX = this.lookY = 0; let off = 0;
@@ -99,7 +99,9 @@ export class Hero {
       const k = share(AIM.turn, dt); lx += ex * k; ly += ey * k; off = Math.hypot(ex, ey); this.waited += dt;
       this.kickX = this.kickY = 0;
     } else if (p.aiming) {
-      const w = 0.0016 * (1 + p.speed * 0.5) * (p.crouching ? 0.5 : 1); lx += w * 4.1 * Math.cos(this.t * 4.1) * dt; ly += w * 5.7 * Math.cos(this.t * 5.7 + 1) * dt;   // his breath
+      // His breath, slow, up and down more than aside; and a tremor of the arms. Crouched half of it, on the move more; it calms a little while he holds still.
+      const w = (def.sway ?? 0.2) * RAD * (1 + p.speed * 0.5) * (p.crouching ? 0.5 : 1) * (1 - 0.3 * clamp(this.raise / 2, 0, 1)); const { t } = this;
+      ly += w * (1.7 * Math.cos(1.7 * t) + 0.6 * Math.cos(5.3 * t + 1)) * dt; lx += w * (0.6 * Math.cos(1.05 * t + 0.5) + 0.42 * Math.cos(4.1 * t)) * dt;
       const k = share(AIM.settle, dt); lx -= this.kickX * k; ly -= this.kickY * k; this.kickX -= this.kickX * k; this.kickY -= this.kickY * k;
     }
     if (lx || ly) input.addLook?.(lx, ly);
@@ -116,7 +118,7 @@ export class Hero {
   }
 
   /** The nearest threat before him to whom the line is free. */
-  choose(p) { EYE.x = p.position.x; EYE.z = p.position.z; EYE.yaw = p.aim(LOOK).yaw; return chooseTarget(this.sys.threats(), EYE, this.sys.clear); }
+  choose(p) { EYE.x = p.position.x; EYE.z = p.position.z; EYE.yaw = p.aim(LOOK).yaw; EYE.range = this.sys.combat.armed(p)?.def.hold ?? AIM.range; return chooseTarget(this.sys.threats(), EYE, this.sys.clear); }
 
   /**
    * Who goes behind a wall is let go of: a few looks a second; for as long as he is hidden no round is wasted on the wall. Then the next one in the open; with nobody there
@@ -151,7 +153,7 @@ export class Hero {
     this.trigger = 0;
     if (this.sys.reload(p)) return;
     if (this.dry > 0) return;
-    this.dry = 0.5; this.sys.sound('empty', p.position); this.sys.none();
+    this.dry = 0.5; this.sys.dry(p.position); this.sys.none();
   }
 
   // ---- blows ----------------------------------------------------------------------------------

@@ -2038,6 +2038,7 @@ is the init and update order (4.2).
 
 | id | path | wave | what |
 |---|---|---|---|
+| `era` | `src/gameplay/era.js` | 5 | which year it is: date, money of the time, figures by part of the story, what was not built yet (GAME_DESIGN C17) |
 | `physics` | `src/physics/index.js` | 1 | Rapier world, all static colliders, queries, shared character controller, contact events, interpolation (6.3) |
 | `debugworld` | `src/dev/debugworld.js` | 1 | throw-away flat-shaded world view for validating data; off once real renderers exist |
 | `freedrive` | `src/dev/freedrive.js` | 1 | integrator-owned drive loop for the wave-1 and wave-2 builds (section 10); removed from the manifest when `player` lands |

@@ -28,20 +28,21 @@ export function nextOf(mission, i) {
   const s = mission.steps[i];
   const at = (id) => { if (id === 'end') return mission.steps.length; const n = mission.steps.findIndex((q) => q.id === id); return n < 0 ? NaN : n; };
   const plain = s.next ? at(s.next) : i + 1;
+  if (s.else) return [plain, at(s.else)];
   if (s.do !== 'choice') return [plain];
   return [...new Set(s.options.map((o) => (o.then ? at(o.then) : plain)))];
 }
 
-/** What is there when a step begins, from the content alone: people and what runs beside. */
+/** What is there when a step begins, from the content alone: people, things and what runs beside. */
 export function stateAt(mission, id) {
-  const actors = {}; const clauses = {};
+  const actors = {}; const clauses = {}; const things = {};
   for (const s of pathTo(mission, id)) {
-    Object.assign(actors, s.actors);
-    for (const k of s.gone ?? []) delete actors[k];
+    Object.assign(actors, s.actors); Object.assign(things, s.things);
+    for (const k of s.gone ?? []) { delete actors[k]; delete things[k]; }
     Object.assign(clauses, s.begin);
     for (const k of s.end ?? []) delete clauses[k];
   }
-  return { actors, clauses };
+  return { actors, clauses, things };
 }
 
 /** The last step at or before `id` that has a checkpoint: where one starts again. */
@@ -52,9 +53,10 @@ export function checkpointFor(mission, id) {
 }
 
 export class Run {
-  /** @param {object} mission @param {object} stage @param {{ emit?: (type: string, o: object) => void }} [o] */
-  constructor(mission, stage, { emit = () => {} } = {}) {
+  /** @param {object} mission @param {object} stage @param {{ emit?: (type: string, o: object) => void, answer?: (flag: string) => string|undefined }} [o] `answer`: what he chose in the missions before, `'<mission>.<flag>'` */
+  constructor(mission, stage, { emit = () => {}, answer = () => undefined } = {}) {
     Object.assign(this, { mission, stage, emit });
+    this.answer = (flag) => { const [id, name] = flag.split('.'); return (id === mission.id ? this.flags[name] : undefined) ?? answer(flag); };
     this.state = 'idle';                   // idle → wait (black, loading) → play → failed | passed | left
     this.index = -1; this.verb = null; this.step = null; this.reason = null;
     this.clauses = new Map();
@@ -78,22 +80,26 @@ export class Run {
     this.state = 'wait'; this.reason = null;
     // From here on a save goes on where this start leads to, also while the place is still loading.
     this.kept = { step: checkpointFor(this.mission, id), bag };
-    const { actors, clauses } = stateAt(this.mission, at);
+    const { actors, clauses, things } = stateAt(this.mission, at);
     const step = this.mission.steps.find((s) => s.id === at);
     const put = step.checkpoint || (exact ? this.mission.steps.find((s) => s.id === checkpointFor(this.mission, id)).checkpoint : null);
     this.seconds = bag?.seconds ?? 0; this.notes = { ...bag?.notes }; this.flags = { ...bag?.flags };
     if (put) {
       await this.stage.cover(true, step.caption);
       if (turn !== this.turn) return;
-      await this.stage.arrange({ ...put, ...(bag?.clock !== undefined ? { time: bag.clock } : {}) });
+      await this.stage.arrange({ ...this.dated(put), ...(bag?.clock !== undefined ? { time: bag.clock } : {}) });
       if (turn !== this.turn) return;
     }
     for (const [key, a] of Object.entries(actors)) this.stage.bring(key, a);
+    for (const [key, at0] of Object.entries(things)) this.stage.thing(key, at0.at ?? at0);
     for (const [name, c] of Object.entries(clauses)) { this.begin(name, c); if (bag?.clauses?.[name]) this.clauses.get(name).restore(bag.clauses[name], at); }
     if (put) this.stage.cover(false);
     this.state = 'play';
     this.enter(this.mission.steps.indexOf(step), true);
   }
+
+  /** The day of the saga on which a step stands: its own, or the mission's. */
+  dated(put) { const date = put.date ?? this.mission.date; return date ? { ...put, date } : put; }
 
   begin(name, c) { this.clauses.set(name, CLAUSES[c.do].create(c, this)); }
 
@@ -106,6 +112,8 @@ export class Run {
     for (const [key, d] of Object.entries(s.drivers ?? {})) stage.driver(key, this.mission.vehicles[key], d);
     for (const [key, a] of Object.entries(s.actors ?? {})) stage.bring(key, a);
     for (const key of s.gone ?? []) stage.away(key);
+    for (const [key, t] of Object.entries(s.things ?? {})) stage.thing(key, t.at ?? t, t.after);
+    Object.assign(this.flags, s.flags); if (s.stage) stage.show(s.stage);
     for (const name of s.end ?? []) { const c = this.clauses.get(name); if (c) { if (c.left !== undefined) this.notes[name] = c.left; this.clauses.delete(name); } }
     for (const [name, c] of Object.entries(s.begin ?? {})) this.begin(name, c);
     if (s.checkpoint) {
@@ -159,6 +167,7 @@ export class Run {
   /** A verdict of a verb or a clause, or from outside (knocked out, arrested). */
   fail(reason, vars) {
     if (this.over || this.state !== 'play') return;
+    reason = this.mission.fails?.[/^missions\.fail\.(\w+)$/.exec(reason)?.[1]] ?? reason;      // a mission may have words of its own for what can happen in all
     this.state = 'failed'; this.reason = reason; this.reasonVars = vars;
     this.verb?.end?.(); this.verb = null; this.hush();
     this.emit('mission:fail', { id: this.mission.id, step: this.step.id, reason });
@@ -178,18 +187,21 @@ export class Run {
 
   // ---- for verbs and clauses ------------------------------------------------------------------
 
-  mouth() { return { words: (k) => this.stage.words(k), say: (who, key, seconds) => { this.stage.say(who, key, seconds); this.emit('speech', { kind: 'story', by: who, key, seconds, body: this.stage.people?.get(who) ?? null, talk: this.talk }); }, hush: () => this.stage.say(null) }; }
+  mouth() { return { words: (k) => this.stage.words(k), say: (who, key, seconds, voice) => { this.stage.say(who, key, seconds, voice); this.emit('speech', { kind: 'story', by: who, key, seconds, body: this.stage.people?.get(who) ?? null, talk: this.talk, ...this.stage.speaker?.(who, voice) }); }, hush: () => this.stage.say(null) }; }
 
   /** Lines beside the game; those under way are finished first. */
-  say(lines) { if (this.talk && !this.talk.done) this.talk.add(lines); else this.talk = new Talk(this.mission.id, this.mouth(), lines); }
+  say(lines) { if (this.talk && !this.talk.done) this.talk.add(lines); else this.talk = new Talk(this.mission.id, this.mouth(), lines, this.answer); }
+
+  /** Is somebody saying something? */
+  get talking() { return Boolean(this.talk && !this.talk.done); }
 
   hush() { this.talk?.stop(); this.talk = null; }
 
-  /** A talk that takes the controls away; `done` when it is over. */
-  scene(lines, withWhom) {
+  /** A talk that takes the controls away; `done` when it is over. `at`: a vehicle at whose window it is held. */
+  scene(lines, withWhom, at = null) {
     this.hush();
-    const talk = new Talk(this.mission.id, this.mouth(), lines);
-    const release = this.stage.scene(withWhom, talk);
+    const talk = new Talk(this.mission.id, this.mouth(), lines, this.answer);
+    const release = this.stage.scene(withWhom, talk, at);
     const stop = talk.stop.bind(talk);
     talk.stop = () => { if (talk.done) return; stop(); release(); };
     this.talk = talk;
@@ -201,13 +213,15 @@ export class Run {
     await this.stage.cover(true, o.caption, o.seconds ?? 1.6);
     if (turn !== this.turn || this.over) return;
     // If the place cannot be loaded he goes on where he is: anything is better than the dark for ever.
-    try { await this.stage.arrange(o.to); } catch (error) { this.stage.ctx?.debug.error('missions', error, 'cut'); }
+    try { await this.stage.arrange(this.dated(o.to)); } catch (error) { this.stage.ctx?.debug.error('missions', error, 'cut'); }
     if (turn !== this.turn || this.over) return;
     this.stage.cover(false);
   }
 
   note(name, value) { this.notes[name] = value; }
   choose(flag, id, then) { this.flags[flag] = id; this._then = then ?? null; }
+  /** This step leads elsewhere than its order says. */
+  turnTo(id) { this._then = id; }
   /** `{ name }` of a vehicle, for texts. */
   names(key) { const v = this.mission.vehicles?.[key]; return v ? { name: this.stage.words(v.name) } : undefined; }
 

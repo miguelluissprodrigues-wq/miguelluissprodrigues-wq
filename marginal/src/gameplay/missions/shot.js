@@ -81,8 +81,25 @@ export class Shot {
 
   get aspect() { const { gfx } = this.ctx; return gfx?.height >= 2 ? gfx.width / gfx.height : 16 / 9; }
 
-  /** The place is chosen when he stands: whoever comes running slides on for a step, and a place chosen before would not hold both. @param {object} player @param {object} him an Actor @param {string} key his */
-  open(player, him, key) { this.pose = null; this.want = 0; this.key = key; this.coming = { player, him, t: 0 }; }
+  /** The place is chosen when he stands: whoever comes running slides on for a step, and a place chosen before would not hold both. @param {object} player @param {object} him an Actor @param {string} key his @param {object|null} [car] the vehicle at whose window they talk: he sits in it */
+  open(player, him, key, car = null) { this.pose = null; this.want = 0; this.key = key; this.coming = { player, him, t: 0, car }; }
+
+  /**
+   * At the window: from before the vehicle along its side into the face of whoever stands there and looks in; with something in the way from behind, then from farther out.
+   */
+  _window(player, him, car) {
+    this.pose = null; const { physics } = this.ctx.systems; const { camera, game } = this.ctx; if (!physics || !camera || game.cameraOwner !== 'player') return;
+    const h = him; const at = car.object3D.position; const f = { x: car.forward.x, z: car.forward.z }; const l = Math.hypot(f.x, f.z) || 1; f.x /= l; f.z /= l; const r = { x: -f.z, z: f.x }; const s = (h.x - at.x) * r.x + (h.z - at.z) * r.z < 0 ? -1 : 1;
+    const seat = car.seats[0]; const a = { x: at.x + r.x * seat.x - f.x * seat.z, z: at.z + r.z * seat.x - f.z * seat.z, y: at.y + seat.y + 0.72 - EYES }; const b = him; const { aspect } = this; const hud = this.covered();
+    const { GROUPS, RAPIER } = physics; const ball = new RAPIER.Ball(0.22); const mask = GROUPS.STATIC | GROUPS.TERRAIN | GROUPS.VEHICLE | GROUPS.PROP; let best = null; const from = { x: b.x + r.x * s * 0.3, y: b.y + EYES, z: b.z + r.z * s * 0.3 };
+    for (const [ahead, side, up] of [[3.3, -0.75, 0.05], [3.0, -0.35, 0.08], [2.6, 0.1, 0.08], [-2.7, -0.2, 0.1], [-2.4, 0.3, 0.1], [2.4, 1.1, 0.1], [-2.2, 1.6, 0.1], [0.4, 2.8, 0.1]]) {
+      const v = { x: f.x * ahead + r.x * s * side, y: up, z: f.z * ahead + r.z * s * side }; const wide = Math.hypot(v.x, v.y, v.z); const hit = physics.shapeCast(ball, from, null, v, wide, mask, { exclude: car.body }); const free = hit ? Math.max(hit.distance - 0.1, 0) : wide; if (free < 1.3) continue;
+      const eye = { x: from.x + (v.x / wide) * free, y: from.y + (v.y / wide) * free, z: from.z + (v.z / wide) * free }; const g = framing(eye, a, b, aspect, this.f); if (g.fov > 88) continue; let drop = 0; let hid = hud.length ? this._hid(eye, a, b, aspect, hud, 0) : 0; if (hid) { const low = this._hid(eye, a, b, aspect, hud, DROP); if (low < hid) { hid = low; drop = DROP; } }
+      const face = { x: b.x - eye.x, y: b.y + EYES - eye.y, z: b.z - eye.z }; const far = Math.hypot(face.x, face.y, face.z); const blind = physics.raycast(eye, face, far - 0.25, mask) ? 1 : 0;
+      const score = -blind * 4 - hid * 1.3 - Math.max(side - 0.2, 0) * 1.2 - Math.max(g.fov - 46, 0) * 0.05 - (ahead < 0 ? 1 : 0) - (wide - free) * 0.8 - Math.max(1.6 - g.near, 0); if (!best || score > best.score) best = { score, eye, drop };
+    }
+    if (!best) return; this.a = a; this.b = b; this.pose = best.eye; this.drop = best.drop; this.k = 0; this.t = 0; game.setCameraOwner('missions');
+  }
 
   _choose(player, him) {
     this.pose = null; const { physics } = this.ctx.systems; const { camera, game } = this.ctx; if (!physics || !camera || game.cameraOwner !== 'player') return;
@@ -111,7 +128,7 @@ export class Shot {
 
   /** In `lateUpdate`. */
   film(dt) {
-    const c0 = this.coming; if (c0 && ((c0.t += dt) > 0.7 || (c0.t > 0.08 && Math.abs(c0.player.speed) < 0.15))) { this.coming = null; this._choose(c0.player, c0.him); }
+    const c0 = this.coming; if (c0 && ((c0.t += dt) > 0.7 || (c0.t > 0.08 && Math.abs(c0.player.speed) < 0.15))) { this.coming = null; if (c0.car?.alive) this._window(c0.player, c0.him, c0.car); else this._choose(c0.player, c0.him); }
     if (!this.pose) return; const { camera, game } = this.ctx; if (game.cameraOwner !== 'missions') { this.pose = null; return; }
     this.t += dt; this.k += (this.want - this.k) * Math.min(1, dt * 2.2); const { pose } = this; const f = view(pose, this.a, this.b, this.aspect, this.k, this.f, this.drop); const c = Math.cos(f.tilt);
     const y = pose.y + Math.sin(this.t * 0.35) * 0.02; camera.position.set(pose.x, y, pose.z); camera.up.set(0, 1, 0); camera.lookAt(pose.x + Math.sin(f.look) * c, y + Math.sin(f.tilt), pose.z - Math.cos(f.look) * c); camera.fov = f.open;

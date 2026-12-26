@@ -27,8 +27,20 @@ export function windowOf(type, dims, seat) {
   openings.set(type, w = Object.freeze({ sill, front: pane ? pane[0] - n : -Infinity, rear: pane ? pane[1] - n : Infinity })); return w;
 }
 
+const panes = new Map();
+/** The side window that `z` (frame of the vehicle) lies in, as its body is drawn: middle `z`, `y` and half sizes `wide`, `high`, m; null where there is none. Kept like `windowOf`. */
+export function paneOf(type, dims, z) {
+  let list = panes.get(type);
+  if (!list) {
+    const design = designOf(type); const nose = dims.wheelbase / 2 + dims.overhangF; const top = dims.height * 0.93; list = [];
+    for (const [i, [from, to]] of (design?.belt ? design.windows ?? [] : []).entries()) { const f = i ? from : Math.max(from, Math.min(design.screen?.[1] ?? from, to - 0.3)); const sill = Math.max(lineAt(design.belt, f), lineAt(design.belt, to)) + 0.02; if (top - sill > 0.15) list.push(Object.freeze({ from: from - nose, to: to - nose, z: (f + to) / 2 - nose, y: (sill + top) / 2, wide: ((to - f) / 2) * 0.92, high: ((top - sill) / 2) * 0.86 })); }
+    panes.set(type, list);
+  }
+  for (const p of list) if (z >= p.from - 0.06 && z <= p.to + 0.06) return p; return null;
+}
+
 export class Cars {
-  constructor(sys) { this.sys = sys; this.flats = new Map(); this.fires = new Map(); this.t = 0; }
+  constructor(sys) { this.sys = sys; this.flats = new Map(); this.fires = new Map(); this.scars = new WeakMap(); this.t = 0; }
 
   /** Let the air out of a tyre. @returns {boolean} whether there was any */
   flatten(vehicle, i) {
@@ -50,6 +62,13 @@ export class Cars {
     tuning.brakeG *= CAR.flat.brake; w.k *= CAR.flat.spring;
     if (vehicle.body?.isSleeping?.() && !vehicle.parked) vehicle.body.wakeUp();
     return true;
+  }
+
+  /** It carries holes or stars: whoever has it repaired has them gone, too. */
+  scar(vehicle) {
+    if (typeof vehicle.repair !== 'function' || this.scars.get(vehicle) === vehicle.repair) return; const { repair } = vehicle; const own = Object.hasOwn(vehicle, 'repair');
+    const mend = (...a) => { this.scars.delete(vehicle); if (vehicle.repair === mend) { if (own) vehicle.repair = repair; else delete vehicle.repair; } this.sys.mended?.(vehicle); return repair.apply(vehicle, a); };
+    this.scars.set(vehicle, mend); vehicle.repair = mend;
   }
 
   /** Set it alight: it burns until it is a wreck, and a while longer. */

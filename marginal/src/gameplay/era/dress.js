@@ -214,7 +214,7 @@ export class Dress {
         if (!c) continue;
         const t = world.tileAt(c[0], c[1], {});
         put(this.lines, world.tileKey(t.ix, t.iz), { type: fence, height: FENCE, xz: Float32Array.of(p[0], p[1], q[0], q[1]) });
-        this.boards.push({ x: c[0], z: c[1], heading: end ? c[2] : c[2] + Math.PI, wide: edges.width[e], main: roads.names[edges.name[e]] || '' });
+        this.boards.push({ x: c[0], z: c[1], heading: end ? c[2] : c[2] + Math.PI, wide: edges.width[e], main: roads.names[edges.name[roads.nearestEdge(c[0], c[1], { classMask: 1 << ids.roadClass.motorway })?.edge ?? 0]] ?? '' });
       }
     }
   }

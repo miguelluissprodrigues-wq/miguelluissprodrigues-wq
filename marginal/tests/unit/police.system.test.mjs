@@ -72,7 +72,7 @@ test('he stops for the patrol: an officer walks to the door; the first time a wo
     const { say } = r.heat; const lines = []; r.heat.say = (who, key, seconds, vars) => { lines.push([key, vars?.n]); say(who, key, seconds, vars); };
     r.heat.add('speeding', { seen: true });
     let near = Infinity; let bar = 0; let order = null;
-    const over = r.step(18, () => { for (const o of r.police.officers) near = Math.min(near, o.d); bar = Math.max(bar, r.police.holding); order ??= r.police.stats().order; return r.heat.level > 0; }); delete r.ctx.systems.combat; r.heat.say = say;
+    const over = r.step(26, () => { if (r.police.stop) r.police.stop.temper = 'book'; r.police.answer('papers'); for (const o of r.police.officers) near = Math.min(near, o.d); bar = Math.max(bar, r.police.holding); order ??= r.police.stats().order; return r.heat.level > 0; }); delete r.ctx.systems.combat; r.heat.say = say;
     assert.ok(lines.some(([key, n]) => (cost ? key === 'heat.fined' && n === cost : key === 'heat.warned')), 'the sum he reads is the sum he pays'); assert.ok(over, JSON.stringify(r.police.stats())); assert.ok(near < 2.6, `an officer came to ${near.toFixed(1)} m`); assert.ok(order, 'an order'); assert.equal(bar, 0); assert.equal(armed, true); assert.equal(r.told.filter(([t]) => t === 'police:arrest').length, 0);
     assert.equal(r.heat.owed - owed, cost); assert.deepEqual(r.kinds('heat:change'), [1, 0]); assert.equal(r.told.filter(([t]) => t === 'police:order').length, 1);
   }
@@ -299,6 +299,20 @@ test('what they cost: who stands is moved three times a second, a road block com
   await scene({ s: 20 }); r.cmd['heat.set'](4, true); const release = r.police.suspend('test'); r.told.length = 0; const block = r.cmd['police.block'](45);
   if (block) { const b = r.police.blocks.at(-1); let before = b.units.length + b.officers.length; assert.equal(b.units.length, 1); let most = 0; r.step(0.4, () => { const n = b.units.length + b.officers.length; most = Math.max(most, n - before); before = n; }); assert.equal(most, 1, 'one a tick'); assert.ok(b.strip && b.officers.length && !b.todo.length); }
   assert.ok(block, 'a street for a block'); release(); r.heat.clear('arrest'); r.cmd['police.clear']();
+});
+
+test('at level 4 both of his likeliest ways out are closed, and the second block is paid for by those who drive after him', async () => {
+  let two = 0; let most = 0; const cap = TIERS.high.units[4];
+  for (let k = 0; k < 6; k++) {
+    const { car } = await scene({ units: [['patrol', 25]], s: 20 }); r.cmd['heat.lock'](4); const driver = r.traffic.spawnScripted(car, { driver: car.driver }); let going = false; let n = k;
+    r.step(25, (i) => {
+      if (!going) { going = true; n++; const e = roads.nearestEdge(Math.sin(n * 2.4) * 260, Math.cos(n * 2.4) * 260, { connected: true }); driver.driveTo({ x: e.x, z: e.z }, { speed: 60, lawful: false }).then(() => { going = false; }); }
+      if (i % 15 === 0) { r.heat.sight(true, r.player.position.x, r.player.position.z); const b = r.police.blocks.filter((q) => !q.exit); most = Math.max(most, b.length); if (b.length === 2) { two++; assert.ok(!b[0].edges.some((e) => b[1].edges.includes(e)), 'two streets, not one twice'); assert.ok(Math.hypot(b[0].x - b[1].x, b[0].z - b[1].z) >= 90); } const chase = r.police.units.filter((u) => u.fit && u.mode === 'chase').length; assert.ok(chase <= cap); }
+      return r.police.holding < 0.9 && car.alive && !car.state.wrecked;
+    });
+    driver.release?.(); r.cmd['heat.lock'](null); await new Promise((q) => setTimeout(q, 0));
+  }
+  assert.equal(most, 2, `${most} at once`); assert.ok(two > 4, `${two}`); r.heat.clear('arrest'); r.cmd['police.clear']();
 });
 
 test('a minute at each level, he on the run: as many vehicles as the level and the tier allow, only the kinds of the level', async () => {

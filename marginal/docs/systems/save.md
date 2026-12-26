@@ -12,6 +12,7 @@ store on the hosting page, and opens another save or a new game in the running g
 | `save/cloud.js` | `Cloud`: the store of the host; time comes through `tick`; pure |
 | `save/fake.js` | `createFakeHost`: stand-in for that store |
 | `save/place.js` | `put`: a save or a new game into the running game; `fresh`: the parts of a new game |
+| `save/saga.js` | what the saga keeps for each lead; held by `missions`; pure |
 | `save/view.js`, `save/strings.js` | the sign, the dark, the question over the title; words |
 
 ## API — `ctx.systems.save`
@@ -53,7 +54,7 @@ The minute's save is one job of the scheduler (priority 3) and one call of `game
 | `player` | health, armour, views of the camera; the vehicle he sits in, or the one he left within reach | 100, 0, none; the views stay |
 | `freedrive` | the car that waits for him | one is brought |
 | `combat` | weapons, rounds, the one in hand, pickups taken | none |
-| `missions` | missions done, choices, tiles, hints known, the last checkpoint | none; known hints stay known |
+| `missions` | missions done, choices, tiles, hints known, the last checkpoint; once a story of the past was begun, `saga`: for each lead the part reached, debt or account, standing, suspicion, the purses, and the marbles (`save/saga.js`, missions.md "The saga") | none; known hints stay known |
 | `economy` | money | 0 |
 | `radio` | station, place in each programme | stays: taste, not progress |
 | `save` | seconds played | 0 |

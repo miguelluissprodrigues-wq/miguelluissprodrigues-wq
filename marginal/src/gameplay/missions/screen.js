@@ -20,7 +20,8 @@ const CSS = `
 #app[data-layout=tall] #missions .plaque canvas{width:18em;height:24em}
 #missions .row{display:flex;gap:1.2em;margin-top:1.4em;flex-wrap:wrap}
 #missions button{min-height:max(4.4em,48px);padding:.4em 1.2em;border:0;border-radius:2px;background:#1F4E8C;color:#fff;font:600 1em/1.2 "Barlow Condensed","Arial Narrow",sans-serif;cursor:pointer;touch-action:manipulation}#missions button span{font-size:max(1.8em,15px)}
-#missions button.at{background:#C4683F;outline:3px solid #1B1B1D}
+#missions .sheet.stopped{background:#FBF7EA;border-top:.6em solid #1F4E8C;font-variant-numeric:tabular-nums}#missions .stopped .fields{display:grid;grid-template-columns:auto 1fr;gap:.15em 1.2em;margin:0 0 1.2em;padding:.7em 0;border-bottom:1px dashed #8C8370;font-size:max(1.5em,13px)}#missions .stopped .fields i{font-style:normal;color:#6B6250}#missions .stopped .fields b{font-weight:600}
+#missions .stopped small.head{margin:0 0 .3em;letter-spacing:.08em;text-transform:uppercase}#missions button.at{background:#C4683F;outline:3px solid #1B1B1D}
 @media (prefers-reduced-motion:reduce){#missions .cover{transition-duration:.01s}}
 `;
 const el = (tag, cls, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; parent?.append(e); return e; };
@@ -65,11 +66,18 @@ export class Screen {
     });
   }
 
-  choose(question, options, vars) { return this.ask((box) => { el('h2', '', box).textContent = this.t(question, vars); }, options); }
+  /** @param {[string, string][]|null} [slip] what stands on the paper of a stop, key and words, above the question: then it is drawn as one */
+  choose(question, options, vars, slip = null) {
+    return this.ask((box) => {
+      box.classList.toggle('stopped', Boolean(slip));
+      if (slip) { el('small', 'head', box).textContent = this.t('missions.slip.head'); const f = el('div', 'fields', box); for (const [key, words] of slip) { el('i', '', f).textContent = this.t(key); el('b', '', f).textContent = words; } }
+      el('h2', '', box).textContent = this.t(question, vars);
+    }, options);
+  }
 
   /** @param {{ title: string, text: string, place: string }} words keys @param {HTMLCanvasElement} picture */
   read(words, picture) {
-    return this.ask((box) => { const p = el('div', 'plaque', box); p.append(picture); const side = el('div', '', p); el('h2', '', side).textContent = this.t(words.title); el('p', '', side).textContent = this.t(words.text); el('small', '', side).textContent = words.count; }, [{ id: 'close', text: 'missions.archive.close' }], 'close');
+    return this.ask((box) => { box.classList.remove('stopped'); const p = el('div', 'plaque', box); p.append(picture); const side = el('div', '', p); el('h2', '', side).textContent = this.t(words.title); el('p', '', side).textContent = this.t(words.text); el('small', '', side).textContent = words.count; }, [{ id: 'close', text: 'missions.archive.close' }], 'close');
   }
 
   /** Every frame: keys. */

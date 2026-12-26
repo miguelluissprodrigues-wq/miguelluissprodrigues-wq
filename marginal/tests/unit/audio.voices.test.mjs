@@ -109,6 +109,12 @@ test('single sounds: the limit holds, the strongest stay, all nodes come back', 
   assert.equal(context.playing(), 0);
 });
 
+test('a loop that finds no strip is missed once, not once a frame', () => {
+  const { voices } = desk(4); for (let i = 0; i < 6; i++) voices.play('impact.metal', { x: 2, y: 0, z: 0 });
+  const before = voices.missed; const h = voices.loop('siren.glide', { x: 120, y: 0, z: 0, gain: 0.1 }); for (let i = 0; i < 20; i++) voices.update();
+  assert.equal(h.voice, null); assert.equal(voices.missed, before + 1); h.stop();
+});
+
 test('every start and every stop has an envelope', () => {
   const { context, graph, voices } = desk(4);
   const h = voices.loop('horn.car', { x: 3, y: 0, z: 0 }); voices.update();

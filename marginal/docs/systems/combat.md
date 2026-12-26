@@ -13,8 +13,10 @@ Rules of the design: GAME_DESIGN C3.5 and C10. In registry order after `police`:
 | `fighter.js` | armed people who are not police |
 | `cars.js`, `rider.js` | flat tyres, smoke, fire; whoever sits inside a vehicle of others |
 | `anatomy.js` | whose body it is, where its bones are, names of limbs |
-| `fx.js`, `blood.js` | flash, tracer, casing, dust, sparks, holes, cracks; bursts, spatter, pools, prints, marks on vehicles, the way of a limb that came off |
-| `models.js`, `pickups.js`, `strings.js` | the weapons as small models, and how each is held (`gripOf`); what lies about; words in both languages |
+| `forge.js`, `models.js`, `action.js` | how the weapons are made (plates with broken edges, turned parts, one material); the weapons, whole and in parts, and how each is held (`gripOf`); what moves in them and how a shot moves them |
+| `report.js`, `sounds.js` | how a shot, the hands and the cases sound; the rows of the sound bank for it |
+| `fx.js`, `marks.js`, `blood.js` | flash, smoke, trace, cases, what a hit throws up; holes, stars and gaps in glass; bursts, spatter, pools, prints, marks on vehicles, the way of a limb that came off |
+| `pickups.js`, `strings.js` | what lies about; words in both languages |
 
 ## The set
 
@@ -62,6 +64,37 @@ An **actor** is the player system, an `Officer`, a `Fighter`, a vehicle (its gun
 - **At the wheel** the arm on the side of the target goes out of the window beside him, over the door and between the pillars (`windowOf` in `cars.js`: the belt line and the first side window of the body's design), the left one also for what lies ahead. To the far side he leans over the seat next to him and fires through the window there, from inside: the pane stays in place, and from the camera behind the car little of him is to be seen; the stock of the smg is folded. The weapon is drawn only while he fires and loads. Gunmen in other cars are figures of the vehicle's model and show no arm.
 - **Crouched** (the player; a fighter behind what covers him) his eyes and his target are at 72 % of the height: rounds pass over him.
 - **It falls** out of the hand to the ground when he is felled, disarmed by a hit, or the arm or hand that holds it comes off, whoever took it.
+
+## The firearms as things (C14)
+
+**Kinds, not makes**: outlines of our own, no marking, no name on them. Each is a list of parts in `SHAPES` (`models.js`), in the frame of the weapon: `body`, `mag`, `stock`, `mover` (slide, bolt, drum, fore-end), for the drum `spent`.
+They are to hold from the 1980s to now: steel, walnut, brown and black plastic, olive furniture, open sights. **What a later task could vary by decade**, each a part or a word in `models.js`: the furniture of the rifle (olive now; wood or tan before, black after),
+the panels of the pistol (brown; black after 1995) and a rail under its nose, a small sight on the receiver of rifle and smg (from about 2005), a stock of plastic instead of walnut on the shotgun (from about 1995), the finish `blued` → `dark` (matt), the wire stock of the smg.
+
+| | triangles fine / plain | what moves | how it goes |
+|---|---|---|---|
+| pistol | 1,216 / 432 | slide, 34 mm | there and back in 0.1 s, open after the last round, let go when it is loaded; the magazine leaves the grip |
+| revolver | 1,648 / 716 | drum | a sixth of a turn a shot; to load it swings out to the left, the empty cases fall out, it comes back |
+| smg | 1,508 / 612 | bolt with its knob | 0.075 s |
+| shotgun | 2,248 / 816 | fore-end and bolt, 54 mm, his left hand with them | back 0.17 s after the shot, where the shell flies, home at 0.48 s; once more when it was empty and is full |
+| rifle | 1,844 / 632 | bolt with its handle | 0.095 s, open after the last round |
+
+- **Fine** is what the player holds, and on every tier but Low everybody. 24 bytes a corner; colour, roughness, metal and grain are in the corners, no picture is read. The grain of wood is arithmetic in the shader.
+- **At rest a weapon is one piece and one draw call.** While a part moves the parts are drawn by themselves: two more calls (magazine, mover; smg three, with its stock), also for a pistol or rifle that stays open, empty.
+- `Action` (`action.js`) is a clock and a spring for each weapon in a hand: `fired(side)`, `frame(dt, clip, share)`; it sets `slide turn swing spent moving x` and `told`, bits of what has just happened (`TOLD`), which sounds and cases follow. In step with `LOADING` and `CARRIED` of `characters/hold.js`: whoever changes shares there changes `PULL`, `DRUM` and the 0.2 and 0.74 in `action.js`.
+- **Recoil**: `blow` in `ACTION` is how far the hands go (`kick` of `aimAt`), how many radians the muzzle climbs, how fast and how firmly it comes back; the view has `kick` in `WEAPONS`, of which 62 % comes back by itself.
+- **Breath**: `sway` in degrees, up and down 16 times a minute with a tremor on it; half of it crouched, more on the move, a little less after two seconds. Assisted aim holds the target and has none.
+- **Spread** as before: `spread bloom bloomMost calm`. **`hold`**: assisted aim keeps to somebody within so many metres with this kind: shotgun 32, smg 40, pistol 50, revolver 60, rifle 90 (it was 70 for all).
+
+**A shot**: `flash` in `WEAPONS`: star, tongue, for the revolver jets out of the gap before its drum, for the rifle to both sides, clouds, light. By day it is short and mostly smoke (62 % of its size), in the dark full, with grains that still burn. The trace is a thread of light in the dark (from dusk on), a tenth of it by day,
+and never under a third for rounds that others fire at him. After long fire (`heat` past 0.4) smoke rises from the muzzle; on High and Ultra the air above it shivers: a pattern of light, not a bent picture (there is no copy of the scene to bend).
+**Cases** (`CASES`) fly to the right, hop and ring on hard ground, stay where they fall on soft ground, and lie until 22 s after the last one.
+
+**A hit** goes by what is hit (`HITS`), which `matter` in `index.js` reads from the tag of the collider and, for terrain, from `surfaceAt`: plaster (houses, garden walls), stone (roads, kerbs, bridges), wood (trees), metal (lamps, signs, fences), earth, sand, leaf (hedges), water, tyre, cloth, glass.
+**Marks** (`marks.js`) are arithmetic, too: one draw call for all that stand still, one for each vehicle that has some; it carries them. They go 90 s after the last one. In a side window two or three rounds make a star, then the pane falls (`paneOf` says which); the windscreen only stars. `vehicle.repair()` mends all.
+
+**Sound**: a blast of its own for each kind; the mechanism (within 20 m of the ears); the answer of the place, from four rays to what stands round (at most every 0.8 s, only where somebody fires): between houses at once and off the walls, in the open 0.28 s later, low and rolling. All of it comes as late as the way is long (343 m/s), and dull by `audio`'s own distance.
+The rows are in `sounds.js`, in the bank's format, and are put into its table by `lend()` at `init`; `Report.draw(id)` has those of a weapon made when somebody of the player's choice is drawn, one each quarter of a second (2.6 MB with all five). Until one is ready the older sound of the bank is played.
 
 ## Where weapons lie
 
@@ -137,17 +170,20 @@ the weapon waits until somebody shows himself, or fires where he looks when the 
 
 | | low | medium | high | ultra |
 |---|---|---|---|---|
-| particles, casings, holes | 130, 8, 14 | 220, 20, 40 | 320, 32, 64 | 420, 40, 90 |
+| particles, cases, holes | 130, 10, 16 | 220, 24, 48 | 320, 40, 90 | 420, 56, 140 |
+| vehicles with marks, each | 2, 10 | 3, 16 | 4, 24 | 5, 32 |
+| shiver of the air over a hot barrel | no | no | yes | yes |
 | drops of a burst | 12 | 15 | 16 | 20 |
 | pools, other marks | 5, 44 | 9, 100 | 14, 180 | 18, 240 |
 | stained vehicles | 2 | 4 | 6 | 8 |
 | light of the flash | no | yes | yes | yes |
 | weapons that the fallen dropped | 5 | 9 | 14 | 18 |
 
-Draw calls: one for each weapon that is seen, one for the rounds in the hand of whoever loads, and at most one each for particles, casings, holes, blood on the ground and walls; one for each crack, stained vehicle and limb that lies there. Nothing of it is drawn, and
+Draw calls: one for each weapon that is seen (three while a part of it moves), one for the rounds in the hand of whoever loads, and at most one each for particles, cases, holes, blood on the ground and walls; one for each vehicle with marks, stained vehicle and limb that lies there. Nothing of it is drawn, and
 next to nothing computed, while nobody fights. The list of who can be hit is made at most once a tick and only when somebody aims or fires. 
 Measured on the real map, Low, in software-rendering Chromium: idle 38 calls and 108 k triangles in all, with four gunmen firing 48 and 113 k, with four dead on the ground 45 and 113 k; the three hooks of `combat`
-together, median, under 0.05 ms idle, 0.2 ms in that fight, under 0.05 ms afterwards. The picture of the blood is 0.6 MB on Low, 2.4 MB elsewhere.
+together, median, under 0.05 ms idle, 0.2 ms in that fight, under 0.05 ms afterwards. With a rifle in the hand and nobody else about (`ARMS=cost`, 932 × 430): High 59 calls in the picture and 33 in the shadows, 62 and 39 while he fires; Low 43, and 46 while he fires; as before 26 s after the last shot. The three hooks together take 0.1 ms (median, the finest step of the clock) idle, firing and afterwards; one shot of the rifle, with its rays, its effects and its events, 0.41 ms on Low and 0.37 on High, on this machine under load. The knob `combat.blood` also takes splinters, sparks, embers and clouds down to 55 %, every second pistol case and four holes in ten; every kind stays.
+The picture of the blood is 0.6 MB on Low, 2.4 MB elsewhere.
 
 ## Commands
 
@@ -166,6 +202,7 @@ together, median, under 0.05 ms idle, 0.2 ms in that fight, under 0.05 ms afterw
 - `police`: `Officer.buckle(limb)`: on one knee for a moment, then a limp; until then a round in the leg fells him through `officer.hurt(0, way, 3.6)`. A way to have the driver of a police vehicle hit.
 - `traffic`: drivers of `spawnScripted` that can be hit (now only its own, `agentOf(vehicle)`); a figure that leans over in the seat (`vehicles`).
 - `fx`, when it exists: it can listen to the same events; then `blood.js` and `fx.js` here have to go quiet (now they always draw; `Blood` and `Effects` are made in one line of `init`).
+- `audio`: take the rows of `sounds.js` (`GUNS`) into `src/audio/bank/` as they are; then `lend()` finds them there and does nothing. The five old rows `shot.*`, `reload` and `empty` can go when nobody else plays them (`shot.*` are still the stand-in of the first second).
 - `vehicles`: a way to lower or break the pane beside a seat, so that he does not fire through glass.
 
 A limb that is off is drawn there with matrices of zeros, on the stump (`collapse()`) **and** on the piece (`pieceOf()`): both need a normal of their own from the shader (`markCut`), or they glow white on Medium and above.
@@ -174,16 +211,18 @@ Seen right on Medium, by day and by night, on 25 December.
 ## Known limits
 
 - No mission hands him a firearm and nothing sells one: see "Where weapons lie".
-- Nobody crawls. The bolt, the drum and the pump of the models do not move.
+- Nobody crawls.
 - In the first-person view on foot a carried weapon and his arms are not seen; while he aims with one, the view is that over the shoulder (docs/systems/player.md).
 - Aiming down steeply while crouched, the muzzle can touch his knee.
 - Those inside police vehicles, buses' passengers without a figure, vehicles with a driver under orders and riders of two-wheelers cannot be hit in their seats. A driver who is hit and lives does not react beyond what `traffic` does at a shot.
 - Blood on vehicles is a flat picture just off the hull.
 - Rain does not wash blood away; a mark goes when newer ones need its place, or with a teleport.
 - Fighters know no paths: they go straight, round what a ray meets, and look for cover within 9 m.
-- Rounds do not break the windows of houses; they leave a hole.
+- Rounds do not break the windows of houses: the façade is one surface to physics, and a round leaves a crater there as in plaster.
+- The gap of a fallen side window is a dark, ragged pane over the glass, which the vehicle still draws; a bus or a door without a window in its design gets a smaller one.
+- The left hand holds a magazine as it holds everything; no thumb works a catch, no finger a trigger.
 - Rounds meet upright cylinders: who lies on the ground cannot be hit again.
 
 ## Tests
 
-`tests/unit/combat.{rules,system,gore}.test.mjs`; `tests/e2e/combat.game.mjs` (the game, by mouse and by thumb; parts by `COMBAT_GAME`), `tests/e2e/combat.look.mjs` (pictures), `tests/e2e/combat.guns.mjs` (free roam from the title: card, row, each firearm by touch on both layouts and by mouse, from the wheel; parts by `GUNS`), `tests/e2e/combat.blood.mjs` (Low, both phone layouts, with the keeper's knob down: burst, ground, wall behind, wound, pool, prints, a limb by the shotgun), `tests/e2e/combat.hands.mjs` (what he holds, on foot, at the wheel and falling; parts by `COMBAT_HANDS`). Pictures: `tests/out/combat/`.
+`tests/unit/combat.{rules,system,gore,arms}.test.mjs`; `tests/e2e/combat.arms.mjs` (each firearm in the hand, its parts, by day, dusk and night, every kind of hit, a car, the cost; `ARMS`, `ARMS_TIER`, `ARMS_ONLY`, `ARMS_HOURS`), `tests/e2e/combat.sound.mjs` (each shot through the real desk: layers, distance, waves in `tests/out/combat/sound/`); `tests/e2e/combat.game.mjs` (the game, by mouse and by thumb; parts by `COMBAT_GAME`), `tests/e2e/combat.look.mjs` (pictures), `tests/e2e/combat.guns.mjs` (free roam from the title: card, row, each firearm by touch on both layouts and by mouse, from the wheel; parts by `GUNS`), `tests/e2e/combat.blood.mjs` (Low, both phone layouts, with the keeper's knob down: burst, ground, wall behind, wound, pool, prints, a limb by the shotgun), `tests/e2e/combat.hands.mjs` (what he holds, on foot, at the wheel and falling; parts by `COMBAT_HANDS`). Pictures: `tests/out/combat/`.

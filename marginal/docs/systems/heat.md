@@ -8,6 +8,7 @@ The logic is three-free and runs in Node. Not saved: 0 after loading (DESIGN 4.1
 |---|---|
 | `heat.js` | the system: events, collisions, witnesses, money, slips |
 | `heat/state.js` | `HeatState`, the machine; `Reports`, calls that are under way |
+| `heat/badge.js` | `Badge`: suspicion and standing, pure |
 | `heat/driving.js` | `DrivingWatch`: speeding, wrong side, red lamp, pavement; five looks a second |
 | `heat/hud.js`, `strings.js` | alert row, one line, slip and fade as DOM, **only while no system `ui` has the setters**; the blue light always; texts in both languages |
 
@@ -27,7 +28,9 @@ The logic is three-free and runs in Node. Not saved: 0 after loading (DESIGN 4.1
 | `charge(amount, reason)` | `economy.spend(amount, { reason, force: true })`; without a wallet it adds to `owed` (€). Not finite or below 0: `RangeError` |
 | `glow(strength, side)` | for `police`: blue light from sirens the camera does not show: at the lower edge of the picture, in the tall layout along both sides, clear of the station card and the hint strip |
 | `notice({ kind, value, hint } \| null)` | for `police`, every frame: the panel under the alert row. `kind`: `order` (`value` 1…0, what is left to choose), `flight` (0…1 towards level 2), `armed` (they see a weapon in his hand; no bar), `arrest` (0…1); `hint`: a key of `heat.hint` |
-| `say(speakerKey \| null, key, seconds, vars?)` | one line, `vars` for its places (the fine: `{ n }`, from `HEAT.fines`): `ui.subtitle`, else under the alert row |
+| `ask({ title, text, answers: [{ id, text, hint?, vars? }], value?, done(id) } \| null)`, `asking` | for `police`: a question with at most three answers under the alert row, beside the panel of `notice`; the game goes on. By tap, keys 1 to 3 (read here, core has no action on them), pad. `value` 1…0 is read every frame. Texts are i18n keys |
+| `badge`, `setBadge(o \| null, jump?)` | below |
+| `say(speakerKey \| null, key, seconds, vars?)` | one line, `vars` for its places (the fine: `{ n, sum }`, `sum` as the year writes it): `ui.subtitle`, else under the alert row |
 | `paper({ kind: 'arrest' \| 'hospital', zone, level, amount, weapons }, then)` → Promise | the slip of GAME_DESIGN 7.11, waits for `confirm` or a tap, does `then()` behind a covered picture. **One at a time**: a second waits until the first is over, so never await one inside `then`. Resolves at once, without `then`, when the game goes |
 
 **For missions.** `heat.setFloor(2)` while papers are carried, `setFloor(0)` when delivered; `lock(4)` for the finale. `police.suspend()` keeps everybody away until each caller has released his own.
@@ -50,9 +53,27 @@ Every kind has the `level` it raises to by itself, `points` for the mayhem, a `c
 - **Collisions** (`vehicle:impact` of his vehicle): whose speed closed the gap decides whose fault it is. Hit an occupied car and be 45 m off within 25 s without having stood for 2.5 s: `hitAndRun`.
 - One kind within 6 s and 30 m is one crime.
 
+Out of a stop (`docs/systems/police.md`): level 1 `carried stolen wanted` (all three end in the bar), level 2 `bribe weapon`, level 3 `body`.
+
+## The badge (docs/STORY.md 6)
+
+`heat.setBadge({ eyes = 0, standing = 40 })` when the lead who carries it is played, `setBadge(null)` when not. While `heat.badge` is there and not suspended, nothing raises the alert (except a floor or a lock of a mission): what would have done so is a deed (`crime`), and `police` treats him as a colleague.
+
+| `heat.badge` | |
+|---|---|
+| `eyes` 0…5, `quarters` 0…20, `standing` 0…100, `trusted`, `lamp` (three eyes at most), `suspended`, `reasons` | read only |
+| `mark(deed, { seen = true, by? })` → eyes | a key of `DEEDS`; deeds with `saw` count only when somebody sees them. Above a standing of 60 an eye takes twice as much |
+| `month()` | a month without taking: one eye less, not below two, nothing from four on |
+| `back()` | after the suspension: three eyes |
+| `serialize()`; `setBadge(data, jump)` | the saga save keeps it (`heat` itself saves nothing); `jump`: into another part, suspicion halved, a third of the standing |
+
+Emitted: `badge:change { eyes, prev, standing, reason, by }`, `badge:suspended {}`. For 6 s after a rise the line under the row says why. **Not here:** the row of eyes (`ui`), the slip of the suspension and the days it takes, the month's sum (`economy`), rounds missing from a report.
+
 ## What he reads
 
 Under the alert row, whoever draws that (`#heat-box`, both layouts): for 6 s after each rise **why** ("Alert 2: You did not stop", `heat.why.<kind>`), then while they see him from level 2 on that he has to get out of their sight (with a weapon in his hand: or put it away), and while they search **how many seconds** out of sight are left (at the pace inside the circle).
+
+Where this box lies on the lesson "how to shoot" of `combat` (a phone held sideways), the lesson is out of sight as long as the box has something to say: `heat` sets `data-heat-over` on `#ui`; its own clock runs on.
 Above it the panel of `notice`. The blow and the bump at a police car are no arrest at level 1 any more (`arrest: true` is left for `carTheft` and `threat`).
 
 ## Seen and search
@@ -85,4 +106,4 @@ Consumed: `crime`, `vehicle:impact`, `vehicle:wrecked`, `player:down`, `game:rea
 
 ## Tests
 
-`tests/unit/heat.state.test.mjs`, `tests/unit/police.system.test.mjs` (both systems on real physics), `tests/e2e/heat.game.mjs` (each beat in the game; phones), `tests/e2e/heat.chance.mjs` (order, bar, breaking away, countdown, by keys and by thumb), `tests/e2e/heat.pursuit.mjs` (five minutes, costs). Pictures: `tests/out/heat/`.
+`tests/unit/heat.state.test.mjs`, `tests/unit/police.mind.test.mjs` (the badge), `tests/unit/police.system.test.mjs` (both systems on real physics), `tests/e2e/heat.game.mjs` (each beat in the game; phones), `tests/e2e/heat.chance.mjs` (order, bar, breaking away, countdown, by keys and by thumb), `tests/e2e/heat.pursuit.mjs` (five minutes, costs). Pictures: `tests/out/heat/`.

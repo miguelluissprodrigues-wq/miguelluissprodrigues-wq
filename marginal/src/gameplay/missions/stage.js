@@ -2,7 +2,7 @@
  * Between a mission and the game: everything that `run.js` and the verbs ask for, done with the systems that exist. Peers are null-checked: `player vehicles physics` are needed, all others may be missing.
  */
 import { VEHICLES } from '../../content/vehicles.js';
-import { CAST } from '../../content/missions/cast.js';
+import { CAST, castOf } from '../../content/missions/cast.js';
 import { headingOfQuat } from '../../player/util.js';
 import { Actor } from './actors.js';
 import { Guide } from './guide.js';
@@ -17,7 +17,7 @@ export class Stage {
   constructor(ctx, { marks, screen, town = () => {} }) {
     this.ctx = ctx; this.marks = marks; this.screen = screen; this.town = town; this.mission = null; this.guide = new Guide(ctx, marks); this.teach = new Hints(ctx.input, (text, vars) => this.card(ctx.t(text, vars)), () => this.card(''));
     this.cars = new Map();               // key → { vehicle, wish, driver }
-    this.people = new Map(); this.leaving = []; this.uses = new Set(); this.piles = new Set(); this.guards = new Set();
+    this.people = new Map(); this.things = new Map(); this.flashing = null; this.leaving = []; this.uses = new Set(); this.piles = new Set(); this.guards = new Set();
     this.shot = new Shot(ctx); this.timers = []; this._me = { x: 0, y: 0, z: 0, heading: 0, speed: 0, vehicle: null, busy: false, crouching: false }; this.drop = null; this.held = null; this.fled = []; this.lines = null;
   }
 
@@ -47,6 +47,12 @@ export class Stage {
   solid(p) { return this.s.vehicles.solidAt(p.x, p.z); }
   /** Does the camera look that way? */
   seen(p, far = 260) { const { camera } = this.ctx; if (!camera) return false; const dx = p.x - camera.position.x; const dz = p.z - camera.position.z; const d = Math.hypot(dx, dz); if (d > far) return false; if (d < 8) return true; const e = camera.matrixWorld?.elements; if (!e) return true; const l = Math.hypot(e[8], e[10]) || 1; return (-e[8] * dx - e[10] * dz) / (d * l) > 0.45; }
+
+  /** Beside the front window of a vehicle, looking in: where somebody stands who speaks to whom sits there. */
+  window(key, side = 'left') {
+    const v = this.vehicle(key); if (!v?.alive) return this.whereis(key); const p = v.object3D.position; const h = this.headingOf(v); const seat = side === 'left' ? v.seats[0] : v.seats.findLast((q, i) => i < 3 && q.x > 0 && Math.abs(q.z - v.seats[0].z) < 0.4) ?? v.seats[0]; const w = (side === 'left' ? -1 : 1) * (v.spec.dims.width / 2 + 0.55); const along = -seat.z;
+    return { x: p.x + Math.cos(h) * w + Math.sin(h) * along, z: p.z + Math.sin(h) * w - Math.cos(h) * along, heading: h + (side === 'left' ? Math.PI / 2 : -Math.PI / 2) };
+  }
 
   // ---- vehicles ---------------------------------------------------------------------------------
 
@@ -81,6 +87,7 @@ export class Stage {
     const y = physics.groundAt(pose.x, pose.z, (pose.y ?? this.ctx.world.heightAt(pose.x, pose.z)) + 1.5);
     traffic?.clearArea(pose.x, pose.z, 5);
     const v = vehicles.spawn(c.def.type, { x: pose.x, y: y + 0.02, z: pose.z, heading: pose.heading, color: c.def.color, plate: c.def.plate, seed: c.def.seed ?? 5, parked: true });
+    if (c.def.livery) v.visual?.setLivery?.(c.def.livery);
     v.free = true; v.owner = 'missions'; v.missionKey = key; physics.sync(); c.vehicle = v; c.last = { ...pose };
     return true;
   }
@@ -92,16 +99,19 @@ export class Stage {
     return !physics.shapeCast(new RAPIER.Cuboid(dims.width / 2 + 0.15, Math.max(dims.height / 2 - 0.25, 0.3), dims.length / 2 + 0.3), { x: p.x, y: floor + dims.height / 2 + 0.3, z: p.z }, physics.headingQuat(p.heading), { x: 0, y: 1, z: 0 }, 0.02, GROUPS.STATIC | GROUPS.PROP | GROUPS.CHARACTER | GROUPS.VEHICLE);
   }
 
-  /** Somebody at a wheel under orders. */
-  driver(key, def, { at }) {
+  /** Somebody at a wheel under orders. `tail`: he comes along, so many metres behind; `lamp`: seconds until his blue lamp burns; `dark`: without head lamps. */
+  driver(key, def, { at, tail, lamp, dark }) {
     const { traffic } = this.s; if (!traffic?.spawnScripted) { this.cars.set(key, { def, at, middle: this.me(), vehicle: null }); return; }
     const taken = [...this.cars.values()].filter((c) => c.driver).map((c) => c.last);
     const p = at.behind ? behind(this.ctx.world, this.me(), at.behind, { seen: (o) => this.seen(o, 90), taken }) : at.kerb ? standings(this.ctx.world, this.spot(at).x, this.spot(at).z, VEHICLES[def.type].dims)[0] : this.spot(at);
     if (!p) return;
     traffic.clearArea(p.x, p.z, 9);
     const driver = traffic.spawnScripted(def.type, { x: p.x, y: p.y, z: p.z, heading: p.heading, color: def.color, plate: def.plate, seed: def.seed ?? 7 });
-    driver.vehicle.missionKey = key;
-    this.cars.set(key, { def, at, middle: p, last: { ...p }, vehicle: driver.vehicle, driver, arrived: false });
+    const v = driver.vehicle; v.missionKey = key; if (def.livery) v.visual?.setLivery?.(def.livery);
+    this.cars.set(key, { def, at, middle: p, last: { ...p }, vehicle: v, driver, arrived: false });
+    if (dark) v.setInput({ lights: false });
+    if (lamp !== undefined) this.after(lamp, () => { if (driver.alive) driver.siren = true; });
+    const him = this.s.player.vehicle; if (tail && him) driver.follow(him, { gap: tail, speed: def.speed ?? 70 });
   }
 
   drive(key, to, o) {
@@ -112,13 +122,19 @@ export class Stage {
   arrived(key) { return Boolean(this.cars.get(key)?.arrived); }
   halt(key) { const c = this.cars.get(key); if (c?.driver) { c.leg = -1; c.driver.stop(); } }
 
-  /** After him: the first drives into him, the others stay at his tail. `k`: how fast, 1 as they can. */
-  chase(keys, target, k) {
+  /** Two long flashes and a short one with the head lamps. */
+  signal(key) {
+    const v = this.vehicle(key); if (!v?.alive) return; const turns = [[0.7, true], [0.3, false], [0.7, true], [0.3, false], [0.2, true], [0.3, false]]; const set = (on) => { if (v.alive) v.input.lights = { ...(typeof v.input.lights === 'object' ? v.input.lights : null), head: on }; this.marks?.flash?.(on ? v : null); };
+    let t = 0; set(false); for (const [seconds, on] of turns) { this.after(0.3 + t, () => set(on)); t += seconds; } this.after(0.3 + t, () => { set(true); this.marks?.flash?.(null); });
+  }
+
+  /** After him: the first drives into him, the others stay at his tail; `mild`: none of them drives into him. `k`: how fast, 1 as they can. */
+  chase(keys, target, k, mild = false) {
     const inCar = Boolean(target.body);
     for (let i = 0; i < keys.length; i++) {
       const c = this.cars.get(keys[i]); if (!c?.driver?.alive) continue; const speed = Math.round(((c.def.speed ?? 76) * k) / 4) * 4;
       if (c.speed === speed && c.rank === i && c.inCar === inCar && c.driver.order !== 'idle') continue; c.speed = speed; c.rank = i; c.inCar = inCar;
-      if (inCar && !i) c.driver.ram(target, { speed }); else c.driver.follow(inCar ? target : this.s.player.position, { gap: inCar ? 7 : 4, speed });
+      if (inCar && !i && !mild) c.driver.ram(target, { speed }); else c.driver.follow(inCar ? target : this.s.player.position, { gap: !inCar ? 4 : mild && !i ? 1.2 : 7, speed });
     }
   }
 
@@ -127,7 +143,7 @@ export class Stage {
 
   // ---- people -----------------------------------------------------------------------------------
 
-  /** Somebody of the cast at a place, or in a vehicle: `{ at, walk? }` or `{ in, seat }`. `walk`: who is there already goes there, straight on: for a few metres. */
+  /** Somebody of the cast at a place, or in a vehicle: `{ at, walk? }` or `{ in, seat }`; `{ out }`: beside the driver's door of a vehicle, or behind the player's when that one is not near; `{ trail: true }`: he comes along on foot. `walk`: who is there already goes there, straight on: for a few metres. */
   bring(key, a) {
     let who = this.people.get(key);
     for (const l of [...this.leaving]) if (l.a.key === key) { l.a.dispose(); this.leaving.splice(this.leaving.indexOf(l), 1); }
@@ -137,7 +153,16 @@ export class Stage {
       if (!who) { who = new Actor(this.ctx, key, { ...this.whereis(a.in), heading: 0 }); this.people.set(key, who); }
       who.sit(v, a.seat ?? 1); return;
     }
-    const at = this.spot(a.at);
+    if (a.trail) {
+      const me = this.me(); if (who?.vehicle) who.rise(); if (!who || Math.hypot(who.x - me.x, who.z - me.z) > 25) { who?.dispose(); const h = me.heading; who = new Actor(this.ctx, key, { x: me.x - Math.sin(h) * 2.6 + Math.cos(h), z: me.z + Math.cos(h) * 2.6 + Math.sin(h), heading: h }); this.people.set(key, who); }
+      who.trail = true; who.settled = true; return;
+    }
+    if (a.out) {
+      const me = this.me(); const car = this.vehicle(a.out); let p = car?.alive ? this.window(a.out) : null; const mine = me.vehicle; const back = mine ? (mine.spec.dims.length + 9) : 9;
+      if (!p || Math.hypot(p.x - me.x, p.z - me.z) > 24) p = { x: me.x - Math.sin(me.heading) * back - Math.cos(me.heading) * 1.6, z: me.z + Math.cos(me.heading) * back - Math.sin(me.heading) * 1.6, heading: me.heading };
+      who?.dispose(); who = new Actor(this.ctx, key, { ...p, heading: me.heading }); who.settled = true; this.people.set(key, who); return;
+    }
+    const at = this.spot(a.at); if (who) who.trail = false;
     if (a.walk && who && !who.vehicle && Math.hypot(who.x - at.x, who.z - at.z) < 30) { who.settled = true; who.home = { ...at }; who.walk(null, { speed: 1.9 }); return; }
     if (!who || Math.hypot(who.x - at.x, who.z - at.z) >= 1) { who?.dispose(); who = new Actor(this.ctx, key, at); this.people.set(key, who); }
     who.def = a.at; who.settled = this.known(at);
@@ -151,9 +176,11 @@ export class Stage {
   }
   actor(key) { return this.people.get(key) ?? this.me(); }
   /** To a point, or home again. */
-  send(key, to) { const a = this.people.get(key); if (!a) return; if (to) a.walk(to, { stop: 0.7, speed: 1.9 }); else if (Math.hypot(a.x - a.home.x, a.z - a.home.z) > 0.6 || a.goal) a.walk(null); }
-  /** Off the scene: he gets out, walks a few steps, and is gone when nobody looks. */
-  away(key) { const a = this.people.get(key); if (!a) return; this.people.delete(key); if (a.vehicle) a.rise(); const p = { x: a.x - Math.cos(a.heading) * -9, z: a.z + Math.sin(a.heading) * 9 }; a.home = { ...p, heading: a.heading }; a.walk(p); this.leaving.push({ a, t: 0 }); }
+  send(key, to, speed = 1.9) { const a = this.people.get(key); if (!a) return; if (to) a.walk(to, { stop: 0.7, speed }); else if (Math.hypot(a.x - a.home.x, a.z - a.home.z) > 0.6 || a.goal) a.walk(null); }
+  /** He is there now, also when he was still on his way. */
+  stand(key, at) { const a = this.people.get(key); if (!a) return; if (a.vehicle) a.rise(); a.goal = null; const { home } = a; if (Math.hypot(a.x - at.x, a.z - at.z) > 0.3) { const y = this.s.physics.groundAt(at.x, at.z, a.y + 1.6); a.place({ ...at, y: Number.isFinite(y) ? y : a.y }); } a.heading = at.heading; a.home = { ...home, x: a.x, z: a.z, heading: at.heading }; }
+  /** Off the scene: he gets out, walks a few steps, and is gone when nobody looks. Also a driver, who gives up, and a thing. */
+  away(key) { if (this.things.has(key)) { this.things.get(key).remove(); this.things.delete(key); } if (this.cars.get(key)?.driver) this.dismiss(key); const a = this.people.get(key); if (!a) return; a.trail = false; this.people.delete(key); if (a.vehicle) a.rise(); const p = { x: a.x - Math.cos(a.heading) * -9, z: a.z + Math.sin(a.heading) * 9 }; a.home = { ...p, heading: a.heading }; a.walk(p); this.leaving.push({ a, t: 0 }); }
 
   /** @param {{ route: object[], range: number, angle: number, speed?: number }} g */
   guard(g) {
@@ -161,6 +188,20 @@ export class Stage {
     const on = () => { i = (i + 1) % pts.length; a.home = { ...pts[i] }; if (pts.length > 1) this.after(g.pause ?? 2.5, () => { if (a.alive) a.walk(pts[i], { speed: g.speed ?? 1.2, run: on }); }); }; on();
     const w = { get x() { return a.x; }, get y() { return a.y; }, get z() { return a.z; }, get heading() { return a.heading; }, range: g.range, angle: g.angle, a, cone, remove: () => { this.guards.delete(w); a.dispose(); cone?.remove(); } };
     this.guards.add(w); return w;
+  }
+
+  // ---- what he only watches ----
+
+  /** `crime`: shots that are not his: they frighten and are not reported. `drive`: a driver under orders goes off, from place to place. */
+  show({ crime, drive }) {
+    if (crime) { const at = this.spot(crime.at); for (const t of [0.1, 0.6, 0.85, 1.7, 2.3]) this.after(t, () => { this.sound('shot.revolver', at); this.ctx.events.emit('crime', { kind: 'gunfire', x: at.x, z: at.z, severity: 3, witnessed: false, npc: crime.npc !== false }); }); }
+    for (const [key, way] of Object.entries(drive ?? {})) { let i = 0; const on = () => { const to = way[i++]; if (to) this.drive(key, this.spot(to), { speed: this.cars.get(key)?.def.speed ?? 70, lawful: false }); }; on(); }
+  }
+
+  /** Something that lies there from now on, or in so many seconds, until the mission is over or it is `gone`. */
+  thing(key, at, after = 0) {
+    this.things.get(key)?.remove(); let made = null; let gone = false; this.things.set(key, { remove() { gone = true; made?.remove(); } });
+    const put = () => { if (gone) return; const p = this.spot(at); if (!this.solid(p)) { this.after(0.5, put); return; } made = this.marks?.thing?.(key, p) ?? null; }; if (after) this.after(after, put); else put();
   }
 
   // ---- things -----------------------------------------------------------------------------------
@@ -176,21 +217,26 @@ export class Stage {
   // ---- words and pictures -----------------------------------------------------------------------
 
   words(key) { return this.ctx.t(key); }
-  say(who, key, seconds) {
+  /** Of somebody who has no entry in `src/content/voices.js` yet, for `speech`: his name on the display, and where the voice comes from. */
+  speaker(who, voice) { return { ...(CAST[who] ? {} : { speaker: `missions.who.${who}${voice ? '_' + voice : ''}` }), ...(voice ? { through: voice } : {}) }; }
+  say(who, key, seconds, voice = null) {
     const { ui } = this.s;
     if (!who) { if (ui) { if (this.spoken) ui.subtitle(null, null); } else this.lines?.talk.set(''); this.spoken = false; return; }
-    this.spoken = true; const name = CAST[who].name;
+    this.spoken = true; const name = CAST[who] ? CAST[who].name : this.ctx.t(`missions.who.${who}${voice ? '_' + voice : ''}`);
     if (ui) ui.subtitle(name, key, seconds); else this.lines?.talk.set(`${name}: ${this.ctx.t(key)}`);
     this.people.get(who)?.speak(Math.max(seconds - 0.5, 1)); this.shot.speaker(who);
   }
 
   /** The controls away while they speak. `talk.next` goes on. @returns {() => void} */
-  scene(withWhom, talk) {
+  scene(withWhom, talk, at = null) {
     const release = this.s.player.lock('missions.scene'); const pop = this.screen?.hold(); const him = this.people.get(withWhom);
-    this.teach.rest(); this.screen?.cue(() => { this.sound('ui.move'); talk.next(); }); if (him) this.shot.open(this.s.player, him, withWhom);
+    this.teach.rest(); this.screen?.cue(() => { this.sound('ui.move'); talk.next(); }); if (him) this.shot.open(this.s.player, him, withWhom, at ? this.vehicle(at) : null);
     return () => { this.screen?.cue(null); pop?.(); release(); this.shot.close(); };
   }
-  choose(question, options) { const release = this.s.player.lock('missions.choice'); return this.screen.choose(question, options).then((id) => { release(); return id; }); }
+  choose(question, options, look) { const release = this.s.player.lock('missions.choice'); const slip = look === 'stop' ? this.slip() : null; return this.screen.choose(question, options, undefined, slip).then((id) => { release(); return id; }); }
+
+  /** What stands on the slip of a stop: name, vehicle, date. */
+  slip() { const v = this.s.player.vehicle; const plate = v?.plate ?? this.cars.get(v?.missionKey)?.def.plate; return [['missions.slip.name', this.ctx.t('missions.slip.value')], ...(plate ? [['missions.slip.plate', plate]] : []), ...(this.ctx.era?.written() ? [['missions.slip.date', this.ctx.era.written()]] : [])]; }
 
   hints(ids) { this.teach.set(ids); }
   sound(name, at) { this.s.audio?.play?.(name, at && Number.isFinite(at.x) ? { x: at.x, y: (at.y ?? 0) + 0.5, z: at.z } : undefined); }
@@ -208,6 +254,9 @@ export class Stage {
   clock() { return this.ctx.time.clock; }
   world({ time, weather, ...rest }) { this.town(rest); const { environment } = this.s; if (!environment) return; if (time !== undefined) { const now = this.ctx.time.clock; environment.setTime(time < now - 0.05 ? time + 24 : time); } if (weather) environment.setWeather(weather, { instant: true, hold: 5 }); }
 
+  /** The date of the saga, behind the black. Only within the world that stands: `start` sees to another part before. */
+  async day(date) { const { era } = this.ctx; if (!date || !era) return; const [y, m, d] = date.split('-').map(Number); if (era.year === y && era.month === m && era.day === d) return; await era.set(date, { card: false }); }
+
   /** Everything where a checkpoint or a cut says: hour, weather, vehicles, the player. Behind the black. What cannot be loaded is tried three times: a phone loses its connection for a moment. */
   async arrange(p) {
     for (let n = 1; ; n++) {
@@ -220,7 +269,7 @@ export class Stage {
 
   async _arrange(p) {
     const { player, traffic, peds } = this.s; const { world, game } = this.ctx;
-    this.world(p);
+    this.world(p); await this.day(p.date);
     // Who was walking off is gone in the dark: the same person may be about to stand here.
     for (const l of this.leaving.splice(0)) l.a.dispose();
     const where = p.at ? this.spot(p.at) : this.spot(p.vehicles[p.in]);
@@ -258,6 +307,7 @@ export class Stage {
   /** The mission is over or begins again: people walk off, vehicles belong to nobody, except the one he drives. */
   clear({ hard = false } = {}) {
     this.timers = []; this.guide.clear(); this.carry(false);
+    this.marks?.flash?.(null); for (const t of this.things.values()) t.remove(); this.things.clear();
     for (const u of [...this.uses]) u(); for (const p of [...this.piles]) p.remove(); for (const g of [...this.guards]) g.remove();
     for (const [key, c] of [...this.cars]) { if (c.driver) this.dismiss(key); else if (c.vehicle?.alive && c.vehicle.owner === 'missions') c.vehicle.owner = null; } this.cars.clear();
     for (const [key, a] of [...this.people]) if (hard) { a.dispose(); this.people.delete(key); } else this.away(key);

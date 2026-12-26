@@ -216,8 +216,8 @@ export const CAST = {
     outfit: { top: { kind: 'shirt', color: 0xE8B9B4, sleeve: 1, tuck: true }, over: { kind: 'blazer', color: 0xE8DCBE }, bottom: { kind: 'trousers', fabric: 'wool', color: 0xF0EADC, cut: 'wide' }, shoes: { kind: 'shoe', color: 0x2A3A66, sole: 0xF0EDE6 }, hat: { kind: 'straw', color: 0xE9D9A8, trim: 0x1D1D20 }, glasses: { kind: 'clear', color: 0x8A6A3A }, items: ['cravat'] },
   },
   iris: {
-    name: 'Íris Valadão', female: 1, age: 33, height: 1.73, build: 0.92, fit: 0.5, skin: 0x8A5A3C, eyes: 0x3A2416, lips: 0x8C2F48, hair: { style: 'bob', color: 0x171018, tip: 0x2BA6A0 },
-    face: { smile: 0.15, brow: 1.1, browTilt: 1, lips: 1.35, slant: 1.1, width: 0.97, jaw: 0.94 },
+    name: 'Íris Valadão', female: 1, age: 33, height: 1.73, build: 0.92, fit: 0.5, skin: 0x8A5A3C, eyes: 0x3A2416, lips: 0x7A2A3C, hair: { style: 'bob', color: 0x171018, tip: 0x2BA6A0 },
+    face: { smile: 0, brow: 1.45, browTilt: 1, lips: 1, slant: 0.7, width: 0.95, jaw: 1.03, nose: 1, noseLong: 0.7, bridge: 0.9, eye: 0.87, chin: 1.3, mouth: 1.05 },
     outfit: { top: { kind: 'tank', color: 0x18181B }, over: { kind: 'jacket', color: 0x1FA39B, trim: 0xF2F2F0 }, bottom: { kind: 'leggings', color: 0x18181B }, shoes: { kind: 'boot', color: 0xEFEDE8 }, items: ['gloves', 'earrings'] },
   },
   quintela: {
@@ -231,8 +231,8 @@ export const CAST = {
     outfit: { top: { kind: 'knit', color: 0x2B2B2F, sleeve: 0.4, high: true }, over: { kind: 'jacket', fabric: 'leather', color: 0x15151A, trim: 0x8A1F1F }, bottom: { kind: 'trousers', color: 0x26262B, cut: 'regular' }, shoes: { kind: 'boot', color: 0x121214 }, glasses: { kind: 'sun', color: 0x111111, lens: 0x0D0E10 }, items: ['gloves', 'chain'] },
   },
   rocha: {
-    name: 'Inspetora Teodora Rocha', female: 1, age: 38, height: 1.7, build: 0.98, fit: 0.3, skin: 0xB27B55, eyes: 0x4A2F1C, hair: { style: 'ponytail', color: 0x1E1512 },
-    face: { smile: -0.1, brow: 1.1, jaw: 1.03, bridge: 0.8, noseLong: 0.4, slant: 0.5 },
+    name: 'Inspetora Teodora Rocha', female: 1, age: 38, height: 1.7, build: 0.98, fit: 0.3, skin: 0xB27B55, eyes: 0x4A2F1C, lips: 0xA0504A, hair: { style: 'ponytail', color: 0x1E1512 },
+    face: { smile: 0.03, brow: 0.75, lips: 1.3, slant: 0.7, width: 1.01, jaw: 0.93, nose: 0.82, noseLong: -0.1, bridge: 0.5, eye: 1.12, chin: 0.8 },
     outfit: { top: { kind: 'blouse', color: 0xB4532E, sleeve: 1 }, over: { kind: 'blazer', color: 0x4A4F57 }, bottom: { kind: 'trousers', color: 0x24324A, cut: 'slim' }, shoes: { kind: 'boot', color: 0x2A1E18 }, items: ['lanyard', 'belt', 'watch'] },
   },
   donaAmelia: {

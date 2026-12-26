@@ -11,7 +11,7 @@ import { run } from './lib/browser.mjs';
 try { await access(new URL('../../data/manifest.json', import.meta.url)); } catch { console.log('SKIPPED: no data/manifest.json'); process.exit(0); }
 const only = process.env.COMBAT_HANDS?.split(','); const part = (n) => !only || only.includes(n); const quality = process.env.COMBAT_TIER ?? 'high'; const tag = quality === 'high' ? '' : quality + '-';
 
-await run({ task: 'combat.hands', page: 'index', world: 'data', quality, manifest: MANIFEST, viewport: { width: 640, height: 480 } }, async ({ page, game, shot }) => {
+await run({ task: 'combat.hands', page: 'index', world: 'data', params: { roam: '1' }, quality, manifest: MANIFEST, viewport: { width: 640, height: 480 } }, async ({ page, game, shot }) => {
   await page.click('#card-menu li:first-child button'); await page.waitForSelector('#card', { state: 'hidden' }); await game.step(10); await game.settle(); await game.setTime(16);
   await game.eval(async () => {
     const g = window.__game; const { ctx } = g; const S = ctx.systems; const h = 1.55; const X = 1660; const Z = -394; const { Vector3 } = await import('three'); const M = await import(new URL('src/gameplay/combat/models.js', document.baseURI).href);
@@ -25,7 +25,7 @@ await run({ task: 'combat.hands', page: 'index', world: 'data', quality, manifes
       let gun = null; let round = null; who.object3D.traverse((o) => { if (o.userData?.id === id) gun = o; }); who.object3D.updateWorldMatrix(true, true); if (!gun) return null;
       const left = who.anchors.handL ?? who.attach(new gun.parent.constructor(), 'handL'); left.updateWorldMatrix(true, false); const v = new Vector3(...M.gripOf(id).fore).applyMatrix4(gun.matrixWorld); const l = new Vector3().setFromMatrixPosition(left.matrixWorld);
       const d = new Vector3(0, 0, -1).transformDirection(gun.matrixWorld); for (const o of left.children) if (o.isMesh && o.visible) round = true; let up = gun; let seen = true; while (up) { if (!up.visible) seen = false; up = up.parent; }
-      return { left: v.distanceTo(l), d: d.toArray(), y: v.y - S.player.position.y, round: Boolean(round), seen, hand: gun.parent.parent.name, triangles: gun.geometry.index.count / 3, place: new Vector3().setFromMatrixPosition(gun.matrixWorld).toArray() };
+      return { left: v.distanceTo(l), d: d.toArray(), y: v.y - S.player.position.y, round: Boolean(round), seen, hand: gun.parent.parent.name, triangles: gun.parent.children.reduce((n, o) => n + (o.isMesh && o.visible ? o.geometry.index.count / 3 : 0), 0), place: new Vector3().setFromMatrixPosition(gun.matrixWorld).toArray() };
     };
     T.arm = (id, n = 60) => { S.combat.disarm(S.player, { all: true }); S.combat.give(S.player, id, n); S.combat.select(S.player, id); g.step(30); };
   });

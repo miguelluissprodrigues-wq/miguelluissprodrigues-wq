@@ -26,7 +26,7 @@ for (const quality of CONVOY_TIER ? [CONVOY_TIER] : ['low', 'medium', 'high', 'u
       g.view({ x: p.x - f[0] * flat, y: p.y + c.height - Math.sin(c.pitch) * c.distance, z: p.z - f[1] * flat, yaw: Math.atan2(f[0], -f[1]), pitch: c.pitch }); camera.fov = gfx.fovFor(60);
     });
     const look = async (own, others) => {
-      await game.eval(([a, b]) => { window.__own.setInput({ lights: a }); for (const v of window.__others) v.setInput({ lights: b }); }, [own, others]); await game.step(40); await game.eval(() => window.__game.ctx.scheduler.flush()); await game.step(30); await game.render();
+      if (own !== null) await game.eval(([a, b]) => { window.__own.setInput({ lights: a }); for (const v of window.__others) v.setInput({ lights: b }); }, [own, others]); await game.step(40); await game.eval(() => window.__game.ctx.scheduler.flush()); await game.step(30); await game.render();
       return game.eval(() => {
         const c = window.__game.ctx.renderer.domElement; window.__game.render(); const d = document.createElement('canvas'); d.width = 422; d.height = 195; const q = d.getContext('2d', { willReadFrequently: true }); q.drawImage(c, 0, 0, 422, 195);
         const im = q.getImageData(0, 90, 422, 105).data; let white = 0; let sum = 0; const n = im.length / 4; for (let i = 0; i < im.length; i += 4) { const v = (im[i] + im[i + 1] + im[i + 2]) / 3; sum += v; if (v > 225) white++; } return { white: (100 * white) / n, mean: sum / n };
@@ -39,7 +39,8 @@ for (const quality of CONVOY_TIER ? [CONVOY_TIER] : ['low', 'medium', 'high', 'u
     assert.ok(cd.reduce((a, b) => a + b, 0) <= 420, `the spots have ${cd} cd together`); assert.ok(all.white < alone.white + 3, `${all.white} % of the road is white`); assert.ok(all.mean < alone.mean * 1.7 + 8 && all.mean > alone.mean * 0.95, `${alone.mean} → ${all.mean}`);
     // Rain: nobody has touched a switch.
     const fog = await game.eval(() => { const { cmd, step, render } = window.__game; cmd['environment.weather']('rain', { seconds: 0 }); for (const v of [window.__own, ...window.__others]) v.setInput({ lights: undefined }); step(30); const on = window.__own._lamps.fog; render(); return on; });
-    assert.equal(fog, 1, 'fog lamps in heavy rain'); await shot(`convoy-${quality}-rain`);
+    assert.equal(fog, 1, 'fog lamps in heavy rain'); const rain = await look(null); await shot(`convoy-${quality}-rain`);
+    console.log(`${quality}: all six in rain: mean ${rain.mean.toFixed(1)}, ${rain.white.toFixed(2)} % white`); assert.ok(rain.white < alone.white + 8, `${rain.white} % of the wet road is white`);
     // A driver who was hit.
     await game.eval(() => {
       const g = window.__game; g.cmd['environment.weather']('clear', { seconds: 0 }); const v = window.__others[3]; v.slump(); window.__own.slump(); g.step(6); const p = v.object3D.position; const f = v.forward; const r = [-f.z, f.x];

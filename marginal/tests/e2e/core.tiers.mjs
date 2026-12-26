@@ -78,7 +78,8 @@ if (!part || part === 'rebuild') {
       await new Promise((r) => { setTimeout(r, 0); });
       await g.restoring;
     });
-    await s.page.mouse.click(320, 180);                  // "Click to continue"
+    await game.step(1);                                  // the card learns in the next frame that it may be tapped
+    await s.page.locator('#menu button.resume:not([disabled])').click();       // "Click to continue"
     await s.game.eval(() => { if (window.__game.ctx.time.paused) throw new Error('the game stays paused'); });
     await game.step(10);
     await game.settle();

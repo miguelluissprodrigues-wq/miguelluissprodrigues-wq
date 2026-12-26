@@ -93,7 +93,7 @@ await run({ task: 'vehiclevisual.polish', sys: 'environment,post,fx', at: '445,-
       assert.ok(fell.to < fell.from && Math.abs(fell.to - fell.floor - fell.lies) < 0.01 && fell.lies < 0.35, 'it lies on the ground');
     }
     if (!POLISH_CODE) {                                       // plates and lamps are back on the bent skin
-      const seated = await game.eval(() => { const g = window.__game; g.ctx.scheduler.flush(); g.step(2); return g.ctx.systems.fx.visuals.map((v) => v._dents.length === 0 || v._own[v._drawn].settled); });
+      const seated = await game.eval(() => { const g = window.__game; for (let i = 0; i < 4; i++) { g.ctx.scheduler.flush(); g.step(2); } return g.ctx.systems.fx.visuals.map((v) => v._dents.length === 0 || v._own[v._drawn].settled); });
       assert.deepEqual(seated, [true, true, true, true]);
     }
     for (let i = 0; i < 2; i++) await game.render();
@@ -121,7 +121,7 @@ await run({ task: 'vehiclevisual.polish', sys: 'environment,post,fx', at: '445,-
         const c = new T.InstancedMesh(m.geometry, mat, 1); c.matrixAutoUpdate = false; m.updateWorldMatrix(true, false); c.matrix.copy(m.matrixWorld); c.renderOrder = order; c.frustumCulled = false; c.onBeforeRender = m.onBeforeRender; scene.add(c);
       }
       const { road } = ctx.systems.fx.visuals[0]._lib;
-      const light = road.material.clone(); light.blending = T.AdditiveBlending; light.fragmentShader = 'void main() { gl_FragColor = vec4(vec3(40.0 / 255.0), 1.0); }';
+      const light = road.material.clone(); light.uniforms = road.material.uniforms; light.blending = T.AdditiveBlending; light.fragmentShader = 'void main() { gl_FragColor = vec4(vec3(40.0 / 255.0), 1.0); }';
       const strips = new T.Mesh(road.mesh.geometry, light); strips.frustumCulled = false; strips.renderOrder = 2; scene.add(strips);
       const lit = road.count;
       const rt = new T.WebGLRenderTarget(1600, 740);

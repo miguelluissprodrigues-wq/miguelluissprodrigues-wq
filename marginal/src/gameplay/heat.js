@@ -2,12 +2,13 @@
  * heat — the alert (GAME_DESIGN 5, 7.4, 7.11; exact API in docs/systems/heat.md): which crimes somebody in authority knows of, the
  * level 0…5, "seen" and "search", the bar and the zone, and the slips after an arrest or a knock-out.
  *
- * Public: `level`, `state`, `bar`, `zone`, `add`, `sight`, `clear`, `setFloor`, `lock`, `respray`, `hide`, `charge`, `paper`, `say`, `owed`.
- * Emits `heat:change { level, prev, reason }`, `heat:state { state }`, `heat:crime { kind, x, z, seen, level }`, `heat:report { kind, x, z }`, and `crime` for what is done to the police.
+ * Public: `level`, `state`, `bar`, `zone`, `add`, `sight`, `clear`, `setFloor`, `lock`, `respray`, `hide`, `charge`, `paper`, `say`, `ask`, `badge`, `setBadge`, `owed`.
+ * Emits `heat:change { level, prev, reason }`, `heat:state { state }`, `heat:crime { kind, x, z, seen, level }`, `heat:report { kind, x, z }`, `badge:change { eyes, prev, standing, reason, by }`, `badge:suspended {}`, and `crime` for what is done to the police.
  * Consumes `crime`, `vehicle:impact`, `vehicle:wrecked`, `player:down`, `game:ready`, `game:teleport`.
  * Peers, all null-checked: `police player vehicles traffic economy combat ui map audio`. No quality knobs. Not saved.
  */
 import { ALIASES, BY_SEVERITY, CRIMES, HEAT, SAME } from '../content/police.js';
+import { Badge } from './heat/badge.js';
 import { DrivingWatch } from './heat/driving.js';
 import { HeatHud } from './heat/hud.js';
 import { HeatState, Reports } from './heat/state.js';
@@ -33,18 +34,26 @@ export default function create(ctx) {
     onChange(level, prev, reason) {
       events.emit('heat:change', { level, prev, reason });
       if (level > prev && CRIMES[reason]) { why = reason; whyFor = 6; } else if (!level) whyFor = 0;
-      if (!level && prev && reason !== 'arrest' && reason !== 'down' && reason !== 'warning') heat.say(null, reason === 'escaped' ? 'heat.escaped' : 'heat.cleared', 3);
+      if (!level && prev && reason !== 'arrest' && reason !== 'down' && reason !== 'warning' && reason !== 'badge') heat.say(null, reason === 'escaped' ? 'heat.escaped' : 'heat.cleared', 3);
       if (!level) { reports.clear(); blows = []; duty = null; recent = []; watch.quiet.clear(); }
     },
   });
   const reports = new Reports((r) => { events.emit('heat:report', { kind: r.kind, x: r.x, z: r.z }); commit(r.kind, r, false); });
   const watch = new DrivingWatch(world, (s, g) => systems.traffic?.signalState?.(s, g) ?? 'green', (kind) => { if (systems.police?.sees) commit(kind, where(), true); });
 
+  let badge = null;                          // `Badge` while he plays the one with the badge
+  function watched(e) {
+    events.emit('badge:change', e); if (e.eyes > e.prev) { whyEyes = ctx.t('heat.badge.line', { n: e.eyes, why: ctx.t('heat.badge.why.' + e.reason) }); eyesFor = 6; }
+    if (badge.suspended) events.emit('badge:suspended', {});
+  }
+
   /** The police know of it now. */
   function commit(kind, { x, z }, seen) {
     const now = ctx.time.now;
     recent = recent.filter((r) => now - r.t < SAME.seconds);
     const c = CRIMES[kind];
+    // Whoever carries the badge is never chased, he is watched (docs/STORY.md 6).
+    if (badge && !badge.suspended && machine.locked === null && !machine.floor) { if (!recent.some((r) => r.kind === kind)) { recent.push({ kind, x, z, t: now }); badge.crime(kind, seen); } return machine.level; }
     if (!c.police && recent.some((r) => r.kind === kind && Math.hypot(r.x - x, r.z - z) < SAME.metres)) return machine.level;
     recent.push({ kind, x, z, t: now });
     const level = machine.crime(kind, { x, z, seen });
@@ -243,6 +252,19 @@ export default function create(ctx) {
     /** For `police`: what he sees of an order and of the bar before an arrest, see `HeatHud.notice`; null: nothing. */
     notice(o) { hud?.notice(o); },
 
+    /**
+     * For `police`: a question with at most three answers, beside the rest of what they say; null takes it away. The game goes on under it. `value` of the object, 1…0, is what is left of his patience.
+     * @param {{ title: string, text: string, answers: { id: string, text: string, hint?: string, vars?: object }[], value?: number, done: (id: string) => void } | null} o
+     */
+    ask(o) { hud?.ask(o); },
+    /** Is a question open? */
+    get asking() { return Boolean(hud?.card); },
+
+    /** Suspicion and standing while he plays the badge, see `heat/badge.js`; else null. */
+    get badge() { return badge; },
+    /** He takes up the badge, or lays it down. @param {null | { eyes?: number, standing?: number } | object} o null; numbers to begin with; or what `badge.serialize()` gave @param {boolean} [jump] into another part of the story */
+    setBadge(o, jump = false) { if (machine.level) machine.clear('badge'); badge = o ? (o.v ? Badge.from(o, watched, jump) : new Badge({ ...o, change: watched })) : null; return badge; },
+
     /** Blue light behind the camera. @param {number} strength 0…1 @param {number} side −1…1 */
     glow(strength, side) { hud?.glow(strength, side); },
 
@@ -281,6 +303,7 @@ export default function create(ctx) {
       debug.register('heat.state', () => ({ level: machine.level, state: machine.state, bar: machine.bar, zone: machine.zone && { ...machine.zone }, mayhem: machine.mayhem, calls: reports.list.map((r) => ({ ...r })), owed: heat.owed }));
       debug.register('heat.set', (level = 0, seen = false) => { if (!level) machine.clear('debug'); else { const p = where(); machine.last.x = p.x; machine.last.z = p.z; machine.mayhem = 0; machine._to(level, 'debug'); if (seen) machine.sight(true, p.x, p.z); } return machine.level; });
       debug.register('heat.add', (kind, o) => heat.add(kind, o));
+      debug.register('heat.badge', (o = {}) => { heat.setBadge(o); return heat.badge?.serialize() ?? null; });
       debug.register('heat.lock', (level = null) => heat.lock(level));
       debug.register('heat.slip', (kind = 'arrest') => { void heat.paper({ kind, zone: 'Monte Estoril', level: 3, amount: 300, weapons: true }, async () => {}); });
     },
@@ -321,7 +344,10 @@ export default function create(ctx) {
       const { level, state } = machine; const { t } = ctx; let line = '';
       if (level && whyFor > 0) { if (whyKey !== why || whyLevel !== level || whyFor > 5.9) { whyKey = why; whyLevel = level; whyLine = t('heat.whyLine', { level, why: t('heat.why.' + why) }); } line = whyLine; }
       else if (level && state === 'search' && machine.locked === null && !machine.floor) { const rate = HEAT.search[level] / (machine.hidden ? HEAT.hidden : HEAT.inside); const s = Math.max(1, Math.ceil(machine.bar * rate)); if (s !== secs || key !== level) { secs = s; key = level; ends = t(level > 2 ? 'heat.leave' : 'heat.hidden', { s }); } line = ends; } else if (level > 1 && state === 'seen') line = t(systems.player?.armed && !own() ? 'heat.drop' : 'heat.seen');
+      const stop = level ? null : systems.police?.stop; if (stop) { const k = stop.gun || stop.shown ? 'gun' : stop.record ? 'known' : 'check'; if (k !== checkKey) { checkKey = k; checkLine = t('heat.check.' + k); } line = checkLine; }
+      if (!level && eyesFor > 0) { eyesFor -= rdt; line = whyEyes; }
       hud.reason(line); hud.place(rdt, ctx.time.paused || ctx.game.phase === 'title' || Boolean(systems.police?.arresting) || Boolean(ctx.game.cameraOwner === 'missions'));
+      hud.frame(rdt, ctx.time.paused || Boolean(hud.confirm));
       if (hud.confirm && ctx.input.pressed('confirm')) hud.confirm();
       if (faded && (fading -= rdt) <= 0) { const f = faded; faded = null; f(); }
     },
@@ -329,6 +355,7 @@ export default function create(ctx) {
     dispose() { started = false; faded?.(); faded = null; hud?.dispose(); hud = null; if (ctx.canvas) ctx.canvas.style.filter = ''; past.clear(); },
   };
   let why = ''; let whyFor = 0; let whyKey = ''; let whyLevel = 0; let whyLine = '';      // the line is made once, not every frame
+  let checkKey = ''; let checkLine = ''; let whyEyes = ''; let eyesFor = 0;
   let secs = 0; let key = 0; let ends = '';
   let fading = 0; let faded = null; let since = 0; let fed = '';
   return heat;

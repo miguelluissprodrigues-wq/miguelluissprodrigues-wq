@@ -5,6 +5,7 @@
  */
 import { KINDS, POLICE } from '../../content/police.js';
 import { hyp } from './helm.js';
+import { temperOf } from './temper.js';
 
 const FEEL = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.1, -2.1];   // rad beside the wanted way
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -20,6 +21,10 @@ export class Officer {
     const { ctx, physics } = sys;
     Object.assign(this, { sys, kind, unit, heading, speed: 0, x, y, z });
     this.def = KINDS[kind];
+    /** Who he is: the same seed is the same person, with the same temper (`book easy nervous bent`). */
+    this.seed = seed; this.temper = temperOf(kind, seed);
+    /** For `squad.js`: his place among those who run after him, m run, had enough, what he looks at in a search, what he does in a fight. `free`: a scene of others gives him orders. */
+    this.rank = 0; this.run = 0; this.enough = false; this.look = null; this.lookT = 0; this.lookFor = 0; this.plan = 0; this.goalOf = ''; this.hand = 0; this.fired = 0; this.blind = 0; this.low = false; this.free = false; this.owed = 0;
     this.health = this.def.health;
     this.alive = true;
     /** 'stand' | 'go' | 'down' | 'gone' */
@@ -56,6 +61,11 @@ export class Officer {
 
   play(clip, o) { this.who?.play(clip, o); }
 
+  /** Down behind something. */
+  crouch(on) { if (this.low === on) return; this.low = on; this.who?.setCrouch?.(on ? 1 : 0); }
+  /** Up again, and what he did in a fight is over when he does something else. */
+  lower() { if (this.low) this.crouch(false); }
+
   /** Pushed away: he staggers back and holds nobody meanwhile. @param {{ x, z }} dir unit @param {number} seconds */
   stagger(dir, seconds) { if (this.state === 'down') return; this.reel = seconds; this.slide.x = dir.x * 3.2; this.slide.z = dir.z * 3.2; this.who?.play('hit', { fade: 0.06 }); }
 
@@ -77,6 +87,8 @@ export class Officer {
   tick(h) {
     const { physics } = this.sys;
     if (!physics.isAlive(this.body)) return;
+    // Farther off he takes two steps at once: thirty a second, and nobody sees it.
+    if (this.d > 26 && this.state === 'go' && !this.owed) { this.owed = h; return; } h += this.owed; this.owed = 0;
     // Who stands on firm ground stays there: it is felt for three times a second. The controller costs a phone more than all the rest of him.
     const idle = this.reel <= 0 && this.out.grounded && this.speed < 0.02 && (this.state === 'go' ? this.pause > 0 : this.state === 'stand' && (this.face === null || Math.abs(wrap(this.face - this.heading)) < 0.01));
     this.pause = Math.max(0, this.pause - h);

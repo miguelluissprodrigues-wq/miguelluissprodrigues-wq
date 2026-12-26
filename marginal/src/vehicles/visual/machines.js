@@ -1,5 +1,6 @@
 /** The vehicles without a closed car body: scooter, motorcycle, three-wheeler. Three-free. */
 import { LAMP, MAT, MOVE, ball, box, style, tiltX, tube } from './mesh.js';
+import { both } from './car.js';
 import { Shell } from './shell.js';
 import { end, flank, occupant, patch, rect, ribbon, steeringWheel, wheel } from './details.js';
 
@@ -42,6 +43,7 @@ export function* buildScooter(b, entry, design, level) {
   const pivot = [0, R, zF];
   const rim = { kind: 'spoke', n: 5, wide: 0.9, color: 0xa7abae, rimR: 0.6, both: true };
   wheel(b, MOVE.forkWheel, [0, R, zF], dims, rim, level);
+  yield;
   wheel(b, 2, [0, R, zR], dims, rim, level);
   const fork = { extra: pivot };
   yield;
@@ -92,6 +94,7 @@ export function* buildMoto(b, entry, design, level) {
   const fork = { extra: [0, R, zF] };
   const rim = { kind: 'spoke', n: 6, wide: 0.45, color: 0x86898d, rimR: 0.7, both: true };
   wheel(b, MOVE.forkWheel, [0, R, zF], { ...dims, wheelWidth: 0.12 }, rim, level);
+  yield;
   wheel(b, 2, [0, R, zR], dims, rim, level);
   yield;
   // Frame, engine, swinging arm.
@@ -193,6 +196,7 @@ export function* buildTuk(b, entry, design, level) {
   const rim = { kind: 'steel', color: 0xc4c7ca, rimR: 0.62, cap: true };
   wheel(b, 1, [0, dims.wheelRadius, zF], dims, { ...rim, both: true }, level);
   for (const s of [-1, 1]) {
+    yield;
     b.flip = s < 0;
     wheel(b, s < 0 ? 2 : 3, [dims.trackR / 2, dims.wheelRadius, zR], dims, rim, level);
     b.flip = false;
@@ -230,22 +234,30 @@ export function* buildTuk(b, entry, design, level) {
   // Lamps.
   const F = end(shell, 'front', 0.74); const R = end(shell, 'rear', 0.7);
   const c = near ? { nu: 9, nv: 7 } : { nu: far ? 1 : 4, nv: far ? 1 : 3 };
-  b.both(() => {
+  yield;
+  yield* both(b, function* tukLamps() {
     if (!far) patch(b, F, rect(0.13, 0.63, 0.31, 0.81), chrome, { ...c, round: 1, off: 0.016, bulge: 0.02, skirt: 0.04 });
+    yield;
     patch(b, F, rect(0.145, 0.645, 0.295, 0.795), HEAD, { ...c, round: 1, off: 0.026, bulge: 0.03 });
+    yield;
     patch(b, R, rect(0.5, 0.56, 0.6, 0.74), TAIL, { ...c, round: 0.4, off: 0.016, bulge: 0.012, skirt: far ? 0 : 0.02 });
+    yield;
     if (far) return;
     const d = b.flip ? -1 : 1;
     patch(b, F, rect(0.19, 0.54, 0.27, 0.59), indicator(d), { nu: 3, nv: 2, round: 0.7, off: 0.012, bulge: 0.012 });
     patch(b, R, rect(0.5, 0.48, 0.6, 0.54), indicator(d), { nu: 3, nv: 2, round: 0.5, off: 0.016, bulge: 0.008 });
+    yield;
     box(b, [0.62, 1.2, 0.48 + z0], [0.1, 0.15, 0.03], near ? 0.012 : 0, black);
     tube(b, [[0.49, 1.24, 0.44 + z0], [0.6, 1.24, 0.47 + z0]], 0.008, 4, black);
+    yield;
     ribbon(b, flank(shell), [[1.42, 0.83], [2.0, 0.85], [2.64, 0.84]], 0.03, stripe, { off: near ? 0.004 : 0.014, step: near ? 0.1 : 0.4 });
   });
+  yield;
   patch(b, F, rect(-0.3, 0.44, 0.3, 0.49), chrome, { nu: near ? 12 : 4, nv: near ? 2 : 1, off: 0.03, bulge: 0.01, skirt: 0.03 });
   if (far) return;
   patch(b, R, rect(-0.17, 0.52, 0.17, 0.63), style({ mat: MAT.plate, color: 0xf2f2ee }), { nu: 3, nv: 1, off: 0.02 });
   patch(b, R, rect(-0.42, 0.7, 0.42, 0.86), style({ mat: MAT.grille, color: 0x141517 }), { nu: 6, nv: 1, off: near ? 0.004 : 0.014 });
+  yield;
   patch(b, R, rect(-0.6, 0.34, 0.6, 0.42), chrome, { nu: 8, nv: 1, off: 0.03, bulge: 0.01, skirt: 0.03 });
   yield;
   // Handlebar, seats.

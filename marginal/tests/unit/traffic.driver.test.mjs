@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { givesWay } from '../../src/ai/traffic/giveway.js';
+import { givesWay, wayBack } from '../../src/ai/traffic/giveway.js';
+import { loadFromDisk } from '../lib/node-world.mjs';
 import { trafficRig } from '../lib/traffic-rig.mjs';
 
 const DATA = fileURLToPath(new URL('../../data/', import.meta.url));
@@ -28,10 +29,12 @@ async function meet(at, edge, parked = []) {
     return { x: t[0], z: t[1] };
   };
   const pair = [p, q].map(([x, z, heading]) => traffic.spawnScripted('sedan_a', { x, z, heading })); r.run(0.5);
-  const out = { yielded: new Set(), touched: 0, back: 0, met: Infinity, order: () => pair.map((d) => d.order) };
+  const out = { yielded: new Set(), touched: 0, back: 0, still: 0, met: Infinity, order: () => pair.map((d) => d.order) };
   r.ctx.events.on('vehicle:impact', ({ vehicle, other }) => { if (pair.some((d) => d.vehicle === vehicle) && pair.some((d) => d.vehicle === other.entity)) out.touched++; });
   pair[0].driveTo(beyond(2 * edge), { speed: 30 }); pair[1].driveTo(beyond(2 * edge + 1), { speed: 30 });
-  out.seconds = r.run(90, () => {
+  let still = 0;
+  out.seconds = r.run(140, () => {
+    still = pair.every((d) => Math.abs(d.vehicle.state.speed) < 0.2) ? still + 1 / 60 : 0; out.still = Math.max(out.still, still);
     for (const d of pair) { if (d.retreat) out.yielded.add(d); out.back = Math.max(out.back, -d.vehicle.state.speed); }
     const [a, b] = pair.map((d) => d.a.body); if (a && b) out.met = Math.min(out.met, Math.hypot(a.x - b.x, a.z - b.z));
     const [A, B] = pair.map((d) => d.vehicle.body.translation()); const along = (A.x - p[0]) * Math.sin(p[2]) - (A.z - p[1]) * Math.cos(p[2]); const his = (B.x - p[0]) * Math.sin(p[2]) - (B.z - p[1]) * Math.cos(p[2]);
@@ -48,6 +51,26 @@ for (const [name, at, edge, parked] of [['a street of 6 m with vans along one si
     m.r.end();
   });
 }
+
+// 4 m wide and longer than anybody would look back for a wider place: there is none, and one of them backs round a corner into a side street.
+for (const [edge, at] of [[108, [4781, -6676]], [114, [3385, -4231]], [73, [-1062, -1971]], [799, [2119, -5437]]]) {
+  test(`nose to nose in a street too narrow for two (edge ${edge}): neither stands for ever`, { skip }, async () => {
+    const m = await meet(at, edge); const [a, b] = m.order(); console.log(`edge ${edge}: ${m.yielded.size} made way, past after ${m.seconds.toFixed(0)} s, longest standstill of both ${m.still.toFixed(0)} s`);
+    assert.ok(m.r.world.roads.edges.width[edge] < 4.5); assert.ok(m.yielded.size > 0 && (a === 'idle' || b === 'idle'), 'one has arrived'); assert.ok(m.still < 12, `both stood for ${m.still} s`); assert.equal(m.touched, 0); assert.ok(m.back < 3, `${m.back} m/s backwards`);
+    m.r.end();
+  });
+}
+
+test('there is a way back from every narrow street, but for a dead end', { skip }, async () => {
+  const world = await loadFromDisk(DATA); const { roads } = world; const car = { dims: { length: 4.7, width: 1.8 } }; const P = [0, 0, 0]; const L = roads.edges.length; let n = 0; let none = 0;
+  for (let e = 0; e < L.length; e += 7) {
+    if (roads.edges.width[e] > 4.5 || L[e] < 40 || !roads.isPermitted(2 * e) || !roads.isPermitted(2 * e + 1)) continue;
+    const ways = [0, 1].map((back) => { roads.pointAlong(e, L[e] / 2, P, 0); const s = back ? -1 : 1; return wayBack(world, { x: P[0] - Math.sin(P[2]) * 3 * s, z: P[1] + Math.cos(P[2]) * 3 * s, heading: P[2] + (back ? Math.PI : 0) }, car, car, []); }); n++;
+    for (const w of ways) if (w) for (let i = 2; i < w.pts.length; i += 2) assert.ok(Math.hypot(w.pts[i] - w.pts[i - 2], w.pts[i + 1] - w.pts[i - 1]) < 7, `a jump in the way back on edge ${e}`);
+    if (!ways[0] && !ways[1]) none++;
+  }
+  console.log(`${n} narrow streets, ${none} without a way back for either`); assert.ok(n > 200 && none < 0.02 * n, `${none} of ${n}`);
+});
 
 test('who makes way: the shorter way back, then the younger; both come to the same answer', () => {
   for (const [a, b] of [[{ cost: 8, id: 1 }, { cost: 20, id: 2 }], [{ cost: 8, id: 1 }, { cost: 8, id: 2 }], [{ cost: 30, id: 5 }, { cost: Infinity, id: 2 }], [{ cost: 8.2, id: 9 }, { cost: 8, id: 3 }]]) assert.notEqual(givesWay(a, b), givesWay(b, a));

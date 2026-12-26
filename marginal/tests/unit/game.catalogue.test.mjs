@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { VEHICLES } from '../../src/content/vehicles.js';
+import { STATION_IDS, STYLES } from '../../src/audio/radio/compose.js';
 import { STATION_NAMES, VEHICLE_NAMES } from '../../src/content/names.js';
 
 const FIELDS = ['class', 'service', 'base', 'wheels', 'dims', 'mass', 'power', 'torque', 'redline', 'drive', 'gears',
@@ -71,6 +72,10 @@ test('names are those of the game design, and every vehicle has one', async () =
   const variants = { taxi_a: 'sedan_a', police_a: 'hatch_a', police_b: 'suv_a', ambulance_a: 'van_a' };
   for (const [id, base] of Object.entries(variants)) assert.equal(VEHICLE_NAMES[id], VEHICLE_NAMES[base]);
   assert.equal(Object.keys(VEHICLE_NAMES).length, 19);
-  assert.deepEqual(Object.entries(STATION_NAMES), rows('**Radio**', '**World rhythm**'));
+  // C7 replaces the four stations of the first design in section 5; its table has names without ids
+  const c7 = doc.slice(doc.indexOf('### C7.'), doc.indexOf('### C8.'));
+  assert.deepEqual(Object.values(STATION_NAMES), [...c7.matchAll(/^\| \*\*(.+?)\*\* \|/gm)].map((m) => m[1]));
+  assert.equal(Object.keys(STATION_NAMES).length, 6);
+  assert.deepEqual(Object.entries(STATION_NAMES), STATION_IDS.map((id) => [id, STYLES[id].name]), 'the stations the radio plays');
   for (const id of Object.keys(VEHICLES)) assert.ok(VEHICLE_NAMES[id], id);
 });

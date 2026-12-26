@@ -11,7 +11,7 @@
 import { Bank, SOUNDS, STOCK } from './bank/index.js';
 import { ambienceMix, Beds, Moments, Place } from './ambience.js';
 import { DOOR_OF, GROUND, OtherCars, OwnCar, engineRuns } from './cars.js';
-import { ENGINE_OF, layerSpeeds } from './bank/engines.js';
+import { engineFor } from './bank/engines.js';
 import { HORN_OF, STARTER_OF } from './bank/road.js';
 import { Graph } from './graph.js';
 import { Meter, Panel, Trial, STRINGS as WORDS, chime, report } from './diagnose.js';
@@ -21,7 +21,8 @@ import { Steps } from './steps.js';
 import { STRINGS } from './strings.js';
 import { Town } from './town.js';
 import { Listener, Voices } from './voices.js';
-import { SOON, makerOf } from './workshop.js';
+import { BEGINNING, SOON, makerOf } from './workshop.js';
+import { tuningOf } from '../vehicles/tuning.js';
 
 /**
  * voices: the most sources that sound at once, the sum of what the parts may use: own car `layers + 5`, `cars × (carLayers + 1)`, `beds`, and `shots`
@@ -66,6 +67,10 @@ const NONE = [];
 const ALARM = 13;
 /** Seconds after which a vehicle whose driver was last seen at the wheel with the engine on counts as switched off. */
 const WARM = 20;
+/** The vehicle that stands beside the player when a game begins (`freedrive`): its engine is made while the game loads. */
+const FIRST_CAR = 'hatch_a';
+/** m from the player within which a vehicle's engine is made before he gets in. */
+const NEAR = 16;
 /** Game hours that pass in one frame at most when the clock runs by itself: 2 s. */
 const JUMP = 1 / 60;
 const INERT = Object.freeze({ name: '', alive: false, set() { return INERT; }, stop() {} });
@@ -213,12 +218,15 @@ export default function create(ctx) {
     walker.key = c; walker.character = c; walker.x = at.x; walker.y = at.y; walker.z = at.z; return walker;
   }
 
-  /** The engine of the player's vehicle is made before the first tap, so that it is there at the first turn of the key; on foot, that of the vehicle he may get into next. */
+  /** The engine of the player's vehicle is made before the first tap, so that it is there at the first turn of the key; on foot, that of the vehicle he may get into next. `FIRST_CAR` is asked for in `init`. */
   let warmed = null; let asked = 0;
   function warm(dt) {
-    let v = ownVehicle(); if (!v) { if ((asked -= dt) > 0) return; asked = 0.5; const p = ctx.systems.player?.position; v = p ? ctx.systems.vehicles?.nearest?.(p.x, p.z, 9) : null; }
-    if (!v || v.type === warmed) return; warmed = v.type;
-    bank.engine(ENGINE_OF[v.spec.class] || 'four', { redline: v.spec.redline, speeds: layerSpeeds(v.tuning?.idle || 850, v.spec.redline, tier.layers), sr: tier.engineRate }, SOON); bank.want(HORN_OF[v.spec.class] || 'horn.car', 0, SOON); bank.want(STARTER_OF[v.spec.class] || 'starter', 0, SOON);
+    let v = ownVehicle(); if (!v) { if ((asked -= dt) > 0) return; asked = 0.5; const p = ctx.systems.player?.position; v = p ? ctx.systems.vehicles?.nearest?.(p.x, p.z, NEAR) : null; }
+    if (!v || v.type === warmed) return; warmed = v.type; have(v.spec, v.tuning, SOON);
+  }
+  function have(spec, tuning, rank) {
+    bank.engine(...engineFor(spec, tuning, tier), rank);
+    bank.want(HORN_OF[spec.class] || 'horn.car', 0, rank); bank.want(STARTER_OF[spec.class] || 'starter', 0, rank);
   }
 
   function sources() { return (voices ? voices.limit - voices.free.length : 0) + (own?.sources || 0) + (others?.sources || 0) + (beds?.sources || 0); }
@@ -302,7 +310,7 @@ export default function create(ctx) {
 
     stats() {
       return { state: machine.state, unlocked: machine.unlocked, stuck: machine.stuck, way: route.way, session: route.session, by: machine.by?.type || null, error: machine.error, sources: sources(), limit: tier.voices, highest, nodes: graph?.nodes.live || 0, made: graph?.nodes.made || 0, loops: held.size, started: voices?.started || 0, stolen: voices?.stolen || 0,
-        missed: voices?.missed || 0, sounds: bank?.count || 0, pending: bank?.pending || 0, making: maker.shop?.pending ?? 0, making_ms: Math.round(maker.shop?.spent || 0), longest: maker.shop?.longest || 0, megabytes: Math.round((bank?.bytes || 0) / 1e5) / 10, ms: frames ? spent / frames : 0, unknown: [...unknown] };
+        missed: voices?.missed || 0, sounds: bank?.count || 0, engines: bank?.engines || [], pending: bank?.pending || 0, making: maker.shop?.pending ?? 0, making_ms: Math.round(maker.shop?.spent || 0), longest: maker.shop?.longest || 0, megabytes: Math.round((bank?.bytes || 0) / 1e5) / 10, ms: frames ? spent / frames : 0, unknown: [...unknown] };
     },
 
     init() {
@@ -311,6 +319,7 @@ export default function create(ctx) {
       if (able) {
         if (bank) bank.use(run); else bank = shared.bank = new Bank(run);
         for (const [n, rank] of STOCK) bank.want(n, 0, rank);
+        const spec = ctx.systems.vehicles?.specOf?.(FIRST_CAR); if (spec) have(spec, tuningOf(spec.id, spec.class), BEGINNING);
         machine.ready = begin; machine.lost = tearDown; const wake = (e) => unlock(e.type); for (const type of EVENTS) { window.addEventListener(type, wake, { capture: true, passive: true }); off.push(() => window.removeEventListener(type, wake, { capture: true })); }
         const listen = (target, type, fn, o) => { target.addEventListener(type, fn, o); off.push(() => target.removeEventListener(type, fn, o)); };
         listen(document, 'visibilitychange', () => machine.look());

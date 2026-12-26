@@ -179,7 +179,7 @@ export default function create(ctx) {
   function wanted() {
     if (forced !== null) return forced;
     const k = knobs();
-    return Math.round(Math.min(k.cars, lanesKm * PER_KM) * rush(ctx.time.clock ?? 12) * scale * setting);
+    return Math.round(Math.min(k.cars, lanesKm * PER_KM) * rush(ctx.time.clock ?? 12) * scale * setting * (ctx.era?.number('traffic.density') ?? 1));   // fewer cars in the earlier parts of the story (docs/systems/era.md)
   }
 
   const chance = () => hash32(world.manifest.seed ?? 20260, 907, draws++) / 4294967296;
@@ -240,6 +240,7 @@ export default function create(ctx) {
       const type = pickType(key, district(P[0], P[1], lane.edge));
       const spec = specOf(type);
       if (spec.dims.length > 7 && (lane.zones.length || lane.track.minRadius < 25)) continue;
+      if (!net.fits(lane, spec.dims)) continue;
       if (lane.end === 'world' && hyp(P[0] - focus.x, P[1] - focus.z) < 250 && s > lane.len * 0.5) continue;
       const a = sim.add(spec, lane, s, lane.track.speedAt(s) * 0.85);
       if (!a) continue;

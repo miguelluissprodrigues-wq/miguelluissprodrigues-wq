@@ -1,6 +1,7 @@
 /** What a mission puts into the world to be seen: the ring at a goal, an arrow over a thing or a person, crates, a folder, the view of a guard. Four small meshes at most in the usual case. */
 import { BoxGeometry, BufferAttribute, ConeGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, RingGeometry, Shape, ShapeGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { thingGeometry } from './things.js';
 
 const TERRACOTTA = 0xD9693C; const CREAM = 0xF3EBD2;
 
@@ -69,6 +70,20 @@ export class Marks {
     return { at, set, remove: () => group.removeFromParent() };
   }
 
+  /** Something that lies there: `chairs coat hat letter tender tin`. One mesh, one call. @returns {{ remove(): void }} */
+  thing(name, at) {
+    const { world, systems } = this.ctx; const g = thingGeometry(name); const m = new Mesh(g, this.wood); m.name = 'missions.' + name; m.castShadow = true; const from = (at.y ?? world.heightAt(at.x, at.z)) + 1.5;
+    m.position.set(at.x, systems.vehicles?.solidAt(at.x, at.z) ? systems.physics.groundAt(at.x, at.z, from) : from - 1.5, at.z); m.rotation.y = -(at.heading ?? 0); this.root.add(m);
+    return { remove: () => { m.removeFromParent(); g.dispose(); } };
+  }
+
+  /** The head lamps of a vehicle flash at him: two bright discs before it while they burn. */
+  flash(vehicle) {
+    if (!vehicle) { this.beams?.removeFromParent(); return; }
+    if (!this.beams) { const g = mergeGeometries([-0.6, 0.6].map((x) => { const d = new RingGeometry(0, 0.22, 16); d.rotateY(Math.PI); d.translate(x, 0, 0); return d; })); this.beams = new Mesh(g, new MeshBasicMaterial({ color: 0xFFF6D8, transparent: true, opacity: 0.95, depthWrite: false, side: DoubleSide })); this.beams.name = 'missions.flash'; }
+    const { length, wheelbase, overhangF } = vehicle.spec.dims; void length; this.beams.position.set(0, 0.62, -(wheelbase / 2 + overhangF) - 0.04); vehicle.object3D.add(this.beams);
+  }
+
   /** One of them in his arms. @returns {() => void} */
   carried(character) { const m = new Mesh(this.crate, this.wood); m.castShadow = true; m.position.set(0, -0.12, -0.44); character.attach(m, 'chest'); return () => m.removeFromParent(); }
 
@@ -85,5 +100,5 @@ export class Marks {
     for (const q of list) { const m = new Mesh(this.wall.geometry, this.glow); m.position.set(q.x, q.y ?? this.ctx.world.heightAt(q.x, q.z), q.z); m.scale.set(q.r, 3, q.r); this.vols.add(m); }
   }
 
-  dispose() { this.root.removeFromParent(); for (const m of [this.glow, this.flat, this.solid, this.wood, this.paper, this.view]) m.dispose(); for (const g of [this.crate, this.folder, this.wall.geometry, this.rim.geometry, this.arrow.geometry]) g.dispose(); }
+  dispose() { this.root.removeFromParent(); if (this.beams) { this.beams.removeFromParent(); this.beams.geometry.dispose(); this.beams.material.dispose(); } for (const m of [this.glow, this.flat, this.solid, this.wood, this.paper, this.view]) m.dispose(); for (const g of [this.crate, this.folder, this.wall.geometry, this.rim.geometry, this.arrow.geometry]) g.dispose(); }
 }

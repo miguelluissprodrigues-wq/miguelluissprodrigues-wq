@@ -93,7 +93,7 @@ const MET = [];                                             // reused: per thing
 
 /**
  * Round what stands or drives in the way: which offset from the line leaves most room, and how fast past or up to it.
- * @param {{ x, z, v, hw, pts?: { x, z }[], i?: number, step?: number }} me `pts`: the line he keeps to, from index `i`; without it, straight to `aim`
+ * @param {{ x, z, v, hw, pts?: { x, z }[], i?: number, step?: number, over?: number, self?: object, other?: object }} me `pts`: the line he keeps to, from index `i`; without it, straight to `aim`; `over`: m beside the line that he is now; `self`, `other`: vehicles that do not count
  * @param {{ x, z }} aim @param {{ x, z, heading, vx, vz, hl, hw }[]} things
  * @param {{ side: number, slow: number, at: number }} out metres to shift to the right, and the highest speed (Infinity: free); `at`: metres to the nearest in the way
  */
@@ -105,7 +105,7 @@ export function avoid(me, aim, things, out) {
   for (let t = 0; t < things.length; t++) {
     const o = things[t];
     const rx = o.x - me.x; const rz = o.z - me.z;
-    if (Math.abs(rx) > reach + 9 || Math.abs(rz) > reach + 9) continue;
+    if (Math.abs(rx) > reach + 9 || Math.abs(rz) > reach + 9 || (o.vehicle && (o.vehicle === me.self || o.vehicle === me.other))) continue;
     let a; let s; let vo;
     if (pts) {
       let best = 100; let k = -1; const last = Math.min(pts.length - 1, me.i + Math.ceil((reach + 6) / me.step));
@@ -121,20 +121,51 @@ export function avoid(me, aim, things, out) {
     if (a - long > 7 && closing < 0.5) continue;
     const soon = clamp(a / Math.max(closing, 3), 0, 1.6);
     const m = MET[n] ?? (MET[n] = {}); n++;
-    m.a = Math.max(0, a - long - 2.4); m.s = s + clamp((o.vz * fx - o.vx * fz) * soon, -4, 4); m.half = o.hw + (o.hl - o.hw) * turn + me.hw + 0.35; m.v = vo;
+    m.a = Math.max(0, a - long - 2.4); m.s = s + clamp((o.vz * fx - o.vx * fz) * soon, -4, 4); m.half = o.hw + (o.hl - o.hw) * turn + me.hw + 0.35; m.v = vo; m.now = s; m.soft = o.hl < 0.6; m.calm = Math.abs(o.vz * fx - o.vx * fz) < 0.25;
   }
   out.side = 0; out.slow = Infinity; out.at = Infinity;
   let best = -Infinity;
   for (let t = 0; t < SIDES.length; t++) {
     const side = SIDES[t];
     let near = Infinity; let v = 0;
-    for (let i = 0; i < n; i++) { const m = MET[i]; if (Math.abs(m.s - side) < m.half && m.a < near) { near = m.a; v = m.v; } }
+    for (let i = 0; i < n; i++) { const m = MET[i]; if ((Math.abs(m.s - side) < m.half || (m.soft && (m.now - (me.over ?? 0)) * (m.now - side) < 0)) && m.a < near) { near = m.a; v = m.v; } }      // nor over to the other side of somebody on foot, through where he is
     if (side === 0) out.at = near;
-    const worth = Math.min(near, reach) + Math.max(0, v) * 1.2 - Math.abs(side) * 2.2;
+    const worth = Math.min(near, reach) + Math.max(0, v) * 1.2 - Math.abs(side) * 2.2 - Math.abs(side - (me.over ?? 0)) * 0.4;      // nor back and forth between two ways past
     if (worth > best + 0.5) { best = worth; out.side = side; out.slow = near === Infinity ? Infinity : Math.max(0, Math.sign(v) * Math.sqrt(Math.max(0, v * v + 2 * 5.5 * near)) || Math.sqrt(2 * 5.5 * near)); }
     if (near === Infinity) break;
   }
+  // People: slowly past them, and slower still as long as he is not over yet where he wants to pass.
+  for (let i = 0; i < n; i++) { const m = MET[i]; if (!m.soft) continue; const { calm } = m; const over = me.over ?? 0; if (Math.min(Math.abs(m.s - out.side), Math.abs(m.now - out.side)) < m.half + (calm ? 0.15 : 1.2) || Math.abs(m.s - over) < m.half || Math.abs(m.now - over) < m.half) out.slow = Math.min(out.slow, (Math.abs(m.s - over) < m.half + 0.3 ? 2 : calm ? 14 : 6) + Math.sqrt(2 * 4.2 * m.a)); }
   return out;
+}
+
+/**
+ * The highest speed at which he can still stand before everybody who is, or in a moment will be, in his way. Straight along his heading; people beside the way who move towards it count, and past those who stand close to it nobody races.
+ * @param {{ x, z, v, hw }} me @param {number} heading @param {{ x, z, vx, vz }[]} people @param {number} [nose] m from his middle to his bumper @returns {number} m/s
+ */
+export function yieldTo(me, heading, people, nose = 2.2) {
+  const fx = Math.sin(heading); const fz = -Math.cos(heading); let most = Infinity; const reach = 8 + nose + me.v * 0.4 + (me.v * me.v) / 11;
+  for (let i = 0; i < people.length; i++) {
+    const o = people[i]; const dx = o.x - me.x; const dz = o.z - me.z; const a = dx * fx + dz * fz; if (a < 0.5 || a - nose > reach) continue;
+    const s = dz * fx - dx * fz; const across = o.vz * fx - o.vx * fz; const along = o.vx * fx + o.vz * fz; const gap = Math.max(0, a - nose - 1.6);
+    const soon = Math.min(4, (a - nose) / Math.max(me.v - along, 2)); const then = s + across * (soon + (s * across < 0 ? 2.2 : 0)); const lane = me.hw + 0.75;      // who comes nearer is given two seconds more: he need not walk as he did
+    // In the way now, then, or between now and then.
+    if (Math.min(Math.abs(s), Math.abs(then)) < lane || s * then < 0) { const v = Math.max(0, along) + Math.sqrt(2 * 5.2 * gap); if (v < most) most = v; } else if (Math.abs(s) < lane + (s * across < -0.3 * Math.abs(s) ? 1.6 : 0.35)) { const v = (Math.abs(across) > 0.3 ? 9 : 15) + Math.sqrt(2 * 4 * gap); if (v < most) most = v; }      // whoever stands on the pavement is passed as traffic passes him
+  }
+  return most;
+}
+
+/** Speed at which he is over at the side he goes for before he comes to what is in his way. @param {{ side, at }} way of `avoid` @param {number} beside m he is over now @param {boolean} held somebody beside him keeps him where he is */
+export function swerve({ side, at }, beside, held) {
+  const left = Math.abs(side - beside); if (at === Infinity || left < 0.35) return Infinity;
+  return held ? Math.sqrt(2 * 5 * Math.max(0, at)) : Math.max(1, at) / (left / 4.2 + 0.25);
+}
+
+/** Does somebody stand or walk so close beside him that he must not move over? @param {number} side −1 to the left, 1 to the right */
+export function touching(me, heading, people, side) {
+  const fx = Math.sin(heading); const fz = -Math.cos(heading); const ahead = 3.4 + me.v * 0.35;
+  for (let i = 0; i < people.length; i++) { const o = people[i]; const dx = o.x - me.x; const dz = o.z - me.z; const a = dx * fx + dz * fz; const s = (dz * fx - dx * fz) * side; if (a > -3.2 && a < ahead && s > 0 && s < me.hw + 1.5) return true; }
+  return false;
 }
 
 /** Aim at the rear corner of his car to turn it round: from behind, on the side where I am. `along`, `side`: me in his frame. */

@@ -24,6 +24,13 @@ export const CRIMES = {
   carjack: { level: 2, points: 20, cap: 3, delay: 6, gone: 110 },
   assault: { level: 2, points: 16, cap: 3, delay: 6, gone: 80 },
   failToStop: { level: 2, points: 10, cap: 2, patrol: true },
+  // what comes out at a stop
+  bribe: { level: 2, points: 8, cap: 2, patrol: true },
+  weapon: { level: 2, points: 12, cap: 3, patrol: true },
+  carried: { level: 1, points: 8, cap: 2, patrol: true, arrest: true },
+  stolen: { level: 1, points: 8, cap: 2, patrol: true, arrest: true },
+  wanted: { level: 1, points: 8, cap: 2, patrol: true, arrest: true },
+  body: { level: 3, points: 30, cap: 4, patrol: true },
   // against the police: they know at once
   officerPunch: { level: 2, points: 18, cap: 3, police: true },
   policeHit: { level: 1, points: 16, cap: 4, police: true },
@@ -111,7 +118,7 @@ export const RESPONSE = [
   { units: { patrol: 1 }, every: 0, skill: 0.9 },
   { units: { patrol: 2, traffic: 1 }, every: 7, skill: 0.57, box: true },
   { units: { patrol: 2, traffic: 1, detective: 1 }, every: 9, skill: 0.76, box: true, pit: 14, block: 1, blockEvery: 38, arms: true },
-  { units: { patrol: 3, detective: 2, traffic: 1, intervention: 1 }, every: 6, skill: 0.9, box: true, pit: 8, block: 1, blockEvery: 30, heavy: true, spikes: true, arms: true, heli: true },
+  { units: { patrol: 3, detective: 2, traffic: 1, intervention: 1 }, every: 6, skill: 0.9, box: true, pit: 8, block: 2, blockEvery: 30, heavy: true, spikes: true, arms: true, heli: true },
   { units: { patrol: 4, intervention: 2, detective: 2, traffic: 2 }, every: 4, skill: 1, box: true, pit: 5, block: 2, blockEvery: 20, heavy: true, spikes: true, arms: true, heli: true, close: true },
 ];
 
@@ -162,7 +169,7 @@ export const POLICE = {
   // After `wind` s of running he tires, over `tires` s, down to `spent` m/s; standing gives it back twice as fast.
   officer: { walk: 1.5, run: 5.7, height: 1.78, back: 14, forget: 70, wind: 6, tires: 7, spent: 3 },
   pit: { from: 9, to: 24 },                                   // m/s
-  block: { ahead: [130, 330], gap: 3.9, room: 14, most: 18.5, keep: 130, life: 55 },   // m; `most`: widest road they can close
+  block: { ahead: [130, 330], gap: 3.9, room: 14, most: 18.5, keep: 130, life: 55, pair: 2 },   // m; `most`: widest road they can close; `pair`: s after the first that the second way out is closed
   spikes: { grip: 0.62, top: 0.6 },
   lamps: 50,                                                  // m: by night only the nearest with a siren has his head lamps on within this
   searchlight: 3200,                                          // cd at night, seen from 46 m
@@ -174,3 +181,53 @@ export const POLICE = {
 
 /** Where officers stand about: public places, by anchor. */
 export const POSTS = ['meet.station', 'respawn.police', 'meet.oldtown_square', 'meet.fish_quay', 'meet.beach_conceicao', 'meet.estoril_gardens', 'meet.beach_tamariz', 'meet.drop_square', 'meet.sao_pedro_station', 'meet.alcabideche_square', 'meet.boca'];
+
+/**
+ * Officers are people: each has a temper, drawn from who he is (`temperOf` in src/ai/police/temper.js). `share` of the force; `patience` s that he waits for an answer; `talk`: chance that words
+ * help; `look`: chance that he looks into pockets; `far`: m that he runs after somebody at level 1 or 2 before he lets him go; `mercy`: chance that an offence stays with a word even after the first.
+ */
+export const TEMPERS = {
+  book: { share: 0.36, patience: 13, talk: 0.2, look: 0.75, far: 190, mercy: 0 },
+  easy: { share: 0.32, patience: 18, talk: 0.78, look: 0.15, far: 80, mercy: 0.35 },
+  nervous: { share: 0.18, patience: 9, talk: 0.42, look: 0.6, far: 130, mercy: 0.1 },
+  bent: { share: 0.14, patience: 14, talk: 0.3, look: 0.6, far: 70, mercy: 0 },
+};
+/** How much less words help, by what he has done; `known`: when the force remembers him. */
+export const WORDS = { speeding: 0.1, wrongWay: 0.1, redLight: 0.05, pavement: 0.15, parkedCar: 0.1, crash: 0.15, punch: 0.25, policeHit: 0.35, known: 0.15, out: 0.2 };
+
+/**
+ * A stop (GAME_DESIGN C11). m, s, m/s. `signal`: the patrol gives its signal within this; `burst` s of siren, `flash` s of head lamps; `behind` m from bumper to bumper, `angle` m that its nose stands out to the left;
+ * `fast` km/h: on a street with this limit or more he has to leave the lane, with `move` s to do it; `creep`: m he may roll during the talk; `away` m on foot; `line` s of a line; `look` s of a look into his pockets;
+ * `drop` s to put a weapon away; `kerb`: m ahead at which the display shows a place; `bribe` € where the year has no price of its own; `leave` s that a patrol waits for its officer.
+ */
+export const STOP = { signal: 34, burst: 1.3, flash: 1.6, behind: 2.6, angle: 1.3, fast: 80, move: 10, creep: 6, away: 9, line: 2.8, look: 2.2, drop: 5, kerb: [35, 130], bribe: [30, 50], leave: 14 };
+
+/**
+ * Checks without an offence: at random, seeded, never twice within `apart` s, none in the first `first` s, none in a mission. `chance` a second while a patrol has him in sight within `near` m; `known`: so many times as likely
+ * when they remember plate, car or face. `sure`: s of looking until somebody who is wanted is recognised, within `plate` m of the plate, `face` m of the face. `gun`: s between two orders to put a weapon away.
+ */
+export const CHECK = { apart: 600, first: 240, near: 60, chance: 0.008, known: 14, plate: 45, face: 16, sure: 2.5, gun: 60, ahead: 26 };
+
+/** What the force remembers, in s by the level of the offence. It goes faster (`times`) in another vehicle and in other clothes; new paint ends what they know of the car and leaves `paint` of the rest. `most` records. */
+export const MEMORY = { seconds: [0, 150, 330, 600, 900, 1200], other: 2, clothes: 2, paint: 0.5, again: 1.3, close: 22, grave: 3, most: 8 };
+
+/**
+ * A pursuit with a plan. `every` s between two looks at the ways he can take, `reach` m of them, `least` probability of a place; `margin` [s, s] that somebody has to be there before him; `near` m from him at least; `apart` m between two places;
+ * `turn`, `rank`: how much a sharp turn and a smaller street count against a way; `fast` km/h: nobody drives against the traffic there.
+ */
+export const PLAN = { every: 1, reach: 900, least: 0.07, margin: [1.5, 30], near: 70, apart: 60, turn: 1.1, rank: 0.35, fast: 80, stay: 9 };
+
+/** On foot: `ring` m between two rounds of the search, `pace` s a place, `hide` m round the last place in which they look behind things; `spread` m between two who run after him; `cover` m to something to stand behind, `side` rad round him that the second goes, `keep` m from an armed man, `shots` between two moves. */
+export const FOOT = { ring: 7, pace: 5, hide: 24, spread: 5, cover: 14, side: 1.1, keep: 15, shots: 2 };
+
+/**
+ * For whoever plays the badge (docs/STORY.md 6). m, s. `lamp` m ahead at which drivers answer his lamp; `answer` s until most stop; `hold` s of the bar of an arrest by him, `reach` m; `search` s; `desk` m from the station's door; `see` m at which a colleague sees what he does;
+ * `help` standing from which one patrol comes when he calls, `block` for a road block; `colleague` eyes up to which they treat him as one of them; `seconds` that they stay, `come` s after which they give up on the way.
+ */
+export const BADGE = { lamp: 40, answer: 4, hold: 3, reach: 1.7, search: 6, desk: 16, see: 32, help: 30, block: 60, colleague: 3, seconds: 90, come: 180, goods: [60, 600] };
+/** What a way of treating somebody opens (eyes, in quarters) and what it does to the standing. `saw`: only when somebody sees it. */
+export const DEEDS = {
+  stop: { standing: 1 }, nothing: { eyes: 0.25 }, fined: { standing: 2 }, pocketed: { eyes: 0.25, saw: true, standing: -1 }, letGo: { eyes: 1, saw: true, standing: -3 }, partner: { eyes: 2, saw: true, standing: -3 },
+  arrest: { standing: 10, eyes: -1 }, grave: { standing: 30, eyes: -1 }, handed: { standing: 5, eyes: -0.5 }, empty: { standing: -10, eyes: 0.25 }, short: { eyes: 1 }, plantedOut: { eyes: 2, standing: -20 },
+  round: { eyes: 1 }, force: { eyes: 2, standing: -5 }, bystander: { eyes: 3, standing: -20 }, lamp: { eyes: 0.25 }, drive: { eyes: 0.25 },
+};

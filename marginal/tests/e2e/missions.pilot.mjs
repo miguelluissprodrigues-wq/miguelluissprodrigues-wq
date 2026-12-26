@@ -8,6 +8,7 @@ export function pilot() {
   const axes = {}; const edges = new Set(); const held = new Set(); let ctx; let g; let stuck = 0; let back = 0; let side = 1; let frame = 0; let press = 0; let took = 0;
   const self = window.__pilot = {
     hands: false, hired: null,
+    /** A step at which he drives on although he should stand; the anchors he flees to instead of the usual ones. */ past: null, goals: null,
     /** Rougher or gentler: m/s² sideways, km/h at most. */ grip: 3.6, top: 52, log: [],
     take() {
       g = window.__game; ctx = g.ctx; const { input } = ctx; ctx.events.on('vehicle:impact', ({ vehicle, other, impulse, point }) => { if (vehicle === ctx.systems.player.vehicle && self.log.length < 40) self.log.push(`${(impulse / vehicle.mass).toFixed(1)} ${other?.kind} ${other?.entity?.type ?? other?.type ?? other?.id ?? ''} (${point?.x?.toFixed(0)},${point?.z?.toFixed(0)})`); });
@@ -86,14 +87,16 @@ export function pilot() {
       return left;
     },
     /** What the present step wants, until another step, a failure, the end, or the time is up. */
-    async go({ seconds }) {
+    async go({ seconds, talk = false, order = null }) {
       const at = () => { const c = g.cmd['missions.state']().current; return c ? `${c.id}.${c.step}.${c.state}` : ''; }; const from = at(); const out = { seconds: 0, words: 0 }; let lastTalk = null; let waited = 0; let spot = null; let mine = -1;
       const { player } = ctx.systems; stuck = 0; back = 0; press = -9;
       while (out.seconds < seconds && at() === from) {
+        if (talk && ctx.input.context === 'dialog') { out.talks = true; break; }
         if (ctx.time.paused) { self.free(); await self.loading(); continue; }
         const s = g.cmd['missions.state'](); edges.clear(); const t = s.target; const guide = ctx.debug.cmd['missions.way']?.() ?? null; const v = player.vehicle; const p = player.position;
         if (ctx.input.context === 'dialog') { self.free(); if (out.seconds - (lastTalk ?? -9) > (self.haste ?? 1.2)) { lastTalk = out.seconds; edges.add('confirm'); out.words++; } } else if (player.state === 'busy') self.free();
-        else if (!t && v && s.current?.step !== 'lose') { self.fire(); self.free(); if (Math.abs(v.state.speed) > 0.6) axes.brake = 0.5; } else if (!t && v) { const run = self.flee(); if (self.hands) self.drive(run.line, run, 1); else self.hire(v, run, 1, { speed: self.fast ?? 95, lawful: false }); } else if (!t) self.free();
+        else if (order && v) { const c = ctx.systems.vehicles.list.find((q) => q.missionKey === order.key); if (c?.alive) self.hunt(v, c, order); }
+        else if ((!t && v && s.current?.step !== 'lose' && s.hud?.meter?.label !== 'missions.meter.lead' && s.hud?.text !== 'missions.do.boxed' && self.past !== s.current?.step) || (v && t?.over && t.straight && t.r < 2)) { self.fire(); self.free(); if (Math.abs(v.state.speed) > 0.6) axes.brake = 0.5; } else if (!t && v) { const run = self.flee(); if (self.hands) self.drive(run.line, run, 1); else self.hire(v, run, 1, { speed: self.fast ?? 95, lawful: false }); } else if (!t) self.free();
         else if (t.foot || (!v && t.r > 0) || (v && s.hud?.text === 'missions.do.out')) {
           if (v) { self.fire(); self.free(); if (Math.abs(v.state.speed) > 0.6) axes.brake = 0.8; else if (out.seconds - press > 1.5) { press = out.seconds; edges.add('enterExit'); } } else {
             const wants = s.current && t.over && t.r === 2.5; const d = self.walk({ x: t.x, z: t.z, line: guide });
@@ -117,11 +120,16 @@ export function pilot() {
       if (!q) { q = self.hired = { v, d: traffic.spawnScripted(v, { x: p.x, z: p.z, y: p.y, heading: ctx.systems.player.heading }), key: '' }; }
       if (q.key !== key || q.again) { q.key = key; q.again = false; const mine = q; q.d.driveTo({ x: t.x, z: t.z }, o).then((ok) => { if (self.hired === mine && mine.key === key) setTimeout(() => { mine.again = !ok; }, 0); }); }
     },
+    /** The driver of the traffic after a certain vehicle: `{ key, gap, speed }` stays behind it, `{ key, ram: true }` runs into it. */
+    hunt(v, c, { gap, ram, speed = 90 }) {
+      const { traffic } = ctx.systems; let q = self.hired; if (q && (q.v !== v || !q.d.alive || q.key !== 'hunt')) { self.fire(); q = null; }
+      if (!q) { const p = v.body.translation(); q = self.hired = { v, d: traffic.spawnScripted(v, { x: p.x, z: p.z, y: p.y, heading: ctx.systems.player.heading }), key: 'hunt' }; if (ram) q.d.ram(c, { speed }); else q.d.follow(c, { gap, speed }); }
+    },
     fire() { const q = self.hired; self.hired = null; if (q?.d.alive) q.d.release(); },
     /** Away from them: a far place on the streets, another one when he comes near it. */
     flee() {
       const { world } = ctx; const p = ctx.systems.player.position; const now = performance.now(); if (self.to && Math.hypot(self.to.x - p.x, self.to.z - p.z) > 90 && self.to.line) { const l = self.to.line; let best = Infinity; let at = 0; for (let i = 0; i < l.length / 2; i++) { const d = Math.hypot(l[2 * i] - p.x, l[2 * i + 1] - p.z); if (d < best) { best = d; at = i; } } if (best < 25) return { ...self.to, line: l.slice(2 * at), stop: false }; }
-      const goals = ['meet.alcabideche_square', 'meet.drop_square', 'meet.station', 'meet.estoril_gardens', 'meet.guincho_dunes'].map((id) => world.anchor(id)).filter((a) => a && Math.hypot(a.x - p.x, a.z - p.z) > 700); const a = goals[took++ % goals.length]; void now;
+      const goals = (self.goals ?? ['meet.alcabideche_square', 'meet.drop_square', 'meet.station', 'meet.estoril_gardens', 'meet.guincho_dunes']).map((id) => world.anchor(id)).filter((a) => a && Math.hypot(a.x - p.x, a.z - p.z) > 700); const a = goals[took++ % goals.length]; void now;
       const way = world.roads.route({ x: p.x, z: p.z, heading: ctx.systems.player.heading }, { x: a.x, z: a.z }) ?? world.roads.route({ x: p.x, z: p.z }, { x: a.x, z: a.z }); self.to = { x: a.x, z: a.z, line: way ? world.roads.routeLine(way) : null }; return { ...self.to, stop: false };
     },
   };

@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Bank, BEGIN, STOCK } from '../../src/audio/bank/index.js';
 import { Samples } from '../../src/audio/radio/samples.js';
-import { IDLE, LATER, NOW, SOON, Workshop, makerOf } from '../../src/audio/workshop.js';
+import { BEGINNING, IDLE, LATER, NOW, SOON, Workshop, makerOf } from '../../src/audio/workshop.js';
+import { engineFor } from '../../src/audio/bank/engines.js';
+import { TIERS } from '../../src/audio/index.js';
+import { VEHICLES } from '../../src/content/vehicles.js';
+import { resolveSpec } from '../../src/vehicles/index.js';
+import { tuningOf } from '../../src/vehicles/tuning.js';
 import { finish, tone } from '../../src/audio/synth/dsp.js';
 
 /** A workshop whose clock moves by 1 ms a slice. */
@@ -80,4 +85,14 @@ test('the first minute: its sounds stand before all others, and have a large sha
   for (const n of ['step.hard', 'door.open', 'door.close', 'starter', 'horn.car', 'roll.asphalt', 'skid.hard']) assert.ok(BEGIN.includes(n), n);
   assert.ok(shop.share(1 / 60, false, false, true) >= 4); assert.ok(shop.share(1 / 60) <= 2);
   while (shop._queue[0].rank < 1) shop.run(5); assert.ok(BEGIN.every((n) => bank.get(n))); assert.ok(shop.share(1 / 60, false, false, true) <= 2, 'then the map comes first again');
+});
+
+test('the first minute: the engine of the car that stands there is made while the game loads, with the small sounds and before all the others', async () => {
+  for (const tier of [TIERS.low, TIERS.high]) {
+    let t = 0; const shop = new Workshop({ clock: () => (t += 0.5) }); const run = (fn, rank, label) => shop.add(fn, rank, label); run.hurry = (p, rank) => shop.hurry(p, rank);
+    const bank = new Bank(run, { wrap: (channels) => ({ channels }) }); for (const [n, rank] of STOCK) bank.want(n, 0, rank);
+    const spec = resolveSpec(VEHICLES, 'hatch_a'); const ask = engineFor(spec, tuningOf(spec.id, spec.class), tier); bank.engine(...ask, BEGINNING); assert.equal(shop._queue[BEGIN.length].label, 'audio.engine'); assert.equal(ask[1].speeds.length, tier.layers);
+    let frames = 0; while (shop._queue[0].rank < SOON) { shop.run(shop.share(1 / 60, false, false, true)); frames++; }
+    assert.equal(bank.engine(...ask, BEGINNING)?.length, tier.layers, 'there when play begins'); assert.ok(frames < 900, `${frames} frames of the loading screen`); assert.equal(bank.engines.length, 1); shop.clear();
+  }
 });

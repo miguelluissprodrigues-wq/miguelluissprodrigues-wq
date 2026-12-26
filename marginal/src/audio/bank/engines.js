@@ -102,6 +102,9 @@ export function layerSpeeds(idle, redline, count) {
   return Array.from({ length: count }, (_, i) => idle * ratio ** i);
 }
 
+/** What `Bank.engine` is asked for the vehicle somebody drives. @param {object} spec @param {{ idle?: number }} [tuning] @param {{ layers: number, engineRate: number }} tier */
+export const engineFor = (spec, tuning, tier) => [ENGINE_OF[spec.class] || 'four', { redline: spec.redline, speeds: layerSpeeds(tuning?.idle || 850, spec.redline, tier.layers), sr: tier.engineRate }];
+
 /** Weights of the loops at a speed: the two nearest, straight on a scale of ratios. They sum to 1. */
 export function layerWeights(speeds, rpm, out = []) {
   const n = speeds.length;

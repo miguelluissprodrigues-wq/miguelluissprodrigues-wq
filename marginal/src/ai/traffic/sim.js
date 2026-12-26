@@ -239,6 +239,7 @@ export class Sim {
     let w = (net.weight[m.to.cls] + 0.012) * (m.through ? 2.2 : 1);
     if (this.avoid.size && this.avoid.get(m.to.edge) > this.time) w *= 0.002;
     if (m.share > 1 && m.to.k === m.share - 1) w *= 2;                        // keep right
+    if (agent.large && !net.fits(m.to, agent.spec.dims)) w *= pass ? 0.0005 : 0;
     if (m.to.narrow) w *= 0.15;
     else if (m.to.zones.length) w *= 0.6;
     if (agent.big) {

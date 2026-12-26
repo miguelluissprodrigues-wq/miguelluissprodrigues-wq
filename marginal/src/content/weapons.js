@@ -9,6 +9,8 @@
  *   kick: [up, sideways at most] of the view at a shot, of which `KICK.back` comes back by itself
  *   clip, reload (`single`: that long for each round, and it can be broken off), reserve: most that can be carried beside the clip, give: rounds that come with a found one
  *   hits: share of shots that meet somebody who stands still, at 5, 20 and 50 m, for one who stands, aims at the chest and holds the trigger or taps at the pace `held`
+ *   flash: fire at the muzzle: `size` m of the star, `long` m of the tongue, `side` m of the jets to either side and `gap` m behind the muzzle where they come from, `smoke` clouds, `light`, `heat` a shot puts into the barrel (1: it smokes)
+ *   case: what falls out (`CASES`); sway: degrees that breathing moves the aim; hold: m within which assisted aim keeps to somebody with it
  *   loud: m within which a shot is heard; car: share of a vehicle's health that a round in the bodywork takes; shove: m/s of the push at who falls
  */
 export const WEAPONS = {
@@ -17,28 +19,54 @@ export const WEAPONS = {
   pistol: {                                                                      // Lince
     kind: 'gun', slot: 2, drive: true, damage: 27, near: 18, far: 60, least: 0.45, reach: 110, every: 0.2, held: 0.34,
     spread: 0.65, bloom: 0.45, bloomMost: 2.4, calm: 3.2, kick: [0.85, 0.3], clip: 12, reload: 1.5, reserve: 120, give: 36, loud: 130, car: 0.014, shove: 2.6, sound: 'shot.pistol',
+    flash: { size: 0.13, long: 0.24, smoke: 1, light: 1, heat: 0.07 }, case: 'small', sway: 0.2, hold: 50,
     hits: { 5: [0.97, 1], 20: [0.88, 1], 50: [0.38, 0.65] },
   },
   revolver: {                                                                    // Tágide
     kind: 'gun', slot: 3, damage: 52, near: 22, far: 70, least: 0.5, reach: 120, every: 0.48, held: 0.62,
     spread: 0.52, bloom: 1.3, bloomMost: 2.6, calm: 3, kick: [2.1, 0.5], clip: 6, reload: 2.3, reserve: 48, give: 18, loud: 170, car: 0.026, shove: 4.2, sound: 'shot.revolver',
+    flash: { size: 0.17, long: 0.4, side: 0.13, gap: 0.16, smoke: 2, light: 1.6, heat: 0.12 }, case: 'long', sway: 0.24, hold: 60,
     hits: { 5: [0.97, 1], 20: [0.92, 1], 50: [0.55, 0.85] },
   },
   smg: {                                                                         // Zangão
     kind: 'gun', slot: 4, drive: true, damage: 15, near: 12, far: 45, least: 0.4, reach: 90, every: 0.085, auto: true,
-    spread: 1.25, bloom: 0.3, bloomMost: 2.2, calm: 5, kick: [0.34, 0.26], clip: 30, reload: 1.9, reserve: 240, give: 90, loud: 130, car: 0.009, shove: 2, sound: 'shot.smg',
+    spread: 1.2, bloom: 0.28, bloomMost: 1.9, calm: 5, kick: [0.34, 0.26], clip: 30, reload: 1.9, reserve: 240, give: 90, loud: 130, car: 0.009, shove: 2, sound: 'shot.smg',
+    flash: { size: 0.115, long: 0.2, smoke: 1, light: 0.8, heat: 0.045 }, case: 'small', sway: 0.17, hold: 40,
     hits: { 5: [0.95, 1], 20: [0.6, 0.92], 50: [0.1, 0.35] },
   },
   shotgun: {                                                                     // Trovão. `hits`: share of the shots of which a pellet meets
     kind: 'gun', slot: 5, damage: 13, pellets: 8, near: 7, far: 30, least: 0.18, reach: 55, every: 0.82, held: 0.82,
     spread: 2.6, bloom: 0.6, bloomMost: 1.2, calm: 2, kick: [2.9, 0.6], clip: 6, reload: 0.48, single: true, reserve: 48, give: 18, loud: 190, car: 0.011, shove: 5.5, sound: 'shot.shotgun',
+    flash: { size: 0.23, long: 0.55, smoke: 3, light: 2, heat: 0.16 }, case: 'shell', sway: 0.3, hold: 32,
     hits: { 5: [0.99, 1], 20: [0.75, 1], 50: [0.18, 0.5] },
   },
   rifle: {                                                                       // Serra
     kind: 'gun', slot: 6, damage: 34, near: 45, far: 130, least: 0.6, reach: 220, every: 0.14, auto: true,
     spread: 0.2, bloom: 0.42, bloomMost: 1.9, calm: 3.4, kick: [0.75, 0.3], clip: 20, reload: 2.2, reserve: 120, give: 40, loud: 240, car: 0.028, shove: 3.4, sound: 'shot.rifle',
+    flash: { size: 0.14, long: 0.34, side: 0.17, smoke: 1, light: 1.4, heat: 0.06 }, case: 'rifle', sway: 0.11, hold: 90,
     hits: { 5: [0.97, 1], 20: [0.96, 1], 50: [0.85, 1] },
   },
+};
+/** Empty cases: radius and length in m, a little larger than in life; colour. */
+export const CASES = { small: { r: 0.0062, l: 0.024, color: 0xd0a04a }, long: { r: 0.006, l: 0.034, color: 0xc89a48 }, rifle: { r: 0.0068, l: 0.05, color: 0xc79343 }, shell: { r: 0.0112, l: 0.066, color: 0xa5281c } };
+/** Seconds that cases and marks stay after the last one. */
+export const STAY = { casing: 22, marks: 90 };
+/**
+ * What a hit throws up, by what is hit. dust: colour and cover of the clouds; puffs, big, speed, life of them; chips: [how many, colour, size m, m/s], sharp: they are splinters;
+ * sparks; spout: a column of water; mark: the hole it leaves (`MARK` in marks.js), null: none; soft: cases fall on it without a sound
+ */
+export const HITS = {
+  plaster: { dust: [0.66, 0.6, 0.5, 0.55], puffs: 3, big: 1.15, speed: 1.3, life: 0.7, chips: [6, 0.6, 0.53, 0.42, 0.011, 3], mark: 'plaster' },
+  stone: { dust: [0.45, 0.43, 0.4, 0.42], puffs: 2, big: 0.9, speed: 1.5, life: 0.5, chips: [6, 0.36, 0.34, 0.31, 0.01, 4], sparks: 3, mark: 'stone' },
+  wood: { dust: [0.5, 0.39, 0.26, 0.3], puffs: 1, big: 0.8, speed: 1, life: 0.45, chips: [11, 0.5, 0.34, 0.18, 0.011, 3.2], sharp: true, mark: 'wood' },
+  metal: { dust: [0.32, 0.32, 0.33, 0.16], puffs: 1, big: 0.7, speed: 1, life: 0.35, sparks: 11, mark: 'metal' },
+  glass: { dust: [0.75, 0.84, 0.87, 0.3], puffs: 1, big: 0.8, speed: 1, life: 0.35, chips: [11, 0.7, 0.85, 0.88, 0.016, 2.6], sharp: true, mark: null },
+  earth: { dust: [0.3, 0.235, 0.16, 0.5], puffs: 4, big: 1.8, speed: 1.3, life: 0.65, chips: [9, 0.16, 0.12, 0.07, 0.016, 3], mark: null, soft: true },
+  sand: { dust: [0.55, 0.45, 0.3, 0.62], puffs: 5, big: 1.9, speed: 1.5, life: 0.7, chips: [10, 0.5, 0.41, 0.27, 0.01, 3.4], mark: null, soft: true },
+  leaf: { dust: [0.2, 0.26, 0.12, 0.2], puffs: 1, big: 0.8, speed: 0.8, life: 0.4, chips: [8, 0.1, 0.17, 0.05, 0.022, 1.8], sharp: true, mark: null, soft: true },
+  water: { dust: [0.82, 0.9, 0.93, 0.35], puffs: 1, big: 1, speed: 0.6, life: 0.5, spout: true, mark: null, soft: true },
+  cloth: { dust: [0.55, 0.53, 0.5, 0.4], puffs: 2, big: 1, speed: 1.3, life: 0.55, mark: null },
+  tyre: { dust: [0.2, 0.2, 0.2, 0.4], puffs: 3, big: 0.9, speed: 1.6, life: 0.6, chips: [4, 0.03, 0.03, 0.03, 0.012, 2.4], mark: null },
 };
 /** The row, in its order. */
 export const SLOTS = Object.keys(WEAPONS).sort((a, b) => WEAPONS[a].slot - WEAPONS[b].slot);

@@ -13,6 +13,8 @@ const SIGHT = 32;                      // m within which he steers straight for 
 const ROOM = 1.6;                      // m behind him without which he does not back up
 const FACE = 8;                        // s that somebody has stood nose to nose with him before he makes space
 const MEET = 2;                        // s nose to nose with another driver under orders before one of them backs up
+const WEDGED = 25;                     // s after which somebody who could not back up is asked again
+const TURNS = 12;                      // s that each of two has when neither has a way back
 const PACE = 1.5;                      // m/s backwards: a walk
 const WALL = 0.4;                      // m that a wall behind him counts as farther off than it is: it does not come nearer by itself
 const LEAVE = 0.7;                     // m he leaves to whoever stands behind him
@@ -110,6 +112,9 @@ export class Driver {
     this.aside = -Infinity;
     /** s for which he has stood nose to nose with another driver under orders, and his way back when it is he who makes room (`giveway.js`). */
     this.nose = 0; this.retreat = null;
+    /** Places he could not back up to (x, z in turn), and true while nobody has a way back: then he helps himself as against any other thing;
+     *  s for which he is out of the question, since he stands with his back to something. */
+    this.tried = []; this.lost = false; this.wedged = 0;
     this._done = null;
     this._turn = vehicle.id;
     /** m that he is still beside the way he is led along on rails; see `_rails`. */
@@ -237,7 +242,7 @@ export class Driver {
       a.body = { x: p.x, y: p.y, z: p.z, heading: this.heading ?? 0, climb: 0 };
     }
     const b = a.body;
-    this.since += h;
+    this.since += h; if (this.wedged > 0) this.wedged -= h;
     if (this.order === 'idle' || vehicle.state.wrecked) {
       if (vehicle.state.wrecked) this._finish(false);
       if (!rails) vehicle.setInput({ throttle: 0, brake: 0.6, steer: 0 });
@@ -260,6 +265,8 @@ export class Driver {
     if (rails) { this._rails(h); return; }
     if (this.retreat) {
       if (this.retreat.tick(h, b, this._behind())) return;
+      if (this.retreat.wedged) this.wedged = WEDGED;
+      if (this.retreat.failed) { const { pts } = this.retreat; this.tried.push(pts[pts.length - 2], pts[pts.length - 1]); if (this.tried.length > 12) this.tried.length = 0; } else this.tried.length = 0;
       this.retreat = null; this.way = null; this.since = Infinity; this.nose = -4;
       return;
     }
@@ -333,7 +340,7 @@ export class Driver {
         } else {
           stop(here - 1.5);
           if (still && here < 7 && a.v < 0.3) this.shut += h; else if (a.v > 1) this.shut = 0;
-          if (this.shut > 4 && !(this.nose > 0)) { if (this._behind() > ROOM) { this.shut = -6; this.backing = 4; this.turn = 0.001; } else this.shut = 3; }      // too close to turn out; those behind him have to make the space
+          if (this.shut > 4 && !this._meeting) { if (this._behind() > ROOM) { this.shut = -6; this.backing = 4; this.turn = 0.001; } else this.shut = 3; }      // too close to turn out; those behind him have to make the space
         }
       } else {
         let best = here; let lat = 0;
@@ -350,13 +357,26 @@ export class Driver {
   _meet(here, o, h) {
     const { a, sys } = this; const b = a.body;
     const other = here < 9 && o?.vehicle && a.v < 0.5 && Math.hypot(o.vx, o.vz) < 0.5 && Math.cos(o.heading - b.heading) < -0.5 ? sys.driverOf(o.vehicle) : null;
-    if (!other?.a.body || other.order === 'idle') { this.nose = Math.min(this.nose + h, 0); return; }
+    if (!other?.a.body || other.order === 'idle') { this.nose = Math.min(this.nose + h, 0); this.lost = false; return; }
     this.nose += h;
+    if (other.retreat) this.lost = false;
     if (this.nose < MEET || other.retreat || this.vehicle.mode === 'rails' || other.vehicle.mode === 'rails') return;
     this.nose = MEET - 1;                                 // asked again after a second
-    const { world } = sys.ctx; const all = sys.boxes(b.x, b.z, 80, null, ROUND).filter((q) => q.vehicle !== this.vehicle && q.vehicle !== o.vehicle);
-    const mine = wayBack(world, b, this.vehicle.spec, other.vehicle.spec, all); const his = wayBack(world, other.a.body, other.vehicle.spec, this.vehicle.spec, all);
+    const { world } = sys.ctx; const all = sys.boxes(b.x, b.z, 240, null, ROUND).filter((q) => q.vehicle !== this.vehicle && q.vehicle !== o.vehicle);
+    const mine = this.wedged > 0 ? null : wayBack(world, b, this.vehicle.spec, other.vehicle.spec, all, { avoid: other._edges(), tried: this.tried }); const his = other.wedged > 0 ? null : wayBack(world, other.a.body, other.vehicle.spec, this.vehicle.spec, all, { avoid: this._edges(), tried: other.tried });
+    // No way back for either: they help themselves as with whatever else stands in the way, by turns: one moves, the other waits for it.
+    this.lost = !mine && !his && (this.vehicle.id > other.vehicle.id) === (Math.floor(sys.sim.time / TURNS) % 2 === 0); if (!mine && !his) this.tried.length = 0;
     if (mine && givesWay({ cost: mine.cost, id: this.vehicle.id }, { cost: his ? his.cost : Infinity, id: other.vehicle.id })) this.retreat = new Retreat(this.vehicle, other.vehicle, mine.pts);
+  }
+
+  /** Nose to nose with one of whom it is settled, or will be in a moment, who makes room: the older ways out stay shut that long. */
+  get _meeting() { return this.nose > 0 && !this.lost; }
+
+  /** The edges on which he goes on from here. */
+  _edges() {
+    const { way, a } = this; const out = new Set();
+    if (way) for (const m of way.marks) if (m.X > a.X) out.add(m.de >> 1);
+    return out;
   }
 
   /** Straight at the target, or up behind it. */
@@ -386,7 +406,7 @@ export class Driver {
       return true;
     }
     this.stuck = Math.abs(vehicle.state.speed) < 0.5 && vehicle.input.throttle > 0.2 ? this.stuck + h : Math.max(0, this.stuck - h);
-    if (this.nose > 0) this.stuck = 0;
+    if (this._meeting) this.stuck = 0;
     if (this.stuck > 1.6 && vehicle.spec.reverse !== 0) { this.stuck = 0; if (this._behind() > ROOM) { this.backing = 2.2; this.turn = a.yaw > 0 ? -0.8 : 0.8; } }
     return false;
   }

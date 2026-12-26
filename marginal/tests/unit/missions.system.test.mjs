@@ -22,15 +22,15 @@ const DEMO = [{
 
 const SAVED = async () => { const a = await rig(); await a.play(); void a.missions.start('regresso', { step: 'home' }); await a.go(8, () => a.missions.current?.state === 'play'); const kept = a.saves.at(-1); a.end(); return kept; };
 
-async function rig(save) {
+async function rig(save, { list = DEMO, era } = {}) {
   const ground = Object.create(await provingGround()); ground.anchor = (id) => (PLACES[id] ? { id, y: 0, heading: 0, ...PLACES[id] } : null);
   const cards = []; const heat = { level: 0, floor: 0, clear() { this.level = 0; }, setFloor(n) { this.floor = n; } }; const police = { held: 0, suspend() { this.held++; return () => { this.held--; }; } }; let density = 1;
   const ui = { notify() {}, setObjective(o) { this.card = o; }, setMarker(id, m) { (this.markers ??= new Map()).set(id, m); }, setRoute() {}, subtitle() {}, postcard: (o) => new Promise((ok) => { cards.push({ o, ok }); }), addPage: (id, p) => { ui.page = p; return { refresh() {}, remove() {} }; } };
   const traffic = { density(k) { if (k !== undefined) density = k; return density; }, clearArea() {}, release() {} };
   const r = await playerRig({ given: ground, systems: { ui, heat, police, traffic } }); const { ctx } = r; ctx.time.clock = 12; ctx.game.phase = 'title'; const saves = []; ctx.game.autosave = () => { saves.push(JSON.parse(JSON.stringify({ m: missions.serialize(), e: economy.serialize() }))); return true; };
   // The vehicles were made without a scene and must not see this one.
-  const view = Object.create(ctx); Object.assign(view, { scene: new Group(), gfx: { litMaterial: () => new MeshBasicMaterial(), registerMaterial: (m) => m, fovFor: (a) => a }, uiRoot: element(), flags: { dev: false } }); ctx.input.push = () => () => {}; ctx.input.releaseLock = () => {}; view.i18n = { register() {} };
-  const economy = createEconomy(view); economy.init(); ctx.systems.economy = economy; const missions = createMissions(view, { missions: DEMO }); await missions.init(); ctx.systems.missions = missions; if (save) { economy.deserialize(save.e); missions.deserialize(save.m); }
+  const view = Object.create(ctx); Object.assign(view, { scene: new Group(), gfx: { litMaterial: () => new MeshBasicMaterial(), registerMaterial: (m) => m, fovFor: (a) => a }, uiRoot: element(), flags: { dev: false } }); ctx.input.push = () => () => {}; ctx.input.releaseLock = () => {}; view.i18n = { register() {} }; if (era) view.era = era;
+  const economy = createEconomy(view); economy.init(); ctx.systems.economy = economy; const missions = createMissions(view, { missions: list }); await missions.init(); ctx.systems.missions = missions; if (save) { economy.deserialize(save.e); missions.deserialize(save.m); }
   const told = []; for (const t of ['start', 'step', 'checkpoint', 'fail', 'pass', 'leave']) ctx.events.on('mission:' + t, (e) => told.push([t, e]));
   ctx.events.emit('game:ready', {}); const go = async (seconds, until = () => false) => { for (let t = 0; t < seconds; t += 0.1) { r.go(0.1, () => { missions.update(1 / 60); }); await null; await null; if (until()) return true; } return false; };
   const play = async () => { ctx.game.phase = 'play'; ctx.events.emit('core:play', {}); return go(6, () => missions.current?.state === 'play'); };
@@ -105,4 +105,36 @@ test('another save in the same page: nothing of the old game stays', async () =>
   r.missions.deserialize({ v: 1, done: {} }); await r.go(1); assert.deepEqual(r.missions.waiting, ['regresso']); assert.deepEqual(r.cmd['missions.offers']().map((q) => q.id), ['regresso']); assert.equal(r.ui.markers.get('home'), null); assert.equal(r.ui.markers.get('mission.carga'), null); assert.deepEqual(r.missions.unlocked, []);
   // Also in the middle of a mission.
   void r.missions.start('regresso'); await r.go(6, () => r.missions.current?.state === 'play'); r.missions.deserialize({ v: 1, done: { regresso: {} } }); assert.equal(r.missions.current, null); assert.equal(r.police.held, 0); await r.go(0.5); assert.ok(r.ui.markers.get('home')); assert.deepEqual(r.cmd['missions.offers']().map((q) => q.id), ['carga']); r.end();
+});
+
+// ---- the saga ------------------------------------------------------------------------------------------
+
+const PAST = [...DEMO,
+  { id: 'vespera', number: 1, chapter: 1, part: 1, lead: 'street', date: '1987-06-12', after: [], pay: 5000, police: false, start: { at: 'spawn.default', auto: true }, fails: { struck: 'missions.vespera.fail.struck' }, vehicles: {}, steps: [{ id: 'phone', do: 'wait', seconds: 1, flags: { stop: 'ran' }, checkpoint: { at: 'spawn.default' } }], radio: ['pirata.van'] },
+  { id: 'latas', number: 2, chapter: 1, part: 1, lead: 'street', date: '1988-11-04', after: ['vespera'], pay: 6000, closes: true, start: { at: 'far' }, vehicles: {}, steps: [{ id: 'tins', do: 'wait', seconds: 1, flags: { aviso: 'warn' }, checkpoint: { at: 'far' } }] }];
+/** The year as `era` tells it, where nothing was built in between: only the date changes. */
+const calendar = () => ({ part: 5, year: 2026, month: 6, day: 22, sets: [], get currency() { return this.part === 1 ? 'PTE' : 'EUR'; }, written: () => '', dress: { hidden: new Set() }, async set(d) { this.sets.push(d); if (d === 5) { Object.assign(this, { part: 5, year: 2026, month: 6, day: 22 }); return false; } const [year, month, day] = (d === 1 ? '1987-06-12' : d).split('-').map(Number); Object.assign(this, { year, month, day, part: year < 1990 ? 1 : 5 }); return false; } });
+
+test('the saga: from today to 1987 and back; a purse for each story, the date at each mission, flags, debt, marbles, the end of the part; all of it in the save', async () => {
+  const era = calendar(); const r = await rig(undefined, { list: PAST, era }); await r.play(); r.missions.leave(); r.economy.add(640, 'test'); await r.go(0.3); assert.deepEqual(r.missions.waiting, ['regresso']); assert.equal(r.missions.serialize().saga, undefined, 'the save of the present is the one it was'); assert.deepEqual(r.missions.log().map((l) => l.id), ['regresso', 'carga']);
+  void r.missions.saga.begin('street', 1); assert.ok(await r.go(8, () => r.missions.current?.id === 'vespera' && r.missions.current.state === 'play')); assert.equal(era.part, 1); assert.equal(r.economy.money, 0); assert.equal(r.economy.currency, 'PTE'); assert.equal(r.missions.saga.debt, 1500);
+  assert.ok(await r.go(8, () => !r.missions.current)); assert.equal(r.economy.money, 5000); assert.deepEqual(r.missions.flags, { 'vespera.stop': 'ran' }); assert.equal(r.missions.saga.marbles, 2); await r.go(0.3); assert.deepEqual(r.missions.waiting, ['latas']); assert.deepEqual(r.missions.log().map((l) => l.id), ['vespera', 'latas']);
+  const spoken = []; r.ctx.events.on('speech', (e) => spoken.push(e)); r.cards.at(-1).ok('done'); await r.go(0.3); assert.equal(spoken[0].key, 'dialogue.vespera.pirata.van'); assert.equal(spoken[0].through, 'radio'); assert.equal(spoken[0].speaker, 'missions.who.pirata_radio');
+  void r.missions.start('latas'); assert.ok(await r.go(8, () => r.missions.current?.state === 'play')); assert.deepEqual([era.year, era.month, era.day], [1988, 11, 4]); assert.ok(await r.go(8, () => !r.missions.current)); assert.equal(r.missions.saga.debt, 1200); assert.equal(r.missions.saga.marbles, 3, 'and one whatever he chose'); assert.deepEqual(r.missions.saga.finished(), [1]); assert.deepEqual(r.cards.at(-1).o.lines, ['missions.card.debt', 'missions.card.marbles']);
+  assert.equal(r.missions.saga.stance('fortunata'), 'cold'); assert.equal(r.missions.saga.flag('nevoeiro.paga'), 'suitcase'); assert.equal(r.missions.saga.chose('nevoeiro.paga'), false); const kept = JSON.parse(JSON.stringify({ m: r.missions.serialize(), e: r.economy.serialize() })); assert.equal(kept.m.saga.leads.street.purses[5].money, 640);
+  assert.ok(r.ui.page.rows().some((q) => q.id === 'saga-today')); void r.missions.saga.begin('street', 5); assert.ok(await r.go(8, () => era.part === 5)); await r.go(0.5); assert.equal(r.economy.money, 640); assert.equal(r.economy.currency, 'EUR'); assert.deepEqual(r.missions.waiting, ['regresso']); r.missions.leave(); r.end();
+  const past = calendar(); await past.set('1988-11-04'); const b = await rig(kept, { list: PAST, era: past }); assert.equal(b.missions.saga.debt, 1200); assert.deepEqual(b.missions.flags, { 'vespera.stop': 'ran', 'latas.aviso': 'warn' }); assert.deepEqual(b.missions.done, ['vespera', 'latas']); assert.equal(b.economy.money, 11000); b.missions.deserialize({ v: 1, done: {} }); assert.equal(b.missions.saga.begun, false, 'a new game'); b.end();
+});
+
+test('the saga in free roam is a trial: offers follow one another, today has none; the year alone begins no story', async () => {
+  const era = calendar(); const r = await rig(undefined, { list: PAST, era }); r.ctx.game.roaming = true; r.ctx.game.phase = 'play'; r.ctx.events.emit('core:play', {}); await r.go(0.5); assert.equal(r.missions.current, null); assert.deepEqual(r.cmd['missions.offers'](), []); await era.set(1); await r.go(0.3); assert.deepEqual(r.missions.waiting, [], 'the year alone tells no story'); await era.set(5);
+  const rows = r.ui.page.rows(); assert.deepEqual(rows.filter((q) => q.id?.startsWith('saga')).map((q) => q.id), ['saga', 'saga-trial', 'saga-begin', 'saga-vespera', 'saga-latas']); rows.find((q) => q.id === 'saga-begin').run(); assert.ok(await r.go(8, () => r.missions.current?.id === 'vespera')); assert.equal(r.missions.saga.trial, true); assert.ok(await r.go(8, () => !r.missions.current)); await r.go(0.3); assert.deepEqual(r.cmd['missions.offers']().map((q) => q.id), ['latas']);
+  // Another answer from the beginning; one mission by itself.
+  rows.find((q) => q.id === 'saga-begin').run(); await r.go(0.3); assert.deepEqual(r.missions.done, []); assert.equal(r.missions.saga.marbles, 0); r.missions.leave(); rows.find((q) => q.id === 'saga-latas').run(); assert.ok(await r.go(8, () => r.missions.current?.id === 'latas')); r.missions.leave();
+  await assert.rejects(r.missions.saga.begin('badge', 1), RangeError); await era.set(5); await r.go(0.3); assert.deepEqual(r.cmd['missions.offers'](), []); r.end();
+});
+
+test('somebody on foot is struck: the end where the mission has words for it, and only when it was he', async () => {
+  const era = calendar(); const r = await rig(undefined, { list: PAST, era }); await r.play(); const hit = (o = {}) => r.ctx.events.emit('crime', { kind: 'hitAndRun', x: 0, z: 0, severity: 2, witnessed: false, ...o }); await r.go(0.2); hit(); assert.equal(r.missions.current.state, 'play', 'not in the present'); void r.missions.saga.begin('street', 1); await r.go(8, () => r.missions.current?.id === 'vespera' && r.missions.current.state === 'play');
+  hit({ npc: true }); hit({ witnessed: true }); hit({ kind: 'gunfire' }); hit({ by: {} }); assert.equal(r.missions.current.state, 'play'); hit(); assert.equal(r.missions.current.state, 'failed'); assert.equal(r.cards.at(-1).o.reason, 'missions.vespera.fail.struck'); r.end();
 });

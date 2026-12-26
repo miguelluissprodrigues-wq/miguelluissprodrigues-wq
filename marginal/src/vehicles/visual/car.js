@@ -191,8 +191,8 @@ function* wheels(b, entry, design, level) {
   }
 }
 
-/** `b.both` for a part that yields. */
-function* both(b, fn) {
+/** `b.both` for a part that yields; the parts of a lamp or a bumper cost up to 2 ms together. */
+export function* both(b, fn) {
   yield* fn();
   b.flip = !b.flip;
   yield* fn();
@@ -229,17 +229,17 @@ function* lamps(b, shell, design, S, level) {
   yield* both(b, function* headLamp() {
     // Head lamp: dark housing, lens, indicator at the outer end.
     if (design.headRing) {
-      patch(b, F, grow(design.head, 0.016), S.chrome, { ...cells, off: off + 0.012, round: 1, bulge: 0.02, skirt: 0.05 });
+      yield* patchSteps(b, F, grow(design.head, 0.016), S.chrome, { ...cells, off: off + 0.012, round: 1, bulge: 0.02, skirt: 0.05 });
       yield;
-      patch(b, F, design.head, S.head, { ...cells, off: off + 0.018, round: 1, bulge: design.headBulge });
+      yield* patchSteps(b, F, design.head, S.head, { ...cells, off: off + 0.018, round: 1, bulge: design.headBulge });
       yield;
       patch(b, F, rect(design.head[0][0] + 0.02, 0.5, design.head[1][0] - 0.06, 0.56), indicator(b), { nu: 3, nv: 2, off: off + 0.004, bulge: 0.015, round: 0.6 });
       yield;
     } else {
-      patch(b, F, grow(design.head, 0.012), S.gloss, { ...cells, off: off + rise, round, skirt: rise });
+      yield* patchSteps(b, F, grow(design.head, 0.012), S.gloss, { ...cells, off: off + rise, round, skirt: rise });
       yield;
       const split = round > 0.8 ? 1 : 0.84;
-      patch(b, F, cut(design.head, 0, split), S.head, { ...cells, off: off + rise + (near ? 0.004 + rise * 0.6 : 0.004), round: round > 0.8 ? round : 0, bulge: round > 0.8 ? 0.02 : 0.004 });
+      yield* patchSteps(b, F, cut(design.head, 0, split), S.head, { ...cells, off: off + rise + (near ? 0.004 + rise * 0.6 : 0.004), round: round > 0.8 ? round : 0, bulge: round > 0.8 ? 0.02 : 0.004 });
       yield;
       if (split < 1) patch(b, F, cut(design.head, 0.87, 1), smoked(b, !design.open), { nu: 2, nv: 2, off: off + rise + (near ? 0.004 + rise * 0.6 : 0.004) });
       else {
@@ -256,10 +256,10 @@ function* lamps(b, shell, design, S, level) {
   yield;
   yield* both(b, function* tailLamp() {
     // Tail lamp: red lens with an indicator and a reversing lamp inside it.
-    if (rr < 1) patch(b, R, grow(design.tail, 0.008), S.gloss, { ...cells, off, round: rr });
-    else patch(b, R, grow(design.tail, 0.012), S.chrome, { ...cells, off, round: rr, bulge: 0.01, skirt: 0.02 });
+    if (rr < 1) yield* patchSteps(b, R, grow(design.tail, 0.008), S.gloss, { ...cells, off, round: rr });
+    else yield* patchSteps(b, R, grow(design.tail, 0.012), S.chrome, { ...cells, off, round: rr, bulge: 0.01, skirt: 0.02 });
     yield;
-    patch(b, R, design.tail, S.tail, { ...cells, off: off + 0.004, round: rr, bulge: rr === 1 ? 0.02 : 0.004 });
+    yield* patchSteps(b, R, design.tail, S.tail, { ...cells, off: off + 0.004, round: rr, bulge: rr === 1 ? 0.02 : 0.004 });
     yield;
     const t = design.tail;
     const w = t[1][0] - t[0][0]; const h = t[2][1] - t[1][1];
@@ -313,30 +313,31 @@ function* bumpers(b, shell, design, S, F, R, near, hero) {
     for (const [i, surf] of [[0, F], [1, R]]) {
       const y = design.chromeBumpers[i];
       patch(b, surf, rect(-0.86, y - 0.045, 0.86, y + 0.045), tagged(S.chrome, i ? TAG.bumperR : TAG.bumperF), { nu: near ? 20 : 8, nv: near ? 3 : 1, off: 0.045, bulge: 0.014, skirt: 0.02, crease: 70 });
-      b.both(() => patch(b, surf, rect(0.3, y - 0.075, 0.345, y + 0.085), tagged(S.chrome, i ? TAG.bumperR : TAG.bumperF), { nu: 2, nv: 3, off: 0.062, bulge: 0.012, round: 0.4, skirt: 0.03 }));
+      yield* both(b, function* horns() { yield; patch(b, surf, rect(0.3, y - 0.075, 0.345, y + 0.085), tagged(S.chrome, i ? TAG.bumperR : TAG.bumperF), { nu: 2, nv: 3, off: 0.062, bulge: 0.012, round: 0.4, skirt: 0.03 }); });
+      yield;
     }
   }
   yield;
   const fTag = (s) => tagged(s, TAG.bumperF);
   // Openings lie on the bumper, and on its black lower half where it has one (that is 0.02 out).
   const onBumper = (y, i) => (design.bumper && y < design.bumper[i] ? (y < (design.bumperBlack ?? 0) && design.bumperBlack < 1 ? 0.027 : 0.02) + lift : 0.005 + lift);
-  const open = (g, s, extra) => patch(b, F, [[-g.a * g.taper, g.y0], [g.a * g.taper, g.y0], [g.a, g.y1], [-g.a, g.y1]], s, { nu: near ? 12 : 4, nv: near ? 3 : 1, round: g.round ?? 0.06, ...extra });
+  const open = (g, s, extra) => patchSteps(b, F, [[-g.a * g.taper, g.y0], [g.a * g.taper, g.y0], [g.a, g.y1], [-g.a, g.y1]], s, { nu: near ? 12 : 4, nv: near ? 3 : 1, round: g.round ?? 0.06, ...extra });
   const laid = (off) => (near ? { drape: 0.004, off: Math.max(off - 0.006, 0) } : { off });    // no corner of the bumper comes through
   const g = design.grille;
   if (g) {
     const s = g.bars === 'slats' ? { ...S.grille, shade: 0 } : g.bars === 'wide' ? { ...S.grille, shade: 128 } : S.grille;
-    if (g.chrome) open({ ...g, a: g.a + 0.02, y0: g.y0 - 0.018, y1: g.y1 + 0.018 }, S.chrome, { off: 0.006, skirt: 0.01 });
+    if (g.chrome) yield* open({ ...g, a: g.a + 0.02, y0: g.y0 - 0.018, y1: g.y1 + 0.018 }, S.chrome, { off: 0.006, skirt: 0.01 });
     yield;
     if (g.frame) {                                            // a dark surround, and a bright lip below it on the better cars
-      open({ ...g, a: g.a + 0.024, y0: g.y0 - 0.02, y1: g.y1 + 0.016 }, S.gloss, near ? { off: 0.0195, skirt: 0.024, edge: S.edge, nu: 8, nv: 2, round: 0.1 } : { off: onBumper(g.y0, 0) - 0.003 });   // one slab, over the step from the body to the bumper
+      yield* open({ ...g, a: g.a + 0.024, y0: g.y0 - 0.02, y1: g.y1 + 0.016 }, S.gloss, near ? { off: 0.0195, skirt: 0.024, edge: S.edge, nu: 8, nv: 2, round: 0.1 } : { off: onBumper(g.y0, 0) - 0.003 });   // one slab, over the step from the body to the bumper
       if (near && design.chromeLine) patch(b, F, rect(-g.a * g.taper, g.y0 - 0.016, g.a * g.taper, g.y0 - 0.006), S.chrome, { nu: 8, nv: 1, off: 0.028, skirt: 0.008 });
     }
     yield;
-    open(g, s, g.chrome ? { off: onBumper(g.y0, 0) + 0.008 } : g.frame && near ? { off: 0.0235, nu: 8, nv: 2 } : { ...laid(onBumper(g.y0, 0)), nu: near ? 6 : 4, nv: near ? 2 : 1 });
+    yield* open(g, s, g.chrome ? { off: onBumper(g.y0, 0) + 0.008 } : g.frame && near ? { off: 0.0235, nu: 8, nv: 2 } : { ...laid(onBumper(g.y0, 0)), nu: near ? 6 : 4, nv: near ? 2 : 1 });
   }
   yield;
   if (design.intake) {
-    open(design.intake, fTag(S.grille), { ...laid(onBumper(design.intake.y0, 0)), nu: near ? 6 : 4, nv: near ? 2 : 1 });
+    yield* open(design.intake, fTag(S.grille), { ...laid(onBumper(design.intake.y0, 0)), nu: near ? 6 : 4, nv: near ? 2 : 1 });
     if (design.intake.skid) patch(b, F, rect(-design.intake.a, design.front.botTip + 0.01, design.intake.a, design.intake.y0 - 0.01), fTag(style({ mat: MAT.rim, color: 0x9ea2a5 })), { nu: near ? 8 : 3, nv: 1, off: 0.031 + lift, skirt: 0.014 });
   }
   yield;
@@ -495,7 +496,7 @@ function* gaps(b, shell, design, S, { side, top, F, R }, near, hero) {
     line(R, [[0, 0.6], [0, 2.1]], 0.01);
     yield;
     patch(b, R, rect(0.05, 1.0, 0.11, 1.2), S.trim, { nu: 1, nv: 1, off: 0.03, skirt: 0.03 });
-    b.both(() => patch(b, R, [[0.1, 1.32], [0.76, 1.32], [0.7, 1.92], [0.1, 1.92]], S.dark, { nu: 4, nv: 4, off: 0.008, round: 0.08 }));
+    yield* both(b, function* panes() { yield; yield* patchSteps(b, R, [[0.1, 1.32], [0.76, 1.32], [0.7, 1.92], [0.1, 1.92]], S.dark, { nu: 4, nv: 4, off: 0.008, round: 0.08 }); });
   } else if (design.backlight && !design.deck && !design.bed) {
     const y = design.bumper ? design.bumper[1] + 0.03 : 0.6;
     const a = 0.62;
@@ -620,12 +621,14 @@ function* bus(b, shell, design, S, { side, F, R }, near) {
   yield;
   patch(b, F, rect(-0.62, 2.59, 0.62, 2.77), sign, { nu: 6, nv: 2, off: 0.016 });
   yield;
-  patch(b, R, rect(-0.85, 1.5, 0.85, 2.35), S.dark, { nu: 4, nv: 3, off: 0.012, round: 0.04 });
+  yield* patchSteps(b, R, rect(-0.85, 1.5, 0.85, 2.35), S.dark, { nu: 4, nv: 3, off: 0.012, round: 0.04 });
+  yield;
   patch(b, R, rect(-0.72, 0.72, 0.72, 1.3), S.grille, { nu: 4, nv: 2, off: 0.012 });
+  yield;
   for (const [n0, n1] of design.roofBox) box(b, [0, 3.0, (n0 + n1) / 2 + shell.z0], [1.5, 0.05, n1 - n0], near ? 0.02 : 0, S.paint, { taper: [0.94, 0.97] });
   if (near) {
-    b.both(() => { for (const n of [3.4, 6.5, 9.4]) patch(b, side, rect(n, 0.72, n + 0.1, 0.76), style({ mat: MAT.lens, color: AMBER }), { nu: 1, nv: 1, off: 0.006 }); });
-    b.both(() => { for (const n of [2.6 + 0.72, 8.1 + 0.72]) ribbon(b, side, [[n, 0.95], [n, 0.36]], 0.024, { ...S.seam, shade: 80 }, { drape: 0.003 }); });
+    yield* both(b, function* markers() { yield; for (const n of [3.4, 6.5, 9.4]) patch(b, side, rect(n, 0.72, n + 0.1, 0.76), style({ mat: MAT.lens, color: AMBER }), { nu: 1, nv: 1, off: 0.006 }); });
+    yield* both(b, function* seams() { for (const n of [2.6 + 0.72, 8.1 + 0.72]) { yield; ribbon(b, side, [[n, 0.95], [n, 0.36]], 0.024, { ...S.seam, shade: 80 }, { drape: 0.003 }); } });
   }
 }
 

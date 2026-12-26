@@ -1,9 +1,11 @@
 /**
  * Places that a mission names by rule, worked out on the map: no coordinates in the content. Three-free. A place is an anchor id, or one of
  *   `{ anchor, right?, ahead?, face?, loose? }`  metres in the frame of the anchor; `face`: radians added to its heading; `loose`: the nearest clear ground from there
- *   `{ lane, toward? }`  in the nearest lane of the nearest public street to an anchor; `toward`: on that side of it from which another anchor is soonest reached
+ *   `{ lane, toward?, right?, ahead?, face? }`  in the nearest lane of the nearest public street to an anchor; `toward`: on that side of it from which another anchor is soonest reached
  *   `{ kerb, reach?, right?, ahead? }`  where a vehicle can stand near an anchor, or near a point in its frame: beside the street on hard ground, in a bay, at the kerb
+ *   `{ from, toward, on, aside? }`  on the way that the streets make from one anchor to another: `on` metres along it, `aside` metres to its right
  *   `{ shore }`     the nearest dry ground to an anchor that lies on the water
+ *   `{ sand, right?, ahead? }`  the wet edge of the nearest beach, looking out to sea
  *   `{ behind }`    so many metres behind the player on the streets
  */
 const TAU = 2 * Math.PI;
@@ -124,11 +126,41 @@ export function behind(world, me, metres, { seen = () => false, taken = [] } = {
   return list[0] ?? null;
 }
 
+/** A point in the frame of a place, turned by `face`. */
+const beside = (world, p, def) => { const q = offset(p, def.right ?? 0, def.ahead ?? 0); return { ...q, y: world.heightAt(q.x, q.z), heading: p.heading + (def.face ?? 0) }; };
+
+const ways = new WeakMap();              // world → Map: a way is asked for often, and the streets change only with the year
+
+/** On the way between two anchors: so many metres along, so many to the right of it. */
+function onWay(world, def) {
+  const { roads } = world; const a = anchorOf(world, def.from); const b = anchorOf(world, def.toward); let kept = ways.get(world); if (!kept) ways.set(world, kept = new Map());
+  const key = `${def.from} ${def.toward} ${world.gone?.size ?? 0}`; let line = kept.get(key);
+  if (!line) { const way = roads.route({ x: a.x, z: a.z }, { x: b.x, z: b.z }); if (!way) return { x: a.x, z: a.z, heading: a.heading }; line = roads.routeLine(way); kept.set(key, line); }
+  let left = def.on ?? 0; let i = 0; let l = 0; const n = line.length / 2;
+  for (; i < n - 1; i++) { l = Math.hypot(line[2 * i + 2] - line[2 * i], line[2 * i + 3] - line[2 * i + 1]); if (left <= l && l > 0.01) break; if (i < n - 2) left -= l; else { left = l; break; } }
+  const dx = (line[2 * i + 2] - line[2 * i]) / (l || 1); const dz = (line[2 * i + 3] - line[2 * i + 1]) / (l || 1); const heading = Math.atan2(dx, -dz); const p = { x: line[2 * i] + dx * left, z: line[2 * i + 1] + dz * left, heading };
+  const near = roads.nearestEdge(p.x, p.z, { connected: true, maxDist: 12 }); const y = near ? roads.heightAlong(near.edge, near.s, 0) : world.heightAt(p.x, p.z);
+  return def.aside ? { ...offset(p, def.aside, 0), y, heading } : { ...p, y };
+}
+
+/** Where a beach is wet: the nearest sand to an anchor that lies about a metre over the sea. Without a loaded tile there, or a beach, the anchor itself. */
+function beach(world, def) {
+  const a = anchorOf(world, def.sand); const { sand } = world.ids.surface; let p = { x: a.x, z: a.z, heading: a.heading };
+  find: for (let d = 4; d < 180; d += 2) for (let k = 0; k < 48; k++) {
+    const u = (k * TAU) / 48; const x = a.x + Math.sin(u) * d; const z = a.z - Math.cos(u) * d; const h = world.heightAt(x, z); if (h < 0.7 || h > 1.6 || world.surfaceAt(x, z) !== sand) continue;
+    let low = Infinity; let heading = 0; for (let q = 0; q < 24; q++) { const v = (q * TAU) / 24; const g = world.heightAt(x + Math.sin(v) * 6, z - Math.cos(v) * 6); if (g < low) { low = g; heading = v; } }
+    p = { x, z, heading }; break find;
+  }
+  return beside(world, p, def);
+}
+
 /** @param {object} world @param {string|object} def @returns {{ x: number, z: number, y?: number, heading: number }} of `kerb` the middle of the search */
 export function resolve(world, def) {
   if (typeof def === 'string') { const a = anchorOf(world, def); return { x: a.x, z: a.z, y: a.y, heading: a.heading }; }
+  if (def.from) return onWay(world, def);
+  if (def.sand) return beach(world, def);
   if (def.toward) return sideFor(world, anchorOf(world, def.lane), anchorOf(world, def.toward));
-  if (def.lane) { const a = anchorOf(world, def.lane); const e = streetOf(world, a.x, a.z, { y: a.y }) ?? streetOf(world, a.x, a.z); return e ? laneAt(world, e.edge, e.s, e.dir) : { x: a.x, z: a.z, heading: a.heading }; }
+  if (def.lane) { const a = anchorOf(world, def.lane); const e = streetOf(world, a.x, a.z, { y: a.y }) ?? streetOf(world, a.x, a.z); const p = e ? laneAt(world, e.edge, e.s, e.dir) : { x: a.x, z: a.z, heading: a.heading }; return def.right || def.ahead || def.face ? beside(world, p, def) : p; }
   if (def.shore) {
     const a = anchorOf(world, def.shore); const { sea } = world.ids.surface; const wet = (x, z) => world.surfaceAt(x, z) === sea || world.surfaceAt(x, z) === world.ids.surface.water || world.heightAt(x, z) < 0.5;
     for (let d = 0; d < 80; d += 1) for (let k = 0; k < 24; k++) {

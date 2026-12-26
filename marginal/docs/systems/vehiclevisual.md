@@ -267,7 +267,7 @@ camera, 60° vertical field: 178 px/m at 2233 × 1030, 402 px/m if 2 000 pixels 
 - Shut lines are drawn, with depth by parallax: no groove is cut into the skin, not in the finest model either.
 - In the batch all wheels of a vehicle share one spin and one steering angle (`setWheels`).
 - Dummies are simple figures, all but the driver with few triangles; hands do not follow the steering, riders do not lean by themselves.
-- Doors, bonnets and windows do not open; no wipers in motion; glass cracks but does not fall out.
+- Only the front doors open; rear doors, bonnets, boots and windows do not; no wipers in motion; glass cracks but does not fall out.
 - `box` levels neither dent nor scratch their shape, only their paint.
 - Side and rear windows of the panel van's load area and the rear doors' windows are opaque.
 - The lettering uses the system's sans-serif font, stretched into fixed cells; a Q with a long tail is smaller than its neighbours.
@@ -294,7 +294,8 @@ edges of the door lie on a row of corners of the shell: `Shell.stations` moves o
 thickness of the door, two posts and a sill; on `mid`, which has no inside, a dark pane.
 While both doors are shut the vehicle is drawn as ever, in one piece: no cost. `visual.setDoor(-1 | 1, amount)` draws the body without the open door and the door as a mesh of its own that turns about
 its hinge (`hingesOf(model)`), front edge, upright axis. Both share the vertices of the model or of its dented copy; what is made is one index per model and pair of doors, about 1 ms the first
-time. An open door costs two draw calls. It casts no shadow; the closed car's shadow stays. Bonnet and boot do not open: there is nothing under them.
+time. An open door costs two draw calls. It casts no shadow; the closed car's shadow stays. On Low there are no figures in the cars: behind an open door the seats are dark, and a slumped driver is
+not seen. Nothing in the game calls `setDoor` yet (`player` and `combat` are to). Bonnet and boot do not open: there is nothing under them.
 
 ## Lamps in a bunch
 
@@ -302,6 +303,7 @@ Four cars close behind the player burnt the road out to white: 69 % of the lower
 a budget (`Glare` in `library.js`): the driven car has all of its own, the others 100 cd together, or 280 when nobody drives. The strips of light on the road brighten the ground one after the
 other, so a vehicle with lit neighbours within 32 m along the road gives less, by (1 + 0.9 × neighbours)^−1.8; the followed one keeps nearly all of its light. Now 4.5 % (2.4 % with his lamps alone:
 the white of the markings). Both glide, no lamp jumps.
+On a wet road the spots and the strips give 55 % less (by `wetness`): it throws the light on, away from the driver, and would be white from the chase camera.
 
 ## On a phone
 

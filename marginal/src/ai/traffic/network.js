@@ -17,6 +17,7 @@ const BUS = { length: 11, wb: 5.5, over: 2.6, hw: 1.35 };
 const BUS_R = Math.hypot(BUS.length / 2, BUS.hw + 0.2);   // m from its middle to a corner
 const BUS_BOX = { x: 0, z: 0, s: 0, c: 0, hl: BUS.length / 2, hw: 0 };
 const PACE = 1.6;                      // m that the middle of a bus moves, at most, while its front goes 1 m
+const OFF_ROAD = 0.5;                  // m that a corner of a long vehicle may leave the carriageway in a bend; where it is more, it does not go
 const SHARED = 2.42;                   // m; lanes narrower than that are one shared lane
 const LONGS = 2.9;                     // m; lanes narrower than that take one bus at a time
 const PASS = 4;                        // m before and after parked cars over which a driver moves aside
@@ -495,6 +496,30 @@ export class Network {
     out[1] = back ? off - lo : hi - off;
     return out;
   }
+
+  /**
+   * How far a corner of a long body leaves the carriageway in the bends of a lane, on the outer side for the nose and on the inner one for its middle, in m; 0 where it
+   * stays on it. Worked out once for a lane and a length. @param {{ length, width, wheelbase, overhangF }} dims
+   */
+  overrun(lane, dims) {
+    const known = lane.over ??= new Map(); let most = known.get(dims.length); if (most !== undefined) return most;
+    most = 0; const { track } = lane; const f = [0, 0, 0, 0]; const r = [0, 0, 0, 0]; const near = [0, 0];
+    if (track.minRadius < 60) {
+      const { edges } = this.roads; const o = this.roads.laneOffset(lane.de, lane.k); const half = edges.width[lane.edge] / 2; const right = half - o; const left = half + o; const hw = dims.width / 2; const rear = dims.length - dims.overhangF - dims.wheelbase;
+      for (let s = dims.length; s <= track.len; s += 1) {
+        track.at(s - dims.overhangF, f); track.at(s - dims.overhangF - dims.wheelbase, r); if (f[2] * r[2] + f[3] * r[3] > 0.99) continue;      // as good as straight
+        const l = Math.hypot(f[0] - r[0], f[1] - r[1]) || 1; const dx = (f[0] - r[0]) / l; const dz = (f[1] - r[1]) / l;
+        for (const along of [dims.overhangF, -dims.wheelbase / 2, -dims.wheelbase - rear]) for (const side of [-1, 1]) {
+          track.project(f[0] + dx * along - dz * hw * side, f[1] + dz * along + dx * hw * side, s - dims.overhangF + along, 4, near); if (near[0] <= 0 || near[0] >= track.len) continue;
+          most = Math.max(most, near[1] - right, -near[1] - left);
+        }
+      }
+    }
+    known.set(dims.length, most); return most;
+  }
+
+  /** Is this lane one that a vehicle of these measures gets round without leaving the carriageway? */
+  fits(lane, dims) { return dims.length <= 5.8 || this.overrun(lane, dims) <= OFF_ROAD; }
 
   /** Height of the road surface at s along a lane. */
   laneY(lane, s) {

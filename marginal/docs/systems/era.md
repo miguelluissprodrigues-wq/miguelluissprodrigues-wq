@@ -9,6 +9,7 @@ GAME_DESIGN C17 and C19, STORY 3, 5, 7.4. Needs nothing; uses `ctx.world`, `ctx.
 | `era.js` | the system, the state `ctx.era` |
 | `era/calendar.js` | dates as days; pure |
 | `era/dress.js`, `ways.js`, `shape.js` | the world without what was not built yet; three-free, runs in Node |
+| `era/boards.js` | the hoardings of the earthwork, one draw call |
 | `era/card.js`, `strings.js` | the card of a part; words |
 
 ## What to read: `ctx.era`
@@ -17,7 +18,7 @@ There from the `init` of `era` on, one object for the page, also across `game.re
 
 | member | |
 |---|---|
-| `year`, `month` 1…12, `day`, `weekday` 0 Sunday … 6 | the date; it goes on with `ctx.time.day` and stands still on the last day of a part |
+| `year`, `month` 1…12, `day`, `weekday` 0 Sunday … 6 | the date; it goes on with `ctx.time.day` and stands still on the last day of a part (`to`). Nothing is built and no money changes between the first and the last day, so part II stands still on 5 August 1999: the day of the marina is the story's, `set('1999-08-06')` |
 | `part` 1…5, `id` | `'1987' '1996' '2002' '2011' 'now'`: the key for a table of looks (`LOOKS[ctx.era?.id ?? 'now']`) |
 | `is(part)` | number or id |
 | `number(name, other?)` | a figure of `NUMBERS`; **today 1 for a factor, 0 for an addition**, so that today nothing changes. Unknown name: `other`, else `RangeError` |
@@ -30,7 +31,7 @@ There from the `init` of `era` on, one object for the page, also across `game.re
 | `set(date, { card }?)` → Promise of boolean | another date: `'1987-10-19'`, a part, its id or `{ year, month, day }`. Below |
 | `open(part of a save)` | for `save` only |
 | `changing` | the systems are being built for another year |
-| `dress.boards` | `{ x, z, heading, wide, main }[]`: the fences where a link of the motorway leaves a street, facing that street: places for a hoarding |
+| `dress.boards` | `{ x, z, heading, wide, main }[]`: the fences where a link of the motorway leaves a street, facing that street. `main` is the motorway it leads to; `era` puts a hoarding before those of the A5 |
 
 **Event** `era:change { year, month, day, part, id, before: { part, id } | null }`: the date was set (not at midnight). After a change of the world it comes when the new systems are there.
 **Debug** `era.state()`, `era.set(date, o)`, `era.card(part)`. **On a developer's machine** `?year=1987` (a part's id or a date) starts any page in that year, the harness, too: `tests/harness/index.html?sys=era,terrain,streets&world=data&year=1987`.
@@ -59,10 +60,10 @@ Only the 0.6 of the traffic, the police of part I and the absence of its helicop
 
 | system | reads |
 |---|---|
-| `traffic` | `number('traffic.density')` where the number of cars is worked out (`cars` in `ai/traffic/index.js`: `* (ctx.era?.number('traffic.density') ?? 1)`), `traffic.parked`, `traffic.onPavement`; kinds and plates by `id` |
+| `traffic` | **the read is owed by its owner**: `number('traffic.density')`, the last factor in `wanted()` of `ai/traffic/index.js`: `* scale * setting * (ctx.era?.number('traffic.density') ?? 1)`. `era.years.mjs numbers` measures it and puts the line in for itself while the file has not got it. Then `traffic.parked`, `traffic.onPavement`; kinds and plates by `id` |
 | `heat`, `police` | `ctx.era?.money('fines')[level] ?? HEAT.fines[level]`, `money('hospital')`; `police.units`, `police.delay`, `police.helicopter`; dress by `id` |
 | `characters`, `peds` | clothes and hair by `id`; `peds.tourists`, `peds.novela` |
-| `streets` | the three `lamps.*`; hoardings at `dress.boards` |
+| `streets` | the three `lamps.*` |
 | `buildings` | shop fronts by `id`. What stands is settled in the data |
 | `post`, `environment` | `print.fade` |
 | `radio`, `audio`, `voice` | sets and filters by `id` |
@@ -72,8 +73,8 @@ Only the 0.6 of the traffic, the police of part I and the absence of its helicop
 ## Another date
 
 `await ctx.era.set(…)`. Where nothing was built in between (within a part mostly, and from 2002 to 2016) only the date changes. Otherwise it is `game.reinit`, as a change of tier across Low: every system is disposed and built, saved parts are kept, he stands where he stood, the promise
-resolves with true. **Call it between missions**: a mission under way ends with its systems. A second call before the first is over rejects. If he stands on something that is not there in the new year, move him: `game.teleport`.
-When the part changes, or with `card: true`, an opaque card (number, name and line of STORY 3) covers the change and 3.2 s after it; that is the cut.
+resolves with true, while the card still stands. **Call it between missions**: a mission under way ends with its systems. A second call before the first is over rejects. If he stood on the marina or the plot of the shopping centre, in either year, he is put down at the station (`spawn.default`).
+When the part changes, or with `card: true`, an opaque card (number, name and line of STORY 3) covers the change and 3.2 s after it, the touch controls, too; that is the cut. **The game is held** (`game.pause('loading')`) from the call until the card begins to fade: whoever goes on after `await era.set(…)` or at `era:change` sees `time.paused`, and his clocks begin with the picture.
 
 **Free roam** has the row *Year* with the five parts on its page. Free roam from the title begins today.
 
@@ -93,25 +94,31 @@ seen, what is solid and where people walk and drive cannot disagree, and no syst
 
 | id | until | gone | stands instead |
 |---|---|---|---|
-| `motorway` | May 1991 | the A5: 47 edges, its links, bridges, lamps, signs, lines; no driver, route or name finds it | the earthwork: bare earth in its cuttings and on its banks, gaps where its bridges were, streets over it whole, a 1.8 m mesh fence where a link leaves a street |
+| `motorway` | May 1991 | the A5: 47 edges, its links, bridges, lamps, signs, lines; no driver, route or name finds it | the earthwork: bare earth in its cuttings and on its banks, gaps where its bridges were, streets over it whole, a 1.8 m mesh fence and a hoarding where a link leaves a street |
 | `ring` | 1995, **by ear** | the road round Sintra | the same |
-| `shopping` | May 1991 | the shopping centre, its car parks and the ways in them | a field, on today's levelled ground |
+| `shopping` | May 1991 | the shopping centre, its car parks, the ways in them and the service road round it with its paving | a field, on today's levelled ground |
 | `marina` | 6 August 1999 | quays, breakwater, pontoons, boats, shops, `venue.mare_store`, `venue.nigel_boat`, `venue.boat_shed`, `meet.fish_quay`, `meet.view_marina`, `activity.trial_oldtown` | the open bay: sea bed down to −6 m, rocks at the foot of the citadel |
 | `cabin` | today | `venue.site_cabin` | the bare plot |
 
 - **`world.anchor(id)` answers null** for a place that is not there. `era.state().hidden` lists them.
-- Ids of edges, tiles and places never change; `roads.isPermitted` is false and `isConnected` is false for an edge that is gone. All streets but 620 m of service roads stay connected.
+- Ids of edges, tiles and places never change; `roads.isPermitted` is false and `isConnected` is false for an edge that is gone. All streets but 600 m, service roads mostly, stay connected.
 - The outlines are metres from a landmark of the data. Another mask: a row in `MASKS`; `tests/unit/era.world.test.mjs` walks every tile.
 - With nothing masked the world is the one of the files, to the byte (tested).
 
 ## Cost
 
-Nothing per frame but a comparison; the card only while it stands. Dressing for 1987: 0.2 to 0.3 s in Node on the shared machine, once, behind the card or the loading screen; a tile under a millisecond more. Today: nothing is touched.
+Per frame a comparison: a read of the year, of `number()` or `written()` allocates nothing (tested) and takes under 0.1 µs in Node; dates are worked out once a day; the card only while it stands. Dressing for 1987: 0.2 to 0.3 s in Node on the shared machine, once, behind the card or the loading screen; a tile under a millisecond more. Today: nothing is touched.
 
 ## Known limits
 
-LIMITS
+- The far ground beyond the loaded tiles is one painted picture of today: seen from high up, the motorway shows there as a grey band until its tiles come (some 700 m).
+- The ground is today's levelled ground: the plot of the shopping centre is flat, the cuttings and banks of the motorway are finished.
+- Streets, blocks of flats and roundabouts that the data cannot date stand in every year.
+- The date is not on the display today, as GAME_DESIGN C17 would have it, because the present is to look as it did. On a phone it stands at the foot of the small map: the row of clock and purse has no room for it.
+- `heat`, `police` and `activities` still charge and pay the numbers of today, read as escudos (150$00), and their own words say €, until they read `money`.
+- The three built missions are of the present: in an earlier year those whose places are missing are not offered.
+- A part of 1990 to 1995 or 2009 to 2010 does not exist; such a date belongs to the part before it.
 
 ## Tests
 
-`tests/unit/era.state.test.mjs` (dates, money, figures, saving), `era.world.test.mjs` (every tile of the real map in 1987, and today again); `tests/e2e/era.years.mjs` (`ERA_ONLY=desktop|high|phone`): the bay, the motorway and the shopping centre today, in 1987 and today again, card, date and purse. Pictures: `tests/out/era/`.
+`tests/unit/era.state.test.mjs` (dates, money, figures, saving), `era.world.test.mjs` (every tile of the real map in 1987, and today again); `tests/e2e/era.years.mjs` (`ERA_ONLY=desktop|high|phone|numbers|saved`): the bay, the motorway and the shopping centre today, in 1987 and today again, card, date and purse; the year chosen by touch, the game held behind the card, cars and people in 1987 against today; a game of 1987 after a reload; `tests/e2e/era.today.mjs` (`ERA_TIER=low|high`): the six places of `phoneperf.budget` at noon and at night without `era` and with it, calls, triangles and pictures the same. Pictures: `tests/out/era/`.

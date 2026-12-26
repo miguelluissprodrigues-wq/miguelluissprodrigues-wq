@@ -1,4 +1,6 @@
 /** Words of the missions, namespace `missions`: titles, objectives, reasons, the log. `<mission>.<step>` is the objective of a step, `<mission>.told` the line of the log. */
+import { WORDS } from './strings.saga.js';
+
 export const STRINGS = {
   en: {
     next: 'Go on', start: 'Talk: {title}', offer: '{title}: a job is waiting', saved: 'Saved.', unsaved: 'Nothing can be kept here. Progress lasts for this session only.', save: 'Rest and save', retry: 'Retry', leaveIt: 'Leave the mission', fromCheckpoint: 'Back to the last checkpoint', way: 'Show the way', time: 'Time: {time}', card: { both: 'Time: {time} · {bonus}', bonus: '{bonus}', met: '{what}', missed: 'Missed: {what}' }, log: 'Missions', none: 'Nothing under way', again: 'Play again',
@@ -101,3 +103,6 @@ export const STRINGS = {
     },
   },
 };
+
+/** The saga's words among them: groups of the same name (`car do meter fail card unlockFull`) are one. */
+for (const lang of ['en', 'pt']) for (const [k, v] of Object.entries(WORDS[lang])) STRINGS[lang][k] = typeof v === 'object' ? { ...STRINGS[lang][k], ...v } : v;

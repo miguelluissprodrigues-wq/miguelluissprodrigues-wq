@@ -8,6 +8,7 @@ import { BOUNDS } from '../../src/vehicles/visual/bounds.js';
 import { packPair, packSteer } from '../../src/vehicles/visual/material.js';
 import { FRAGMENT_COLOR, FRAGMENT_HEAD } from '../../src/vehicles/visual/surfaces.js';
 import { buildModel, buildModelSteps, buildShell, entryOf } from '../../src/vehicles/visual/models.js';
+import { Shell } from '../../src/vehicles/visual/shell.js';
 
 const IDS = Object.keys(VEHICLES);
 /** Triangles per class, a little above what the models need. The brief: 60 000 for the followed car, 16 000, 4 500 and 800 for others. */
@@ -253,4 +254,11 @@ test('a loose bumper hangs on one side and stays above the ground', () => {
     if (m.position[3 * i] > 0.75) held = Math.max(held, Math.abs(d));
   }
   assert.ok(low >= 0.02 && held < 0.05, `${low}, ${held}`);
+});
+
+test('no step of a model does much at once: the samples of the hull between two yields are bounded', () => {
+  const own = Shell.prototype.section; let n = 0; Shell.prototype.section = function section(...a) { n++; return own.apply(this, a); };          // that is what costs: 5000 of them take 1.5 to 2 ms on a desk computer
+  try {
+    for (const id of Object.keys(VEHICLES)) for (const level of ['hero', 'near', 'mid']) { let most = 0; const steps = buildModelSteps(id, level); for (;;) { n = 0; const r = steps.next(); most = Math.max(most, n); if (r.done) break; } assert.ok(most <= 5400, `${id} ${level}: ${most} in one step`); }
+  } finally { Shell.prototype.section = own; }
 });

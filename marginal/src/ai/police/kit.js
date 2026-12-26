@@ -23,7 +23,7 @@ const join = (list) => { const g = mergeGeometries(list.map((q) => (q.index ? q.
 
 export class Kit {
   constructor(ctx, root) {
-    this.ctx = ctx; this.root = root; this.sets = new Map(); this.parts = new Map(); this.keepers = new Set(); this.shared = []; this.made = new Set();
+    this.ctx = ctx; this.root = root; this.sets = new Map(); this.parts = new Map(); this.keepers = new Set(); this.beacons = new Map(); this.bulb = null; this.shared = []; this.made = new Set();
     const lit = (o) => { const m = ctx.gfx.registerMaterial(ctx.gfx.litMaterial(o)); this.shared.push(m); return m; };
     this.solid = lit({ vertexColors: true, roughness: 0.55, metalness: 0.05 });
     this.left = new MeshBasicMaterial({ color: OFF.clone() }); this.right = new MeshBasicMaterial({ color: OFF.clone() }); this.dark = new MeshBasicMaterial({ color: OFF });
@@ -79,17 +79,29 @@ export class Kit {
     this.parts.set(unit, { g, lamps, on: false, hide: unit.kind === 'detective' });
   }
 
-  undress(unit) { const p = this.parts.get(unit); if (p) { p.g.removeFromParent(); this.parts.delete(unit); } }
+  /**
+   * A blue lamp on a vehicle without its siren: a patrol at a stop, and the magnetic lamp of whoever plays the badge on his plain car (`own`: at the edge of the roof on his side). Two boxes that flash.
+   */
+  beacon(vehicle, on, own = false) {
+    const p = this.beacons.get(vehicle); if (!on) { if (p) { p.removeFromParent(); this.beacons.delete(vehicle); } return; }
+    if (p || !vehicle.object3D) return; const { width: w, height: h } = vehicle.spec.dims; const moto = vehicle.spec.wheels === 2; const g = new Group(); g.name = 'police.beacon';
+    this.bulb ??= [new BoxGeometry(1, 1, 1), new SphereGeometry(0.5, 8, 6)]; const put = (geometry, m, x, y, z, a, b, c) => { const q = new Mesh(geometry, m); q.position.set(x, y, z); q.scale.set(a, b, c); q.renderOrder = 16; g.add(q); };
+    if (own) { put(this.bulb[1], this.left, -w * 0.3, h + 0.04, 0.1, 0.19, 0.17, 0.19); } else if (moto) { put(this.bulb[1], this.left, -0.2, 0.92, -0.62, 0.12, 0.12, 0.12); put(this.bulb[1], this.right, 0.2, 0.92, -0.62, 0.12, 0.12, 0.12); } else { put(this.bulb[0], this.left, -w * 0.19, h + 0.015, 0.05, w * 0.3, 0.05, 0.17); put(this.bulb[0], this.right, w * 0.19, h + 0.015, 0.05, w * 0.3, 0.05, 0.17); }
+    vehicle.object3D.add(g); this.beacons.set(vehicle, g);
+  }
+
+  undress(unit) { this.beacon(unit.vehicle, false); const p = this.parts.get(unit); if (p) { p.g.removeFromParent(); this.parts.delete(unit); } }
 
   /** The player has taken it: it stays dressed. */
   keep(unit) { const p = this.parts.get(unit); if (p) { this.parts.delete(unit); this.keepers.add(p); } }
 
   update(dt, now) {
+    for (const g of this.beacons.keys()) if (!g.alive || !g.object3D) this.beacon(g, false);
     const t = (now * 2.6) % 1;                              // left twice, right twice
     this.left.color.copy(t < 0.12 || (t > 0.2 && t < 0.32) ? ON : OFF); this.right.color.copy((t > 0.5 && t < 0.62) || (t > 0.7 && t < 0.82) ? ON : OFF);
     if (this.left.color.b > 0.5) this.left.color.multiplyScalar(2.4); if (this.right.color.b > 0.5) this.right.color.multiplyScalar(2.4);
     for (const [unit, p] of this.parts) {
-      const on = unit.siren && !unit.vehicle.state.wrecked;
+      const on = (unit.siren || unit.beacon) && !unit.vehicle.state.wrecked;
       if (on === p.on) continue;
       p.on = on;
       p.lamps[0].material = on ? this.left : this.dark; p.lamps[1].material = on ? this.right : this.dark;
@@ -168,6 +180,7 @@ export class Kit {
   dispose() {
     for (const m of [...this.made]) this.drop(m);
     for (const p of [...this.parts.values(), ...this.keepers]) p.g.removeFromParent();
+    for (const g of this.beacons.values()) g.removeFromParent(); this.beacons.clear(); for (const g of this.bulb ?? []) g.dispose();
     this.parts.clear(); this.keepers.clear();
     for (const s of this.sets.values()) for (const g of Object.values(s)) g?.dispose();
     for (const m of this.shared) m.dispose();
